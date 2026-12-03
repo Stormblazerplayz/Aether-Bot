@@ -7,20 +7,39 @@
 <title>Aether</title>
 <link rel="stylesheet" href="/static/styles.css">
 </head>
-<body>
-<div class="bg" aria-hidden="true"><span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span></div>
+<body class="theme-aqua">
+<div class="bg" aria-hidden="true"><span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span><span class="grain"></span></div>
 
 <div id="app" class="app">
-  <aside id="sidebar" class="sidebar glass" aria-label="Bots and chats">
-    <div class="brand"><span class="orb" aria-hidden="true"></span><span class="brand-name">Aether</span></div>
-    <div class="side-head">
-      <span class="side-title">Bots</span>
-      <button id="new-bot" class="mini-btn" type="button" aria-label="New bot" title="New bot">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-        <span>New bot</span>
+  <nav id="rail" class="rail glass edge" aria-label="Bots">
+    <div class="rail-logo" title="Aether"><span class="orb" aria-hidden="true"></span></div>
+    <div id="bot-list" class="rail-bots"></div>
+    <button id="new-bot" class="rail-add" type="button" aria-label="New bot" title="New bot">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+    <div class="rail-foot">
+      <button id="update-pill" class="rail-update" type="button" hidden aria-label="Update ready">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V6M6.5 11.5 12 6l5.5 5.5"/></svg>
+        <span class="txt sr">Update ready</span>
+      </button>
+      <div id="key-status" class="key-status" role="status"><span class="dot" aria-hidden="true"></span><span class="txt sr">Checking key</span></div>
+      <button id="btn-settings" class="icon-btn" type="button" aria-label="Settings" title="Settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
       </button>
     </div>
-    <nav id="bot-list" class="bot-list" aria-label="Bots"></nav>
+  </nav>
+
+  <aside id="sidebar" class="panel glass edge" aria-label="Chats">
+    <header class="panel-head">
+      <span id="panel-avatar" class="panel-avatar"></span>
+      <div class="panel-text">
+        <h2 id="panel-name">Lightning</h2>
+        <span id="panel-sub" class="panel-sub"></span>
+      </div>
+      <button id="panel-edit" class="icon-btn" type="button" aria-label="Edit this bot" title="Edit this bot">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17v3zM14 7.5l3 3"/></svg>
+      </button>
+    </header>
     <button id="new-chat" class="btn-new" type="button">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
       <span>New chat</span>
@@ -30,28 +49,47 @@
       <input id="search" type="search" placeholder="Search chats" autocomplete="off" aria-label="Search chats">
     </label>
     <nav id="chat-list" class="chat-list" aria-label="Chat history"></nav>
-    <button id="update-pill" class="update-pill" type="button" hidden>
-      <span class="dot" aria-hidden="true"></span><span class="txt">Update ready</span><span class="go">Restart</span>
-    </button>
-    <div class="side-foot">
-      <div id="key-status" class="key-status" role="status"><span class="dot" aria-hidden="true"></span><span class="txt">Checking key</span></div>
-      <button id="btn-settings" class="icon-btn" type="button" aria-label="Settings" title="Settings">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
-      </button>
-    </div>
   </aside>
 
   <main class="main">
-    <header class="topbar glass">
-      <button id="btn-sidebar" class="icon-btn" type="button" aria-label="Show or hide the side list" title="Show or hide the side list">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
-      </button>
-      <button id="head-bot" class="head-bot" type="button" aria-label="Edit this bot" title="Edit this bot"></button>
-      <div class="head-text">
-        <h1 id="chat-title" class="chat-title" title="Double-click to rename">Aether</h1>
-        <span id="head-sub" class="head-sub"></span>
+    <header class="topbar glass edge">
+      <div class="top-left">
+        <button id="btn-sidebar" class="icon-btn" type="button" aria-label="Show or hide the chat list" title="Show or hide the chat list">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h16"/></svg>
+        </button>
+        <button id="head-bot" class="head-bot" type="button" aria-label="Edit this bot" title="Edit this bot"></button>
+        <div class="head-text">
+          <h1 id="chat-title" class="chat-title" title="Double-click to rename">Aether</h1>
+          <span id="head-sub" class="head-sub"></span>
+        </div>
       </div>
-      <div class="top-controls">
+
+      <div class="notch-slot">
+        <div id="notch" class="notch" data-mode="idle" data-open="false">
+          <button id="notch-bar" class="notch-bar" type="button" aria-expanded="false" aria-controls="notch-body">
+            <span id="notch-icon" class="notch-icon" aria-hidden="true"></span>
+            <span id="notch-text" class="notch-text">Ready</span>
+            <span id="notch-meta" class="notch-meta"></span>
+          </button>
+          <div id="notch-body" class="notch-body" role="region" aria-label="Status details">
+            <div class="notch-inner">
+              <p id="notch-detail" class="notch-detail"></p>
+              <div id="notch-bar-wrap" class="notch-meter" hidden><span id="notch-meter"></span></div>
+              <ul id="notch-todos" class="notch-todos"></ul>
+              <div class="notch-actions">
+                <button id="notch-action" class="notch-btn" type="button" hidden></button>
+                <button id="notch-second" class="notch-btn ghost" type="button" hidden></button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="top-right">
+        <button id="btn-todo" class="icon-btn todo-btn" type="button" aria-label="To-do list" title="To-do list" aria-expanded="false" aria-controls="todo-panel">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6l1.2 1.2L7 5.2M4 12l1.2 1.2L7 11.2M4 18l1.2 1.2L7 17.2"/></svg>
+          <span id="todo-badge" class="badge" hidden>0</span>
+        </button>
         <label class="pick-wrap"><span class="sr">Model</span><select id="model-select" class="pick"></select></label>
       </div>
     </header>
@@ -68,7 +106,7 @@
     <section id="thread" class="thread" aria-live="polite" hidden></section>
 
     <footer class="composer-wrap">
-      <div id="composer" class="composer glass">
+      <div id="composer" class="composer glass edge">
         <div id="chips" class="chips" hidden></div>
         <div class="row">
           <button id="btn-attach" class="icon-btn" type="button" aria-label="Attach images" title="Attach images">
@@ -86,18 +124,50 @@
         </div>
       </div>
     </footer>
+
+    <aside id="todo-panel" class="todo-panel glass" aria-label="To-do list" aria-hidden="true">
+      <header class="todo-head">
+        <div>
+          <h2>To-do</h2>
+          <span id="todo-count" class="muted small">No tasks yet</span>
+        </div>
+        <button id="todo-close" class="icon-btn" type="button" aria-label="Close the to-do list">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </header>
+      <div class="todo-progress" aria-hidden="true"><span id="todo-bar"></span></div>
+      <ul id="todo-list" class="todo-list"></ul>
+      <p id="todo-empty" class="todo-empty">Nothing here yet. Ask the bot to plan something, or add your own task below.</p>
+      <p id="todo-lock" class="todo-lock" hidden>The bot is writing. You can edit the list when it is done.</p>
+      <form id="todo-form" class="todo-form" autocomplete="off">
+        <input id="todo-input" type="text" maxlength="160" placeholder="Add a task" aria-label="New task">
+        <button id="todo-add" class="btn" type="submit">Add</button>
+      </form>
+      <footer class="todo-foot">
+        <button id="todo-clear-done" class="act" type="button">Clear done</button>
+        <button id="todo-clear-all" class="act" type="button">Clear all</button>
+      </footer>
+    </aside>
   </main>
 </div>
 
+<div id="tip" class="tip" role="tooltip" hidden></div>
+
 <div id="settings" class="modal" hidden>
-  <div class="modal-card glass" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+  <div class="modal-card wide glass" role="dialog" aria-modal="true" aria-labelledby="settings-title">
     <header class="modal-head">
       <h2 id="settings-title">Settings</h2>
       <button class="icon-btn" type="button" data-close aria-label="Close settings">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
       </button>
     </header>
-    <section class="modal-sec">
+    <div class="tabs" role="tablist" aria-label="Settings sections">
+      <button id="tab-claude" class="tab on" type="button" role="tab" aria-selected="true" aria-controls="pane-claude" data-tab="claude">Claude key</button>
+      <button id="tab-local" class="tab" type="button" role="tab" aria-selected="false" aria-controls="pane-local" data-tab="local">Local AI</button>
+      <button id="tab-updates" class="tab" type="button" role="tab" aria-selected="false" aria-controls="pane-updates" data-tab="updates">Updates<span id="tab-dot" class="tab-dot" hidden></span></button>
+    </div>
+
+    <section id="pane-claude" class="pane" role="tabpanel" aria-labelledby="tab-claude">
       <h3>Anthropic API key</h3>
       <p class="muted">Stored encrypted for your Windows account on this PC. It is never shown again after you save it.</p>
       <div class="field-row">
@@ -111,12 +181,47 @@
       </div>
       <p id="key-msg" class="note" role="status"></p>
     </section>
-    <section class="modal-sec" id="update-sec">
+
+    <section id="pane-local" class="pane" role="tabpanel" aria-labelledby="tab-local" hidden>
+      <div class="sec-head">
+        <h3>Local AI on this PC</h3>
+        <span id="local-engine" class="chip-state">Checking</span>
+      </div>
+      <p class="muted">Runs models on your own PC through Ollama. Nothing you type leaves it, and no key is needed.</p>
+      <div id="local-box" class="local-box" hidden>
+        <p id="local-text" class="muted"></p>
+        <div class="field-row">
+          <a id="local-get" class="btn" href="https://ollama.com/download/windows" target="_blank" rel="noopener noreferrer" hidden>Get Ollama (free)</a>
+          <button id="local-start" class="btn" type="button" hidden>Start Ollama</button>
+          <button id="local-refresh" class="btn ghost" type="button">Check again</button>
+        </div>
+      </div>
+      <div id="local-ram" class="ram" hidden>
+        <div class="ram-top"><strong id="ram-title">This PC</strong><span id="ram-free" class="muted small"></span></div>
+        <div class="ram-bar" aria-hidden="true"><span id="ram-budget"></span></div>
+        <p id="ram-text" class="muted small"></p>
+      </div>
+      <div id="local-list" class="catalog"></div>
+      <div id="local-extra" class="local-extra" hidden>
+        <div class="field-row">
+          <input id="local-custom" type="text" maxlength="80" spellcheck="false" placeholder="Another model name, like llama3.2:3b" aria-label="Another model name">
+          <button id="local-custom-get" class="btn ghost" type="button">Get it</button>
+        </div>
+        <div class="field-row">
+          <button id="local-free" class="btn ghost" type="button">Free up memory now</button>
+          <span id="local-loaded" class="muted small"></span>
+        </div>
+      </div>
+      <p id="local-msg" class="note" role="status"></p>
+    </section>
+
+    <section id="pane-updates" class="pane" role="tabpanel" aria-labelledby="tab-updates" hidden>
       <div class="sec-head">
         <h3>Updates</h3>
         <span id="update-version" class="muted small"></span>
       </div>
       <p id="update-text" class="note" role="status">Checking...</p>
+      <p id="update-problem" class="note err" role="status" hidden></p>
       <div id="update-bar" class="meter" hidden><span></span></div>
       <div class="field-row">
         <button id="update-check" class="btn ghost" type="button">Check for updates</button>
@@ -126,6 +231,7 @@
       <label class="tick"><input id="update-auto" type="checkbox"><span>Look for updates by itself</span></label>
       <p id="update-notes" class="notes small" hidden></p>
     </section>
+
     <footer class="modal-foot">
       <p id="about" class="note muted"></p>
       <button class="btn ghost" type="button" data-close>Done</button>

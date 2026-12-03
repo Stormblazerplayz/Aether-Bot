@@ -189,9 +189,11 @@ std::string clean_name(const Json* value) {
     return utf8_prefix(text, 80);
 }
 
-std::string clean_bot_name(std::string_view raw) {
-    return rtrim(utf8_prefix(visible_only(collapse_spaces(raw)), config::kMaxBotNameChars));
+std::string clean_line(std::string_view raw, size_t max_chars) {
+    return rtrim(utf8_prefix(visible_only(collapse_spaces(raw)), max_chars));
 }
+
+std::string clean_bot_name(std::string_view raw) { return clean_line(raw, config::kMaxBotNameChars); }
 
 std::string bot_instructions(const Json& bot, std::string_view lightning) {
     const Json& own = bot.at("instructions");

@@ -13,24 +13,47 @@
     auth: 'Key problem', forbidden: 'Not allowed', model: 'Model not available', rate: 'Rate limit',
     too_large: 'Too large', bad_request: 'Request refused', server: 'Claude is busy',
     network: 'Connection problem', connection: 'Connection problem', storage: 'Not saved',
+    local_off: 'Local AI is off', local_missing: 'Model not installed', local_memory: 'Not enough memory', local: 'Local AI',
   };
   const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
   const LIGHTNING_ID = '00000000000000000000000000000001';
   const SUGGESTIONS = {
     lightning: [
-      ['Plan a small build', 'Plan a small app that tracks my daily habits, then build the first version.'],
-      ['Explain it simply', 'Explain how HTTP caching works, with one small example.'],
-      ['Review some code', 'Review this function for bugs, then show a fixed version: '],
+      ['Plan a small build', 'Plan a small app that tracks my daily habits, then build the first version.', 'build'],
+      ['Explain it simply', 'Explain how HTTP caching works, with one small example.', 'idea'],
+      ['Review some code', 'Review this function for bugs, then show a fixed version: ', 'code'],
     ],
     claude: [
-      ['Brainstorm', 'Give me ten ideas for a weekend project, from easy to ambitious.'],
-      ['Help me write', 'Help me write a short, friendly message asking for '],
-      ['Teach me something', 'Teach me one surprising thing about space, then quiz me on it.'],
+      ['Brainstorm', 'Give me ten ideas for a weekend project, from easy to ambitious.', 'spark'],
+      ['Help me write', 'Help me write a short, friendly message asking for ', 'write'],
+      ['Teach me something', 'Teach me one surprising thing about space, then quiz me on it.', 'book'],
+    ],
+    other: [
+      ['Say hello', 'Hi! Tell me what you can help me with.', 'spark'],
+      ['Ask a question', 'Explain this to me like I am twelve: ', 'idea'],
+      ['Give me a task', 'Give me a small challenge to work on, and check my answer.', 'build'],
     ],
   };
+  const ICON_PATHS = {
+    build: 'M14.7 6.3a4 4 0 0 0-5.2 5.1l-6 6a1.8 1.8 0 0 0 2.6 2.6l6-6a4 4 0 0 0 5.1-5.2l-2.6 2.6-2.4-.6-.6-2.4z',
+    idea: 'M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z',
+    code: 'M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 6l-3 12',
+    spark: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM18.5 16l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z',
+    write: 'M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17v3zM14 7.5l3 3',
+    book: 'M4 5.5A1.5 1.5 0 0 1 5.5 4H11v15H5.5A1.5 1.5 0 0 0 4 20.5zM20 5.5A1.5 1.5 0 0 0 18.5 4H13v15h5.5a1.5 1.5 0 0 1 1.5 1.5z',
+    check: 'M5 12.5 10 17.5 19 7.5',
+    bang: 'M12 6v8M12 18h.01',
+    up: 'M12 19V6M6.5 11.5 12 6l5.5 5.5',
+    key: 'M14.5 9.5a4 4 0 1 1-1.2-2.8L21 7v3h-2v2h-3l-2.2 2.2',
+    chip: 'M8 8h8v8H8zM10 3v3M14 3v3M10 18v3M14 18v3M3 10h3M3 14h3M18 10h3M18 14h3',
+    list: 'M9 6h11M9 12h11M9 18h11M4 6l1.2 1.2L7 5.2M4 12l1.2 1.2L7 11.2M4 18l1.2 1.2L7 17.2',
+  };
+  const icon = (name) => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + ICON_PATHS[name] + '"/></svg>';
   const ICON_TRASH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V5h6v2M6.5 7l1 12h9l1-12"/></svg>';
   const ICON_EDIT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17v3zM14 7.5l3 3"/></svg>';
   const ICON_BOLT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 5 13.5h6L10 22l9-12.5h-6z"/></svg>';
+  const MAX_TODOS = 40;
+  const MAX_TODO_CHARS = 160;
 
   const state = {
     hasKey: false,
@@ -53,6 +76,16 @@
     update: null, // what /api/update last said
     updateTimer: 0,
     announced: '', // the update version the page has already told the user about
+    todoOpen: false,
+    local: null, // what /api/local last said
+    localTimer: 0,
+    startingOllama: false, // "Start Ollama" was pressed in the notch and has not finished
+    notch: { open: false, flash: null, flashOpen: false, flashTimer: 0, tick: 0, startedAt: 0, current: null },
+    tab: 'claude',
+    turn: null, // the reply being written
+    busyChatId: null,
+    todoSeq: 0,
+    todoEditing: false,
   };
 
   const $ = (sel) => document.querySelector(sel);
@@ -127,9 +160,31 @@
     node.className = 'note' + (kind ? ' ' + kind : '');
   }
 
+  const isLocalModel = (id) => String(id || '').indexOf('local:') === 0;
+
+  function localModels() {
+    return state.local && state.local.models ? state.local.models.filter((m) => m.installed) : [];
+  }
+
   function modelLabel(id) {
     const found = state.models.find((m) => m.id === id);
-    return found ? found.label : id;
+    if (found) return found.label;
+    if (isLocalModel(id)) {
+      const name = id.slice(6);
+      const local = state.local && state.local.models.find((m) => m.id === name);
+      return (local ? local.label : name) + ' (on this PC)';
+    }
+    return id;
+  }
+
+  // "Qwen3 4B" for a model that runs on this PC, the plain label for a Claude one.
+  function plainModel(id) {
+    return modelLabel(id).replace(' (on this PC)', '');
+  }
+
+  // The short form for tight spots: "Qwen3 4B · local" or "Haiku 5.5".
+  function shortModel(id) {
+    return isLocalModel(id) ? plainModel(id) + ' · local' : plainModel(id);
   }
 
   function botById(id) {
@@ -159,19 +214,52 @@
     return node;
   }
 
-  function fillSelect(select, pairs) {
+  // Claude models first, then the models installed on this PC.
+  function fillModelSelect(select) {
+    const keep = select.value;
     select.textContent = '';
-    for (const pair of pairs) {
-      const option = el('option', '', pair[1]);
-      option.value = pair[0];
-      select.appendChild(option);
+    const claude = document.createElement('optgroup');
+    claude.label = 'Claude';
+    for (const m of state.models) {
+      const option = el('option', '', m.label + (m.note ? ' · ' + m.note : ''));
+      option.value = m.id;
+      claude.appendChild(option);
     }
+    select.appendChild(claude);
+    const local = localModels();
+    if (local.length) {
+      const group = document.createElement('optgroup');
+      group.label = 'On this PC';
+      for (const m of local) {
+        const option = el('option', '', m.label + ' · local');
+        option.value = 'local:' + m.id;
+        group.appendChild(option);
+      }
+      select.appendChild(group);
+    }
+    if (keep) setSelectValue(select, keep);
+  }
+
+  // A chat can point at a local model that was removed since: still show it, plainly.
+  function setSelectValue(select, id) {
+    if (id && !Array.from(select.options).some((o) => o.value === id)) {
+      let group = select.querySelector('optgroup[data-missing]');
+      if (!group) {
+        group = document.createElement('optgroup');
+        group.label = 'Not installed';
+        group.dataset.missing = '1';
+        select.appendChild(group);
+      }
+      const option = el('option', '', plainModel(id) + ' · not installed');
+      option.value = id;
+      group.appendChild(option);
+    }
+    select.value = id;
   }
 
   function fillModels() {
-    const models = state.models.map((m) => [m.id, m.label + (m.note ? ' · ' + m.note : '')]);
-    fillSelect($('#model-select'), models);
-    fillSelect($('#bot-model'), models);
+    fillModelSelect($('#model-select'));
+    fillModelSelect($('#bot-model'));
   }
 
   function updateKeyStatus() {
@@ -182,6 +270,7 @@
     else if (state.hasKey) text = 'Key saved on this PC';
     box.querySelector('.txt').textContent = text;
     box.title = text;
+    if (state.bots.length) renderNotch(); // the notch asks for the key until there is one
   }
 
   function nearBottom() {
@@ -231,35 +320,37 @@
     });
   }
 
-  // ---- sidebar: bots and their chats
+  // ---- the rail: one round button per bot, and the list of that bot's chats
   function renderBots() {
     const list = $('#bot-list');
     const active = currentBot().id;
+    hideTip();
     list.textContent = '';
     for (const bot of state.bots) {
       const working = state.busy && state.busyBotId === bot.id;
-      const item = el('div', 'bot-item' + (bot.id === active ? ' active' : '') + (working ? ' working' : ''));
-      item.tabIndex = 0;
-      item.setAttribute('role', 'button');
-      item.setAttribute('aria-pressed', bot.id === active ? 'true' : 'false');
-      item.dataset.id = bot.id;
-      item.title = working ? bot.name + ' is answering' : bot.name;
-      const edit = el('button', 'bot-edit');
-      edit.type = 'button';
-      edit.title = 'Edit bot';
-      edit.setAttribute('aria-label', 'Edit bot: ' + bot.name);
-      edit.innerHTML = ICON_EDIT;
-      item.append(avatar(bot), el('span', 'bot-name', bot.name), edit);
-      item.addEventListener('click', () => selectBot(bot.id));
-      item.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter' && event.target === item) selectBot(bot.id);
-      });
-      edit.addEventListener('click', (event) => {
-        event.stopPropagation();
-        openBotEditor(bot);
-      });
-      list.appendChild(item);
+      const button = el('button', 'bot-btn' + (bot.id === active ? ' active' : '') + (working ? ' working' : ''));
+      button.type = 'button';
+      button.dataset.id = bot.id;
+      button.dataset.name = working ? bot.name + ' is answering' : bot.name;
+      button.setAttribute('aria-label', bot.name + (working ? ' (answering)' : ''));
+      button.setAttribute('aria-pressed', bot.id === active ? 'true' : 'false');
+      button.appendChild(avatar(bot));
+      button.addEventListener('click', () => selectBot(bot.id));
+      list.appendChild(button);
     }
+  }
+
+  function showTip(target) {
+    const tip = $('#tip');
+    tip.textContent = target.dataset.name;
+    tip.hidden = false;
+    const box = target.getBoundingClientRect();
+    tip.style.left = Math.round(box.right + 14) + 'px';
+    tip.style.top = Math.round(box.top + box.height / 2) + 'px';
+  }
+
+  function hideTip() {
+    $('#tip').hidden = true;
   }
 
   function renderChats() {
@@ -305,32 +396,47 @@
   }
 
   // Everything around the thread: header, empty state and sidebar highlight.
+  function selectedModel() {
+    return state.chat ? state.chat.model : state.draftModel || currentBot().model;
+  }
+
   function setChrome() {
     const chat = state.chat;
     const bot = currentBot();
+    document.body.className = 'theme-' + (bot.color || 'aqua');
     $('#chat-title').textContent = chat ? chat.title : bot.name;
     $('#chat-title').title = chat ? 'Double-click to rename' : '';
-    $('#head-sub').textContent = chat ? bot.name : 'New chat';
+    $('#head-sub').textContent = (chat ? bot.name : 'New chat') + ' · ' + shortModel(selectedModel());
     $('#head-bot').replaceChildren(avatar(bot));
-    $('#model-select').value = chat ? chat.model : state.draftModel || bot.model;
+    $('#panel-avatar').replaceChildren(avatar(bot));
+    $('#panel-name').textContent = bot.name;
+    $('#panel-sub').textContent = shortModel(bot.model);
+    setSelectValue($('#model-select'), selectedModel());
     $('#input').placeholder = 'Message ' + bot.name;
     $('#hero-avatar').replaceChildren(avatar(bot, 'big'));
     let title = 'What should ' + bot.name + ' help with?';
     if (bot.builtin === 'lightning') title = 'What should we build?';
     if (bot.builtin === 'claude') title = 'What can I help with?';
     $('#hero-title').textContent = title;
-    $('#hero-sub').textContent = 'Chat with ' + bot.name + ' using your own Claude API key.';
+    $('#hero-sub').textContent = isLocalModel(selectedModel())
+      ? 'Chatting on this PC with ' + plainModel(selectedModel()) + '. Nothing leaves it.'
+      : 'Chat with ' + bot.name + ' using your own Claude API key.';
     renderSuggestions(bot);
     renderBots();
     renderChats();
+    renderTodos();
+    renderNotch();
   }
 
   function renderSuggestions(bot) {
     const box = $('#suggest');
     box.textContent = '';
-    for (const pair of SUGGESTIONS[bot.builtin] || []) {
+    for (const pair of SUGGESTIONS[bot.builtin] || SUGGESTIONS.other) {
       const button = el('button', 'sug');
       button.type = 'button';
+      const chip = el('span', 'sug-icon');
+      chip.innerHTML = icon(pair[2] || 'spark');
+      button.appendChild(chip);
       button.appendChild(el('strong', '', pair[0]));
       button.appendChild(document.createTextNode(pair[1]));
       button.addEventListener('click', () => {
@@ -406,10 +512,27 @@
   // Why a reply may look short or empty.
   function replyNote(message) {
     const reason = message.usage && message.usage.stopReason;
+    const who = state.chat && isLocalModel(state.chat.model) ? 'The model' : 'Claude';
     if (reason === 'max_tokens') return 'Cut off at the reply length limit. Send "continue" for the rest.';
-    if (reason === 'refusal') return 'Claude declined to answer this.';
-    if (!message.text && !message.error) return message.stopped ? 'Stopped before any text arrived.' : 'Claude sent no text.';
+    if (reason === 'refusal') return who + ' declined to answer this.';
+    if (!message.text && !message.error && !message.todosChanged) {
+      return message.stopped ? 'Stopped before any text arrived.' : who + ' sent no text.';
+    }
     return '';
+  }
+
+  // A reply that changed the to-do list says so, and the line opens the list.
+  function todoLine(message) {
+    const list = Array.isArray(message.todoAfter) ? message.todoAfter : [];
+    const done = list.filter((t) => t && t.done).length;
+    const button = el('button', 'todo-line');
+    button.type = 'button';
+    button.innerHTML = icon('list');
+    button.appendChild(el('span', '', list.length
+      ? 'Updated the to-do list · ' + done + ' of ' + list.length + ' done'
+      : 'Cleared the to-do list'));
+    button.addEventListener('click', openTodo);
+    return button;
   }
 
   function messageNode(message, isLast, bot) {
@@ -440,6 +563,7 @@
     if (message.error) body.appendChild(errorNode(message.errorKind, message.error));
     const note = replyNote(message);
     if (note) body.appendChild(el('div', 'reply-note', note));
+    if (message.todosChanged && !message.error) body.appendChild(todoLine(message));
     body.appendChild(footNode(message, isLast));
     reply.appendChild(body);
     wrap.appendChild(reply);
@@ -606,6 +730,7 @@
     const follow = nearBottom();
     turn.md.innerHTML = L.renderMarkdown(turn.text);
     if (follow) keepScrolled(true);
+    renderNotch();
   }
 
   function scheduleRender(turn) {
@@ -634,27 +759,63 @@
     } else if (event.t === 'delta') {
       turn.text += event.text;
       scheduleRender(turn);
+    } else if (event.t === 'todos') {
+      turn.todos = event.todos;
+      if (state.chat && state.chat.id === turn.chatId) {
+        state.chat.todos = event.todos;
+        renderTodos();
+      }
     } else if (event.t === 'done' || event.t === 'stopped') {
       turn.done = true;
+      turn.outcome = event;
     } else if (event.t === 'error') {
       turn.done = true;
+      turn.outcome = event;
       showTurnError(turn, event.kind, event.message);
     }
   }
 
-  function setBusy(busy, botId) {
+  function setBusy(busy, botId, chatId) {
     state.busy = busy;
     state.busyBotId = busy ? botId : null;
+    state.busyChatId = busy ? chatId : null;
     const button = $('#btn-send');
     button.classList.toggle('stop', busy);
     button.setAttribute('aria-label', busy ? 'Stop' : 'Send message');
     button.title = busy ? 'Stop' : 'Send';
     $('#btn-attach').disabled = busy;
+    clearInterval(state.notch.tick);
+    if (busy) {
+      state.notch.startedAt = Date.now();
+      state.notch.tick = setInterval(renderNotch, 1000);
+    }
     renderBots();
+    renderTodos();
+    renderNotch();
+  }
+
+  // What the notch says once a reply is over.
+  function flashOutcome(turn) {
+    const out = turn.outcome;
+    if (!out) return;
+    if (out.t === 'error') {
+      flashNotch({
+        mode: 'error', icon: 'chip', chip: 'bad', chipIcon: 'bang', text: 'That did not work',
+        meta: ERROR_TITLES[out.kind] || 'Error', detail: out.message || 'Something went wrong.',
+      }, 9000, true);
+    } else if (out.t === 'stopped') {
+      flashNotch({ mode: 'done', icon: 'chip', chip: 'warn', chipIcon: 'bang', text: 'Stopped', meta: '' }, 1800, false);
+    } else if (turn.todos && state.chat && state.chat.id === turn.chatId) {
+      flashNotch(todoFlash('The list was updated'), 6000, true);
+    } else {
+      const tokens = out.usage && out.usage.output != null ? out.usage.output + ' tokens' : '';
+      flashNotch({ mode: 'done', icon: 'chip', chip: 'good', chipIcon: 'check', text: 'Done', meta: tokens }, 2400, false);
+    }
   }
 
   async function runTurn(turn, payload) {
-    setBusy(true, turn.botId);
+    setBusy(true, turn.botId, turn.chatId);
+    state.turn = turn;
     state.controller = new AbortController();
     let started = false;
     try {
@@ -689,7 +850,10 @@
         // Nothing was saved: give the message and the attachments back to the composer.
         if (payload.restore) payload.restore();
         if (err.code === 'no_key') {
-          openSettings('Add your API key to start chatting.');
+          openSettings('Add your API key to start chatting.', 'claude');
+        } else if (err.code === 'local_off' || err.code === 'local_missing') {
+          openSettings('', 'local');
+          setNote('#local-msg', err.message, 'err');
         } else {
           toast(err.message);
         }
@@ -701,8 +865,10 @@
       turn.frame = 0;
       if (turn.md && turn.text) renderLive(turn);
       state.controller = null;
+      state.turn = null;
       setBusy(false);
       await refreshChat(turn.chatId);
+      flashOutcome(turn);
     }
   }
 
@@ -716,8 +882,12 @@
     }
     const attachments = state.pending.filter((p) => p.id);
     if (!text && !attachments.length) return;
-    if (!state.hasKey) {
-      openSettings('Add your API key to start chatting.');
+    if (!state.hasKey && !isLocalModel(selectedModel())) {
+      openSettings('Add your API key to start chatting.', 'claude');
+      return;
+    }
+    if (attachments.length && isLocalModel(selectedModel())) {
+      toast('Local models cannot see pictures yet. Pick a Claude model, or remove the picture.');
       return;
     }
     const snapshot = state.pending.slice();
@@ -748,8 +918,8 @@
     if (state.busy || !state.chat) return;
     const messages = state.chat.messages;
     if (!messages.length || messages[messages.length - 1].role !== 'assistant') return;
-    if (!state.hasKey) {
-      openSettings('Add your API key to start chatting.');
+    if (!state.hasKey && !isLocalModel(selectedModel())) {
+      openSettings('Add your API key to start chatting.', 'claude');
       return;
     }
     messages.pop();
@@ -828,7 +998,22 @@
   }
 
   // ---- settings and the key
-  function openSettings(message) {
+  function showTab(name) {
+    state.tab = name;
+    for (const tab of document.querySelectorAll('.tab')) {
+      const on = tab.dataset.tab === name;
+      tab.classList.toggle('on', on);
+      tab.setAttribute('aria-selected', on ? 'true' : 'false');
+      $('#pane-' + tab.dataset.tab).hidden = !on;
+    }
+    if (name === 'local') loadLocal();
+    if (name === 'updates') {
+      renderUpdate();
+      pollUpdate();
+    }
+  }
+
+  function openSettings(message, tab) {
     $('#settings').hidden = false;
     $('#key-input').value = '';
     if (message) {
@@ -838,9 +1023,10 @@
     } else {
       setNote('#key-msg', state.hasKey ? 'A key is saved. Paste a new one to replace it.' : 'No key saved yet.');
     }
-    renderUpdate();
-    pollUpdate();
-    setTimeout(() => $('#key-input').focus(), 30);
+    showTab(tab || state.tab || 'claude');
+    setTimeout(() => {
+      if (state.tab === 'claude' && !$('#settings').hidden) $('#key-input').focus();
+    }, 30);
   }
 
   function closeSettings() {
@@ -906,22 +1092,18 @@
     if (u.state === 'installing') {
       return { text: 'Installing version ' + u.readyVersion + '. Aether closes and opens again.', kind: '' };
     }
-    const parts = [];
-    let kind = '';
-    if (u.state === 'error') {
-      parts.push(u.message || 'The update check did not work.');
-      kind = 'err';
-    }
+    // What can be installed comes first. A problem with a newer release gets its own line.
     if (u.ready) {
-      parts.push('Version ' + u.readyVersion + ' is ready. Restart Aether to finish updating.');
-      if (!kind) kind = 'ok';
-    } else if (u.state !== 'error') {
-      if (u.message) parts.push(u.message);
-      else if (u.state === 'idle') parts.push('Not checked yet.');
-      else parts.push('Aether is up to date (version ' + u.current + ').');
-      if (!u.message && u.state !== 'idle') kind = 'ok';
+      return {
+        text: 'Version ' + u.readyVersion + ' is ready. Restart Aether to finish updating.',
+        kind: 'ok',
+        problem: u.state === 'error' ? u.message || 'The last update check did not work.' : '',
+      };
     }
-    return { text: parts.join(' '), kind: kind };
+    if (u.state === 'error') return { text: u.message || 'The update check did not work.', kind: 'err', problem: '' };
+    if (u.message) return { text: u.message, kind: '', problem: '' };
+    if (u.state === 'idle') return { text: 'Not checked yet.', kind: '', problem: '' };
+    return { text: 'Aether is up to date (version ' + u.current + ').', kind: 'ok', problem: '' };
   }
 
   function renderUpdate() {
@@ -932,6 +1114,10 @@
     $('#update-version').textContent = 'Version ' + u.current;
     const line = describeUpdate(u);
     setNote('#update-text', line.text, line.kind);
+    const problem = $('#update-problem');
+    problem.hidden = !line.problem;
+    problem.textContent = line.problem || '';
+    $('#tab-dot').hidden = !ready;
     const check = $('#update-check');
     check.disabled = busy || !u.enabled;
     check.textContent = u.state === 'checking' ? 'Checking...' : 'Check for updates';
@@ -944,17 +1130,22 @@
     bar.hidden = !(u.state === 'checking' || u.state === 'downloading');
     bar.classList.toggle('busy', !bar.hidden && !sized);
     bar.firstElementChild.style.width = sized ? Math.min(100, (u.done * 100) / u.total) + '%' : '';
+    // The notes and the link belong to the version that is ready, never to a newer one that is
+    // still coming (or that failed).
+    const aboutReady = u.ready && u.state !== 'downloading';
     const page = $('#update-page');
-    page.hidden = !(u.pageUrl && (u.ready || u.state === 'downloading'));
+    page.hidden = !(u.pageUrl && (aboutReady || (u.state === 'downloading' && !u.ready)));
     if (!page.hidden) page.href = u.pageUrl;
     const notes = $('#update-notes');
-    notes.hidden = !(u.ready && u.notes);
-    notes.textContent = u.ready ? u.notes : '';
+    notes.hidden = !(aboutReady && u.notes);
+    notes.textContent = aboutReady ? u.notes : '';
     const pill = $('#update-pill');
     pill.hidden = !ready;
     pill.disabled = busy;
     pill.querySelector('.txt').textContent = 'Update ' + u.readyVersion + ' ready';
-    pill.title = 'Restart Aether to install version ' + u.readyVersion;
+    pill.title = 'Update ' + u.readyVersion + ' is ready. Click to restart Aether.';
+    pill.setAttribute('aria-label', 'Update ' + u.readyVersion + ' is ready. Restart Aether.');
+    renderNotch();
   }
 
   // Tells the user once per version, and once after an update has just been installed.
@@ -963,7 +1154,11 @@
     if (!u) return;
     if (u.ready && u.readyVersion !== state.announced) {
       state.announced = u.readyVersion;
-      toast('Version ' + u.readyVersion + ' is ready. Use the Update button to restart.');
+      flashNotch({
+        mode: 'update', icon: 'chip', chip: 'acc', chipIcon: 'up', text: 'Update ' + u.readyVersion + ' ready', meta: 'Restart',
+        detail: (u.notes ? u.notes + '\n\n' : '') + 'Aether downloaded it and checked it. Your chats are kept.',
+        action: { label: 'Restart now', run: installUpdate }, second: { label: 'Later', run: closeNotch },
+      }, 10000, true);
     }
     if (u.justUpdated) {
       let seen = '';
@@ -973,7 +1168,12 @@
       } catch (err) {
         // Not remembered: the note may show again after a reload.
       }
-      if (seen !== u.current) toast('Aether updated to version ' + u.current + '.');
+      if (seen !== u.current) {
+        flashNotch({
+          mode: 'update', icon: 'chip', chip: 'good', chipIcon: 'check', text: 'Updated to ' + u.current, meta: 'New',
+          detail: 'You are running the newest version of Aether.',
+        }, 6000, false);
+      }
     }
   }
 
@@ -1077,7 +1277,7 @@
     state.editing = { id: bot ? bot.id : null, color: bot ? bot.color : state.colors[used % state.colors.length] };
     $('#bot-title').textContent = bot ? 'Edit ' + bot.name : 'New bot';
     $('#bot-name').value = bot ? bot.name : '';
-    $('#bot-model').value = bot ? bot.model : currentBot().model;
+    setSelectValue($('#bot-model'), bot ? bot.model : currentBot().model);
     $('#bot-instructions').value = bot
       ? (bot.instructions == null ? bot.defaultInstructions : bot.instructions)
       : '';
@@ -1219,8 +1419,559 @@
     title.addEventListener('blur', onBlur);
   }
 
+  // ---- the notch: a small status pill at the top that grows when there is something to say
+  function clock(ms) {
+    const secs = Math.max(0, Math.floor(ms / 1000));
+    return Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0');
+  }
+
+  function countWords(text) {
+    const trimmed = String(text || '').trim();
+    return trimmed ? trimmed.split(/\s+/).length : 0;
+  }
+
+  function pullLabel(name) {
+    const found = state.local && state.local.models.find((m) => m.id === name);
+    return found ? found.label : name;
+  }
+
+  function todoStats(list) {
+    const done = list.filter((t) => t.done).length;
+    return { done: done, total: list.length, pct: list.length ? Math.round((done * 100) / list.length) : 0 };
+  }
+
+  function todoFlash(heading) {
+    const list = currentTodos();
+    const stats = todoStats(list);
+    return {
+      mode: 'todo', icon: 'ring', ring: stats.pct, ringText: String(stats.done), text: heading,
+      meta: stats.done + '/' + stats.total, meter: stats.total ? stats.done / stats.total : 0, todos: list,
+      second: { label: 'Open the to-do list', run: openTodo },
+    };
+  }
+
+  // A local bot cannot answer while Ollama is missing or stopped, so the notch says so (and offers the fix).
+  function localOffModel() {
+    const info = state.local;
+    if (!info || !info.engine || info.engine.state === 'running' || !isLocalModel(selectedModel())) return null;
+    const name = currentBot().name;
+    if (state.startingOllama) {
+      return { mode: 'local', icon: 'waves', text: 'Starting Ollama', meta: '', detail: 'This can take a few seconds.' };
+    }
+    if (info.engine.state === 'missing') {
+      return {
+        mode: 'off', icon: 'chip', chip: 'warn', chipIcon: 'bang', text: 'Local AI is off', meta: 'Not installed',
+        detail: 'Ollama is not installed on this PC, so ' + name + ' cannot answer yet. It is free and takes a minute to set up.',
+        action: { label: 'Get Ollama', run: () => openSettings('', 'local') },
+        second: { label: 'Check again', stay: true, run: () => loadLocal(true) },
+      };
+    }
+    return {
+      mode: 'off', icon: 'chip', chip: 'warn', chipIcon: 'bang', text: 'Local AI is off', meta: 'Not running',
+      detail: 'Ollama is installed but not running, so ' + name + ' cannot answer yet.',
+      action: { label: 'Start Ollama', run: startOllamaFromNotch },
+      second: { label: 'Open Local AI', run: () => openSettings('', 'local') },
+    };
+  }
+
+  // Decides what the notch shows right now. The first thing that applies wins.
+  function notchModel() {
+    const n = state.notch;
+    const bot = currentBot();
+    if (n.flash) return n.flash;
+    if (state.busy) {
+      const words = state.turn ? countWords(state.turn.text) : 0;
+      const spent = clock(Date.now() - n.startedAt);
+      let detail = bot.name + ' is writing the reply. Press Stop whenever you like.';
+      if (!words) {
+        detail = bot.name + ' is thinking. Waiting for the first words.';
+        if (isLocalModel(selectedModel())) detail += ' A model that was not used for a while needs a moment to load.';
+      }
+      return {
+        mode: words ? 'writing' : 'thinking', icon: words ? 'bars' : 'waves',
+        text: words ? 'Writing' : 'Thinking',
+        meta: words ? words + ' words · ' + spent : spent,
+        detail: detail,
+        action: { label: 'Stop', kind: 'danger', run: stopReply },
+      };
+    }
+    const pull = state.local && state.local.pull;
+    if (pull && pull.status === 'pulling') {
+      const pct = pull.total > 0 ? Math.min(99, Math.floor((pull.done * 100) / pull.total)) : 0;
+      return {
+        mode: 'local', icon: 'ring', ring: pct, ringText: '', text: 'Getting ' + pullLabel(pull.model), meta: pct + '%',
+        detail: 'Downloading to this PC. You can keep chatting meanwhile.', meter: pct / 100,
+        action: { label: 'Cancel download', kind: 'danger', run: cancelPull },
+      };
+    }
+    const u = state.update;
+    if (u && u.state === 'downloading') {
+      const pct = u.total > 0 ? Math.min(99, Math.floor((u.done * 100) / u.total)) : 0;
+      return {
+        mode: 'download', icon: 'ring', ring: pct, ringText: '', text: 'Updating to ' + u.latest, meta: u.total > 0 ? pct + '%' : '',
+        detail: 'Downloading the new version of Aether. It installs when you restart.', meter: u.total > 0 ? pct / 100 : null,
+      };
+    }
+    if (!state.hasKey && !isLocalModel(selectedModel())) {
+      return {
+        mode: 'nokey', icon: 'chip', chip: 'warn', chipIcon: 'key', text: 'Add your Claude key', meta: 'Settings',
+        detail: 'Aether needs your own Anthropic key to talk to Claude. It is stored encrypted on this PC. No key? Run a free local model instead.',
+        action: { label: 'Add my key', run: () => openSettings('', 'claude') },
+        second: { label: 'Set up local AI', run: () => openSettings('', 'local') },
+      };
+    }
+    const off = localOffModel();
+    if (off) return off;
+    const todos = currentTodos();
+    if (todos.length) {
+      const next = todos.find((t) => !t.done);
+      const model = todoFlash(next ? next.text : 'All tasks done');
+      model.detail = next ? 'Next up: ' + next.text : 'Everything on the list is done. Nice work!';
+      return model;
+    }
+    const model = selectedModel();
+    const local = isLocalModel(model);
+    return {
+      mode: 'idle', icon: 'dot', text: 'Ready', meta: local ? 'On this PC' : '',
+      detail: (local ? 'Runs on this PC. Nothing you type leaves it.' : bot.name + ' is ready.') +
+        '\nUsing ' + plainModel(model) + '.',
+      second: { label: 'Open the to-do list', run: openTodo },
+    };
+  }
+
+  function flashNotch(model, ms, open) {
+    const n = state.notch;
+    clearTimeout(n.flashTimer);
+    n.flash = model;
+    n.flashOpen = !!open && !n.open;
+    if (open) n.open = true;
+    renderNotch();
+    n.flashTimer = setTimeout(() => {
+      n.flash = null;
+      if (n.flashOpen) n.open = false;
+      n.flashOpen = false;
+      renderNotch();
+    }, ms);
+  }
+
+  function closeNotch() {
+    const n = state.notch;
+    n.open = false;
+    n.flashOpen = false;
+    renderNotch();
+  }
+
+  function buildNotchIcon(m) {
+    const box = el('span', '');
+    if (m.icon === 'bars') {
+      box.className = 'bars';
+      box.append(el('i'), el('i'), el('i'), el('i'));
+    } else if (m.icon === 'waves') {
+      box.className = 'waves';
+      box.append(el('i'), el('i'), el('i'));
+    } else if (m.icon === 'dot') {
+      box.className = 'live';
+      box.appendChild(el('i'));
+    } else if (m.icon === 'ring') {
+      const frag = document.createDocumentFragment();
+      frag.append(el('span', 'ring'), el('span', 'ring-n'));
+      return frag;
+    } else {
+      box.className = 'chip ' + (m.chip || 'acc');
+      box.innerHTML = icon(m.chipIcon || 'check');
+    }
+    return box;
+  }
+
+  function renderNotch() {
+    const n = state.notch;
+    const m = notchModel();
+    n.current = m;
+    const root = $('#notch');
+    root.dataset.mode = m.mode;
+    root.parentElement.dataset.mode = m.mode; // the slot keeps room for the notch, so the title never runs under it
+    root.dataset.open = n.open ? 'true' : 'false';
+    $('#notch-bar').setAttribute('aria-expanded', n.open ? 'true' : 'false');
+    $('#notch-body').inert = !n.open;
+
+    const slot = $('#notch-icon');
+    const sig = m.icon + ':' + (m.chip || '') + (m.chipIcon || '');
+    if (slot.dataset.sig !== sig) {
+      slot.dataset.sig = sig;
+      slot.textContent = '';
+      slot.appendChild(buildNotchIcon(m));
+    }
+    if (m.icon === 'ring') {
+      slot.querySelector('.ring').style.setProperty('--p', String(m.ring || 0));
+      slot.querySelector('.ring-n').textContent = m.ringText || '';
+    }
+    $('#notch-text').textContent = m.text || '';
+    $('#notch-text').title = m.text || '';
+    $('#notch-meta').textContent = m.meta || '';
+    $('#notch-detail').textContent = m.detail || '';
+
+    const meter = $('#notch-bar-wrap');
+    meter.hidden = m.meter == null;
+    if (m.meter != null) $('#notch-meter').style.width = Math.round(m.meter * 100) + '%';
+
+    const list = $('#notch-todos');
+    list.textContent = '';
+    const items = m.todos || [];
+    items.slice(0, 6).forEach((task) => {
+      const li = el('li', task.done ? 'done' : '');
+      const dot = el('span', 'tick-dot');
+      dot.innerHTML = icon('check');
+      li.append(dot, el('span', '', task.text));
+      list.appendChild(li);
+    });
+    if (items.length > 6) list.appendChild(el('li', 'more', '+' + (items.length - 6) + ' more'));
+
+    const action = $('#notch-action');
+    action.hidden = !m.action;
+    if (m.action) {
+      action.textContent = m.action.label;
+      action.className = 'notch-btn' + (m.action.kind === 'danger' ? ' danger' : '');
+    }
+    const second = $('#notch-second');
+    second.hidden = !m.second;
+    if (m.second) second.textContent = m.second.label;
+  }
+
+  // ---- the to-do list of the open chat
+  function currentTodos() {
+    return (state.chat && state.chat.todos) || [];
+  }
+
+  const todoLocked = () => !!(state.busy && state.chat && state.busyChatId === state.chat.id);
+
+  function newId() {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  function cleanTodoText(text) {
+    const flat = String(text || '').replace(/\s+/g, ' ').trim();
+    return Array.from(flat).slice(0, MAX_TODO_CHARS).join('');
+  }
+
+  function setTodoOpen(open) {
+    state.todoOpen = open;
+    const panel = $('#todo-panel');
+    panel.classList.toggle('open', open);
+    panel.setAttribute('aria-hidden', open ? 'false' : 'true');
+    panel.inert = !open;
+    $('#btn-todo').classList.toggle('on', open);
+    $('#btn-todo').setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open && !currentTodos().length) setTimeout(() => $('#todo-input').focus(), 80);
+  }
+
+  function openTodo() {
+    closeNotch();
+    setTodoOpen(true);
+  }
+
+  function renderTodos() {
+    const list = currentTodos();
+    const stats = todoStats(list);
+    const locked = todoLocked();
+    const open = stats.total - stats.done;
+    const badge = $('#todo-badge');
+    badge.hidden = open === 0;
+    badge.textContent = String(open);
+    $('#btn-todo').title = stats.total ? 'To-do list: ' + stats.done + ' of ' + stats.total + ' done' : 'To-do list';
+    const panel = $('#todo-panel');
+    panel.classList.toggle('locked', locked);
+    panel.classList.toggle('all-done', stats.total > 0 && stats.done === stats.total);
+    $('#todo-count').textContent = !stats.total ? 'No tasks yet' :
+      stats.done === stats.total ? 'All ' + stats.total + ' done' : stats.done + ' of ' + stats.total + ' done';
+    $('#todo-bar').style.width = stats.pct + '%';
+    $('#todo-empty').hidden = stats.total > 0;
+    $('#todo-lock').hidden = !locked;
+    $('#todo-input').disabled = locked;
+    $('#todo-add').disabled = locked;
+    $('#todo-clear-done').disabled = locked || stats.done === 0;
+    $('#todo-clear-all').disabled = locked || stats.total === 0;
+    renderNotch();
+    if (state.todoEditing) return; // do not pull a row out from under the cursor
+    const box = $('#todo-list');
+    box.textContent = '';
+    for (const task of list) box.appendChild(todoRow(task));
+  }
+
+  function todoRow(task) {
+    const row = el('li', 'todo-item' + (task.done ? ' done' : ''));
+    row.dataset.id = task.id;
+    const check = el('button', 'todo-check');
+    check.type = 'button';
+    check.setAttribute('role', 'checkbox');
+    check.setAttribute('aria-checked', task.done ? 'true' : 'false');
+    check.setAttribute('aria-label', task.text);
+    check.innerHTML = icon('check');
+    check.addEventListener('click', () => changeTodos((t) => (t.id === task.id ? Object.assign({}, t, { done: !t.done }) : t)));
+
+    const text = el('span', 'todo-text', task.text);
+    try {
+      text.contentEditable = 'plaintext-only';
+    } catch (err) {
+      text.contentEditable = 'true';
+    }
+    text.spellcheck = false;
+    text.setAttribute('role', 'textbox');
+    text.setAttribute('aria-label', 'Task');
+    text.addEventListener('focus', () => { state.todoEditing = true; });
+    text.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        text.blur();
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        text.textContent = task.text;
+        text.blur();
+      }
+    });
+    text.addEventListener('blur', () => {
+      state.todoEditing = false;
+      const next = cleanTodoText(text.textContent);
+      if (!next) changeTodos((t) => (t.id === task.id ? null : t));
+      else if (next !== task.text) changeTodos((t) => (t.id === task.id ? Object.assign({}, t, { text: next }) : t));
+      else renderTodos();
+    });
+
+    const del = el('button', 'todo-del');
+    del.type = 'button';
+    del.setAttribute('aria-label', 'Delete task: ' + task.text);
+    del.title = 'Delete task';
+    del.innerHTML = ICON_TRASH;
+    del.addEventListener('click', () => changeTodos((t) => (t.id === task.id ? null : t)));
+    row.append(check, text, del);
+    return row;
+  }
+
+  // change(task) returns the task, a changed copy, or null to drop it.
+  function changeTodos(change) {
+    return saveTodos(currentTodos().map(change).filter(Boolean));
+  }
+
+  async function saveTodos(next) {
+    if (todoLocked()) return;
+    if (!state.chat) {
+      try {
+        await createChat();
+      } catch (err) {
+        toast(err.message);
+        return;
+      }
+    }
+    const chat = state.chat;
+    const before = chat.todos || [];
+    const seq = ++state.todoSeq;
+    chat.todos = next;
+    renderTodos();
+    try {
+      const saved = await api('/api/chats/' + chat.id + '/todos', 'POST', {
+        todos: next.map((t) => ({ id: t.id, text: t.text, done: t.done })),
+      });
+      if (seq === state.todoSeq && state.chat && state.chat.id === chat.id) {
+        chat.todos = saved.todos;
+        renderTodos();
+      }
+    } catch (err) {
+      if (seq === state.todoSeq && state.chat && state.chat.id === chat.id) {
+        chat.todos = before;
+        renderTodos();
+      }
+      toast(err.message);
+    }
+  }
+
+  function addTodo(text) {
+    const clean = cleanTodoText(text);
+    if (!clean) return;
+    const list = currentTodos();
+    if (list.length >= MAX_TODOS) {
+      toast('That is plenty of tasks. Finish or clear some first.');
+      return;
+    }
+    saveTodos(list.concat([{ id: newId(), text: clean, done: false }]));
+  }
+
+  async function clearTodos(onlyDone) {
+    const list = currentTodos();
+    if (!onlyDone && list.length > 2) {
+      const ok = await confirmBox('Remove all ' + list.length + ' tasks from this chat?', 'Clear all');
+      if (!ok) return;
+    }
+    saveTodos(onlyDone ? list.filter((t) => !t.done) : []);
+  }
+
+  // ---- local AI on this PC (through Ollama)
+  const gb = (n) => (n >= 10 ? Math.round(n) : Math.round(n * 10) / 10) + ' GB';
+  const FIT_TEXT = { great: 'Fits well', ok: 'Fits, close other apps', no: 'Too big for this PC' };
+
+  async function loadLocal(quiet) {
+    clearTimeout(state.localTimer);
+    try {
+      state.local = await api('/api/local');
+    } catch (err) {
+      if (!quiet) setNote('#local-msg', err.message, 'err');
+      return;
+    }
+    fillModels();
+    renderLocal();
+    renderNotch();
+    const pulling = state.local.pull && state.local.pull.status === 'pulling';
+    if (pulling || (!$('#settings').hidden && state.tab === 'local')) {
+      state.localTimer = setTimeout(() => loadLocal(true), pulling ? 900 : 4000);
+    }
+  }
+
+  function localRow(m, pull, engineUp) {
+    const pulling = pull && pull.status === 'pulling' && pull.model === m.id;
+    const row = el('div', 'cat' + (m.installed ? ' installed' : ''));
+    row.dataset.model = m.id;
+    row.appendChild(el('div', 'cat-name', m.label));
+    const act = el('div', 'cat-act');
+    if (pulling) {
+      const cancel = el('button', 'btn ghost small', 'Cancel');
+      cancel.type = 'button';
+      cancel.addEventListener('click', cancelPull);
+      act.appendChild(cancel);
+    } else if (m.installed) {
+      const use = el('button', 'btn small', 'Use in this chat');
+      use.type = 'button';
+      use.addEventListener('click', () => {
+        setModel('local:' + m.id);
+        setNote('#local-msg', m.label + ' is picked for this chat.', 'ok');
+      });
+      const remove = el('button', 'btn ghost danger small', 'Remove');
+      remove.type = 'button';
+      remove.addEventListener('click', () => removeModel(m));
+      act.append(use, remove);
+    } else {
+      const get = el('button', 'btn small', 'Get');
+      get.type = 'button';
+      const busyPulling = pull && pull.status === 'pulling';
+      get.disabled = !engineUp || busyPulling || m.fit === 'no';
+      get.title = !engineUp ? 'Start Ollama first' : m.fit === 'no' ? 'This model needs more memory than this PC can spare' :
+        busyPulling ? 'Wait for the other download to finish' : 'Download ' + m.label;
+      get.addEventListener('click', () => pullModel(m.id));
+      act.appendChild(get);
+    }
+    if (m.note) row.appendChild(el('div', 'cat-note', m.note));
+    const tags = el('div', 'cat-tags');
+    if (m.fit) tags.appendChild(el('span', 'fit ' + m.fit, FIT_TEXT[m.fit]));
+    if (m.recommended) tags.appendChild(el('span', 'fit plain', 'Good first pick'));
+    if (m.installed) tags.appendChild(el('span', 'fit great', 'Installed'));
+    if (m.needGb) tags.appendChild(el('span', 'fit plain', 'uses about ' + gb(m.needGb) + ' of memory'));
+    if (!m.installed && m.downloadGb) tags.appendChild(el('span', 'fit plain', gb(m.downloadGb) + ' download'));
+    row.appendChild(tags);
+    row.appendChild(act);
+    if (pulling) {
+      const pct = pull.total > 0 ? Math.min(99, Math.floor((pull.done * 100) / pull.total)) : 0;
+      const bar = el('div', 'meter' + (pull.total > 0 ? '' : ' busy'));
+      const fill = el('span');
+      fill.style.width = pull.total > 0 ? pct + '%' : '';
+      bar.appendChild(fill);
+      row.appendChild(bar);
+      row.appendChild(el('div', 'cat-status', (pull.message || 'Downloading') + (pull.total > 0 ? ' (' + pct + '%)' : '...')));
+    } else if (pull && pull.model === m.id && pull.status === 'error') {
+      row.appendChild(el('div', 'cat-status', pull.error || 'The download did not finish.'));
+    }
+    return row;
+  }
+
+  function renderLocal() {
+    const info = state.local;
+    if (!info) return;
+    const engine = info.engine;
+    const chip = $('#local-engine');
+    chip.className = 'chip-state ' + (engine.state === 'running' ? 'on' : 'off');
+    chip.textContent = engine.state === 'running' ? 'Ollama is running' : engine.state === 'stopped' ? 'Ollama is not running' : 'Ollama is not installed';
+    const box = $('#local-box');
+    box.hidden = engine.state === 'running';
+    $('#local-get').hidden = engine.state !== 'missing';
+    $('#local-start').hidden = engine.state !== 'stopped';
+    $('#local-text').textContent = engine.state === 'missing'
+      ? 'Local AI needs Ollama, a free app that runs AI models on your PC. Install it, then press Check again.'
+      : 'Ollama is installed but not running. Start it to use local models.';
+
+    const ram = info.ram;
+    $('#local-ram').hidden = !ram || !ram.totalGb;
+    if (ram && ram.totalGb) {
+      $('#ram-title').textContent = 'This PC has ' + gb(ram.totalGb) + ' of memory';
+      $('#ram-free').textContent = ram.freeGb ? gb(ram.freeGb) + ' free right now' : '';
+      $('#ram-budget').style.width = Math.min(100, Math.round((ram.budgetGb * 100) / ram.totalGb)) + '%';
+      $('#ram-text').textContent = 'The bar shows the memory a model may use. The rest stays free for Windows and your other apps, ' +
+        'so the PC never crawls. Models above the bar are marked.';
+    }
+
+    const list = $('#local-list');
+    list.textContent = '';
+    for (const m of info.models) list.appendChild(localRow(m, info.pull, engine.state === 'running'));
+    $('#local-extra').hidden = false;
+    const loaded = info.loaded || [];
+    $('#local-loaded').textContent = loaded.length
+      ? 'In memory now: ' + loaded.map((x) => x.label).join(', ')
+      : engine.state === 'running' ? 'Nothing is using memory right now.' : '';
+    $('#local-free').disabled = engine.state !== 'running' || !loaded.length;
+    $('#local-custom-get').disabled = engine.state !== 'running';
+  }
+
+  async function localCall(path, body) {
+    try {
+      state.local = await api(path, 'POST', body || {});
+      fillModels();
+      renderLocal();
+      renderNotch();
+      return true;
+    } catch (err) {
+      setNote('#local-msg', err.message, 'err');
+      return false;
+    }
+  }
+
+  async function pullModel(name) {
+    setNote('#local-msg', '');
+    if (await localCall('/api/local/pull', { model: name })) loadLocal(true);
+  }
+
+  function cancelPull() {
+    localCall('/api/local/cancel').then(() => loadLocal(true));
+  }
+
+  async function removeModel(m) {
+    const ok = await confirmBox('Remove ' + m.label + ' from this PC? You can download it again later.', 'Remove');
+    if (!ok) return;
+    if (await localCall('/api/local/remove', { model: m.id })) setNote('#local-msg', m.label + ' was removed.', 'ok');
+  }
+
+  async function startOllama() {
+    setNote('#local-msg', 'Starting Ollama...');
+    $('#local-start').disabled = true;
+    const ok = await localCall('/api/local/start');
+    $('#local-start').disabled = false;
+    if (ok) setNote('#local-msg', '');
+  }
+
+  // The same, from the notch: the progress and the result show there and in a toast, not in Settings.
+  async function startOllamaFromNotch() {
+    if (state.startingOllama) return;
+    state.startingOllama = true;
+    renderNotch();
+    const ok = await localCall('/api/local/start');
+    state.startingOllama = false;
+    renderNotch();
+    toast(ok ? 'Ollama is running.' : $('#local-msg').textContent || 'Ollama could not be started.');
+  }
+
+  async function freeLocalMemory() {
+    if (await localCall('/api/local/unload')) setNote('#local-msg', 'Memory was freed.', 'ok');
+  }
+
   // ---- layout
-  const wide = window.matchMedia('(min-width: 821px)');
+  const wide = window.matchMedia('(min-width: 861px)');
 
   function toggleSidebar() {
     const app = $('#app');
@@ -1246,12 +1997,14 @@
   async function setModel(value) {
     if (!state.chat) {
       state.draftModel = value;
+      setChrome();
       toast('This new chat will use ' + modelLabel(value) + '.');
       return;
     }
     try {
       const updated = await api('/api/chats/' + state.chat.id + '/update', 'POST', { model: value });
       if (state.chat && state.chat.id === updated.id) state.chat.model = updated.model;
+      setChrome();
       toast('This chat now uses ' + modelLabel(value) + '.');
     } catch (err) {
       toast(err.message);
@@ -1263,9 +2016,76 @@
     $('#new-chat').addEventListener('click', startNewChat);
     $('#new-bot').addEventListener('click', () => openBotEditor(null));
     $('#head-bot').addEventListener('click', () => openBotEditor(currentBot()));
+    $('#panel-edit').addEventListener('click', () => openBotEditor(currentBot()));
     $('#search').addEventListener('input', renderChats);
     $('#btn-sidebar').addEventListener('click', toggleSidebar);
     $('#btn-settings').addEventListener('click', () => openSettings());
+
+    // Names of the bots, shown next to the rail.
+    const rail = $('#bot-list');
+    const tipTarget = (event) => event.target.closest && event.target.closest('.bot-btn');
+    rail.addEventListener('mouseover', (event) => { const t = tipTarget(event); if (t) showTip(t); });
+    rail.addEventListener('mouseout', (event) => { if (tipTarget(event)) hideTip(); });
+    rail.addEventListener('focusin', (event) => { const t = tipTarget(event); if (t) showTip(t); });
+    rail.addEventListener('focusout', hideTip);
+    rail.addEventListener('scroll', hideTip);
+
+    for (const tab of document.querySelectorAll('.tab')) tab.addEventListener('click', () => showTab(tab.dataset.tab));
+
+    // The notch.
+    $('#notch-bar').addEventListener('click', () => {
+      const n = state.notch;
+      n.open = !n.open;
+      n.flashOpen = false;
+      renderNotch();
+    });
+    // A button in the notch closes it first, so it is not left hanging open behind whatever the button opens.
+    // A button marked `stay` keeps it open, because the answer shows right there.
+    const notchButton = (which) => () => {
+      const m = state.notch.current;
+      const item = m && m[which];
+      if (!item) return;
+      if (!item.stay) closeNotch();
+      item.run();
+    };
+    $('#notch-action').addEventListener('click', notchButton('action'));
+    $('#notch-second').addEventListener('click', notchButton('second'));
+
+    // The to-do list.
+    $('#btn-todo').addEventListener('click', () => setTodoOpen(!state.todoOpen));
+    $('#todo-close').addEventListener('click', () => setTodoOpen(false));
+    $('#todo-form').addEventListener('submit', (event) => {
+      event.preventDefault();
+      const input = $('#todo-input');
+      addTodo(input.value);
+      input.value = '';
+      input.focus();
+    });
+    $('#todo-clear-done').addEventListener('click', () => clearTodos(true));
+    $('#todo-clear-all').addEventListener('click', () => clearTodos(false));
+
+    // Local AI.
+    $('#local-refresh').addEventListener('click', () => {
+      setNote('#local-msg', 'Checking...');
+      loadLocal().then(() => setNote('#local-msg', ''));
+    });
+    $('#local-start').addEventListener('click', startOllama);
+    $('#local-free').addEventListener('click', freeLocalMemory);
+    $('#local-custom-get').addEventListener('click', () => {
+      const name = $('#local-custom').value.trim();
+      if (!/^[A-Za-z0-9][A-Za-z0-9._\-\/]*(:[A-Za-z0-9._\-]+)?$/.test(name) || name.length > 80) {
+        setNote('#local-msg', 'Type a model name like llama3.2:3b.', 'err');
+        return;
+      }
+      $('#local-custom').value = '';
+      pullModel(name);
+    });
+    $('#local-custom').addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        $('#local-custom-get').click();
+      }
+    });
     $('#chat-title').addEventListener('dblclick', renameTitle);
     $('#model-select').addEventListener('change', (event) => setModel(event.target.value));
 
@@ -1359,14 +2179,20 @@
         closeBotEditor();
       } else if (!$('#settings').hidden) {
         closeSettings();
+      } else if (state.notch.open) {
+        closeNotch();
+      } else if (state.todoOpen) {
+        setTodoOpen(false);
       } else {
         closeSidebarOnNarrow();
       }
     });
-    // On a narrow window the side list floats over the chat: a click elsewhere closes it.
     document.addEventListener('pointerdown', (event) => {
+      // A click anywhere else folds the notch back up.
+      if (state.notch.open && !event.target.closest('#notch') && !event.target.closest('.modal')) closeNotch();
+      // On a narrow window the chat list floats over the chat: a click elsewhere closes it.
       if (wide.matches || !$('#app').classList.contains('side-open')) return;
-      if (event.target.closest('#sidebar, #btn-sidebar, .modal')) return;
+      if (event.target.closest('#sidebar, #btn-sidebar, #rail, .modal')) return;
       closeSidebarOnNarrow();
     });
   }
@@ -1382,12 +2208,13 @@
       state.bots = info.bots;
       $('#about').textContent = 'Aether ' + info.version;
       state.update = info.update;
+      fillModels();
       renderUpdate();
       announceUpdate();
       state.updateTimer = setTimeout(pollUpdate, 800);
-      fillModels();
       renderSwatches();
       updateKeyStatus();
+      loadLocal(true); // not waited for: the models on this PC join the pickers when they arrive
       await loadChats();
       if (state.chats.length) {
         await openChat(state.chats[0].id);
@@ -1403,6 +2230,12 @@
 
   window.addEventListener('beforeunload', () => {
     if (state.controller) state.controller.abort();
+  });
+
+  // Ollama may have been installed or started outside Aether while this window was in the background.
+  window.addEventListener('focus', () => {
+    const info = state.local;
+    if (info && info.engine && info.engine.state !== 'running' && isLocalModel(selectedModel())) loadLocal(true);
   });
 
   init();

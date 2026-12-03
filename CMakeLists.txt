@@ -31,8 +31,8 @@ if(MSVC)
 endif()
 
 add_library(aether_core STATIC
-  src/app.cpp src/http.cpp src/json.cpp src/messages.cpp src/sha256.cpp src/store.cpp
-  src/turn.cpp src/updater.cpp src/upstream.cpp src/util.cpp src/vault.cpp)
+  src/app.cpp src/http.cpp src/json.cpp src/local_ai.cpp src/messages.cpp src/sha256.cpp src/store.cpp
+  src/todos.cpp src/turn.cpp src/updater.cpp src/upstream.cpp src/util.cpp src/vault.cpp)
 target_include_directories(aether_core PUBLIC src ${AETHER_GENERATED_DIR})
 target_link_libraries(aether_core PUBLIC ws2_32 winhttp bcrypt crypt32)
 

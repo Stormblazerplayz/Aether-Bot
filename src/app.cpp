@@ -7,6 +7,7 @@
 
 #include "config.h"
 #include "messages.h"
+#include "todos.h"
 #include "util.h"
 
 namespace aether {
@@ -55,7 +56,7 @@ bool parse_item_route(const std::string& path, std::string_view prefix, std::ini
 }
 
 bool parse_chat_route(const std::string& path, std::string& id, std::string& action) {
-    return parse_item_route(path, "/api/chats/", {"update", "delete", "stop", "messages"}, id, action);
+    return parse_item_route(path, "/api/chats/", {"update", "delete", "stop", "messages", "todos"}, id, action);
 }
 
 std::string with_unix_newlines(std::string_view text) {
@@ -79,7 +80,7 @@ std::string apply_bot_fields(const Json& body, Json& bot) {
         bot.set("color", *v);
     }
     if (const Json* v = body.find("model")) {
-        if (!config::is_model(v->str())) return "Unknown model.";
+        if (!config::is_any_model(v->str())) return "Unknown model.";
         bot.set("model", *v);
     }
     if (const Json* v = body.find("instructions")) {
@@ -96,11 +97,13 @@ std::string apply_bot_fields(const Json& body, Json& bot) {
 
 }  // namespace
 
-App::App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream, UpdaterConfig updates)
+App::App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream, UpdaterConfig updates,
+         LocalConfig local)
     : store_(data_dir),
       vault_(data_dir / "api-key.bin"),
       upstream_(std::move(upstream)),
       updater_(std::move(updates), data_dir),
+      local_(std::move(local)),
       assets_(std::move(assets)),
       token_(new_token()) {}
 
@@ -121,6 +124,7 @@ bool App::start(std::string& error) {
 
 void App::stop() {
     updater_.stop();
+    local_.stop();
     active_.cancel_all();
     server_.stop();
 }
@@ -243,6 +247,7 @@ void App::api_get(const HttpRequest& req, HttpResponse& res) {
     const std::string& path = req.path;
     if (path == "/api/state") return send_json(res, 200, state());
     if (path == "/api/update") return send_json(res, 200, updater_.status());
+    if (path == "/api/local") return send_json(res, 200, local_.status());
     if (path == "/api/chats") {
         Json body = Json::object();
         body.set("chats", store_.list_chats());
@@ -285,6 +290,7 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
         return send_json(res, 200, updater_.status());
     }
     if (path == "/api/update/install") return install_update(res);
+    if (path.rfind("/api/local/", 0) == 0) return local_action(res, path.substr(11), body);
     std::string id, action;
     if (parse_chat_route(path, id, action) && !action.empty()) return chat_action(res, id, action, body);
     if (parse_item_route(path, "/api/bots/", {"update", "delete"}, id, action) && !action.empty()) {
@@ -335,7 +341,7 @@ void App::create_chat(HttpResponse& res, const Json& body) {
     if (!bot) return send_error(res, 400, "That bot no longer exists.", "bad_request");
     const Json* model = body.find("model");
     std::string m = model ? model->str() : bot->get_str("model");
-    if (!config::is_model(m)) return send_error(res, 400, "Unknown model.", "bad_request");
+    if (!config::is_any_model(m)) return send_error(res, 400, "Unknown model.", "bad_request");
     send_json(res, 200, store_.create_chat(bot->get_str("id"), m));
 }
 
@@ -357,6 +363,46 @@ void App::install_update(HttpResponse& res) {
             quit();
         }).detach();
     }
+}
+
+// For a local model: is Ollama running, and does it have the model? Said before anything is saved.
+std::optional<TurnError> App::check_local_model(const std::string& tag) {
+    if (!local_.engine_running()) {
+        if (!local_.engine_installed()) {
+            return TurnError{409, "Ollama is not installed on this PC. Open Settings, then Local AI, to get it.", "local_off"};
+        }
+        return TurnError{409, "Ollama is not running. Open Settings, then Local AI, to start it.", "local_off"};
+    }
+    auto have = local_.installed();
+    if (!have) {
+        return TurnError{409, "Ollama is not answering. Open Settings, then Local AI, to check it.", "local_off"};
+    }
+    const std::string wanted = canonical_tag(tag);
+    for (const InstalledModel& m : *have) {
+        if (canonical_tag(m.name) == wanted) return std::nullopt;
+    }
+    return TurnError{409, "That model is not installed. Open Settings, then Local AI, to get it.", "local_missing"};
+}
+
+void App::local_action(HttpResponse& res, const std::string& action, const Json& body) {
+    std::optional<LocalFailure> failure;
+    std::string tag = trim(body.get_str("model"));
+    if (tag.rfind(config::kLocalPrefix, 0) == 0) tag.erase(0, config::kLocalPrefix.size());
+    if (action == "pull") {
+        failure = local_.begin_pull(tag);
+    } else if (action == "cancel") {
+        local_.cancel_pull();
+    } else if (action == "remove") {
+        failure = local_.remove_model(tag);
+    } else if (action == "start") {
+        failure = local_.start_engine();
+    } else if (action == "unload") {
+        failure = local_.unload_all();
+    } else {
+        return not_found(res);
+    }
+    if (failure) return send_error(res, failure->status, failure->message, failure->code);
+    send_json(res, 200, local_.status());
 }
 
 void App::save_key(HttpResponse& res, const Json& body) {
@@ -417,13 +463,22 @@ void App::chat_action(HttpResponse& res, const std::string& chat_id, const std::
     if (action == "messages") {
         Turn turn;
         try {
-            turn = start_turn(store_, active_, [this] { return get_key(); }, assets_.lightning, chat_id, body);
+            turn = start_turn(store_, active_, [this] { return get_key(); },
+                              [this](const std::string& tag) { return check_local_model(tag); }, assets_.lightning,
+                              chat_id, body);
         } catch (const TurnError& e) {
             return send_error(res, e.status, e.message, e.code);
         }
+        // Claude and a model on this PC are asked in the same way; only the place differs.
+        const Streamer streamer = [this, local = turn.local](const std::string& key, const Json& request,
+                                                            const std::function<bool(const std::string&)>& on_text,
+                                                            const std::function<bool()>& cancelled, Usage& usage) {
+            if (local) return local_.chat(request, on_text, cancelled, usage);
+            return upstream_.stream(key, request, on_text, cancelled, usage);
+        };
         // Run even if the page has already gone, so the turn is saved and the chat freed.
         res.start_stream("application/x-ndjson; charset=utf-8");
-        run_turn(store_, active_, upstream_, turn,
+        run_turn(store_, active_, streamer, turn,
                  [&](const Json& event) { return res.write(event.dump() + "\n"); });
         return;
     }
@@ -435,12 +490,24 @@ void App::chat_action(HttpResponse& res, const std::string& chat_id, const std::
             patch.set("title", title.empty() ? std::string(kNewChatTitle) : title);
         }
         if (const Json* v = body.find("model")) {
-            if (!config::is_model(v->str())) return send_error(res, 400, "Unknown model.", "bad_request");
+            if (!config::is_any_model(v->str())) return send_error(res, 400, "Unknown model.", "bad_request");
             patch.set("model", *v);
         }
         return send_json(res, 200, store_.mutate_chat(chat_id, [&](Json& chat) {
             for (const std::string& key : patch.keys()) chat.set(key, patch.at(key));
         }));
+    }
+    if (action == "todos") {
+        TodoList list;
+        std::string problem;
+        if (!todos_from_page(body.at("todos"), list, problem)) return send_error(res, 400, problem, "bad_request");
+        if (active_.contains(chat_id)) {
+            return send_error(res, 409, "The bot is writing. Change the list when it is done.", "busy");
+        }
+        Json saved = store_.mutate_chat(chat_id, [&](Json& chat) { chat.set("todos", todos_to_json(list)); });
+        Json reply = Json::object();
+        reply.set("todos", saved.at("todos"));
+        return send_json(res, 200, reply);
     }
     if (action == "delete") {
         active_.cancel(chat_id);

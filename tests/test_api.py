@@ -1,4 +1,5 @@
-"""Black-box tests of Aether.exe --serve, with fake_anthropic standing in for Claude.
+"""Black-box tests of Aether.exe --serve, with fake_anthropic standing in for Claude, fake_github for the
+update server and fake_ollama for the local AI engine.
 
 Run from the project folder:  python -m unittest discover -s tests -t . -v
 AETHER_EXE picks the exe (default build\\Release\\Aether.exe). Nothing leaves this PC.
@@ -17,8 +18,9 @@ import time
 import unittest
 from pathlib import Path
 
-from tests.fake_anthropic import UTF8_TEXT, FakeAnthropic
+from tests.fake_anthropic import TODO_INLINE, UTF8_TEXT, FakeAnthropic
 from tests.fake_github import FakeGitHub
+from tests.fake_ollama import FakeOllama
 
 ROOT = Path(__file__).resolve().parent.parent
 EXE = Path(os.environ.get("AETHER_EXE") or ROOT / "build" / "Release" / "Aether.exe")
@@ -39,6 +41,16 @@ temp_root = None
 
 def lightning_text():
     return (ROOT / "presets" / "lightning.txt").read_text(encoding="utf-8").strip()
+
+
+TODO_RULES = "To-do list:"
+
+
+def bot_part(system):
+    """A bot's own instructions: what was sent as the system text, less the to-do rules Aether adds (None if none)."""
+    if system is None:
+        return None
+    return system.partition(TODO_RULES)[0].replace("\r\n", "\n").strip() or None
 
 
 def setUpModule():
@@ -385,7 +397,8 @@ class BotTests(ServerCase):
         before = len(fake.calls)
         self.assertEqual(self.app.ask(chat, text)[-1]["t"], "done")
         system = fake.calls[before]["system"]
-        return None if system is None else system.replace("\r\n", "\n")
+        self.assertIn("<todos>", system)  # every bot is told how to keep the list
+        return bot_part(system)
 
     def roster(self):
         return {b["id"]: b for b in self.app.get("/api/state")[1]["bots"]}
@@ -492,7 +505,7 @@ class ReplyTests(ServerCase):
         self.assertEqual(reply["usage"]["output"], 6)
 
         call = fake.calls[before]
-        self.assertEqual(call["system"].replace("\r\n", "\n"), lightning_text())
+        self.assertEqual(bot_part(call["system"]), lightning_text())
         self.assertEqual((call["maxTokens"], call["stream"], call["version"]), (16000, True, "2023-06-01"))
         self.assertEqual(call["contentType"], "application/json")
         self.assertEqual(call["keyLen"], len(KEY))
@@ -502,7 +515,7 @@ class ReplyTests(ServerCase):
         chat = app.new_chat(botId=CLAUDE_ID)
         before = len(fake.calls)
         app.ask(chat, "no instructions")
-        self.assertIsNone(fake.calls[before]["system"])
+        self.assertIsNone(bot_part(fake.calls[before]["system"]))  # only the to-do rules, no instructions
         chat = app.new_chat(botId=CLAUDE_ID, model="claude-sonnet-5-5")
         before = len(fake.calls)
         app.ask(chat, "which model")
@@ -729,6 +742,915 @@ class ReplyTests(ServerCase):
         self.assertEqual((events[-1]["t"], events[-1]["usage"]["stopReason"], text_of(events)), ("done", "refusal", ""))
 
 
+# ---------------------------------------------------------------------------------------------------
+# The to-do list a bot keeps for a chat
+# ---------------------------------------------------------------------------------------------------
+PLAN = [("Draw the board", False), ("Pick a colour", False), ("Read the rules", True)]
+PLAN_MORE = [("Draw the board", True), ("Pick a colour", False), ("Show the score", False)]
+HEX32 = r"^[0-9a-f]{32}$"
+
+
+def todo_events(events):
+    return [e for e in events if e["t"] == "todos"]
+
+
+def words(todos):
+    """A list as the page sees it, reduced to [(text, done)]."""
+    return [(t["text"], t["done"]) for t in todos]
+
+
+def finish_stream(conn, res):
+    """Everything left in a stream that is being read line by line."""
+    rest = [json.loads(line) for line in res.read().splitlines() if line]
+    conn.close()
+    return rest
+
+
+class TodoTests(ServerCase):
+    def post_todos(self, chat, todos):
+        return self.app.post("/api/chats/%s/todos" % chat, {"todos": todos})
+
+    def lists(self, events):
+        return [words(e["todos"]) for e in todo_events(events)]
+
+    def test_a_new_chat_starts_with_an_empty_list(self):
+        chat = self.app.new_chat()
+        self.assertEqual(self.app.chat(chat)["todos"], [])
+
+    def test_the_block_becomes_the_list_and_never_shows(self):
+        app = self.app
+        chat = app.new_chat()
+        events = app.ask(chat, "[todos] plan it")
+        self.assertEqual([e["t"] for e in events if e["t"] != "delta"], ["start", "todos", "done"])
+        self.assertEqual(self.lists(events), [PLAN])
+        self.assertEqual(text_of(events).rstrip(), "Here is the plan.")
+        blob = json.dumps(events)
+        for leaked in ("<todos", "</todos", "- [ ]", "- [x]"):
+            self.assertNotIn(leaked, blob)
+        saved = app.chat(chat)
+        self.assertEqual(saved["todos"], todo_events(events)[0]["todos"])
+        self.assertEqual(words(saved["todos"]), PLAN)
+        ids = [t["id"] for t in saved["todos"]]
+        self.assertEqual(len(set(ids)), 3)
+        for one in ids:
+            self.assertRegex(one, HEX32)
+        reply = saved["messages"][1]
+        self.assertEqual(reply["text"], "Here is the plan.")
+        self.assertTrue(reply["todosChanged"])
+        self.assertEqual(reply["todoBefore"], [])
+        self.assertEqual(reply["todoAfter"], saved["todos"])
+
+    def test_a_block_cut_into_single_characters(self):
+        app = self.app
+        chat = app.new_chat()
+        events = app.ask(chat, "[todos-split] go")
+        self.assertEqual(self.lists(events), [PLAN])
+        self.assertEqual(text_of(events).rstrip(), "Here is the plan.")
+        self.assertNotIn("<", text_of(events))
+        self.assertEqual(app.chat(chat)["messages"][1]["text"], "Here is the plan.")
+
+    def test_ids_stay_with_their_tasks(self):
+        app = self.app
+        chat = app.new_chat()
+        app.ask(chat, "[todos] one")
+        before = {t["text"]: t["id"] for t in app.chat(chat)["todos"]}
+        events = app.ask(chat, "[todos-more] two")
+        self.assertEqual(self.lists(events), [PLAN_MORE])
+        self.assertEqual(text_of(events).rstrip(), "Done with the first one.")
+        after = {t["text"]: t["id"] for t in app.chat(chat)["todos"]}
+        self.assertEqual(after["Draw the board"], before["Draw the board"])
+        self.assertEqual(after["Pick a colour"], before["Pick a colour"])
+        self.assertNotIn(after["Show the score"], before.values())
+        self.assertEqual(len(set(after.values())), 3)
+        reply = app.chat(chat)["messages"][-1]
+        self.assertEqual(words(reply["todoBefore"]), PLAN)
+        self.assertEqual(words(reply["todoAfter"]), PLAN_MORE)
+
+    def test_the_bot_is_shown_the_current_list(self):
+        app = self.app
+        chat = app.new_chat()
+        before = len(fake.calls)
+        app.ask(chat, "hello")
+        self.assertTrue(fake.calls[before]["system"].endswith("The list right now is empty."))
+        app.ask(chat, "[todos] go")
+        before = len(fake.calls)
+        app.ask(chat, "what next")
+        call = fake.calls[before]
+        self.assertTrue(
+            call["system"].endswith("The list right now:\n- [ ] Draw the board\n- [ ] Pick a colour\n- [x] Read the rules"),
+            call["system"][-160:])
+        self.assertIn("<todos>\n- [ ] First task\n- [x] A finished task\n</todos>", call["system"])  # the rules show the form
+        self.assertIn("Here is the plan.", call["textsAll"])  # the reply goes back without its block
+        self.assertNotIn("<todos>", call["textsAll"])
+
+    def test_the_rules_follow_the_bots_own_instructions(self):
+        app = self.app
+        status, bot = app.post("/api/bots", {"name": "Pirate", "instructions": "Talk like a pirate."})
+        self.assertEqual(status, 200)
+        chat = app.new_chat(botId=bot["id"])
+        before = len(fake.calls)
+        app.ask(chat, "ahoy")
+        self.assertTrue(fake.calls[before]["system"].startswith("Talk like a pirate.\n\nTo-do list:"))
+        app.post("/api/bots/%s/delete" % bot["id"])
+
+    def test_text_after_a_block_is_kept(self):
+        app = self.app
+        chat = app.new_chat()
+        events = app.ask(chat, "[todos-mid] go")
+        self.assertEqual(text_of(events), "Before.\nAfter.")
+        self.assertEqual(self.lists(events), [[("Middle task", False)]])
+        self.assertEqual(app.chat(chat)["messages"][1]["text"], "Before.\nAfter.")
+
+    def test_a_block_left_open_counts_when_the_reply_ends_normally(self):
+        app = self.app
+        chat = app.new_chat()
+        events = app.ask(chat, "[todos-open] go")
+        self.assertEqual(events[-1]["t"], "done")
+        self.assertEqual(self.lists(events), [[("One", False), ("Two", False)]])
+        self.assertEqual(text_of(events).rstrip(), "Starting.")
+        self.assertEqual(words(app.chat(chat)["todos"]), [("One", False), ("Two", False)])
+
+    def test_an_empty_block_clears_the_list(self):
+        app = self.app
+        chat = app.new_chat()
+        app.ask(chat, "[todos] first")
+        self.assertEqual(len(app.chat(chat)["todos"]), 3)
+        events = app.ask(chat, "[todos-clear] now")
+        self.assertEqual(todo_events(events)[0]["todos"], [])
+        self.assertEqual(text_of(events).rstrip(), "Cleared.")
+        self.assertEqual(app.chat(chat)["todos"], [])
+        self.assertTrue(app.chat(chat)["messages"][-1]["todosChanged"])
+
+    def test_a_mention_inside_a_sentence_is_not_a_block(self):
+        app = self.app
+        chat = app.new_chat()
+        events = app.ask(chat, "[todos-inline] go")
+        self.assertEqual(text_of(events), TODO_INLINE)
+        self.assertEqual(todo_events(events), [])
+        saved = app.chat(chat)
+        self.assertEqual(saved["messages"][1]["text"], TODO_INLINE)
+        self.assertNotIn("todosChanged", saved["messages"][1])
+        self.assertEqual(saved["todos"], [])
+
+    def test_a_block_typed_by_the_person_is_only_text(self):
+        app = self.app
+        chat = app.new_chat()
+        typed = "<todos>\n- [ ] sneaky\n</todos>"
+        app.ask(chat, typed)
+        saved = app.chat(chat)
+        self.assertEqual(saved["messages"][0]["text"], typed)
+        self.assertEqual(saved["todos"], [])
+
+    def test_a_reply_that_is_only_a_block(self):
+        app = self.app
+        chat = app.new_chat()
+        events = app.ask(chat, "[todos-only] go")
+        self.assertEqual([e["t"] for e in events], ["start", "todos", "done"])
+        self.assertEqual(self.lists(events), [[("Only task", False)]])
+        saved = app.chat(chat)
+        self.assertEqual(saved["messages"][1]["text"], "")
+        self.assertTrue(saved["messages"][1]["todosChanged"])
+        # An empty reply is not sent back, so the next question joins the one before it.
+        before = len(fake.calls)
+        self.assertEqual(app.ask(chat, "and now?")[-1]["t"], "done")
+        self.assertEqual(fake.calls[before]["roles"], ["user"])
+
+    def test_stop_keeps_a_block_that_was_finished(self):
+        app = self.app
+        chat = app.new_chat()
+        conn, res = app.open_stream(chat, {"text": "[todos-long] go"})
+        while json.loads(res.readline())["t"] != "todos":
+            pass
+        self.assertEqual(app.post("/api/chats/%s/stop" % chat)[1], {"ok": True})
+        rest = finish_stream(conn, res)
+        self.assertEqual(rest[-1]["t"], "stopped")
+        saved = app.chat(chat)
+        self.assertEqual(words(saved["todos"]), PLAN)
+        reply = saved["messages"][-1]
+        self.assertTrue(reply["stopped"] and reply["todosChanged"])
+        self.assertTrue(reply["text"].startswith("Here is the plan."))
+        self.assertNotIn("<todos", reply["text"])
+
+    def test_stop_inside_a_block_leaves_the_list_alone(self):
+        app = self.app
+        chat = app.new_chat()
+        app.ask(chat, "[todos] first")
+        conn, res = app.open_stream(chat, {"text": "[todos-open-long] go"})
+        self.assertEqual(json.loads(res.readline())["t"], "start")
+        self.assertEqual(json.loads(res.readline())["text"], "Starting.\n")
+        time.sleep(0.5)  # the block is still coming in, and nothing of it is shown
+        self.assertEqual(app.post("/api/chats/%s/stop" % chat)[1], {"ok": True})
+        rest = finish_stream(conn, res)
+        self.assertEqual(rest[-1]["t"], "stopped")
+        self.assertEqual([e["t"] for e in rest if e["t"] != "stopped"], [])
+        saved = app.chat(chat)
+        self.assertEqual(words(saved["todos"]), PLAN)
+        reply = saved["messages"][-1]
+        self.assertTrue(reply["stopped"])
+        self.assertNotIn("todosChanged", reply)
+        self.assertEqual(reply["text"].strip(), "Starting.")
+
+    def test_regenerate_puts_the_list_back(self):
+        app = self.app
+        chat = app.new_chat()
+        app.ask(chat, "[todos-more] first go")
+        self.assertEqual(words(app.chat(chat)["todos"]), PLAN_MORE)
+        before = len(fake.calls)
+        events = app.ask(chat, "", regenerate=True)
+        self.assertEqual(events[-1]["t"], "done")
+        # The bot is asked again from the list it saw the first time, which was empty.
+        self.assertTrue(fake.calls[before]["system"].endswith("The list right now is empty."))
+        saved = app.chat(chat)
+        self.assertEqual(words(saved["todos"]), PLAN_MORE)
+        self.assertEqual(len(saved["messages"]), 2)
+
+    def test_regenerate_keeps_the_persons_own_changes(self):
+        app = self.app
+        chat = app.new_chat()
+        app.ask(chat, "[todos-more] first go")
+        self.assertEqual(self.post_todos(chat, [{"text": "Draw the board", "done": True},
+                                               {"text": "My own task", "done": False}])[0], 200)
+        before = len(fake.calls)
+        app.ask(chat, "", regenerate=True)
+        system = fake.calls[before]["system"]
+        self.assertTrue(system.endswith("The list right now:\n- [x] Draw the board\n- [ ] My own task"), system[-120:])
+        self.assertEqual(words(app.chat(chat)["todos"]), PLAN_MORE)
+
+    def test_the_page_can_edit_the_list(self):
+        app = self.app
+        chat = app.new_chat()
+        mine = "a" * 32
+        status, body = self.post_todos(chat, [
+            {"id": mine, "text": "  Buy \n  milk ", "done": False},
+            {"text": "Walk the dog", "done": True},
+            {"text": "no flag"},
+            {"id": mine, "text": "same id again", "done": False},
+            {"id": "nope", "text": "bad id", "done": False},
+            {"text": "   ", "done": False},
+            {"text": "x" * 500, "done": False},
+        ])
+        self.assertEqual(status, 200)
+        got = body["todos"]
+        self.assertEqual([t["text"] for t in got],
+                         ["Buy milk", "Walk the dog", "no flag", "same id again", "bad id", "x" * 160])
+        self.assertEqual([t["done"] for t in got], [False, True, False, False, False, False])
+        self.assertEqual(got[0]["id"], mine)
+        ids = [t["id"] for t in got]
+        self.assertEqual(len(set(ids)), 6)
+        for one in ids:
+            self.assertRegex(one, HEX32)
+        self.assertEqual(app.chat(chat)["todos"], got)
+        # Clearing is just an empty list.
+        self.assertEqual(self.post_todos(chat, []), (200, {"todos": []}))
+        self.assertEqual(app.chat(chat)["todos"], [])
+
+    def test_the_edit_route_checks_its_input(self):
+        app = self.app
+        chat = app.new_chat()
+        self.assertEqual(self.post_todos(chat, [{"text": "Keep me", "done": False}])[0], 200)
+        good = app.chat(chat)["todos"]
+        one = {"text": "a", "done": False}
+        for body in [{}, {"todos": None}, {"todos": "text"}, {"todos": {"a": 1}}, {"todos": [5]}, {"todos": ["x"]},
+                     {"todos": [{"done": True}]}, {"todos": [{"text": 5, "done": False}]},
+                     {"todos": [{"text": "a", "done": "yes"}]}, {"todos": [{"text": "a", "done": 1}]},
+                     {"todos": [one] * 41}]:
+            status, answer = app.post("/api/chats/%s/todos" % chat, body)
+            self.assertEqual((status, answer["code"]), (400, "bad_request"), str(body)[:70])
+        self.assertEqual(app.chat(chat)["todos"], good)  # nothing was changed
+        status, answer = self.post_todos(chat, [{"text": "t%d" % i, "done": False} for i in range(40)])
+        self.assertEqual((status, len(answer["todos"])), (200, 40))
+        self.assertEqual(app.post("/api/chats/%s/todos" % ("0" * 32), {"todos": []})[0], 404)
+        status, _, _ = app.request("POST", "/api/chats/%s/todos" % chat, b'{"todos":[]}', token=False)
+        self.assertEqual(status, 403)
+
+    def test_the_list_is_locked_while_the_bot_is_writing(self):
+        app = self.app
+        chat = app.new_chat()
+        conn, res = app.open_stream(chat, {"text": "[long] busy"})
+        res.readline()
+        status, body = self.post_todos(chat, [{"text": "too early", "done": False}])
+        self.assertEqual((status, body["code"]), (409, "busy"))
+        app.post("/api/chats/%s/stop" % chat)
+        finish_stream(conn, res)
+        self.assertEqual(app.chat(chat)["todos"], [])
+        self.assertEqual(self.post_todos(chat, [{"text": "now it works", "done": False}])[0], 200)
+
+    def test_lists_survive_a_restart_and_older_chats_still_open(self):
+        app = Server()
+        try:
+            app.save_key()
+            chat = app.new_chat()
+            app.ask(chat, "[todos] remember")
+            saved = app.chat(chat)["todos"]
+            old = app.new_chat()
+            messy = app.new_chat()
+        finally:
+            app.close()
+        # A chat file from before to-do lists has no list, and a damaged list is tidied when it is read.
+        for name, change in [(old, None), (messy, [{"id": "zz", "text": " messy  task ", "done": True}, "junk", {"text": ""}])]:
+            path = app.data / "chats" / (name + ".json")
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data.pop("todos")
+            if change is not None:
+                data["todos"] = change
+            path.write_text(json.dumps(data), encoding="utf-8")
+        again = Server(data=app.data)
+        try:
+            self.assertEqual(again.chat(chat)["todos"], saved)
+            self.assertEqual(again.chat(old)["todos"], [])
+            fixed = again.chat(messy)["todos"]
+            self.assertEqual(words(fixed), [("messy task", True)])
+            self.assertRegex(fixed[0]["id"], HEX32)
+            listed = {c["id"] for c in again.get("/api/chats")[1]["chats"]}
+            self.assertTrue({chat, old, messy} <= listed)
+        finally:
+            again.close()
+
+
+# ---------------------------------------------------------------------------------------------------
+# Local AI: models on this PC, through Ollama. fake_ollama.py stands in for it.
+# ---------------------------------------------------------------------------------------------------
+CATALOG = ["llama3.2:1b", "llama3.2:3b", "qwen3:4b", "phi4-mini", "gemma3:4b", "qwen2.5-coder:7b", "qwen3:8b",
+           "gemma3:12b", "qwen3:14b", "gpt-oss:20b", "qwen3:30b"]
+QWEN = {"name": "qwen3:4b", "size": 2497293918}
+IDLE = {"status": "idle", "model": "", "message": "", "error": "", "done": 0, "total": 0}
+
+
+def free_port():
+    with socket.socket() as spare:
+        spare.bind(("127.0.0.1", 0))
+        return spare.getsockname()[1]
+
+
+def fits(body):
+    """{fit: [model ids]} of a /api/local answer, in the order the page lists them."""
+    out = {"great": [], "ok": [], "no": []}
+    for row in body["models"]:
+        out[row["fit"]].append(row["id"])
+    return out
+
+
+class LocalCase(unittest.TestCase):
+    """Aether with a stand-in Ollama. No Claude key is saved: a local model must not need one."""
+
+    ram = "16"
+    models = None  # the stand-in's own list: just qwen3:4b
+
+    @classmethod
+    def setUpClass(cls):
+        cls.ollama = FakeOllama(models=cls.models)
+        cls.app = Server(env={"AETHER_OLLAMA_BASE": cls.ollama.url, "AETHER_RAM_GB": cls.ram})
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.app.close()
+        cls.ollama.close()
+
+    def local(self):
+        status, body = self.app.get("/api/local")
+        self.assertEqual(status, 200, body)
+        return body
+
+    def wait_for(self, check, what, timeout=20):
+        wait_until(check, what, timeout)
+
+
+class LocalStatusTests(LocalCase):
+    def test_what_fits_a_16_gb_pc(self):
+        body = self.local()
+        self.assertEqual(body["engine"], {"state": "running", "version": "0.9.6"})
+        self.assertEqual(body["ram"], {"totalGb": 16, "freeGb": 8, "budgetGb": 8.8})
+        rows = body["models"]
+        self.assertEqual([r["id"] for r in rows], CATALOG)
+        self.assertEqual(fits(body), {"great": CATALOG[:7], "ok": ["gemma3:12b"],
+                                      "no": ["qwen3:14b", "gpt-oss:20b", "qwen3:30b"]})
+        self.assertEqual([r["id"] for r in rows if r["recommended"]], ["qwen3:4b"])
+        self.assertEqual([r["id"] for r in rows if r["installed"]], ["qwen3:4b"])
+        qwen = rows[2]
+        self.assertEqual((qwen["label"], qwen["needGb"], qwen["downloadGb"]), ("Qwen3 4B", 4.0, 2.5))
+        self.assertEqual(rows[-1]["needGb"], 20.1)
+        for row in rows:
+            self.assertTrue(row["label"] and row["note"], row["id"])
+        self.assertEqual(body["loaded"], [])
+        self.assertEqual(body["pull"], IDLE)
+
+    def test_the_local_routes_need_the_session_token(self):
+        app = self.app
+        self.assertEqual(app.request("GET", "/api/local", token=False)[0], 403)
+        for action in ["pull", "cancel", "remove", "start", "unload"]:
+            status, _, _ = app.request("POST", "/api/local/" + action, b'{"model":"qwen3:4b"}', token=False)
+            self.assertEqual(status, 403, action)
+        self.assertEqual(self.ollama.pulls + self.ollama.deleted, [])
+        self.assertEqual(app.post("/api/local/explode")[0], 404)
+
+    def test_start_when_ollama_is_already_running_changes_nothing(self):
+        status, body = self.app.post("/api/local/start")
+        self.assertEqual(status, 200)
+        self.assertEqual(body["engine"]["state"], "running")
+        status, body = self.app.post("/api/local/unload")
+        self.assertEqual((status, body["loaded"]), (200, []))
+        self.assertEqual(self.app.post("/api/local/cancel")[0], 200)  # nothing is downloading: fine
+
+
+class LocalFitTests(unittest.TestCase):
+    def test_what_fits_follows_the_memory_of_the_pc(self):
+        ollama = FakeOllama()
+        self.addCleanup(ollama.close)
+        for ram, budget, expected, recommended in [
+            ("8", 4.4, {"great": CATALOG[:4], "ok": ["gemma3:4b"], "no": CATALOG[5:]}, "qwen3:4b"),
+            ("32", 17.6, {"great": CATALOG[:10], "ok": ["qwen3:30b"], "no": []}, "qwen3:4b"),
+            ("4", 2.2, {"great": ["llama3.2:1b"], "ok": [], "no": CATALOG[1:]}, "llama3.2:1b"),
+            ("2", 1.1, {"great": [], "ok": [], "no": CATALOG}, None),
+        ]:
+            app = Server(env={"AETHER_OLLAMA_BASE": ollama.url, "AETHER_RAM_GB": ram})
+            try:
+                body = app.get("/api/local")[1]
+                self.assertEqual(body["ram"], {"totalGb": float(ram), "freeGb": float(ram) / 2, "budgetGb": budget}, ram)
+                self.assertEqual(fits(body), expected, ram)
+                self.assertEqual([r["id"] for r in body["models"] if r["recommended"]],
+                                 [recommended] if recommended else [], ram)
+                # A model that does not fit cannot be downloaded from here.
+                if expected["no"]:
+                    status, answer = app.post("/api/local/pull", {"model": expected["no"][0]})
+                    self.assertEqual((status, answer["code"]), (400, "local_memory"), ram)
+            finally:
+                app.close()
+        self.assertEqual(ollama.pulls, [])
+
+
+class LocalOtherModelsTests(LocalCase):
+    models = [{"name": "mistral:7b", "size": 4100000000}, {"name": "Phi4-Mini:Latest", "size": 2500000000}]
+
+    def test_models_from_elsewhere_are_listed_and_matched(self):
+        body = self.local()
+        rows = {r["id"]: r for r in body["models"]}
+        self.assertEqual(len(body["models"]), 12)  # the 11 on offer and mistral
+        self.assertEqual([r["id"] for r in body["models"]][-1], "mistral:7b")
+        self.assertEqual(rows["mistral:7b"], {
+            "id": "mistral:7b", "label": "mistral:7b", "note": "Already on this PC.", "installed": True,
+            "fit": "great", "recommended": False, "needGb": 5.8, "downloadGb": 4.1})
+        self.assertTrue(rows["phi4-mini"]["installed"])  # "Phi4-Mini:Latest" is the same model
+        self.assertNotIn("Phi4-Mini:Latest", rows)
+        self.assertFalse(rows["qwen3:4b"]["installed"])
+        self.assertEqual([r["id"] for r in body["models"] if r["recommended"]], ["qwen3:4b"])
+
+    def test_a_model_from_elsewhere_can_be_used(self):
+        app = self.app
+        chat = app.new_chat(model="local:mistral:7b")
+        before = len(self.ollama.calls)
+        events = app.ask(chat, "hello")
+        self.assertEqual(events[-1]["t"], "done")
+        self.assertEqual(self.ollama.calls[before]["model"], "mistral:7b")
+        # And a name typed in another case or without ":latest" still finds the installed model.
+        chat = app.new_chat(model="local:PHI4-mini")
+        self.assertEqual(app.ask(chat, "hello")[-1]["t"], "done")
+
+
+class LocalChatTests(LocalCase):
+    def test_a_local_reply_streams_and_is_saved(self):
+        app = self.app
+        chat = app.new_chat(model="local:qwen3:4b")
+        self.assertEqual(app.chat(chat)["model"], "local:qwen3:4b")
+        claude_before, before = len(fake.calls), len(self.ollama.calls)
+        events = app.ask(chat, "  Hello there  ")
+        self.assertEqual((events[0]["t"], events[0]["model"]), ("start", "local:qwen3:4b"))
+        self.assertEqual(text_of(events), "You said: Hello there.")
+        self.assertEqual(events[-1]["t"], "done")
+        self.assertEqual(events[-1]["usage"], {"input": 17, "output": 9, "stopReason": "end_turn"})
+        self.assertEqual(len(fake.calls), claude_before)  # Claude was not asked
+        call = self.ollama.calls[before]
+        self.assertEqual(call["model"], "qwen3:4b")
+        self.assertEqual((call["stream"], call["think"], call["keepAlive"]), (True, False, "5m"))
+        self.assertEqual(call["options"], {"num_ctx": 8192, "num_predict": 4096})
+        self.assertEqual((call["roles"], call["text"], call["contentTypes"]), (["system", "user"], "Hello there", ["str"]))
+        self.assertEqual(bot_part(call["system"]), lightning_text())
+        self.assertIn(TODO_RULES, call["system"])
+        saved = app.chat(chat)
+        self.assertEqual(saved["title"], "Hello there")
+        user, reply = saved["messages"]
+        self.assertEqual((user["text"], reply["text"]), ("Hello there", "You said: Hello there."))
+        self.assertEqual(reply["usage"], {"input": 17, "output": 9, "stopReason": "end_turn"})
+        # The chat goes on, with what was said before.
+        before = len(self.ollama.calls)
+        app.ask(chat, "and again")
+        self.assertEqual(self.ollama.calls[before]["roles"], ["system", "user", "assistant", "user"])
+        self.assertIn("You said: Hello there.", self.ollama.calls[before]["textsAll"])
+
+    def test_a_local_model_needs_no_claude_key(self):
+        app = self.app
+        app.post("/api/key/clear")
+        self.assertFalse(app.get("/api/state")[1]["hasKey"])
+        self.assertEqual(app.ask(app.new_chat(model="local:qwen3:4b"), "no key here")[-1]["t"], "done")
+        status, body = app.stream(app.new_chat(), {"text": "but Claude does"})
+        self.assertEqual((status, body["code"]), (412, "no_key"))
+
+    def test_the_bot_decides_the_model(self):
+        app = self.app
+        status, bot = app.post("/api/bots", {"name": "Offline pal", "model": "local:qwen3:4b", "instructions": "Be brief."})
+        self.assertEqual((status, bot["model"]), (200, "local:qwen3:4b"))
+        chat = app.new_chat(botId=bot["id"])
+        self.assertEqual(app.chat(chat)["model"], "local:qwen3:4b")
+        before = len(self.ollama.calls)
+        app.ask(chat, "hi")
+        call = self.ollama.calls[before]
+        self.assertEqual(call["model"], "qwen3:4b")
+        self.assertTrue(call["system"].startswith("Be brief.\n\nTo-do list:"))
+        # A Claude chat can be switched to a local model, and back.
+        other = app.new_chat()
+        status, updated = app.post("/api/chats/%s/update" % other, {"model": "local:qwen3:4b"})
+        self.assertEqual((status, updated["model"]), (200, "local:qwen3:4b"))
+        self.assertEqual(app.ask(other, "now local")[0]["model"], "local:qwen3:4b")
+        app.post("/api/bots/%s/delete" % bot["id"])
+
+    def test_model_names_are_checked(self):
+        app = self.app
+        for bad in ["local:", "local", "local:../x", "local:a b", "local:" + "x" * 81, "local:-lead", "local:a//b",
+                    "local:semi;colon", "local:\u00e9", 5, "gpt-4"]:
+            status, body = app.post("/api/chats", {"model": bad})
+            self.assertEqual((status, body["code"]), (400, "bad_request"), str(bad)[:20])
+            status, body = app.post("/api/bots", {"name": "x", "model": bad})
+            self.assertEqual((status, body["code"]), (400, "bad_request"), str(bad)[:20])
+        chat = app.new_chat()
+        self.assertEqual(app.post("/api/chats/%s/update" % chat, {"model": "local:bad name"})[0], 400)
+        self.assertEqual(app.chat(chat)["model"], "claude-haiku-5-5")
+        for good in ["local:qwen3:4b", "local:" + "a" * 80, "local:hf.co/someone/model_x:Q4_K_M", "local:Name@v1+x"]:
+            self.assertEqual(app.post("/api/chats", {"model": good})[0], 200, good)
+
+    def test_a_model_that_is_not_installed(self):
+        app = self.app
+        chat = app.new_chat(model="local:nothere:1b")
+        status, body = app.stream(chat, {"text": "anyone?"})
+        self.assertEqual((status, body["code"]), (409, "local_missing"))
+        self.assertEqual(body["error"], "That model is not installed. Open Settings, then Local AI, to get it.")
+        self.assertEqual(app.chat(chat)["messages"], [])  # nothing was saved, so nothing is lost or stuck
+
+    def test_pictures_are_refused_for_a_local_model(self):
+        app = self.app
+        chat = app.new_chat(model="local:qwen3:4b")
+        up = app.upload(PNG)[1]
+        status, body = app.stream(chat, {"text": "look", "attachments": [{"id": up["id"], "name": "shot.png"}]})
+        self.assertEqual((status, body["code"]), (400, "bad_request"))
+        self.assertEqual(body["error"], "Local models cannot see pictures yet. Pick a Claude model, or remove the picture.")
+        self.assertEqual(app.chat(chat)["messages"], [])
+
+    def test_older_pictures_become_notes_for_a_local_model(self):
+        app = self.app
+        app.save_key()
+        self.addCleanup(app.post, "/api/key/clear")
+        chat = app.new_chat()
+        up = app.upload(PNG)[1]
+        self.assertEqual(app.ask(chat, "look at this", attachments=[{"id": up["id"], "name": "shot.png"}])[-1]["t"], "done")
+        app.post("/api/chats/%s/update" % chat, {"model": "local:qwen3:4b"})
+        before = len(self.ollama.calls)
+        self.assertEqual(app.ask(chat, "now, only words")[-1]["t"], "done")
+        call = self.ollama.calls[before]
+        self.assertIn("[image from an earlier message left out: shot.png]", call["textsAll"])
+        self.assertEqual(call["contentTypes"], ["str"])
+
+    def test_the_model_names_its_problems(self):
+        app = self.app
+        chat = app.new_chat(model="local:qwen3:4b")
+        events = app.ask(chat, "[memory] big")
+        self.assertEqual((events[-1]["t"], events[-1]["kind"]), ("error", "local_memory"))
+        self.assertEqual(events[-1]["message"], "This PC does not have enough free memory for that model right now. "
+                                                "Close other apps, or pick a smaller model.")
+        reply = app.chat(chat)["messages"][-1]
+        self.assertEqual((reply["errorKind"], reply["text"]), ("local_memory", ""))
+        # The failed turn is not sent back: its words are joined to the next question. (The stand-in
+        # sees "[memory]" again in them and fails again, which is fine here: only what was sent matters.)
+        before = len(self.ollama.calls)
+        app.ask(chat, "smaller please")
+        self.assertEqual(self.ollama.calls[before]["roles"], ["system", "user"])
+        self.assertIn("[memory] big", self.ollama.calls[before]["textsAll"])
+        self.assertIn("smaller please", self.ollama.calls[before]["textsAll"])
+
+        for marker, kind, partial, message in [
+            ("[midstream]", "local", "Partial before the crash. ", "llama runner process has terminated: exit status 2"),
+            ("[drop]", "local", "Partial before the cut. ",
+             "Ollama stopped answering before the reply was finished. It may have run out of memory."),
+        ]:
+            chat = app.new_chat(model="local:qwen3:4b")
+            events = app.ask(chat, marker + " go")
+            self.assertEqual((events[-1]["t"], events[-1]["kind"], events[-1]["message"]), ("error", kind, message), marker)
+            self.assertEqual(text_of(events), partial, marker)
+            reply = app.chat(chat)["messages"][-1]
+            self.assertEqual((reply["text"], reply["errorKind"]), (partial, kind), marker)
+
+        events = app.ask(app.new_chat(model="local:qwen3:4b"), "[length] go")
+        self.assertEqual((events[-1]["t"], events[-1]["usage"]["stopReason"]), ("done", "max_tokens"))
+        self.assertEqual(text_of(events), "This reply was cut")
+
+    def test_thinking_stays_hidden(self):
+        app = self.app
+        chat = app.new_chat(model="local:qwen3:4b")
+        events = app.ask(chat, "[think] hm")
+        self.assertEqual(text_of(events), "The answer is 42.")
+        self.assertNotIn("SECRET", json.dumps(events) + json.dumps(app.chat(chat)))
+
+    def test_the_to_do_list_works_with_a_local_model(self):
+        app = self.app
+        chat = app.new_chat(model="local:qwen3:4b")
+        events = app.ask(chat, "[todos] go")
+        self.assertEqual([e["t"] for e in events if e["t"] != "delta"], ["start", "todos", "done"])
+        self.assertEqual([words(e["todos"]) for e in todo_events(events)], [PLAN])
+        self.assertEqual(text_of(events).rstrip(), "Here is the plan.")
+        self.assertNotIn("<todos", json.dumps(events))
+        before = len(self.ollama.calls)
+        app.ask(chat, "[todos-more] next")
+        self.assertTrue(self.ollama.calls[before]["system"].endswith(
+            "The list right now:\n- [ ] Draw the board\n- [ ] Pick a colour\n- [x] Read the rules"))
+        self.assertEqual(words(app.chat(chat)["todos"]), PLAN_MORE)
+        app.ask(chat, "[todos-clear] done")
+        self.assertEqual(app.chat(chat)["todos"], [])
+
+    def test_stop_ends_the_reply_and_hangs_up_on_ollama(self):
+        app = self.app
+        chat = app.new_chat(model="local:qwen3:4b")
+        aborted = self.ollama.aborted
+        conn, res = app.open_stream(chat, {"text": "[long] count"})
+        for _ in range(4):
+            res.readline()
+        self.assertEqual(app.post("/api/chats/%s/stop" % chat)[1], {"ok": True})
+        rest = finish_stream(conn, res)
+        self.assertEqual(rest[-1]["t"], "stopped")
+        reply = app.chat(chat)["messages"][-1]
+        self.assertTrue(reply["stopped"] and reply["text"].startswith("Part 00"))
+        self.assertLess(len(reply["text"]), 80 * 25)
+        self.assertNotIn("usage", reply)
+        self.wait_for(lambda: self.ollama.aborted > aborted, "Ollama to see the hang-up", 8)
+
+    def test_stop_works_while_the_model_is_still_loading(self):
+        app = self.app
+        chat = app.new_chat(model="local:qwen3:4b")
+        self.ollama.rearm()
+        conn, res = app.open_stream(chat, {"text": "[hold] loading"})
+        res.readline()
+        started = time.time()
+        app.post("/api/chats/%s/stop" % chat)
+        rest = finish_stream(conn, res)
+        self.assertEqual(rest[-1]["t"], "stopped")
+        self.assertLess(time.time() - started, 3.0)
+        self.ollama.release()
+        self.assertEqual(app.ask(chat, "next")[-1]["t"], "done")
+
+    def test_one_reply_at_a_time(self):
+        app = self.app
+        chat = app.new_chat(model="local:qwen3:4b")
+        self.ollama.rearm()
+        conn, res = app.open_stream(chat, {"text": "[hold] busy"})
+        self.assertEqual(json.loads(res.readline())["t"], "start")
+        status, body = app.stream(chat, {"text": "second"})
+        self.assertEqual((status, body["code"], body["error"]),
+                         (409, "busy", "The model is still answering this chat."))
+        self.ollama.release()
+        self.assertEqual(finish_stream(conn, res)[-1]["t"], "done")
+        self.assertEqual(len(app.chat(chat)["messages"]), 2)
+
+    def test_local_chats_survive_a_restart(self):
+        app = self.app
+        chat = app.new_chat(model="local:qwen3:4b")
+        app.ask(chat, "remember me")
+        again = Server(data=app.data, env={"AETHER_OLLAMA_BASE": self.ollama.url, "AETHER_RAM_GB": self.ram})
+        try:
+            saved = again.chat(chat)
+            self.assertEqual(saved["model"], "local:qwen3:4b")
+            self.assertEqual([m["text"] for m in saved["messages"]], ["remember me", "You said: remember me."])
+        finally:
+            again.close()
+
+
+class LocalPullTests(LocalCase):
+    def pull(self):
+        return self.local()["pull"]
+
+    def tearDown(self):
+        self.app.post("/api/local/cancel")
+        self.wait_for(lambda: self.pull()["status"] != "pulling", "the download to end")
+
+    def wait_pull(self, status, timeout=20):
+        seen = {}
+
+        def reached():
+            seen.update(self.pull())
+            return seen["status"] == status
+
+        self.wait_for(reached, "the download to be %s (it was %s)" % (status, seen.get("status")), timeout)
+        return seen
+
+    def test_a_download_shows_its_progress_and_installs_the_model(self):
+        app = self.app
+        status, body = app.post("/api/local/pull", {"model": "slowpoke:1b"})
+        self.assertEqual(status, 200)
+        self.assertEqual((body["pull"]["status"], body["pull"]["model"]), ("pulling", "slowpoke:1b"))
+        samples = []
+        while True:
+            pull = self.pull()
+            samples.append(pull)
+            if pull["status"] != "pulling":
+                break
+            time.sleep(0.05)
+        last = samples[-1]
+        self.assertEqual((last["status"], last["message"], last["error"]), ("done", "Done", ""))
+        self.assertEqual((last["done"], last["total"]), (3001500, 3001500))  # two files added together
+        done = [s["done"] for s in samples]
+        self.assertEqual(done, sorted(done))  # progress never goes backwards
+        self.assertTrue(any(0 < s["done"] < s["total"] for s in samples), "no sample showed it half way")
+        self.assertIn("Downloading", [s["message"] for s in samples])
+        row = {r["id"]: r for r in self.local()["models"]}["slowpoke:1b"]
+        self.assertEqual((row["installed"], row["note"]), (True, "Already on this PC."))
+        self.assertTrue(self.ollama.installed("slowpoke:1b"))
+
+    def test_a_catalog_model_is_marked_installed_after_the_download(self):
+        app = self.app
+        self.assertEqual(app.post("/api/local/pull", {"model": "local:llama3.2:1b"})[0], 200)  # the page's own prefix is fine
+        self.assertEqual(self.wait_pull("done")["model"], "llama3.2:1b")
+        rows = {r["id"]: r for r in self.local()["models"]}
+        self.assertTrue(rows["llama3.2:1b"]["installed"])
+        self.assertEqual(len(self.local()["models"]), 11)  # still one row for it
+        chat = app.new_chat(model="local:llama3.2:1b")
+        self.assertEqual(app.ask(chat, "new model")[-1]["t"], "done")
+
+    def test_only_one_download_at_a_time(self):
+        app = self.app
+        self.assertEqual(app.post("/api/local/pull", {"model": "slowfirst:1b"})[0], 200)
+        status, body = app.post("/api/local/pull", {"model": "slowsecond:1b"})
+        self.assertEqual((status, body["code"], body["error"]), (409, "busy", "Another download is still running."))
+        self.assertNotIn("slowsecond:1b", self.ollama.pulls)
+
+    def test_cancel_stops_the_download_and_hangs_up(self):
+        app = self.app
+        aborted = self.ollama.aborted
+        self.assertEqual(app.post("/api/local/pull", {"model": "slowgone:1b"})[0], 200)
+        self.wait_for(lambda: self.pull()["done"] > 0, "the download to start")
+        self.assertEqual(app.post("/api/local/cancel")[0], 200)
+        pull = self.wait_pull("idle")
+        self.assertEqual((pull["message"], pull["error"]), ("", ""))
+        self.assertFalse(self.ollama.installed("slowgone:1b"))
+        self.wait_for(lambda: self.ollama.aborted > aborted, "Ollama to see the hang-up", 8)
+        # It is free again.
+        self.assertEqual(app.post("/api/local/pull", {"model": "again:1b"})[0], 200)
+        self.assertEqual(self.wait_pull("done")["total"], 3001500)
+
+    def test_a_name_ollama_does_not_know(self):
+        app = self.app
+        self.assertEqual(app.post("/api/local/pull", {"model": "missing-thing:1b"})[0], 200)
+        pull = self.wait_pull("error")
+        self.assertEqual(pull["error"], "Ollama has no model with that name. Check the spelling.")
+        self.assertFalse(self.ollama.installed("missing-thing:1b"))
+        self.assertEqual(app.post("/api/local/pull", {"model": "afterfail:1b"})[0], 200)  # a failure does not block the next try
+        self.assertEqual(self.wait_pull("done")["model"], "afterfail:1b")
+
+    def test_a_download_too_big_for_this_pc_is_stopped(self):
+        app = self.app
+        aborted = self.ollama.aborted
+        self.assertEqual(app.post("/api/local/pull", {"model": "hugething:70b"})[0], 200)
+        pull = self.wait_pull("error")
+        self.assertEqual(pull["error"], "That model is about 40 GB, which is too big for this PC's 16 GB of memory. "
+                                        "Pick a smaller one.")
+        self.wait_for(lambda: self.ollama.aborted > aborted, "Ollama to see the hang-up", 8)
+        self.assertFalse(self.ollama.installed("hugething:70b"))
+        self.assertNotIn("hugething:70b", [r["id"] for r in self.local()["models"]])
+
+    def test_a_catalog_model_that_cannot_fit_is_not_started(self):
+        app = self.app
+        pulls, shown = list(self.ollama.pulls), self.pull()
+        for name, label in [("qwen3:30b", "Qwen3 30B"), ("GPT-OSS:20B", "gpt-oss 20B"), ("local:qwen3:14b", "Qwen3 14B")]:
+            status, body = app.post("/api/local/pull", {"model": name})
+            self.assertEqual((status, body["code"]), (400, "local_memory"), name)
+            self.assertEqual(body["error"], label + " needs more memory than this PC can spare.", name)
+        self.assertEqual(self.ollama.pulls, pulls)
+        self.assertEqual(self.pull(), shown)  # nothing started, nothing changed
+        # One that fits only with other apps closed is still allowed.
+        self.assertEqual(app.post("/api/local/pull", {"model": "gemma3:12b"})[0], 200)
+        self.wait_pull("done")
+
+    def test_bad_names_are_refused(self):
+        app = self.app
+        pulls = list(self.ollama.pulls)
+        for bad in ["", "../x", "a b", "x" * 81, "-lead", "a;b", "http://evil.example/x", 5, None, "local:"]:
+            status, body = app.post("/api/local/pull", {"model": bad})
+            self.assertEqual((status, body["code"]), (400, "bad_request"), str(bad)[:20])
+        self.assertEqual(app.post("/api/local/pull", {})[0], 400)
+        self.assertEqual(self.ollama.pulls, pulls)
+
+
+class LocalManageTests(LocalCase):
+    models = [QWEN, {"name": "doomed:1b", "size": 1300000000}, {"name": "Phi4-Mini:latest", "size": 2500000000},
+              {"name": "extra:2b", "size": 2000000000}]
+
+    def test_remove_a_model(self):
+        app = self.app
+        deleted = list(self.ollama.deleted)
+        status, body = app.post("/api/local/remove", {"model": "doomed:1b"})
+        self.assertEqual(status, 200)
+        self.assertNotIn("doomed:1b", [r["id"] for r in body["models"]])
+        self.assertEqual(self.ollama.deleted, deleted + ["doomed:1b"])
+        status, body = app.post("/api/local/remove", {"model": "doomed:1b"})
+        self.assertEqual((status, body["code"], body["error"]), (404, "local_missing", "That model is not installed."))
+        # A chat that used it is told, and nothing is saved.
+        chat = app.new_chat(model="local:doomed:1b")
+        status, body = app.stream(chat, {"text": "still there?"})
+        self.assertEqual((status, body["code"]), (409, "local_missing"))
+        self.assertEqual(app.chat(chat)["messages"], [])
+
+    def test_remove_finds_the_model_without_its_tag_and_takes_the_page_prefix(self):
+        app = self.app
+        self.assertTrue({r["id"]: r for r in self.local()["models"]}["phi4-mini"]["installed"])
+        self.assertEqual(app.post("/api/local/remove", {"model": "phi4-mini"})[0], 200)
+        self.assertFalse({r["id"]: r for r in self.local()["models"]}["phi4-mini"]["installed"])
+        self.assertEqual(app.post("/api/local/remove", {"model": "local:extra:2b"})[0], 200)
+        self.assertEqual(self.ollama.deleted[-2:], ["phi4-mini", "extra:2b"])
+
+    def test_remove_checks_the_name(self):
+        app = self.app
+        deleted = list(self.ollama.deleted)
+        for bad in ["", "../x", "a b", 5, None]:
+            status, body = app.post("/api/local/remove", {"model": bad})
+            self.assertEqual((status, body["code"]), (400, "bad_request"), str(bad))
+        self.assertEqual(app.post("/api/local/remove", {})[0], 400)
+        self.assertEqual(self.ollama.deleted, deleted)
+
+    def test_unload_frees_the_memory(self):
+        app = self.app
+        chat = app.new_chat(model="local:qwen3:4b")
+        app.ask(chat, "load it")
+        self.assertEqual(self.local()["loaded"], [{"id": "qwen3:4b", "label": "Qwen3 4B"}])
+        status, body = app.post("/api/local/unload")
+        self.assertEqual((status, body["loaded"]), (200, []))
+        self.assertEqual(self.ollama.unloaded[-1:], ["qwen3:4b"])
+        self.assertEqual(self.ollama.loaded, [])
+
+
+class LocalOffTests(unittest.TestCase):
+    """Ollama is not there, or not running."""
+
+    def start(self, port, exe, **extra):
+        env = {"AETHER_OLLAMA_BASE": "http://127.0.0.1:%d" % port, "AETHER_RAM_GB": "16", "AETHER_OLLAMA_EXE": str(exe)}
+        env.update(extra)
+        app = Server(env=env)
+        self.addCleanup(app.close)
+        return app
+
+    def test_ollama_is_not_installed(self):
+        app = self.start(free_port(), temp_root / "nowhere" / "ollama.exe")
+        status, body = app.get("/api/local")
+        self.assertEqual(status, 200)
+        self.assertEqual(body["engine"], {"state": "missing", "version": ""})
+        self.assertEqual(body["ram"]["totalGb"], 16)
+        self.assertEqual([r["id"] for r in body["models"]], CATALOG)
+        self.assertEqual([r["id"] for r in body["models"] if r["installed"]], [])
+        self.assertEqual(body["loaded"], [])
+        self.assertEqual(fits(body)["great"], CATALOG[:7])  # the advice does not need Ollama
+        for action, body_in in [("pull", {"model": "qwen3:4b"}), ("remove", {"model": "qwen3:4b"}), ("unload", {})]:
+            status, answer = app.post("/api/local/" + action, body_in)
+            self.assertEqual((status, answer["code"]), (409, "local_off"), action)
+        status, answer = app.post("/api/local/start")
+        self.assertEqual((status, answer["code"]), (404, "local_off"))
+        self.assertEqual(answer["error"], "Ollama is not installed on this PC. Install it first, then press Check again.")
+        # A chat on a local model says so at once, saves nothing, and Claude chats are not affected.
+        chat = app.new_chat(model="local:qwen3:4b")
+        status, answer = app.stream(chat, {"text": "hello?"})
+        self.assertEqual((status, answer["code"]), (409, "local_off"))
+        self.assertEqual(answer["error"], "Ollama is not installed on this PC. Open Settings, then Local AI, to get it.")
+        self.assertEqual(app.chat(chat)["messages"], [])
+        app.save_key()
+        self.assertEqual(app.ask(app.new_chat(), "Claude still works")[-1]["t"], "done")
+
+    def test_ollama_is_installed_but_not_running_and_cannot_be_started(self):
+        not_a_program = temp_root / "not-ollama.exe"
+        not_a_program.write_text("this is not a program", encoding="utf-8")
+        app = self.start(free_port(), not_a_program)
+        self.assertEqual(app.get("/api/local")[1]["engine"], {"state": "stopped", "version": ""})
+        status, answer = app.post("/api/local/start")
+        self.assertEqual((status, answer["code"]), (500, "local_off"))
+        self.assertEqual(answer["error"], "Ollama could not be started. Open it from the Start menu instead.")
+        # Installed but not running says "start it" (not "install it"), and saves nothing.
+        chat = app.new_chat(model="local:qwen3:4b")
+        status, answer = app.stream(chat, {"text": "hello?"})
+        self.assertEqual((status, answer["code"]), (409, "local_off"))
+        self.assertEqual(answer["error"], "Ollama is not running. Open Settings, then Local AI, to start it.")
+        self.assertEqual(app.chat(chat)["messages"], [])
+
+    def test_start_launches_ollama_and_waits_until_it_answers(self):
+        # hostname.exe stands in for ollama.exe: it exits at once. The stand-in server only appears
+        # a moment later, like Ollama taking a while to wake up.
+        program = r"C:\Windows\System32\hostname.exe"
+        port = free_port()
+        app = self.start(port, program)
+        self.assertEqual(app.get("/api/local")[1]["engine"]["state"], "stopped")
+        late = []
+        timer = threading.Timer(1.5, lambda: late.append(FakeOllama(port=port)))
+        timer.start()
+        self.addCleanup(lambda: [s.close() for s in late])
+        self.addCleanup(timer.cancel)
+        started = time.time()
+        status, body = app.post("/api/local/start")
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["engine"]["state"], "running")
+        self.assertGreaterEqual(time.time() - started, 1.0)
+        self.assertLess(time.time() - started, 11.0)
+
+
 class OfflineTests(unittest.TestCase):
     def test_data_goes_to_the_user_folder_by_default(self):
         home = Path(tempfile.mkdtemp(dir=temp_root))
@@ -752,6 +1674,15 @@ class OfflineTests(unittest.TestCase):
             done = subprocess.run([str(EXE), "--serve", "--data", str(data)], env=env, timeout=20)
             self.assertEqual(done.returncode, 1, base)
             self.assertIn("127.0.0.1", (data / "startup-error.log").read_text(encoding="utf-8"), base)
+            self.assertFalse((data / "run.json").exists(), base)
+
+    def test_a_stand_in_ollama_must_be_on_this_pc(self):
+        for base in ["https://127.0.0.1:1", "http://192.0.2.1:80", "http://localhost.example.com", "nonsense"]:
+            data = Path(tempfile.mkdtemp(dir=temp_root))
+            env = dict(os.environ, AETHER_API_BASE=fake.url, AETHER_OLLAMA_BASE=base)
+            done = subprocess.run([str(EXE), "--serve", "--data", str(data)], env=env, timeout=20)
+            self.assertEqual(done.returncode, 1, base)
+            self.assertIn("AETHER_OLLAMA_BASE", (data / "startup-error.log").read_text(encoding="utf-8"), base)
             self.assertFalse((data / "run.json").exists(), base)
 
     def test_unreachable_api(self):

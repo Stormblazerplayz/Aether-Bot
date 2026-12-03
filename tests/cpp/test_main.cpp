@@ -3,17 +3,22 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <functional>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "config.h"
 #include "json.h"
+#include "local_ai.h"
 #include "messages.h"
 #include "sha256.h"
 #include "store.h"
+#include "todos.h"
 #include "updater.h"
 #include "upstream.h"
 #include "util.h"
@@ -614,6 +619,440 @@ static void test_checksums_and_exes() {
     CHECK(read_file(fs::path(me), bytes) && looks_like_x64_exe(bytes.substr(0, 4096)));
 }
 
+// ---------------------------------------------------------------- to-do lists
+
+using Shape = std::vector<std::pair<std::string, bool>>;
+
+static Shape shape(const TodoList& list) {
+    Shape out;
+    for (const TodoItem& item : list) out.emplace_back(item.text, item.done);
+    return out;
+}
+
+static bool same(const TodoList& list, const Shape& want) { return shape(list) == want; }
+
+static bool ends_with(const std::string& text, const std::string& tail) {
+    return text.size() >= tail.size() && text.compare(text.size() - tail.size(), tail.size(), tail) == 0;
+}
+
+static void test_todo_blocks() {
+    const TodoList none;
+    CHECK(same(parse_todo_block("- [ ] Draw the board\n- [x] Read the rules\n", none),
+               {{"Draw the board", false}, {"Read the rules", true}}));
+    CHECK(same(parse_todo_block("\r\n- [ ] Draw the board\r\n- [x] Read the rules\r\n", none),
+               {{"Draw the board", false}, {"Read the rules", true}}));
+    CHECK(parse_todo_block("", none).empty());
+    CHECK(parse_todo_block("\n\n  \n", none).empty());
+
+    // Every way a small model writes a task.
+    CHECK(same(parse_todo_block("* [X] Upper\n+ [ ] Plus\n\xE2\x80\xA2 Bullet\n1. Numbered\n2) Paren\n"
+                                "[\xE2\x9C\x93] Tick\n[\xE2\x9C\x94] Heavy\n~~Struck~~\n- ~~Old~~\n**Bold task**\n"
+                                "Plain line\n-[x]no space\n\t- [ ] Indented\n",
+                                none),
+               {{"Upper", true}, {"Plus", false}, {"Bullet", false}, {"Numbered", false}, {"Paren", false},
+                {"Tick", true}, {"Heavy", true}, {"Struck", true}, {"Old", true}, {"Bold task", false},
+                {"Plain line", false}, {"no space", true}, {"Indented", false}}));
+    // Fences, headings and empty boxes are not tasks. A bullet makes a line a task even if it ends in a colon.
+    CHECK(same(parse_todo_block("```\n- [ ] Real task\n```\n~~~\n", none), {{"Real task", false}}));
+    CHECK(same(parse_todo_block("Tasks:\n- [ ] A\n- Steps:\n", none), {{"A", false}, {"Steps:", false}}));
+    CHECK(parse_todo_block("- [ ]\n- [x]   \n-\n- \n---\n***\n___\n===\n\xE2\x80\xA2\n+ \n", none).empty());
+    // Spaces inside a task are collapsed, and a task whose words match an earlier one is a repeat.
+    CHECK(same(parse_todo_block("- [ ] a  b\n- [x] A B \n- [ ] A\xC2\xA0" "B\n- [ ] c\n", none), {{"a b", false}, {"c", false}}));
+    CHECK(same(parse_todo_block("- [ ] Same\n- [x] same  \n- [ ] SAME\n", none), {{"Same", false}}));
+
+    // Limits: 40 tasks, 160 characters each, whole characters only.
+    std::string many;
+    for (int i = 0; i < 50; ++i) many += "- [ ] task " + std::to_string(i) + "\n";
+    TodoList forty = parse_todo_block(many, none);
+    CHECK(forty.size() == 40);
+    CHECK(forty.back().text == "task 39");
+    std::set<std::string> ids;
+    for (const TodoItem& t : forty) ids.insert(t.id);
+    CHECK(ids.size() == 40);
+    for (const TodoItem& t : forty) CHECK(is_hex_id(t.id));
+    TodoList long_one = parse_todo_block("- [ ] " + std::string(300, 'x') + "\n", none);
+    CHECK(long_one.size() == 1 && long_one[0].text == std::string(160, 'x'));
+    std::string accents;
+    for (int i = 0; i < 200; ++i) accents += "\xC3\xA9";
+    TodoList cut_accents = parse_todo_block("- [ ] " + accents + "\n", none);
+    CHECK(cut_accents.size() == 1 && cut_accents[0].text.size() == 320 && utf8_count(cut_accents[0].text) == 160);
+
+    // A task keeps its id while its words stay the same; a new task gets a new one.
+    TodoList before = parse_todo_block("- [ ] Draw\n- [ ] Paint\n- [ ] Draw\n", none);
+    CHECK(before.size() == 2);
+    TodoList after = parse_todo_block("- [x] paint\n- [ ] DRAW  \n- [ ] New\n- [ ] new\n", before);
+    CHECK(same(after, {{"paint", true}, {"DRAW", false}, {"New", false}}));
+    CHECK(after[0].id == before[1].id);
+    CHECK(after[1].id == before[0].id);
+    CHECK(after[2].id != before[0].id && after[2].id != before[1].id && is_hex_id(after[2].id));
+    TodoList reworded = parse_todo_block("- [ ] Paint the board\n", before);
+    CHECK(reworded.size() == 1 && reworded[0].id != before[0].id && reworded[0].id != before[1].id);
+    // An id is never given out twice, even when the old list had the same words twice.
+    TodoList twins = todos_from_json(parse(R"([{"id":"11111111111111111111111111111111","text":"Twin"},
+                                               {"id":"22222222222222222222222222222222","text":"twin"}])"));
+    CHECK(twins.size() == 2);
+    CHECK(parse_todo_block("- [ ] twin\n", twins)[0].id == twins[0].id);
+}
+
+static void test_todo_json() {
+    const std::string a = "0123456789abcdef0123456789abcdef";
+    TodoList list = todos_from_json(parse(
+        R"([{"id":")" + a + R"(","text":"  a \n b ","done":true},{"id":")" + a + R"(","text":"dup id"},{"text":""},5,
+            {"text":"c","done":"yes"},{"id":"nope","text":"d"},{"id":"ABCDEF0123456789ABCDEF0123456789","text":"upper id"}])"));
+    CHECK(same(list, {{"a b", true}, {"dup id", false}, {"c", false}, {"d", false}, {"upper id", false}}));
+    CHECK(list[0].id == a);
+    std::set<std::string> ids;
+    for (const TodoItem& t : list) {
+        ids.insert(t.id);
+        CHECK(is_hex_id(t.id));
+    }
+    CHECK(ids.size() == 5);
+    CHECK(todos_from_json(parse("{}")).empty());
+    CHECK(todos_from_json(parse("null")).empty());
+    CHECK(todos_from_json(parse("\"text\"")).empty());
+    std::string fifty = "[";
+    for (int i = 0; i < 50; ++i) fifty += std::string(i ? "," : "") + "{\"text\":\"t" + std::to_string(i) + "\"}";
+    CHECK(todos_from_json(parse(fifty + "]")).size() == 40);
+
+    // Written out and read back, a list is the same list.
+    Json written = todos_to_json(list);
+    CHECK(written.is_array() && written.size() == 5);
+    CHECK(written.items()[0].get_str("id") == a && written.items()[0].at("done").boolean());
+    TodoList again = todos_from_json(written);
+    CHECK(again.size() == list.size());
+    for (size_t i = 0; i < again.size() && i < list.size(); ++i) {
+        CHECK(again[i].id == list[i].id && again[i].text == list[i].text && again[i].done == list[i].done);
+    }
+
+    // What the page may send.
+    TodoList out;
+    std::string problem;
+    CHECK(todos_from_page(parse(R"([{"text":"ok","done":false},{"text":"no flag"},{"text":"  ","done":true}])"), out, problem));
+    CHECK(same(out, {{"ok", false}, {"no flag", false}}));
+    CHECK(todos_from_page(parse("[]"), out, problem) && out.empty());
+    for (const char* bad : {"{}", "null", "\"x\"", "[5]", "[\"x\"]", R"([{"done":true}])", R"([{"text":5,"done":false}])",
+                            R"([{"text":"a","done":"yes"}])", R"([{"text":"a","done":1}])", R"([{"text":null}])"}) {
+        problem.clear();
+        CHECK(!todos_from_page(parse(bad), out, problem));
+        CHECK(!problem.empty());
+    }
+    CHECK(!todos_from_page(parse("{}"), out, problem) && problem == "The to-do list must be a list of tasks.");
+    CHECK(!todos_from_page(parse("[5]"), out, problem) && problem == "Each task needs text and a done flag.");
+    std::string forty_one = "[";
+    for (int i = 0; i < 41; ++i) forty_one += std::string(i ? "," : "") + R"({"text":"x","done":false})";
+    CHECK(!todos_from_page(parse(forty_one + "]"), out, problem));
+    CHECK(problem == "That is too many tasks. A list holds 40 at most.");
+    std::string forty = "[";
+    for (int i = 0; i < 40; ++i) forty += std::string(i ? "," : "") + R"({"text":"x","done":false})";
+    CHECK(todos_from_page(parse(forty + "]"), out, problem) && out.size() == 40);
+
+    // What the bot is told.
+    TodoList two = {{"11111111111111111111111111111111", "Draw", false}, {"22222222222222222222222222222222", "Paint", true}};
+    CHECK(todo_lines(two) == "- [ ] Draw\n- [x] Paint\n");
+    CHECK(todo_lines({}).empty());
+    const std::string empty_rules = todo_instructions({});
+    const std::string rules = todo_instructions(two);
+    CHECK(empty_rules.rfind("To-do list:", 0) == 0 && rules.rfind("To-do list:", 0) == 0);
+    CHECK(empty_rules.find("<todos>\n- [ ] First task\n- [x] A finished task\n</todos>") != std::string::npos);
+    CHECK(ends_with(empty_rules, "The list right now is empty."));
+    CHECK(ends_with(rules, "The list right now:\n- [ ] Draw\n- [x] Paint"));
+}
+
+// ---------------------------------------------------------------- cutting blocks out of a stream
+
+struct Cut {
+    std::string shown;
+    std::vector<std::string> blocks;
+    bool operator==(const Cut& other) const { return shown == other.shown && blocks == other.blocks; }
+};
+
+static Cut run_filter(TagFilter filter, const std::vector<std::string>& pieces, bool done) {
+    Cut out;
+    for (const std::string& piece : pieces) out.shown += filter.feed(piece);
+    out.shown += filter.finish(done);
+    out.blocks = filter.blocks();
+    return out;
+}
+
+struct FilterCase {
+    const char* name;
+    bool think;  // the <think> filter instead of the <todos> one
+    std::string text;
+    bool done;
+    Cut want;
+};
+
+static void test_tag_filter() {
+    const std::vector<FilterCase> cases = {
+        {"block at the end", false, "Here is the plan.\n\n<todos>\n- [ ] A\n- [x] B\n</todos>", true,
+         {"Here is the plan.\n\n", {"\n- [ ] A\n- [x] B\n"}}},
+        {"block in the middle", false, "Before.\n<todos>\n- [ ] M\n</todos>\nAfter.", true,
+         {"Before.\nAfter.", {"\n- [ ] M\n"}}},
+        {"block only", false, "<todos>\n- [ ] x\n</todos>", true, {"", {"\n- [ ] x\n"}}},
+        {"blank space after the block goes", false, "<todos>\n- [ ] x\n</todos>\n\n\n  Answer", true,
+         {"Answer", {"\n- [ ] x\n"}}},
+        {"two blocks", false, "One\n<todos>\n- [ ] a\n</todos>\nTwo\n<todos>\n- [ ] b\n</todos>\nEnd", true,
+         {"One\nTwo\nEnd", {"\n- [ ] a\n", "\n- [ ] b\n"}}},
+        {"a block straight after a block", false, "Plan\n<todos>\n- [ ] a\n</todos><todos>\n- [ ] b\n</todos>", true,
+         {"Plan\n", {"\n- [ ] a\n", "\n- [ ] b\n"}}},
+        {"text on the line of a block's end", false, "<todos>\n- [ ] a\n</todos> then <todos>not a block</todos>", true,
+         {"then <todos>not a block</todos>", {"\n- [ ] a\n"}}},
+        {"empty block", false, "Cleared.\n<todos></todos>", true, {"Cleared.\n", {""}}},
+        {"upper case tags", false, "<TODOS>\n- [ ] x\n</Todos>", true, {"", {"\n- [ ] x\n"}}},
+        {"indented tag still starts a line", false, "  <todos>\n- [ ] x\n</todos>", true, {"  ", {"\n- [ ] x\n"}}},
+        {"mention inside a sentence", false, "Use the <todos> tag, like <todos>this</todos> in a sentence.", true,
+         {"Use the <todos> tag, like <todos>this</todos> in a sentence.", {}}},
+        {"closing tag alone", false, "text </todos> more", true, {"text </todos> more", {}}},
+        {"no tags at all", false, "No block here.\nJust two lines.", true, {"No block here.\nJust two lines.", {}}},
+        {"half a tag at the end is let go", false, "Hello <tod", true, {"Hello <tod", {}}},
+        {"a lone angle bracket", false, "a < b and <", true, {"a < b and <", {}}},
+        {"never closed, reply ended", false, "Start\n<todos>\n- [ ] x", true, {"Start\n", {"\n- [ ] x"}}},
+        {"never closed, reply stopped", false, "Start\n<todos>\n- [ ] x", false, {"Start\n", {}}},
+        {"closing tag cut off, reply ended", false, "Start\n<todos>\n- [ ] x\n</tod", true, {"Start\n", {"\n- [ ] x\n"}}},
+        {"thinking is cut anywhere in a line", true, "Well <think>secret</think> done", true, {"Well done", {"secret"}}},
+        {"thinking first", true, "<think>secret</think>\n\nAnswer", true, {"Answer", {"secret"}}},
+        {"thinking never closed", true, "<think>still going", false, {"", {}}},
+    };
+    for (const FilterCase& c : cases) {
+        const auto make = [&] { return c.think ? make_think_filter() : make_todo_filter(); };
+        const Cut whole = run_filter(make(), {c.text}, c.done);
+        if (!(whole == c.want)) std::printf("  case '%s': got [%s] and %zu blocks\n", c.name, whole.shown.c_str(), whole.blocks.size());
+        CHECK(whole == c.want);
+        // Cut in two at every place, in three at every pair of places, and one character at a time.
+        size_t bad_two = 0, bad_three = 0;
+        std::string first_bad;
+        for (size_t i = 0; i <= c.text.size(); ++i) {
+            if (!(run_filter(make(), {c.text.substr(0, i), c.text.substr(i)}, c.done) == c.want)) {
+                if (bad_two++ == 0) first_bad = "two pieces cut at " + std::to_string(i);
+            }
+            for (size_t j = i; j <= c.text.size(); ++j) {
+                if (!(run_filter(make(), {c.text.substr(0, i), c.text.substr(i, j - i), c.text.substr(j)}, c.done) == c.want)) {
+                    if (bad_three++ == 0) first_bad = "three pieces cut at " + std::to_string(i) + " and " + std::to_string(j);
+                }
+            }
+        }
+        std::vector<std::string> single;
+        for (char ch : c.text) single.push_back(std::string(1, ch));
+        const bool one_by_one = run_filter(make(), single, c.done) == c.want;
+        if (bad_two || bad_three || !one_by_one) {
+            std::printf("  case '%s': %zu bad two-piece cuts, %zu bad three-piece cuts, one by one %s (first: %s)\n", c.name,
+                        bad_two, bad_three, one_by_one ? "ok" : "BAD", first_bad.c_str());
+        }
+        CHECK(bad_two == 0);
+        CHECK(bad_three == 0);
+        CHECK(one_by_one);
+    }
+    // Nothing is left over after finishing, so a filter can be asked twice.
+    TagFilter filter = make_todo_filter();
+    filter.feed("a\n<todos>\n- [ ] x\n</todos>");
+    CHECK(filter.finish(true).empty() && filter.finish(true).empty());
+    CHECK(filter.blocks().size() == 1);
+}
+
+// ---------------------------------------------------------------- Local AI
+
+static void test_local_rules() {
+    // What fits: at most 55% of the memory is great, at most 65% is "close other apps", more is no.
+    CHECK(fit_for(8.7, 16) == Fit::Great);
+    CHECK(fit_for(8.9, 16) == Fit::Ok);
+    CHECK(fit_for(10.3, 16) == Fit::Ok);
+    CHECK(fit_for(10.5, 16) == Fit::No);
+    CHECK(fit_for(0, 16) == Fit::Great);
+    CHECK(fit_for(5, 0) == Fit::Ok);   // memory unknown: neither a promise nor a refusal
+    CHECK(fit_for(5, -1) == Fit::Ok);
+    CHECK(std::string(fit_name(Fit::Great)) == "great" && std::string(fit_name(Fit::Ok)) == "ok" &&
+          std::string(fit_name(Fit::No)) == "no");
+    CHECK(std::abs(budget_gb(16) - 8.8) < 1e-9);
+    CHECK(std::abs(budget_gb(0)) < 1e-9);
+    CHECK(std::abs(estimate_need_gb(0) - 1.5) < 1e-9);
+    CHECK(std::abs(estimate_need_gb(4100000000LL) - 5.805) < 1e-9);
+
+    // The list on offer.
+    CHECK(kLocalCatalogSize == 11);
+    std::set<std::string> seen;
+    double last_need = 0;
+    for (const CatalogModel& m : kLocalCatalog) {
+        CHECK(config::is_local_tag(m.id));
+        CHECK(seen.insert(canonical_tag(m.id)).second);       // no model twice
+        CHECK(m.need_gb > last_need);                          // smallest first
+        CHECK(m.download_gb < m.need_gb && m.download_gb > 0);
+        CHECK(m.label[0] != '\0' && m.note[0] != '\0');
+        last_need = m.need_gb;
+    }
+    // On a 16 GB PC: 7 great, 1 close-other-apps, 3 too big.
+    int great = 0, ok = 0, no = 0;
+    for (const CatalogModel& m : kLocalCatalog) {
+        Fit f = fit_for(m.need_gb, 16);
+        great += f == Fit::Great;
+        ok += f == Fit::Ok;
+        no += f == Fit::No;
+    }
+    CHECK(great == 7 && ok == 1 && no == 3);
+    CHECK(fit_for(find_catalog_model("qwen3:8b")->need_gb, 16) == Fit::Great);
+    CHECK(fit_for(find_catalog_model("gemma3:12b")->need_gb, 16) == Fit::Ok);
+    CHECK(fit_for(find_catalog_model("qwen3:14b")->need_gb, 16) == Fit::No);
+
+    CHECK(canonical_tag("Qwen3:4B") == "qwen3:4b");
+    CHECK(canonical_tag("phi4-mini") == "phi4-mini:latest");
+    CHECK(canonical_tag("Phi4-Mini:Latest") == "phi4-mini:latest");
+    CHECK(canonical_tag("hf.co/User/Model") == "hf.co/user/model:latest");
+    CHECK(canonical_tag("hf.co/user/model:Q4_K_M") == "hf.co/user/model:q4_k_m");
+    CHECK(canonical_tag("registry:5000/x") == "registry:5000/x:latest");  // a port is not a version
+    CHECK(find_catalog_model("QWEN3:4B") && std::string(find_catalog_model("QWEN3:4B")->id) == "qwen3:4b");
+    CHECK(find_catalog_model("phi4-mini:latest") && std::string(find_catalog_model("phi4-mini:latest")->id) == "phi4-mini");
+    CHECK(!find_catalog_model("nothing") && !find_catalog_model("") && !find_catalog_model("qwen3"));
+
+    CHECK(recommended_tag(16) == "qwen3:4b");
+    CHECK(recommended_tag(64) == "qwen3:4b");
+    CHECK(recommended_tag(8) == "qwen3:4b");
+    CHECK(recommended_tag(6) == "llama3.2:3b");
+    CHECK(recommended_tag(4) == "llama3.2:1b");
+    CHECK(recommended_tag(3).empty());
+    CHECK(recommended_tag(0).empty());
+
+    // Ollama's words, in the page's.
+    CHECK(local_error(500, "model requires more system memory (12.3 GiB) than is available (9.1 GiB)").kind == "local_memory");
+    CHECK(local_error(500, "unable to allocate CUDA0 buffer").kind == "local_memory");
+    CHECK(local_error(500, "Out of Resources").kind == "local_memory");
+    CHECK(local_error(404, "").kind == "local_missing");
+    CHECK(local_error(500, "model 'x' not found, try pulling it first").kind == "local_missing");
+    CHECK(local_error(500, "Please TRY PULLING it").kind == "local_missing");
+    CHECK(local_error(500, "memory and not found").kind == "local_memory");  // memory wins: it is the thing to fix
+    UpstreamError plain = local_error(500, "  llama runner\nprocess   has terminated ");
+    CHECK(plain.kind == "local" && plain.message == "llama runner process has terminated");
+    UpstreamError bare = local_error(502, "");
+    CHECK(bare.kind == "local" && bare.message == "Ollama answered with HTTP 502.");
+    UpstreamError huge = local_error(500, std::string(600, 'z'));
+    CHECK(huge.kind == "local" && utf8_count(huge.message) == 240 && ends_with(huge.message, "\xE2\x80\xA6"));
+
+    CHECK(pull_message("pulling manifest") == "Getting ready");
+    CHECK(pull_message("pulling 6a0746a1ec1a") == "Downloading");
+    CHECK(pull_message("downloading something") == "Downloading");
+    CHECK(pull_message("verifying sha256 digest") == "Checking the download");
+    CHECK(pull_message("writing manifest") == "Almost done");
+    CHECK(pull_message("removing any unused layers") == "Tidying up");
+    CHECK(pull_message("success") == "Done" && pull_message("SUCCESS") == "Done");
+    CHECK(pull_message("something odd") == "Working" && pull_message("") == "Working");
+
+    // Model names.
+    const std::string eighty(80, 'a');
+    for (const std::string& good : std::vector<std::string>{"qwen3:4b", "a", "A", "0", eighty, "hf.co/user/model_x:Q4_K_M",
+                                                              "Name@v1+x", "a-b.c"}) {
+        CHECK(config::is_local_tag(good));
+    }
+    for (const char* bad : {"", "-a", ".a", "_a", ":a", "/a", "a..b", "a//b", "a b", "a\n", "a;b", "a\\b", "\xC3\xA9", "a?"}) {
+        CHECK(!config::is_local_tag(bad));
+    }
+    CHECK(!config::is_local_tag(std::string(81, 'a')));
+    CHECK(config::is_local_model("local:qwen3:4b") && !config::is_local_model("local:") && !config::is_local_model("qwen3:4b"));
+    CHECK(!config::is_local_model("local:../x") && !config::is_local_model("LOCAL:qwen3:4b") && !config::is_local_model("local"));
+    CHECK(config::local_tag_of("local:qwen3:4b") == "qwen3:4b");
+    CHECK(config::is_any_model("claude-haiku-5-5") && config::is_any_model("local:x") && !config::is_any_model("gpt-4") &&
+          !config::is_any_model(""));
+}
+
+// Feeds chunked data in the pieces given. False if the decoder said the data is damaged.
+static bool decode(const std::vector<std::string>& pieces, std::string& out, bool& finished) {
+    ChunkedDecoder decoder;
+    out.clear();
+    for (const std::string& piece : pieces) {
+        if (!decoder.feed(piece, [&](std::string_view data) { out.append(data); })) return false;
+    }
+    finished = decoder.finished();
+    return true;
+}
+
+static void test_local_http_pieces() {
+    const std::string body = "5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n";
+    std::string out;
+    bool finished = false;
+    CHECK(decode({body}, out, finished) && out == "hello world" && finished);
+    size_t bad = 0;
+    for (size_t i = 0; i <= body.size(); ++i) {
+        if (!(decode({body.substr(0, i), body.substr(i)}, out, finished) && out == "hello world" && finished)) ++bad;
+    }
+    CHECK(bad == 0);
+    std::vector<std::string> bytes;
+    for (char c : body) bytes.push_back(std::string(1, c));
+    CHECK(decode(bytes, out, finished) && out == "hello world" && finished);
+    // Any odd cut, with a fixed seed so a failure can be repeated.
+    uint32_t seed = 12345;
+    size_t bad_random = 0;
+    for (int round = 0; round < 300; ++round) {
+        std::vector<std::string> pieces;
+        for (size_t at = 0; at < body.size();) {
+            seed = seed * 1664525u + 1013904223u;
+            size_t take = 1 + (seed >> 16) % 9;
+            pieces.push_back(body.substr(at, take));
+            at += take;
+        }
+        if (!(decode(pieces, out, finished) && out == "hello world" && finished)) ++bad_random;
+    }
+    CHECK(bad_random == 0);
+
+    CHECK(decode({"5;ext=1\r\nhello\r\n0\r\n\r\n"}, out, finished) && out == "hello" && finished);   // a chunk extension
+    CHECK(decode({"A\r\n0123456789\r\n0\r\n\r\n"}, out, finished) && out == "0123456789" && finished);  // capital hex
+    CHECK(decode({"a\r\n0123456789\r\n0\r\n\r\n"}, out, finished) && out == "0123456789" && finished);
+    CHECK(!decode({"3\n abc\n0\n\n"}, out, finished) && out == " ab");  // data must end with CR LF; the part before it is kept
+    CHECK(decode({"0\r\nX-Trailer: 1\r\n\r\n"}, out, finished) && out.empty() && finished);          // a trailer
+    CHECK(decode({"0\r\n"}, out, finished) && !finished);                                            // the end is not here yet
+    CHECK(decode({"0\r\n", "\r\n"}, out, finished) && finished);
+    CHECK(decode({"2\r\nab\r\n0\r\n\r\nSTRAY"}, out, finished) && out == "ab" && finished);        // nothing is expected after
+    CHECK(decode({"2\r\nab"}, out, finished) && out == "ab" && !finished);                           // cut off: not finished
+    std::string big(4096, 'x');
+    std::vector<std::string> slices;
+    const std::string wire = "1000\r\n" + big + "\r\n0\r\n\r\n";
+    for (size_t at = 0; at < wire.size(); at += 7) slices.push_back(wire.substr(at, 7));
+    CHECK(decode(slices, out, finished) && out == big && finished);
+    for (const char* damaged : {"zz\r\n", "\r\n", "123456789\r\n", "-1\r\n", "5\r\nhelloXX"}) {
+        CHECK(!decode({damaged}, out, finished));
+    }
+    CHECK(!decode({std::string(100, '1')}, out, finished));  // a size line that never ends
+
+    // One JSON object per line.
+    std::vector<std::string> lines;
+    const auto grab = [&](const std::string& line) { lines.push_back(line); };
+    const std::string text = "one\r\n\r\ntwo\nthree";
+    size_t bad_lines = 0;
+    for (size_t i = 0; i <= text.size(); ++i) {
+        lines.clear();
+        LineSplitter splitter;
+        splitter.feed(text.substr(0, i), grab);
+        splitter.feed(text.substr(i), grab);
+        splitter.flush(grab);
+        if (lines != std::vector<std::string>{"one", "two", "three"}) ++bad_lines;
+    }
+    CHECK(bad_lines == 0);
+    lines.clear();
+    LineSplitter tidy;
+    tidy.feed("\n\n  \nx\r", grab);
+    tidy.flush(grab);
+    CHECK((lines == std::vector<std::string>{"  ", "x"}));
+    lines.clear();
+    LineSplitter flushed;
+    flushed.feed("tail", grab);
+    flushed.flush(grab);
+    flushed.flush(grab);  // a second flush finds nothing
+    CHECK((lines == std::vector<std::string>{"tail"}));
+    lines.clear();
+    LineSplitter long_line;
+    std::string megabyte(1 << 20, 'q');
+    long_line.feed(megabyte + "\n", grab);
+    CHECK(lines.size() == 1 && lines[0].size() == megabyte.size());
+}
+
+static void test_clean_line() {
+    CHECK(clean_line("  a \n b  ", 10) == "a b");
+    CHECK(clean_line("abcdef", 3) == "abc");
+    CHECK(clean_line("abc   def", 4) == "abc");               // cut inside the space: no trailing space is left
+    CHECK(clean_line("\xC3\xA9\xC3\xA9\xC3\xA9", 2) == "\xC3\xA9\xC3\xA9");
+    CHECK(clean_line("a\xE2\x80\x8B" "b", 10) == "ab");        // zero-width space
+    CHECK(clean_line("a\xE2\x80\xAE" "b", 10) == "ab");        // right-to-left override
+    CHECK(clean_line("a\x01" "b", 10) == "ab");
+    CHECK(clean_line("", 10).empty() && clean_line(" \n\t ", 10).empty());
+    CHECK(clean_bot_name("  Pixel\n  bot ") == "Pixel bot");
+}
+
 int main() {
     test_json();
     test_util();
@@ -625,6 +1064,12 @@ int main() {
     test_urls_and_sources();
     test_releases();
     test_checksums_and_exes();
+    test_todo_blocks();
+    test_todo_json();
+    test_tag_filter();
+    test_local_rules();
+    test_local_http_pieces();
+    test_clean_line();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

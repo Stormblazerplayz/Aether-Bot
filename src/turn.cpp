@@ -33,6 +33,11 @@ bool ActiveStreams::cancel(const std::string& chat_id) {
     return true;
 }
 
+bool ActiveStreams::contains(const std::string& chat_id) const {
+    std::lock_guard<std::mutex> guard(lock_);
+    return flags_.count(chat_id) > 0;
+}
+
 void ActiveStreams::cancel_all() {
     std::lock_guard<std::mutex> guard(lock_);
     for (auto& entry : flags_) entry.second->store(true);
@@ -59,7 +64,8 @@ struct Claim {
 }  // namespace
 
 Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::optional<std::string>()>& get_key,
-                const std::string& lightning, const std::string& chat_id, const Json& body) {
+                const LocalCheck& check_local, const std::string& lightning, const std::string& chat_id,
+                const Json& body) {
     const Json* text_value = body.find("text");
     if (text_value && !text_value->is_string()) throw TurnError{400, "The message must be text.", "bad_request"};
     std::string text = text_value ? trim(text_value->str()) : "";
@@ -89,25 +95,55 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
         throw TurnError{400, "Type a message or attach an image.", "bad_request"};
     }
 
+    // Who answers: the chat's model, or its bot's. Decided before anything is saved.
+    const Json first_look = store.get_chat(chat_id);  // throws NotFound
+    std::optional<Json> bot = store.find_bot(first_look.get_str("botId"));
+    if (!bot) bot = store.find_bot(config::kLightningBotId);
+    std::string model = first_look.get_str("model");
+    if (!config::is_any_model(model)) model = bot ? bot->get_str("model") : config::kDefaultModel;
+    const bool local = config::is_local_model(model);
+
     std::optional<std::string> key;
-    try {
-        key = get_key();
-    } catch (const std::exception&) {
-        throw TurnError{500, "The saved key could not be read on this PC. Save it again.", "key_unreadable"};
+    if (local) {
+        if (attachments.size() > 0) {
+            throw TurnError{400, "Local models cannot see pictures yet. Pick a Claude model, or remove the picture.",
+                            "bad_request"};
+        }
+        if (auto problem = check_local(std::string(config::local_tag_of(model)))) throw *problem;
+    } else {
+        try {
+            key = get_key();
+        } catch (const std::exception&) {
+            throw TurnError{500, "The saved key could not be read on this PC. Save it again.", "key_unreadable"};
+        }
+        if (!key) throw TurnError{412, "Add your API key in Settings first.", "no_key"};
     }
-    if (!key) throw TurnError{412, "Add your API key in Settings first.", "no_key"};
 
     Claim claim{active, chat_id, active.add(chat_id)};
     if (!claim.flag) {
         claim.keep = true;  // it belongs to the running turn
-        throw TurnError{409, "Claude is still answering this chat.", "busy"};
+        throw TurnError{409, local ? "The model is still answering this chat." : "Claude is still answering this chat.",
+                        "busy"};
     }
 
     Json chat = store.mutate_chat(chat_id, [&](Json& c) {
-        std::vector<Json>& messages = c.find("messages")->items();
+        const auto messages = [&]() -> std::vector<Json>& { return c.find("messages")->items(); };
         if (regenerate) {
-            if (!messages.empty() && messages.back().get_str("role") == "assistant") messages.pop_back();
-            if (messages.empty() || messages.back().get_str("role") != "user") {
+            if (!messages().empty() && messages().back().get_str("role") == "assistant") {
+                // Take back what that reply did to the to-do list, unless the person has changed it since.
+                const Json* before = messages().back().find("todoBefore");
+                const Json* after = messages().back().find("todoAfter");
+                bool restore = false;
+                Json restored;
+                if (before && after) {
+                    restored = todos_to_json(todos_from_json(*before));
+                    restore = todos_to_json(todos_from_json(c.at("todos"))).dump() ==
+                              todos_to_json(todos_from_json(*after)).dump();
+                }
+                messages().pop_back();
+                if (restore) c.set("todos", std::move(restored));
+            }
+            if (messages().empty() || messages().back().get_str("role") != "user") {
                 throw TurnError{400, "There is no message to answer again.", "bad_request"};
             }
             return;
@@ -118,17 +154,11 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
         message.set("text", text);
         message.set("attachments", attachments);
         message.set("ts", now_iso());
-        messages.push_back(std::move(message));
+        messages().push_back(std::move(message));
         if (c.get_str("title") == kNewChatTitle) {
             c.set("title", !text.empty() ? title_from(text) : "Image: " + attachments.items()[0].get_str("name"));
         }
     });
-
-    // The bot is read now, so an edit to its instructions applies to its older chats too.
-    std::optional<Json> bot = store.find_bot(chat.get_str("botId"));
-    if (!bot) bot = store.find_bot(config::kLightningBotId);
-    std::string model = chat.get_str("model");
-    if (!config::is_model(model)) model = bot ? bot->get_str("model") : config::kDefaultModel;
 
     ImageLoader load = [&](const std::string& id) -> std::optional<std::pair<std::string, std::string>> {
         auto found = store.upload_file(id);
@@ -136,18 +166,33 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
         if (!found || !read_file(*found, bytes)) return std::nullopt;
         return std::make_pair(media_type(narrow(found->extension().wstring()).substr(1)), base64_encode(bytes));
     };
-    Json messages = build_api_messages(chat.at("messages"), load);
+    // A local model reads text only (older pictures become a note), and holds far less in mind.
+    Json messages = local ? build_api_messages(chat.at("messages"), load, 0, config::kLocalHistoryChars)
+                          : build_api_messages(chat.at("messages"), load);
     if (messages.size() == 0) throw TurnError{400, "There is nothing to send yet.", "bad_request"};
 
+    const TodoList todos = todos_from_json(chat.at("todos"));
     Json request = Json::object();
-    request.set("model", model);
+    request.set("model", local ? std::string(config::local_tag_of(model)) : model);
     request.set("max_tokens", config::kMaxOutputTokens);
     request.set("messages", std::move(messages));
+    // The bot is read now, so an edit to its instructions applies to its older chats too.
     std::string system = bot ? bot_instructions(*bot, lightning) : std::string();
-    if (!system.empty()) request.set("system", system);
+    if (!system.empty()) system += "\n\n";
+    system += todo_instructions(todos);
+    request.set("system", system);
 
     claim.keep = true;
-    return Turn{chat_id, new_id(), model, *key, std::move(request), claim.flag};
+    Turn turn;
+    turn.chat_id = chat_id;
+    turn.assistant_id = new_id();
+    turn.model = model;
+    turn.key = key ? *key : std::string();
+    turn.request = std::move(request);
+    turn.cancel = claim.flag;
+    turn.local = local;
+    turn.todos = todos;
+    return turn;
 }
 
 namespace {
@@ -166,7 +211,7 @@ struct Pump {
 
 }  // namespace
 
-void run_turn(Store& store, ActiveStreams& active, const Upstream& upstream, const Turn& turn,
+void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const Turn& turn,
               const std::function<bool(const Json&)>& emit) {
     bool connected = true;
     const auto send = [&](const Json& event) {
@@ -185,11 +230,11 @@ void run_turn(Store& store, ActiveStreams& active, const Upstream& upstream, con
     send(start);
 
     auto pump = std::make_shared<Pump>();
-    std::thread([pump, upstream, key = turn.key, request = turn.request] {
+    std::thread([pump, stream, key = turn.key, request = turn.request, local = turn.local] {
         Usage usage;
         std::optional<UpstreamError> error;
         try {
-            error = upstream.stream(
+            error = stream(
                 key, request,
                 [&](const std::string& piece) {
                     {
@@ -201,7 +246,9 @@ void run_turn(Store& store, ActiveStreams& active, const Upstream& upstream, con
                 },
                 [&] { return pump->cancel.load(); }, usage);
         } catch (const std::exception&) {
-            error = UpstreamError{"other", "Unexpected error while talking to Claude."};
+            error = UpstreamError{local ? "local" : "other",
+                                  local ? "Unexpected error while talking to the local model."
+                                        : "Unexpected error while talking to Claude."};
         }
         std::lock_guard<std::mutex> guard(pump->lock);
         pump->error = error;
@@ -210,7 +257,31 @@ void run_turn(Store& store, ActiveStreams& active, const Upstream& upstream, con
         pump->wake.notify_one();
     }).detach();
 
+    // What the person sees is the reply without its <todos> block, which becomes the list instead.
+    TagFilter todo_filter = make_todo_filter();
+    TodoList todos = turn.todos;
+    bool todos_changed = false;
+    size_t blocks_applied = 0;
     std::string text;
+    const auto show = [&](const std::string& visible) {
+        if (visible.empty()) return;
+        text += visible;
+        Json delta = Json::object();
+        delta.set("t", "delta");
+        delta.set("text", visible);
+        send(delta);
+    };
+    const auto apply_blocks = [&] {
+        while (blocks_applied < todo_filter.blocks().size()) {
+            todos = parse_todo_block(todo_filter.blocks()[blocks_applied++], todos);
+            todos_changed = true;
+            Json event = Json::object();
+            event.set("t", "todos");
+            event.set("todos", todos_to_json(todos));
+            send(event);
+        }
+    };
+
     std::optional<UpstreamError> error;
     Usage usage;
     bool stopped = false;
@@ -229,11 +300,8 @@ void run_turn(Store& store, ActiveStreams& active, const Upstream& upstream, con
             }
         }
         for (const std::string& piece : batch) {
-            text += piece;
-            Json delta = Json::object();
-            delta.set("t", "delta");
-            delta.set("text", piece);
-            send(delta);
+            show(todo_filter.feed(piece));
+            apply_blocks();
         }
         if (done) break;
         if (turn.cancel->load()) {
@@ -242,12 +310,21 @@ void run_turn(Store& store, ActiveStreams& active, const Upstream& upstream, con
             break;
         }
     }
+    // A block that was never closed counts only if the reply ended properly.
+    show(todo_filter.finish(!stopped && !error));
+    apply_blocks();
+    if (todos_changed) text = rtrim(text);
 
     Json message = Json::object();
     message.set("id", turn.assistant_id);
     message.set("role", "assistant");
     message.set("text", text);
     message.set("ts", now_iso());
+    if (todos_changed) {
+        message.set("todosChanged", true);
+        message.set("todoBefore", todos_to_json(turn.todos));  // so Regenerate can put the list back
+        message.set("todoAfter", todos_to_json(todos));
+    }
     if (stopped) message.set("stopped", true);
     if (!stopped && error) {
         message.set("error", error->message);
@@ -261,7 +338,10 @@ void run_turn(Store& store, ActiveStreams& active, const Upstream& upstream, con
         message.set("usage", std::move(u));
     }
     try {
-        store.mutate_chat(turn.chat_id, [&](Json& c) { c.find("messages")->push(message); });
+        store.mutate_chat(turn.chat_id, [&](Json& c) {
+            c.find("messages")->push(message);
+            if (todos_changed) c.set("todos", todos_to_json(todos));
+        });
     } catch (const NotFound&) {
         // The chat was deleted while the reply was being written.
     } catch (const std::exception&) {

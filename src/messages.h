@@ -31,6 +31,10 @@ std::string title_from(std::string_view text);
 // A safe attachment name: printable characters only, 80 at most.
 std::string clean_name(const Json* value);
 
+// A safe single line: printable characters, single spaces, at most max_chars characters.
+// Empty if nothing is left.
+std::string clean_line(std::string_view raw, size_t max_chars);
+
 // A safe bot name: printable characters, single spaces, at most 40. Empty if nothing is left.
 std::string clean_bot_name(std::string_view raw);
 

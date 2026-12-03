@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "config.h"
+#include "todos.h"
 #include "util.h"
 
 namespace aether {
@@ -43,7 +44,7 @@ static Json tidy_bot(const Json& saved) {
     std::string builtin = id == config::kLightningBotId ? "lightning" : id == config::kClaudeBotId ? "claude" : "";
     const Json& instructions = saved.at("instructions");
     Json bot = new_bot(id, name.empty() ? "Bot" : name, config::is_bot_color(color) ? color : "aqua",
-                       config::is_model(model) ? model : config::kDefaultModel, builtin,
+                       config::is_any_model(model) ? model : config::kDefaultModel, builtin,
                        instructions.is_string() ? instructions : Json());
     bot.set("created", saved.get_str("created"));
     return bot;
@@ -171,6 +172,7 @@ Json Store::create_chat(const std::string& bot_id, const std::string& model) {
     chat.set("created", stamp);
     chat.set("updated", stamp);
     chat.set("messages", Json::array());
+    chat.set("todos", Json::array());
     write_chat(chat);
     return chat;
 }
@@ -182,6 +184,7 @@ Json Store::get_chat(const std::string& id) const {
     const Json* messages = chat.find("messages");
     if (!messages || !messages->is_array()) chat.set("messages", Json::array());
     chat.set("botId", bot_of(chat));
+    chat.set("todos", todos_to_json(todos_from_json(chat.at("todos"))));  // older chats have none
     return chat;
 }
 

@@ -19,6 +19,7 @@
 #include <shellapi.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <stdexcept>
 
 #include "../res/resource.h"
@@ -148,8 +149,22 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             if (!local) throw std::runtime_error("AETHER_API_BASE must be an http://127.0.0.1 address");
             endpoint = *local;
         }
+        // Local AI talks to Ollama on this PC (port 11434). A stand-in on another loopback port is for tests.
+        LocalConfig local;
+        const std::string ollama_base = env_var(L"AETHER_OLLAMA_BASE");
+        if (!ollama_base.empty()) {
+            auto stand_in = parse_loopback_base(ollama_base);
+            if (!stand_in) throw std::runtime_error("AETHER_OLLAMA_BASE must be an http://127.0.0.1 address");
+            local.endpoint = *stand_in;
+        }
+        // Tests: pretend this PC has so many GB of memory, to check what fits.
+        const std::string pretend_ram = env_var(L"AETHER_RAM_GB");
+        if (!pretend_ram.empty()) {
+            const double gb = std::atof(pretend_ram.c_str());
+            if (gb >= 1 && gb <= 1024) local.fake_ram_gb = gb;
+        }
         // Kept alive until the process ends: request threads may still be finishing.
-        App* app = new App(options.data, std::move(assets), Upstream(endpoint), updates);
+        App* app = new App(options.data, std::move(assets), Upstream(endpoint), updates, local);
         std::string error;
         if (!app->start(error)) throw std::runtime_error(error);
         if (updates.enabled) remove_old_exes();  // the previous version, left behind by an update

@@ -868,8 +868,12 @@ void Updater::run_check() {
     {
         std::lock_guard<std::mutex> lock(m_);
         latest_ = label;
-        notes_ = info->notes;
-        page_url_ = info->page_url;
+        // The notes and the page link belong to the version the Restart button installs. An older
+        // download that is already kept keeps its own until the new one has replaced it.
+        if (staged_.version.empty()) {
+            notes_ = info->notes;
+            page_url_ = info->page_url;
+        }
         total_ = info->exe_size > 0 ? info->exe_size : 0;
     }
     const std::string problem = download_and_stage(*info);
@@ -995,6 +999,8 @@ std::string Updater::download_and_stage(const ReleaseInfo& release) {
     }
     std::lock_guard<std::mutex> lock(m_);
     staged_ = {label, staged.filename().string(), expected};
+    notes_ = release.notes;
+    page_url_ = release.page_url;
     return {};
 }
 

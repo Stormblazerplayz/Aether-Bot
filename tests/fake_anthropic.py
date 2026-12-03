@@ -13,6 +13,16 @@ Markers in the last user message choose the behaviour:
   [drop]        starts a reply, then cuts the connection
   [max-tokens]  stops with stop_reason max_tokens
   [refusal]     stop_reason refusal and no text
+  [todos]       a reply that ends with a <todos> block (to-do list), in 5-character pieces
+  [todos-split] the same, one character at a time
+  [todos-more]  a second list: keeps one task, changes the rest
+  [todos-clear] an empty <todos> block
+  [todos-open]  a block that is never closed
+  [todos-mid]   text, a block, then more text
+  [todos-only]  a reply that is nothing but a block
+  [todos-inline] mentions <todos> inside a sentence (it must stay visible)
+  [todos-long]  a closed block, then a long reply (for Stop after the list was sent)
+  [todos-open-long] a block that stays open while a long list keeps coming (for Stop inside a block)
 "Plan a small app..." gets a sample build answer (the README picture). Anything else
 answers "You said: <text>." A key containing "reject" gets 401.
 """
@@ -79,6 +89,14 @@ FILE.write_text(json.dumps(habits))
 
 Next, I can add streaks or a small window for it.
 """
+
+TODO_TEXT = "Here is the plan.\n\n<todos>\n- [ ] Draw the board\n- [ ] Pick a colour\n- [x] Read the rules\n</todos>"
+TODO_MORE = "Done with the first one.\n<todos>\n- [x] Draw the board\n- [ ] Pick a colour\n- [ ] Show the score\n</todos>"
+TODO_OPEN = "Starting.\n<todos>\n- [ ] One\n- [ ] Two"
+TODO_MID = "Before.\n<todos>\n- [ ] Middle task\n</todos>\nAfter."
+TODO_ONLY = "<todos>\n- [ ] Only task\n</todos>"
+TODO_INLINE = "Use the <todos> tag to keep a list, like <todos>this</todos> in a sentence."
+TODO_CLEAR = "Cleared.\n<todos></todos>"
 
 UTF8_TEXT ="Café 東京 — rocket \U0001F680 and family \U0001F468‍\U0001F469‍\U0001F467 done."
 
@@ -283,15 +301,37 @@ class FakeAnthropic:
             pieces = [DEMO[i : i + 6] for i in range(0, len(DEMO), 6)]
         elif "[utf8]" in newest:
             pieces = [UTF8_TEXT]
+        elif "[todos-open-long]" in newest:
+            pieces = ["Starting.\n", "<todos>\n", "- [ ] One\n"] + ["- [ ] Task %02d\n" % i for i in range(80)]
+        elif "[todos-long]" in newest:
+            pieces = [TODO_TEXT[i : i + 5] for i in range(0, len(TODO_TEXT), 5)]
+            pieces += ["\nPart %02d of a long reply. " % i for i in range(80)]
+        elif "[todos-split]" in newest:
+            pieces = list(TODO_TEXT)
+        elif "[todos-more]" in newest:
+            pieces = [TODO_MORE[i : i + 5] for i in range(0, len(TODO_MORE), 5)]
+        elif "[todos-clear]" in newest:
+            pieces = [TODO_CLEAR[i : i + 5] for i in range(0, len(TODO_CLEAR), 5)]
+        elif "[todos-open]" in newest:
+            pieces = [TODO_OPEN[i : i + 5] for i in range(0, len(TODO_OPEN), 5)]
+        elif "[todos-mid]" in newest:
+            pieces = [TODO_MID[i : i + 5] for i in range(0, len(TODO_MID), 5)]
+        elif "[todos-only]" in newest:
+            pieces = [TODO_ONLY[i : i + 5] for i in range(0, len(TODO_ONLY), 5)]
+        elif "[todos-inline]" in newest:
+            pieces = [TODO_INLINE[i : i + 5] for i in range(0, len(TODO_INLINE), 5)]
+        elif "[todos]" in newest:
+            pieces = [TODO_TEXT[i : i + 5] for i in range(0, len(TODO_TEXT), 5)]
         elif "[refusal]" in newest:
             pieces, stop_reason = [], "refusal"
         elif "[max-tokens]" in newest:
             pieces, stop_reason = ["This reply was cut"], "max_tokens"
         else:
             pieces = ["You said: ", (text or "(image)")[:200], "."]
+        slow = "[long]" in newest or "-long]" in newest
         for piece in pieces:
             delta(piece, index)
-            time.sleep(self.delay if "[long]" not in newest else 0.05)
+            time.sleep(0.05 if slow else self.delay)
         event("content_block_stop", {"type": "content_block_stop", "index": index})
         event("message_delta", {"type": "message_delta", "delta": {"stop_reason": stop_reason, "stop_sequence": None},
                                 "usage": {"output_tokens": len(pieces) + 3}})

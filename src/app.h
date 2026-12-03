@@ -14,6 +14,7 @@
 
 #include "http.h"
 #include "json.h"
+#include "local_ai.h"
 #include "store.h"
 #include "turn.h"
 #include "updater.h"
@@ -32,7 +33,8 @@ struct Assets {
 
 class App {
 public:
-    App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream, UpdaterConfig updates = {});
+    App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream, UpdaterConfig updates = {},
+        LocalConfig local = {});
 
     bool start(std::string& error);
     void stop();  // cancels replies in progress and stops the server
@@ -56,6 +58,8 @@ private:
     void bot_action(HttpResponse& res, const std::string& bot_id, const std::string& action, const Json& body);
     void create_chat(HttpResponse& res, const Json& body);
     void install_update(HttpResponse& res);
+    void local_action(HttpResponse& res, const std::string& action, const Json& body);
+    std::optional<TurnError> check_local_model(const std::string& tag);
     Json bot_view(const Json& bot) const;  // a bot as the page sees it
     Json state();
     std::optional<std::string> get_key();  // throws if the saved key cannot be read
@@ -64,6 +68,7 @@ private:
     KeyVault vault_;
     Upstream upstream_;
     Updater updater_;
+    LocalAi local_;
     std::function<void()> quit_;
     Assets assets_;
     std::string token_;

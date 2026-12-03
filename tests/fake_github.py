@@ -21,10 +21,12 @@ publish() options
   exe_url    override the exe's download address (for the refused-address test)
   draft, prerelease, assets (False: a release with no files yet), notes
 publish_status(404) makes the releases call answer with that status instead.
+gh.pace = 0.1 serves the exe slowly, 128 KB per 0.1 s, so a download can be watched (the UI check uses it).
 """
 import hashlib
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 REPO = "Stormblazerplayz/Aether-Bot"
@@ -38,6 +40,7 @@ class FakeGitHub:
         self.files = {}  # path -> bytes
         self.exe_mode = "plain"
         self.api_status = 200
+        self.pace = 0
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -56,6 +59,18 @@ class FakeGitHub:
                 self.end_headers()
                 self.wfile.write(body)
                 self.wfile.flush()
+                self.close_connection = True
+
+            def paced(self, data):
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                for i in range(0, len(data), 128 * 1024):
+                    self.wfile.write(data[i:i + 128 * 1024])
+                    self.wfile.flush()
+                    time.sleep(fake.pace)
                 self.close_connection = True
 
             def do_GET(self):
@@ -78,6 +93,11 @@ class FakeGitHub:
                         return self.reply(404, b"missing", "text/plain")
                     if mode == "short":
                         return self.reply(200, data[: len(data) // 2], length=len(data))
+                    if fake.pace:
+                        try:
+                            return self.paced(data)
+                        except OSError:
+                            return None  # Aether went away
                     return self.reply(200, data)
                 if self.path.startswith("/blob/"):
                     data = fake.files.get("/download" + self.path[len("/blob"):])

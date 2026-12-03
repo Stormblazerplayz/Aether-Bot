@@ -41,12 +41,40 @@ inline constexpr size_t kMaxTextChars = 60000;
 inline constexpr size_t kMaxJsonBytes = 12 * 1024 * 1024;
 inline constexpr size_t kMaxHistoryChars = 400000;
 
+// A model that runs on this PC through Ollama is "local:" plus its Ollama name, like local:qwen3:4b.
+inline constexpr std::string_view kLocalPrefix = "local:";
+inline constexpr size_t kMaxLocalTagChars = 80;
+inline constexpr int kLocalContext = 8192;            // tokens a local model can hold in mind
+inline constexpr int kLocalMaxReply = 4096;           // tokens in one local reply, at most
+inline constexpr size_t kLocalHistoryChars = 20000;   // older messages are dropped past this
+
 inline bool is_model(std::string_view id) {
     for (const Model& m : kModels) {
         if (id == m.id) return true;
     }
     return false;
 }
+
+// An Ollama model name: letters, digits and . _ : / @ + -, no ".." and not starting with a mark.
+inline bool is_local_tag(std::string_view tag) {
+    if (tag.empty() || tag.size() > kMaxLocalTagChars) return false;
+    const auto word = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'); };
+    if (!word(tag.front())) return false;
+    for (char c : tag) {
+        if (!word(c) && c != '.' && c != '_' && c != ':' && c != '/' && c != '@' && c != '+' && c != '-') return false;
+    }
+    return tag.find("..") == std::string_view::npos && tag.find("//") == std::string_view::npos;
+}
+
+inline bool is_local_model(std::string_view id) {
+    return id.substr(0, kLocalPrefix.size()) == kLocalPrefix && is_local_tag(id.substr(kLocalPrefix.size()));
+}
+
+// Any model a chat or a bot may use: a Claude model, or one on this PC.
+inline bool is_any_model(std::string_view id) { return is_model(id) || is_local_model(id); }
+
+// "qwen3:4b" from "local:qwen3:4b".
+inline std::string_view local_tag_of(std::string_view id) { return id.substr(kLocalPrefix.size()); }
 
 inline bool is_bot_color(std::string_view name) {
     for (const char* c : kBotColors) {
