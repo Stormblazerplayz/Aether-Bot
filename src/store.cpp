@@ -24,11 +24,13 @@ static std::string bot_of(const Json& chat) {
 }
 
 static Json new_bot(const std::string& id, const std::string& name, const std::string& color,
-                    const std::string& model, const std::string& builtin, Json instructions) {
+                    const std::string& icon, const std::string& model, const std::string& builtin,
+                    Json instructions) {
     Json bot = Json::object();
     bot.set("id", id);
     bot.set("name", name);
     bot.set("color", color);
+    bot.set("icon", icon);
     bot.set("model", model);
     bot.set("builtin", builtin);
     bot.set("instructions", std::move(instructions));
@@ -41,10 +43,17 @@ static Json tidy_bot(const Json& saved) {
     std::string id = saved.get_str("id");
     std::string name = trim(saved.get_str("name"));
     std::string color = saved.get_str("color");
+    std::string icon = saved.get_str("icon");
     std::string model = saved.get_str("model");
     std::string builtin = id == config::kLightningBotId ? "lightning" : id == config::kClaudeBotId ? "claude" : "";
+    // A bot saved before icons existed (or with a name this version does not know) gets its usual one.
+    if (!config::is_bot_icon(icon)) {
+        icon = builtin == "lightning" ? config::kLightningIcon
+               : builtin == "claude"  ? config::kClaudeIcon
+                                      : config::kFallbackIcon;
+    }
     const Json& instructions = saved.at("instructions");
-    Json bot = new_bot(id, name.empty() ? "Bot" : name, config::is_bot_color(color) ? color : "aqua",
+    Json bot = new_bot(id, name.empty() ? "Bot" : name, config::is_bot_color(color) ? color : "aqua", icon,
                        config::is_any_model(model) ? model : config::kDefaultModel, builtin,
                        instructions.is_string() ? instructions : Json());
     bot.set("created", saved.get_str("created"));
@@ -82,11 +91,13 @@ Json Store::bots() {
         }
     }
     if (!has_lightning) {
-        list.items().insert(list.items().begin(), new_bot(config::kLightningBotId, "Lightning", "aqua",
-                                                          config::kDefaultModel, "lightning", Json()));
+        list.items().insert(list.items().begin(),
+                            new_bot(config::kLightningBotId, "Lightning", "aqua", config::kLightningIcon,
+                                    config::kDefaultModel, "lightning", Json()));
     }
     if (!parsed) {
-        list.push(new_bot(config::kClaudeBotId, "Claude", "blue", config::kDefaultModel, "claude", Json()));
+        list.push(new_bot(config::kClaudeBotId, "Claude", "blue", config::kClaudeIcon, config::kDefaultModel,
+                          "claude", Json()));
     }
     // A file that is there but cannot be opened right now is left alone.
     if (exists && !readable) return list;
@@ -107,12 +118,12 @@ std::optional<Json> Store::find_bot(const std::string& id) {
     return std::nullopt;
 }
 
-Json Store::create_bot(const std::string& name, const std::string& color, const std::string& model,
-                       Json instructions) {
+Json Store::create_bot(const std::string& name, const std::string& color, const std::string& icon,
+                       const std::string& model, Json instructions) {
     std::lock_guard<std::recursive_mutex> guard(lock_);
     Json list = bots();
     if (list.size() >= config::kMaxBots) throw std::runtime_error("too many bots");
-    Json bot = new_bot(new_id(), name, color, model, "", std::move(instructions));
+    Json bot = new_bot(new_id(), name, color, icon, model, "", std::move(instructions));
     list.push(bot);
     write_bots(list);
     return bot;

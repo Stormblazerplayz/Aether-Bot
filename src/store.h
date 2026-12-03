@@ -27,12 +27,13 @@ public:
 
     const std::filesystem::path& root() const { return root_; }
 
-    // The roster, Lightning first. A bot is {id, name, color, model, builtin, instructions, created};
+    // The roster, Lightning first. A bot is {id, name, color, icon, model, builtin, instructions, created};
     // instructions null means the built-in text. Built-ins are added if missing, and a damaged
     // bots.json is kept aside under another name rather than overwritten.
     Json bots();
     std::optional<Json> find_bot(const std::string& id);
-    Json create_bot(const std::string& name, const std::string& color, const std::string& model, Json instructions);
+    Json create_bot(const std::string& name, const std::string& color, const std::string& icon,
+                    const std::string& model, Json instructions);
     Json update_bot(const std::string& id, const std::function<void(Json&)>& change);  // throws NotFound
     void delete_bot(const std::string& id);  // the bot, its chats and their images; throws NotFound
     std::vector<std::string> chats_of_bot(const std::string& id) const;

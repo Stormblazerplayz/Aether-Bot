@@ -8,6 +8,7 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <iterator>
 #include <set>
 #include <string>
 #include <vector>
@@ -243,14 +244,24 @@ static void test_bots(const fs::path& dir) {
     CHECK(roster.items()[0].get_str("id") == config::kLightningBotId);
     CHECK(roster.items()[0].at("instructions").is_null());
     CHECK(roster.items()[1].get_str("builtin") == "claude");
+    CHECK(roster.items()[0].get_str("icon") == "bolt");   // Lightning wears the bolt
+    CHECK(roster.items()[1].get_str("icon") == "spark");  // plain Claude wears the spark
     std::error_code ec;
     CHECK(fs::exists(dir / "bots.json", ec));
 
-    Json mine = store.create_bot("Mine", "rose", "claude-opus-5-5", Json("Be kind."));
+    Json mine = store.create_bot("Mine", "rose", "palette", "claude-opus-5-5", Json("Be kind."));
     CHECK(store.bots().size() == 3);
+    CHECK(mine.get_str("icon") == "palette");
+    CHECK(store.find_bot(mine.get_str("id"))->get_str("icon") == "palette");
     CHECK(store.find_bot(mine.get_str("id"))->get_str("instructions") == "Be kind.");
     store.update_bot(mine.get_str("id"), [](Json& b) { b.set("name", "Renamed"); });
     CHECK(store.find_bot(mine.get_str("id"))->get_str("name") == "Renamed");
+    CHECK(store.find_bot(mine.get_str("id"))->get_str("icon") == "palette");  // a rename keeps the icon
+    store.update_bot(mine.get_str("id"), [](Json& b) { b.set("icon", "rocket"); });
+    {
+        Store again(dir);  // a fresh start reads it back from bots.json
+        CHECK(again.find_bot(mine.get_str("id"))->get_str("icon") == "rocket");
+    }
     CHECK(!store.find_bot("f" + std::string(31, '0')));
 
     Json chat = store.create_chat(mine.get_str("id"), "claude-opus-5-5");
@@ -268,6 +279,25 @@ static void test_bots(const fs::path& dir) {
     roster = store.bots();
     CHECK(roster.size() == 2 && roster.items()[0].get_str("id") == config::kLightningBotId);
     CHECK(roster.items()[1].get_str("name") == "Bot" && roster.items()[1].get_str("model") == "claude-haiku-5-5");
+    CHECK(roster.items()[0].get_str("icon") == "bolt" && roster.items()[1].get_str("icon") == "spark");
+
+    // A bot saved before icons existed gets "robot"; an icon this version does not know is replaced the
+    // same way (the name is exact: capitals, spaces and numbers do not count); a good one is kept.
+    write_file_atomic(dir / "bots.json",
+                      R"({"bots":[{"id":"00000000000000000000000000000001","name":"Lightning","icon":"palette"},)"
+                      R"({"id":"0000000000000000000000000000000a","name":"Old"},)"
+                      R"({"id":"0000000000000000000000000000000b","name":"Shouty","icon":"Bolt"},)"
+                      R"({"id":"0000000000000000000000000000000c","name":"Spacey","icon":"bolt "},)"
+                      R"({"id":"0000000000000000000000000000000d","name":"Number","icon":7},)"
+                      R"({"id":"0000000000000000000000000000000e","name":"Keeper","icon":"globe"}]})");
+    roster = store.bots();
+    CHECK(roster.size() == 6);
+    CHECK(roster.items()[0].get_str("icon") == "palette");  // even Lightning may change its icon
+    CHECK(roster.items()[1].get_str("icon") == "robot");
+    CHECK(roster.items()[2].get_str("icon") == "robot");
+    CHECK(roster.items()[3].get_str("icon") == "robot");
+    CHECK(roster.items()[4].get_str("icon") == "robot");
+    CHECK(roster.items()[5].get_str("icon") == "globe");
 
     // A damaged file is kept aside, not overwritten.
     write_file_atomic(dir / "bots.json", "{oops");
@@ -282,6 +312,35 @@ static void test_bots(const fs::path& dir) {
     }
     CHECK(kept == 1);
     store.delete_chat(other.get_str("id"));
+}
+
+static void test_bot_icons() {
+    constexpr size_t n = std::size(config::kBotIcons);
+    CHECK(n == 15);  // the picker offers exactly fifteen
+    std::set<std::string> seen;
+    for (const char* icon : config::kBotIcons) {
+        CHECK(config::is_bot_icon(icon));
+        seen.insert(icon);
+        // Names are plain lower-case words, so they are safe to store, send and show as they are.
+        std::string name = icon;
+        CHECK(!name.empty() && name.size() <= 8);
+        CHECK(std::all_of(name.begin(), name.end(), [](char c) { return c >= 'a' && c <= 'z'; }));
+    }
+    CHECK(seen.size() == 15);  // no name twice
+    CHECK(std::string(config::kBotIcons[0]) == "bolt");
+    CHECK(std::string(config::kBotIcons[1]) == "spark");
+    CHECK(std::string(config::kBotIcons[2]) == "robot");  // the first new bot starts here
+    CHECK(config::is_bot_icon(config::kLightningIcon));
+    CHECK(config::is_bot_icon(config::kClaudeIcon));
+    CHECK(config::is_bot_icon(config::kFallbackIcon));
+    CHECK(!config::is_bot_icon(""));
+    CHECK(!config::is_bot_icon("Bolt"));
+    CHECK(!config::is_bot_icon(" bolt"));
+    CHECK(!config::is_bot_icon("bolt\n"));
+    CHECK(!config::is_bot_icon("bol"));
+    CHECK(!config::is_bot_icon("bolts"));
+    CHECK(!config::is_bot_icon("../bolt"));
+    CHECK(!config::is_bot_icon(std::string("bolt\0", 5)));  // a name with a hidden end mark
 }
 
 static void test_upstream_helpers() {
@@ -1057,6 +1116,7 @@ int main() {
     test_json();
     test_util();
     test_messages();
+    test_bot_icons();
     test_upstream_helpers();
     test_store_and_vault();
     test_sha256();

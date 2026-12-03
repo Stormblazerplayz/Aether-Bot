@@ -80,6 +80,10 @@ std::string apply_bot_fields(const Json& body, Json& bot) {
         if (!config::is_bot_color(v->str())) return "Unknown colour.";
         bot.set("color", *v);
     }
+    if (const Json* v = body.find("icon")) {
+        if (!v->is_string() || !config::is_bot_icon(v->str())) return "Unknown icon.";
+        bot.set("icon", *v);
+    }
     if (const Json* v = body.find("model")) {
         if (!config::is_any_model(v->str())) return "Unknown model.";
         bot.set("model", *v);
@@ -226,6 +230,8 @@ Json App::state() {
     for (const Json& bot : roster.items()) bots.push(bot_view(bot));
     Json colors = Json::array();
     for (const char* c : config::kBotColors) colors.push(c);
+    Json icons = Json::array();
+    for (const char* i : config::kBotIcons) icons.push(i);
     Json body = Json::object();
     body.set("version", config::kVersion);
     body.set("hasKey", has_key);
@@ -233,6 +239,7 @@ Json App::state() {
     body.set("models", std::move(models));
     body.set("bots", std::move(bots));
     body.set("colors", std::move(colors));
+    body.set("icons", std::move(icons));
     body.set("update", updater_.status());
     return body;
 }
@@ -305,14 +312,15 @@ void App::create_bot(HttpResponse& res, const Json& body) {
     if (roster.size() >= config::kMaxBots) return send_error(res, 400, "That is enough bots.", "bad_request");
     Json bot = Json::object();
     bot.set("color", config::kBotColors[roster.size() % std::size(config::kBotColors)]);
+    bot.set("icon", config::kBotIcons[roster.size() % std::size(config::kBotIcons)]);
     bot.set("model", config::kDefaultModel);
     bot.set("instructions", "");
     Json fields = body;
     if (!fields.find("name")) fields.set("name", Json());
     std::string problem = apply_bot_fields(fields, bot);
     if (!problem.empty()) return send_error(res, 400, problem, "bad_request");
-    send_json(res, 200, bot_view(store_.create_bot(bot.get_str("name"), bot.get_str("color"), bot.get_str("model"),
-                                                   bot.at("instructions"))));
+    send_json(res, 200, bot_view(store_.create_bot(bot.get_str("name"), bot.get_str("color"), bot.get_str("icon"),
+                                                   bot.get_str("model"), bot.at("instructions"))));
 }
 
 void App::bot_action(HttpResponse& res, const std::string& bot_id, const std::string& action, const Json& body) {

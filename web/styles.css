@@ -94,41 +94,37 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 }
 
 /* layout: rail | chat list | main */
-.app { position: relative; z-index: 1; display: grid; grid-template-columns: 76px 270px minmax(0, 1fr); gap: 12px; height: 100vh; padding: 12px; }
-.app.side-closed { grid-template-columns: 76px minmax(0, 1fr); }
+.app {
+  --rail-w: 96px; --panel-w: clamp(310px, 23vw, 360px);
+  position: relative; z-index: 1; display: grid; grid-template-columns: var(--rail-w) var(--panel-w) minmax(0, 1fr); gap: 12px; height: 100vh; padding: 12px;
+}
+.app.side-closed { grid-template-columns: var(--rail-w) minmax(0, 1fr); }
 .app.side-closed .panel { display: none; }
 
 /* the vertical bot rail */
-.rail { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 14px 0 12px; min-height: 0; border-radius: 28px; }
-.rail-logo { display: grid; place-items: center; width: 44px; height: 44px; flex-shrink: 0; }
-.orb {
-  position: relative; width: 28px; height: 28px; border-radius: 50%; flex-shrink: 0;
-  background:
-    radial-gradient(circle at 33% 28%, rgba(255, 255, 255, 0.95) 0 6%, rgba(255, 255, 255, 0) 9%),
-    radial-gradient(circle at 50% 120%, rgba(0, 0, 0, 0.35), transparent 60%),
-    conic-gradient(from 200deg, var(--a1), var(--a2), #ff8ad8, var(--a1));
-  box-shadow: inset 0 -4px 8px rgba(0, 0, 0, 0.3), 0 0 22px var(--glow);
-  animation: spin 18s linear infinite;
-}
+.rail { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 18px 0 14px; min-height: 0; border-radius: 30px; }
+.rail-logo { display: grid; place-items: center; width: 58px; height: 58px; flex-shrink: 0; }
+.logo-mark { width: 100%; height: 100%; stroke: none; filter: drop-shadow(0 4px 12px var(--glow)); transition: filter 0.7s, transform 0.3s var(--spring); }
+.rail-logo:hover .logo-mark { transform: scale(1.06) rotate(-3deg); }
 .rail-bots {
-  flex: 1; min-height: 0; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 14px;
-  padding: 8px 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none;
+  flex: 1; min-height: 0; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 16px;
+  padding: 10px 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none;
 }
 .rail-bots::-webkit-scrollbar { display: none; }
 .bot-btn {
-  position: relative; flex-shrink: 0; width: 50px; height: 50px; padding: 0; display: grid; place-items: center;
+  position: relative; flex-shrink: 0; width: 66px; height: 66px; padding: 0; display: grid; place-items: center;
   background: transparent; border: 0; border-radius: 50%; transition: border-radius 0.35s var(--spring), transform 0.25s var(--spring);
 }
-.bot-btn .avatar { width: 46px; height: 46px; font-size: 19px; transition: border-radius 0.35s var(--spring), box-shadow 0.3s; }
+.bot-btn .avatar { width: 60px; height: 60px; transition: border-radius 0.35s var(--spring), box-shadow 0.3s; }
 .bot-btn:hover { transform: translateY(-2px) scale(1.06); }
-.bot-btn:hover .avatar, .bot-btn.active .avatar { border-radius: 16px; }
+.bot-btn:hover .avatar, .bot-btn.active .avatar { border-radius: 21px; }
 .bot-btn.active .avatar { box-shadow: inset 0 -5px 9px rgba(0, 0, 0, 0.28), inset 0 2px 3px rgba(255, 255, 255, 0.5), 0 0 0 2px #0b0a1a, 0 0 0 4px var(--a1), 0 8px 24px var(--glow); }
 .bot-btn::before {
-  content: ""; position: absolute; left: -13px; top: 50%; width: 5px; height: 0; border-radius: 0 6px 6px 0;
+  content: ""; position: absolute; left: -15px; top: 50%; width: 5px; height: 0; border-radius: 0 6px 6px 0;
   background: var(--a1); box-shadow: 0 0 12px var(--glow); transform: translateY(-50%); transition: height 0.3s var(--spring);
 }
-.bot-btn:hover::before { height: 16px; }
-.bot-btn.active::before { height: 30px; }
+.bot-btn:hover::before { height: 18px; }
+.bot-btn.active::before { height: 34px; }
 /* a bot that is writing gets a light that runs around its avatar, whatever shape the avatar has */
 .bot-btn.working .avatar::after {
   content: ""; position: absolute; inset: -6px; padding: 2.5px; border-radius: 50%; pointer-events: none;
@@ -136,22 +132,25 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude;
   transition: border-radius 0.35s var(--spring); animation: sweep 1.1s linear infinite;
 }
-.bot-btn.working:hover .avatar::after, .bot-btn.working.active .avatar::after { border-radius: 22px; }
+.bot-btn.working:hover .avatar::after, .bot-btn.working.active .avatar::after { border-radius: 27px; }
 .rail-add {
-  flex-shrink: 0; width: 44px; height: 44px; padding: 0; display: grid; place-items: center; color: var(--ink2);
+  flex-shrink: 0; width: 56px; height: 56px; padding: 0; display: grid; place-items: center; color: var(--ink2);
   background: transparent; border: 1.5px dashed rgba(255, 255, 255, 0.28); border-radius: 50%; transition: all 0.25s var(--spring);
 }
+.rail-add svg { width: 24px; height: 24px; }
 .rail-add:hover { color: #07060f; border-style: solid; border-color: transparent; background: var(--grad); transform: rotate(90deg) scale(1.08); box-shadow: 0 6px 20px var(--glow); }
-.rail-foot { display: flex; flex-direction: column; align-items: center; gap: 12px; padding-top: 12px; width: 100%; border-top: 1px solid var(--line); }
+.rail-foot { display: flex; flex-direction: column; align-items: center; gap: 14px; padding-top: 14px; width: 100%; border-top: 1px solid var(--line); }
+.rail-foot .icon-btn { width: 48px; height: 48px; border-radius: 17px; }
+.rail-foot .icon-btn svg { width: 24px; height: 24px; }
 .rail-update {
-  position: relative; width: 42px; height: 42px; padding: 0; display: grid; place-items: center; color: #07060f;
+  position: relative; width: 50px; height: 50px; padding: 0; display: grid; place-items: center; color: #07060f;
   background: var(--grad); border: 0; border-radius: 50%; animation: breathe 2.4s ease-in-out infinite;
 }
 .rail-update svg { stroke-width: 2.4; }
 .rail-update:hover { transform: translateY(-2px); }
 .rail-update:disabled { opacity: 0.55; animation: none; cursor: default; }
-.key-status { display: grid; place-items: center; width: 20px; height: 20px; }
-.dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; background: var(--amber); box-shadow: 0 0 10px rgba(255, 207, 112, 0.7); }
+.key-status { display: grid; place-items: center; width: 24px; height: 24px; }
+.dot { width: 11px; height: 11px; border-radius: 50%; flex-shrink: 0; background: var(--amber); box-shadow: 0 0 10px rgba(255, 207, 112, 0.7); }
 .key-status.ok .dot { background: var(--green); box-shadow: 0 0 10px rgba(111, 240, 168, 0.8); }
 
 .icon-btn {
@@ -172,8 +171,16 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
   content: ""; position: absolute; left: 14%; top: 8%; width: 52%; height: 34%; border-radius: 50%; pointer-events: none;
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0));
 }
-.avatar svg { width: 56%; height: 56%; fill: #07101a; stroke: none; }
-.avatar.big { width: 84px; height: 84px; font-size: 34px; }
+/* An icon is drawn in three shades: i1 the main ink, i2 a softer ink, i3 a light detail; s1 s2 s3 are the same as lines. */
+.avatar svg { width: 60%; height: 60%; overflow: visible; fill: none; stroke: none; }
+.avatar svg .i1 { fill: #07101a; }
+.avatar svg .i2 { fill: rgba(7, 16, 26, 0.5); }
+.avatar svg .i3 { fill: rgba(255, 255, 255, 0.88); }
+.avatar svg .s1, .avatar svg .s2, .avatar svg .s3 { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.avatar svg .s1 { stroke: #07101a; }
+.avatar svg .s2 { stroke: rgba(7, 16, 26, 0.5); }
+.avatar svg .s3 { stroke: rgba(255, 255, 255, 0.88); }
+.avatar.big { width: 84px; height: 84px; }
 .c-aqua { --o1: #6af5d9; --o2: #3db8f5; background: linear-gradient(145deg, var(--o1), var(--o2)); }
 .c-blue { --o1: #86b8ff; --o2: #7a74ff; background: linear-gradient(145deg, var(--o1), var(--o2)); }
 .c-green { --o1: #b0f9c1; --o2: #2fd48c; background: linear-gradient(145deg, var(--o1), var(--o2)); }
@@ -182,45 +189,46 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .c-rose { --o1: #ffb7cf; --o2: #ff6f8e; background: linear-gradient(145deg, var(--o1), var(--o2)); }
 
 /* the chat list for the chosen bot */
-.panel { display: flex; flex-direction: column; gap: 12px; padding: 16px 14px 14px; min-height: 0; }
-.panel-head { display: flex; align-items: center; gap: 12px; }
+.panel { display: flex; flex-direction: column; gap: 14px; padding: 20px 16px 16px; min-height: 0; }
+.panel-head { display: flex; align-items: center; gap: 14px; }
 .panel-avatar { display: grid; flex-shrink: 0; }
-.panel-avatar .avatar { width: 46px; height: 46px; font-size: 19px; border-radius: 16px; }
+.panel-avatar .avatar { width: 58px; height: 58px; border-radius: 20px; }
+.panel-head .icon-btn { width: 42px; height: 42px; border-radius: 15px; }
 .panel-text { flex: 1; min-width: 0; }
-.panel-text h2 { margin: 0; font-size: 17px; font-weight: 700; line-height: 1.25; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.panel-sub { display: block; font-size: 12.5px; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.panel-text h2 { margin: 0; font-size: 20px; font-weight: 700; line-height: 1.25; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.panel-sub { display: block; font-size: 13.5px; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .btn-new {
-  position: relative; flex-shrink: 0; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 11px 14px;
-  border-radius: 16px; border: 0; font-weight: 700; color: #07060f; background: var(--grad);
+  position: relative; flex-shrink: 0; display: flex; align-items: center; justify-content: center; gap: 9px; padding: 14px 16px;
+  border-radius: 18px; border: 0; font-size: 16px; font-weight: 700; color: #07060f; background: var(--grad);
   box-shadow: 0 8px 22px color-mix(in srgb, var(--a1) 30%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.5);
   transition: transform 0.2s var(--spring), box-shadow 0.2s;
 }
-.btn-new svg { stroke-width: 2.4; }
+.btn-new svg { width: 20px; height: 20px; stroke-width: 2.4; }
 .btn-new:hover { transform: translateY(-2px); box-shadow: 0 12px 28px color-mix(in srgb, var(--a1) 42%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.5); }
 .btn-new:active { transform: scale(0.97); }
 .search {
-  display: flex; align-items: center; gap: 8px; padding: 0 12px; color: var(--muted);
-  background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line); border-radius: 14px;
+  display: flex; align-items: center; gap: 10px; padding: 0 14px; color: var(--muted);
+  background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line); border-radius: 16px;
 }
 .search:focus-within { border-color: var(--edge); }
-.search input { flex: 1; min-width: 0; background: transparent; border: 0; outline: none; padding: 10px 0; color: var(--ink); }
+.search input { flex: 1; min-width: 0; background: transparent; border: 0; outline: none; padding: 13px 0; font-size: 15.5px; color: var(--ink); }
 .search input::placeholder { color: var(--muted); }
-.chat-list { flex: 1; min-height: 60px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding: 2px 4px 2px 0; }
+.chat-list { flex: 1; min-height: 60px; overflow-y: auto; display: flex; flex-direction: column; gap: 5px; padding: 2px 4px 2px 0; }
 .chat-item {
-  position: relative; display: flex; align-items: center; gap: 6px; width: 100%; padding: 10px 8px 10px 14px; border-radius: 14px;
-  background: transparent; border: 1px solid transparent; color: var(--ink2); text-align: left; transition: background 0.2s;
+  position: relative; display: flex; align-items: center; gap: 6px; width: 100%; padding: 13px 10px 13px 18px; border-radius: 16px;
+  background: transparent; border: 1px solid transparent; color: var(--ink2); font-size: 15.5px; text-align: left; transition: background 0.2s;
 }
 .chat-item:hover { background: rgba(255, 255, 255, 0.06); }
 .chat-item.active { color: var(--ink); background: linear-gradient(135deg, var(--tint), var(--tint2)); border-color: var(--edge); }
-.chat-item.active::before { content: ""; position: absolute; left: 5px; top: 50%; width: 3px; height: 18px; border-radius: 3px; background: var(--a1); transform: translateY(-50%); box-shadow: 0 0 10px var(--glow); }
+.chat-item.active::before { content: ""; position: absolute; left: 6px; top: 50%; width: 3px; height: 22px; border-radius: 3px; background: var(--a1); transform: translateY(-50%); box-shadow: 0 0 10px var(--glow); }
 .chat-item .ci-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .chat-item .ci-del {
-  opacity: 0; width: 26px; height: 26px; display: grid; place-items: center; padding: 0; border-radius: 8px;
+  opacity: 0; width: 30px; height: 30px; display: grid; place-items: center; padding: 0; border-radius: 9px;
   background: transparent; border: 0; color: var(--muted);
 }
 .chat-item:hover .ci-del, .chat-item:focus-within .ci-del { opacity: 1; }
 .chat-item .ci-del:hover { color: var(--danger); background: rgba(255, 111, 142, 0.12); }
-.chat-empty { padding: 10px 12px; color: var(--muted); font-size: 13px; }
+.chat-empty { padding: 12px 14px; color: var(--muted); font-size: 14px; }
 
 /* main column and its top bar */
 .main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
@@ -259,12 +267,12 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .notch-slot[data-mode="nokey"], .notch-slot[data-mode="local"], .notch-slot[data-mode="off"] { --nw: 280px; }
 .notch-slot[data-mode="error"] { --nw: 320px; }
 /* On a medium window the notch gives up width before it can cover a button: what the bar's other parts need is taken off first. */
-@media (min-width: 981px) {
+@media (min-width: 1101px) {
   @supports (width: 1cqw) {
     .notch-slot { --w: min(var(--nw), calc(100cqw - 350px)); }
   }
 }
-@media (min-width: 981px) and (max-width: 1240px) {
+@media (min-width: 1101px) and (max-width: 1320px) {
   .pick { max-width: 190px; }
 }
 .notch {
@@ -479,7 +487,7 @@ textarea#input::placeholder { color: var(--muted); }
 }
 .todo-panel.open { transform: none; opacity: 1; visibility: visible; transition-delay: 0s; }
 /* On a wide window the chat steps aside for the drawer, so it never covers a message. Narrower, it floats over the chat. */
-@media (min-width: 1240px) {
+@media (min-width: 1340px) {
   .main .thread { transition: margin-right 0.45s var(--ease); }
   .main.todo-open .thread { margin-right: 366px; }
 }
@@ -580,10 +588,24 @@ textarea#input::placeholder { color: var(--muted); }
 }
 .field input:focus { outline: none; border-color: var(--edge); box-shadow: 0 0 0 3px color-mix(in srgb, var(--a1) 18%, transparent); }
 .field select { height: 44px; padding: 0 12px; border-radius: 14px; background: #100e24; border: 1px solid var(--line); color: var(--ink); max-width: 260px; }
-.swatches { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 14px; }
+.modal-sec h3.pick-title { margin: 16px 0 0; font-size: 12.5px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.swatches { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 10px; }
 .swatch { width: 30px; height: 30px; padding: 0; border-radius: 50%; border: 2px solid transparent; box-shadow: inset 0 -3px 5px rgba(0, 0, 0, 0.25), inset 0 2px 2px rgba(255, 255, 255, 0.45); transition: transform 0.2s var(--spring); }
 .swatch:hover { transform: scale(1.12); }
 .swatch.on { border-color: var(--ink); box-shadow: 0 0 0 3px var(--edge), inset 0 -3px 5px rgba(0, 0, 0, 0.25); transform: scale(1.1); }
+/* the fifteen icons: little tiles in the colour that is chosen */
+.icon-grid { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 9px; margin-top: 10px; }
+.icon-opt {
+  position: relative; aspect-ratio: 1; padding: 0; display: grid; border: 0; border-radius: 18px; background: transparent;
+  transition: transform 0.2s var(--spring), box-shadow 0.25s;
+}
+.icon-opt .avatar { width: 100%; height: 100%; border-radius: 18px; opacity: 0.62; transition: opacity 0.2s, box-shadow 0.25s; }
+.icon-opt:hover { transform: translateY(-2px) scale(1.06); }
+.icon-opt:hover .avatar { opacity: 1; }
+.icon-opt.on .avatar { opacity: 1; box-shadow: inset 0 -5px 9px rgba(0, 0, 0, 0.28), inset 0 2px 3px rgba(255, 255, 255, 0.5), 0 0 0 2px #0d0b1f, 0 0 0 4px var(--ink), 0 8px 22px var(--glow); }
+.icon-opt:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+.swatch:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+@media (max-width: 640px) { .icon-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 .sec-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .modal-sec textarea {
   width: 100%; margin-top: 8px; padding: 10px 14px; resize: vertical; border-radius: 14px;
@@ -642,22 +664,28 @@ textarea#input::placeholder { color: var(--muted); }
 .local-extra { margin-top: 12px; padding-top: 4px; border-top: 1px solid var(--line); }
 
 /* narrow windows: the chat list becomes a sheet next to the rail */
-@media (max-width: 980px) {
-  .app { grid-template-columns: 64px minmax(0, 1fr); gap: 10px; padding: 10px; }
-  .app.side-closed { grid-template-columns: 64px minmax(0, 1fr); }
-  .rail { border-radius: 22px; }
-  .bot-btn { width: 44px; height: 44px; }
-  .bot-btn .avatar { width: 40px; height: 40px; font-size: 17px; }
-  .bot-btn::before { left: -10px; }
+@media (max-width: 1100px) {
+  .app { --rail-w: 76px; grid-template-columns: var(--rail-w) minmax(0, 1fr); gap: 10px; padding: 10px; }
+  .app.side-closed { grid-template-columns: var(--rail-w) minmax(0, 1fr); }
+  .rail { border-radius: 24px; padding: 14px 0 12px; gap: 10px; }
+  .rail-logo { width: 50px; height: 50px; }
+  .rail-bots { gap: 14px; }
+  .bot-btn { width: 56px; height: 56px; }
+  .bot-btn .avatar { width: 52px; height: 52px; }
+  .bot-btn::before { left: -12px; }
+  .rail-add { width: 48px; height: 48px; }
+  .rail-foot { gap: 12px; padding-top: 12px; }
+  .rail-foot .icon-btn { width: 44px; height: 44px; }
+  .rail-update { width: 44px; height: 44px; }
   .panel {
-    position: fixed; z-index: 45; left: 82px; top: 10px; bottom: 10px; width: min(290px, calc(100vw - 94px));
+    position: fixed; z-index: 45; left: 94px; top: 10px; bottom: 10px; width: min(340px, calc(100vw - 106px));
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.015)), rgba(13, 11, 28, 0.98);
     transform: translateX(-130%); transition: transform 0.35s var(--spring);
   }
   .app.side-closed .panel { display: flex; }
   .app.side-open .panel { transform: none; }
   /* a dim sheet over the chat while the list is open; a click on it closes the list */
-  .app.side-open::after { content: ""; position: fixed; top: 0; right: 0; bottom: 0; left: 82px; z-index: 44; background: rgba(3, 2, 10, 0.55); animation: fade 0.25s ease both; }
+  .app.side-open::after { content: ""; position: fixed; top: 0; right: 0; bottom: 0; left: 94px; z-index: 44; background: rgba(3, 2, 10, 0.55); animation: fade 0.25s ease both; }
   .thread { padding: 14px 12px 8px; }
   .composer-wrap { padding: 6px 12px 12px; }
   .bubble { max-width: 92%; }

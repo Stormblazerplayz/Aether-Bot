@@ -7,9 +7,9 @@ on your own PC. One small `.exe`, written in C++, with a roster of bots you can 
 
 ## What it does
 
-- **Bots.** A vertical rail on the left holds your bots. Lightning (a builder) and plain Claude come
-  first; add your own with a name, a colour, a model and instructions. Every bot has its own colours
-  and its own chats.
+- **Bots.** A big vertical rail on the left holds your bots. Lightning (a builder) and plain Claude
+  come first; add your own with a name, a colour, one of 15 icons, a model and instructions. Every
+  bot has its own look and its own chats. See [Bots and icons](#bots-and-icons).
 - **The notch.** The pill at the top of the chat shows what is going on: thinking, writing, your
   to-do list, a download, an update, a missing key, an error. Press it for details and its buttons.
 - **To-do lists.** A chat can have a list that the bot keeps for you. See [To-do lists](#to-do-lists).
@@ -28,6 +28,28 @@ on your own PC. One small `.exe`, written in C++, with a roster of bots you can 
 
 *The pictures were taken against the test stand-ins, so the replies in them are samples.*
 
+## Bots and icons
+
+Press **+** under the bots in the rail to make a bot. Choose a name, a colour and an icon, then the
+model and the instructions. The icon and the colour follow the bot everywhere: the rail, the header,
+the chat list, the empty page and every reply.
+
+![The new bot window, with its 15 icons](docs/new-bot.jpg)
+
+| | | | | |
+|:--:|:--:|:--:|:--:|:--:|
+| Bolt | Spark | Robot | Book | Pencil |
+| Code | Rocket | Idea | Science | Maths |
+| Music | Art | Games | World | Animals |
+
+- A new bot starts on the next icon in turn, so a fresh roster is not all the same shape. Change it
+  whenever you like (press a tile, or use the arrow keys, Home and End).
+- Lightning keeps the bolt and Claude the spark until you pick something else. A bot saved by an older
+  version gets the robot.
+- The left side is roomy on purpose: a 96 px rail with big round bots and a chat list 310 to 360 px
+  wide. On a window 1100 px wide or less the rail slims down to 76 px and the chat list slides out
+  from the header's list button.
+
 ## The notch
 
 The notch is a small pill in the header. It changes with what Aether is doing, and it opens into a
@@ -45,7 +67,7 @@ card with details and buttons when you press it (Escape or a click outside close
 | **Add your Claude key** | A Claude bot is selected and no key is saved yet | Add my key, Set up local AI |
 | **Local AI is off** | A local model is selected but Ollama is missing or stopped | Get Ollama or Start Ollama |
 | **That did not work** | A reply failed, with what kind of problem it was | |
-| **Done**, **Stopped** | A reply just ended | |
+| **Done**, **Stopped** | A reply just ended (they go away as soon as you send the next message) | |
 
 ## To-do lists
 
@@ -158,7 +180,24 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 That makes `Aether.exe` in the project folder. Run it, open Settings, paste your key (or set up
 Local AI).
 
-The files in `web/` are built into the exe, so a change to the screen needs a rebuild.
+The files in `web/` and `res/aether.ico` are built into the exe, so a change to the screen or the icon
+needs a rebuild.
+
+### The app icon
+
+<p><img src="docs/app-icon.png" width="128" alt="The Aether icon: a glowing A with an orb inside, on a night-sky tile"></p>
+
+`res/aether.ico` (the file icon, the taskbar and the window) is drawn by a script, so you can change
+the picture and redraw it:
+
+```powershell
+pip install pillow
+python tools/make_icon.py
+```
+
+It makes nine sizes, from 16 to 256 pixels; the small ones are drawn simpler and bolder so they stay
+clear in the taskbar. The same mark is the logo at the top of the rail, drawn by hand as an SVG in
+`web/index.html`; if you change one, change the other.
 
 ## Test it
 
@@ -222,7 +261,7 @@ You do not need these. The tests use them to point Aether at stand-ins.
 | `src/` | The app: window, local server, Claude and Ollama clients, to-do lists, updater, storage |
 | `web/` | The screen: `index.html`, `styles.css`, `app.js` (the screen's logic) and `lib.js` (Markdown and helpers), built into the exe |
 | `presets/` | Lightning's instructions |
-| `res/`, `tools/` | Icon and Windows resources |
+| `res/`, `tools/` | The app icon (`aether.ico`, drawn by `tools/make_icon.py`) and Windows resources |
 | `third_party/` | Microsoft's WebView2 loader and its licence |
 | `tests/` | Tests, the screen check, and stand-ins for Claude, Ollama and GitHub |
 | `docs/` | The pictures in this file |

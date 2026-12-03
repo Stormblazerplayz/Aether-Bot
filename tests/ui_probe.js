@@ -186,7 +186,7 @@ class Page {
       const out = [];
       const root = document.documentElement;
       if (root.scrollWidth > root.clientWidth + 1) out.push('page scrolls sideways: ' + root.scrollWidth);
-      const narrow = innerWidth <= 980;
+      const narrow = innerWidth <= 1100;
       const drawerShut = narrow && !document.querySelector('#app').classList.contains('side-open');
       const textBounds = (box) => {
         const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
@@ -335,6 +335,9 @@ const headerSpots = `(() => {
   return { notch: [Math.round(slot.left), Math.round(slot.right)],
     leftEnds: Math.round(Math.max(...left.map((b) => b.right))), rightStarts: Math.round(Math.min(...right.map((b) => b.left))) };
 })()`;
+// The fifteen bot icons, in the order of the picker (config::kBotIcons), and the names the picker gives them.
+const ICON_IDS = ['bolt', 'spark', 'robot', 'book', 'pencil', 'code', 'rocket', 'bulb', 'flask', 'maths', 'music', 'palette', 'game', 'globe', 'paw'];
+const ICON_NAMES = ['Bolt', 'Spark', 'Robot', 'Book', 'Pencil', 'Code', 'Rocket', 'Idea', 'Science', 'Maths', 'Music', 'Art', 'Games', 'World', 'Animals'];
 const notch = () => '(' + textOf('#notch-text') + ')';
 const botNames = '[...document.querySelectorAll("#bot-list .bot-btn")].map(b => b.dataset.name)';
 
@@ -366,6 +369,19 @@ async function main() {
     // ---- first run: no key yet
     await page.waitFor(count('#bot-list .bot-btn') + ' === 2');
     check('first run shows Lightning and Claude on the rail', await page.eval(botNames + '.join() === "Lightning,Claude"'));
+    check('the first two bots wear the bolt and the spark', await page.eval(
+      '[...document.querySelectorAll("#bot-list .bot-btn")].map(b => b.querySelector("svg") ? "icon" : "none").join() === "icon,icon"') &&
+      (await get('/api/state')).bots.slice(0, 2).map((b) => b.icon).join() === 'bolt,spark');
+    const railSizes = await page.eval(`(() => {
+      const r = (s) => { const b = document.querySelector(s).getBoundingClientRect(); return [Math.round(b.width), Math.round(b.height)]; };
+      return { rail: r('#rail'), side: r('#sidebar'), bot: r('.bot-btn'), avatar: r('.bot-btn .avatar'), logo: r('.rail-logo'), newChat: r('#new-chat') };
+    })()`);
+    check('the left sidebar is big: a 96 px rail with 66 px bot buttons, and a chat list over 300 px wide',
+      railSizes.rail[0] === 96 && railSizes.bot[0] === 66 && railSizes.bot[1] === 66 && railSizes.avatar[0] === 60 &&
+      railSizes.side[0] >= 300 && railSizes.newChat[1] >= 48 && railSizes.logo[0] >= 56, railSizes);
+    check('the rail wears the Aether mark, not the old orb', await page.eval(
+      '!!document.querySelector(".rail-logo svg.logo-mark") && !document.querySelector(".orb") && ' +
+      'document.querySelector(".rail-logo svg").getAttribute("viewBox") === "0 0 1024 1024"'));
     check('first run: empty state for Lightning', await page.eval(textOf('#hero-title') + ' === "What should we build?"'));
     check('no key yet', await page.eval(textOf('#key-status .txt') + ' === "No API key yet"'));
     check('the notch asks for the key', await page.eval(notch() + ' === "Add your Claude key"'));
@@ -535,13 +551,18 @@ async function main() {
     check('the panel lists three tasks, one done', await page.eval(
       count('#todo-list .todo-item') + ' === 3 && ' + count('#todo-list .todo-item.done') + ' === 1 && ' +
       textOf('#todo-count') + ' === "1 of 3 done" && ' + $('#todo-panel') + '.getAttribute("aria-hidden") === "false"'));
+    await page.size(1400, 820);
     const steppedAside = await page.waitFor($('#thread') + '.getBoundingClientRect().right <= ' + $('#todo-panel') +
       '.getBoundingClientRect().left + 1', 3000).then(() => true, () => false);
-    check('on a wide window the chat steps aside for the drawer instead of going under it', steppedAside);
+    check('on a wide window (1400) the chat steps aside for the drawer instead of going under it', steppedAside);
+    await page.size(1280, 820);
+    await sleep(700);
+    check('on a medium window (1280) the chat keeps its width and the drawer floats over it', await page.eval(
+      'getComputedStyle(' + $('#thread') + ').marginRight === "0px"'));
     await page.layout('to-do panel');
     await page.shot('08-todo-panel');
     // The notch must not sit on a button or the title at any window width (the to-do notch is one of the widest).
-    for (const width of [1500, 1240, 1180, 1100, 1000, 981, 980, 780, 440]) {
+    for (const width of [1920, 1500, 1340, 1300, 1240, 1180, 1102, 1101, 1100, 1000, 780, 440]) {
       await page.size(width, 800);
       await sleep(750);
       const spots = await page.eval(headerSpots);
@@ -590,12 +611,42 @@ async function main() {
     await page.waitFor($('#toast') + '.hidden', 6000);  // a clean picture
     await page.click('#new-bot');
     await page.waitFor('!' + $('#bot-editor') + '.hidden');
+    check('the server offers fifteen icons, in the order of the picker', (await get('/api/state')).icons.join() === ICON_IDS.join());
+    check('the editor offers fifteen icons, each with its own name and its own drawing', await page.eval(
+      '(() => { const tiles = [...document.querySelectorAll("#bot-icons .icon-opt")]; return tiles.length === 15 && ' +
+      'tiles.map(t => t.dataset.icon).join() === ' + JSON.stringify(ICON_IDS.join()) + ' && ' +
+      'tiles.map(t => t.getAttribute("aria-label")).join() === ' + JSON.stringify(ICON_NAMES.join()) + ' && ' +
+      'new Set(tiles.map(t => t.querySelector("svg").innerHTML)).size === 15; })()'));
+    check('a new bot starts on the next icon in turn (the third, Robot), and only that tile is picked and tabbable', await page.eval(
+      '(() => { const tiles = [...document.querySelectorAll("#bot-icons .icon-opt")];' +
+      ' return tiles.filter(t => t.getAttribute("aria-checked") === "true").map(t => t.dataset.icon).join() === "robot" && ' +
+      'tiles.filter(t => t.tabIndex === 0).length === 1; })()'));
     await page.type('#bot-name', 'Study buddy');
     await page.click('#bot-colors .swatch[data-color="rose"]');
+    await page.click('#bot-icons .icon-opt[data-icon="rocket"]');
     await page.eval($('#bot-model') + '.value = "claude-sonnet-5-5"');
     await page.type('#bot-instructions', 'Help me revise. Ask one question at a time.');
-    check('the editor previews the avatar', await page.eval(
-      textOf('#bot-preview .avatar') + ' === "S" && ' + $('#bot-preview .avatar') + '.className.includes("rose")'));
+    check('the editor previews the chosen icon in the chosen colour', await page.eval(
+      $('#bot-preview .avatar') + '.className.includes("c-rose") && ' + $('#bot-preview .avatar svg') + '.innerHTML === ' +
+      $('#bot-icons .icon-opt[data-icon="rocket"] svg') + '.innerHTML'));
+    check('the icon tiles wear the chosen colour too', await page.eval(
+      '[...document.querySelectorAll("#bot-icons .avatar")].every(a => a.className.includes("c-rose"))'));
+    await page.eval($('#bot-icons .icon-opt[data-icon="rocket"]') + '.focus()');
+    await page.key('ArrowRight', 'ArrowRight', 39);
+    check('the right arrow moves to the next icon and picks it', await page.eval(
+      $('#bot-icons .icon-opt[aria-checked="true"]') + '.dataset.icon === "bulb" && document.activeElement.dataset.icon === "bulb" && ' +
+      $('#bot-preview .avatar svg') + '.innerHTML === ' + $('#bot-icons .icon-opt[data-icon="bulb"] svg') + '.innerHTML'));
+    await page.key('End', 'End', 35);
+    check('End picks the last icon', await page.eval($('#bot-icons .icon-opt[aria-checked="true"]') + '.dataset.icon === "paw"'));
+    await page.key('ArrowRight', 'ArrowRight', 39);
+    check('the right arrow wraps round to the first icon', await page.eval($('#bot-icons .icon-opt[aria-checked="true"]') + '.dataset.icon === "bolt"'));
+    await page.key('ArrowLeft', 'ArrowLeft', 37);
+    check('and the left arrow wraps back to the last', await page.eval($('#bot-icons .icon-opt[aria-checked="true"]') + '.dataset.icon === "paw"'));
+    await page.key('Home', 'Home', 36);
+    check('Home picks the first icon', await page.eval($('#bot-icons .icon-opt[aria-checked="true"]') + '.dataset.icon === "bolt"'));
+    await page.click('#bot-icons .icon-opt[data-icon="rocket"]');
+    check('clicking a tile picks it again', await page.eval(
+      $('#bot-icons .icon-opt[aria-checked="true"]') + '.dataset.icon === "rocket" && ' + count('#bot-icons .icon-opt.on') + ' === 1'));
     check('no delete button for a new bot', await page.eval($('#bot-delete') + '.hidden'));
     await page.layout('new bot editor');
     await page.shot('09-new-bot');
@@ -605,8 +656,21 @@ async function main() {
       $('.bot-btn.active') + '.dataset.name === "Study buddy" && ' + textOf('#hero-title') + ' === "What should Study buddy help with?" && ' +
       'document.body.className.includes("theme-rose")'));
     check('its chat list is its own', await page.eval(textOf('#chat-list') + ' === "No chats with Study buddy yet."'));
+    const marks = await page.eval('["#bot-list .bot-btn.active", "#head-bot", "#panel-avatar", "#hero-avatar"].map(s => document.querySelector(s + " svg").innerHTML)');
+    check('the new bot wears its icon in the rail, the header, the chat list and on the empty page',
+      marks.every((m) => m === marks[0]) && marks[0].length > 100, marks.map((m) => m.length));
+    check('and the server kept the icon and the colour', await get('/api/state').then((s) => s.bots[2].icon === 'rocket' && s.bots[2].color === 'rose'));
     await ask(page, 'Quiz me on fractions');
-    const sent = (await calls()).pop();
+    const sent = (await calls()).pop();  // this reply's request, taken before anything else is sent
+    check('a finished reply leaves "Done" on the notch for a moment', await page.eval(notch() + ' === "Done"'));
+    await page.type('#input', 'Another one, please');
+    await page.enter();
+    check('the next message starts with a clean notch, not the old "Done"',
+      await page.waitFor(notch() + ' !== "Done"', 1200).then(() => true, () => false));
+    await page.waitFor('!' + $('#btn-send') + '.classList.contains("stop")', 20000);
+    await sleep(250);
+    check('its replies carry the same icon', await page.eval(
+      'document.querySelector("#thread .avatar.mark svg").innerHTML === ' + JSON.stringify(marks[0])));
     check('the bot\'s instructions come first and its model is used', sent.model === 'claude-sonnet-5-5' &&
       sent.system.startsWith('Help me revise. Ask one question at a time.\n\nTo-do list:') &&
       sent.system.endsWith('The list right now is empty.'), sent);
@@ -623,6 +687,7 @@ async function main() {
     await page.waitFor('!' + $('#bot-editor') + '.hidden');
     check('Lightning\'s instructions are shown and editable', await page.eval(
       $('#bot-instructions') + '.value.startsWith("You are Lightning") && ' + $('#bot-restore') + '.hidden && ' + $('#bot-delete') + '.hidden'));
+    check('Lightning\'s editor has the bolt picked', await page.eval($('#bot-icons .icon-opt[aria-checked="true"]') + '.dataset.icon === "bolt"'));
     await page.shot('11-edit-lightning');
     await page.type('#bot-instructions', 'Just be brief.');
     check('"Put back the original" appears once changed', await page.eval('!' + $('#bot-restore') + '.hidden'));
@@ -649,6 +714,14 @@ async function main() {
     // ---- delete a bot: the confirm box sits on top and Escape closes only it
     await page.click('#bot-list .bot-btn:nth-child(3)');
     await page.waitFor($('.bot-btn.active') + '.dataset.name === "Study buddy"');
+    await page.click('#panel-edit');
+    check('the editor opens on the bot\'s own icon', await page.eval($('#bot-icons .icon-opt[aria-checked="true"]') + '.dataset.icon === "rocket"'));
+    await page.click('#bot-icons .icon-opt[data-icon="book"]');
+    await page.click('#bot-save');
+    await page.waitFor($('#bot-editor') + '.hidden');
+    check('a changed icon shows at once in the rail and the header, and is kept', await page.eval(
+      $('#bot-list .bot-btn.active svg') + '.innerHTML === ' + $('#head-bot svg') + '.innerHTML && ' + $('#head-bot svg') + '.innerHTML !== ' + JSON.stringify(marks[0])) &&
+      (await get('/api/state')).bots[2].icon === 'book');
     await page.click('#panel-edit');
     await page.click('#bot-delete');
     await page.waitFor('!' + $('#confirm') + '.hidden');
@@ -737,6 +810,11 @@ async function main() {
     await page.size(780, 820);
     await sleep(400);
     await page.layout('780 wide');
+    const narrowSizes = await page.eval(`(() => {
+      const r = (s) => { const b = document.querySelector(s).getBoundingClientRect(); return [Math.round(b.width), Math.round(b.height)]; };
+      return { rail: r('#rail'), bot: r('.bot-btn'), avatar: r('.bot-btn .avatar') };
+    })()`);
+    check('on a narrow window the rail is bigger too: 76 px, with 56 px bot buttons', narrowSizes.rail[0] === 76 && narrowSizes.bot[0] === 56 && narrowSizes.avatar[0] === 52, narrowSizes);
     await page.shot('18-narrow');
     await page.click('#btn-sidebar');
     await page.waitFor($('#app') + '.classList.contains("side-open")');
@@ -761,7 +839,7 @@ async function main() {
 
     // ---- everything comes back after a restart; Ollama is gone, and a newer (broken) release is on offer
     await stop(app);
-    app = await launch(data, env({ AETHER_OLLAMA_BASE: 'http://127.0.0.1:' + (await freePort()), AETHER_UPDATE_BASE: newer.url }), '1100x760');
+    app = await launch(data, env({ AETHER_OLLAMA_BASE: 'http://127.0.0.1:' + (await freePort()), AETHER_UPDATE_BASE: newer.url }), '1200x760');
     page = app.page;
     await page.waitFor(count('#bot-list .bot-btn') + ' === 2 && ' + count('#thread .msg') + ' > 0');
     check('chats, bots and the key survive a restart', await page.eval(
@@ -778,7 +856,7 @@ async function main() {
     const failure = await page.eval(textOf('#update-text'));
     check('a newer release that cannot start is refused, with a reason', failure.length > 10 && await page.eval(
       $('#update-install') + '.hidden && ' + $('#update-pill') + '.hidden && ' + $('#tab-dot') + '.hidden'), failure);
-    await page.layout('1100 wide, updates problem');
+    await page.layout('1200 wide, updates problem');
     await page.shot('23-update-problem');
     await page.escape();
     check('no errors after the restart', page.errors.length === 0, page.errors);

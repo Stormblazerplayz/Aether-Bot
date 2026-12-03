@@ -29,6 +29,14 @@ inline constexpr const char* kDefaultModel = "claude-haiku-5-5";
 inline constexpr const char* kLightningBotId = "00000000000000000000000000000001";
 inline constexpr const char* kClaudeBotId = "00000000000000000000000000000002";
 inline constexpr const char* kBotColors[] = {"aqua", "blue", "green", "violet", "amber", "rose"};
+// The 15 icons a bot can wear. The page draws them; the order is the order of the picker.
+// Lightning starts with the bolt and plain Claude with the spark, a new bot with the next one in turn.
+inline constexpr const char* kBotIcons[] = {"bolt",   "spark",   "robot", "book",    "pencil",
+                                            "code",   "rocket",  "bulb",  "flask",   "maths",
+                                            "music",  "palette", "game",  "globe",   "paw"};
+inline constexpr const char* kLightningIcon = "bolt";
+inline constexpr const char* kClaudeIcon = "spark";
+inline constexpr const char* kFallbackIcon = "robot";  // a saved bot from before icons existed
 inline constexpr size_t kMaxBots = 100;
 inline constexpr size_t kMaxBotNameChars = 40;
 inline constexpr size_t kMaxInstructionChars = 20000;
@@ -79,6 +87,13 @@ inline std::string_view local_tag_of(std::string_view id) { return id.substr(kLo
 inline bool is_bot_color(std::string_view name) {
     for (const char* c : kBotColors) {
         if (name == c) return true;
+    }
+    return false;
+}
+
+inline bool is_bot_icon(std::string_view name) {
+    for (const char* i : kBotIcons) {
+        if (name == i) return true;
     }
     return false;
 }

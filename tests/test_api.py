@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import tempfile
 import threading
@@ -367,6 +368,12 @@ class ChatTests(ServerCase):
         self.assertEqual(state["bots"][0]["defaultInstructions"], lightning_text())
         self.assertEqual(state["bots"][1]["defaultInstructions"], "")
         self.assertIn("rose", state["colors"])
+        # Fifteen icons, in the order of the picker; every bot wears one of them.
+        self.assertEqual(state["icons"], ["bolt", "spark", "robot", "book", "pencil", "code", "rocket", "bulb", "flask",
+                                          "maths", "music", "palette", "game", "globe", "paw"])
+        self.assertEqual(len(state["icons"]), 15)
+        self.assertEqual([b["icon"] for b in state["bots"][:2]], ["bolt", "spark"])
+        self.assertTrue(all(b["icon"] in state["icons"] for b in state["bots"]))
         self.assertEqual(state["version"], "1.0.0")
 
     def test_uploads(self):
@@ -387,6 +394,41 @@ class ChatTests(ServerCase):
         self.assertEqual(app.request("GET", "/api/uploads/..%2Fsettings.json")[0], 404)
 
 
+class IconTests(unittest.TestCase):
+    """The app icon: res/aether.ico, and the copy of it inside Aether.exe."""
+
+    SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256]
+
+    def frames(self):
+        """[(width, height, bytes)] of every picture in the icon file."""
+        data = (ROOT / "res" / "aether.ico").read_bytes()
+        reserved, kind, count = struct.unpack_from("<HHH", data, 0)
+        self.assertEqual((reserved, kind), (0, 1), "not an icon file")
+        found = []
+        for i in range(count):
+            w, h, _colours, _zero, _planes, _bits, size, offset = struct.unpack_from("<BBBBHHII", data, 6 + 16 * i)
+            found.append((w or 256, h or 256, data[offset:offset + size]))
+        return found
+
+    def test_the_icon_file_has_every_size(self):
+        found = self.frames()
+        self.assertEqual(sorted(w for w, _h, _data in found), self.SIZES)
+        for w, h, data in found:
+            self.assertEqual(w, h)
+            # PNG pictures with a transparent corner: 8 bits per colour, with an alpha channel (type 6)
+            self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n", "%d px picture" % w)
+            width, height, depth, colour_type = struct.unpack(">IIBB", data[16:26])
+            self.assertEqual((width, height, depth, colour_type), (w, w, 8, 6), "%d px picture" % w)
+            self.assertLess(len(data), 120000, "%d px picture is too big" % w)
+
+    def test_the_exe_carries_this_icon(self):
+        exe = REAL_EXE.read_bytes()
+        self.assertEqual(exe[:2], b"MZ", "not a Windows program: %s" % REAL_EXE)
+        for w, _h, data in self.frames():
+            # (assertTrue, not assertIn: a failure must not print the whole exe)
+            self.assertTrue(data in exe, "the %d px picture is not inside %s: rebuild it" % (w, REAL_EXE.name))
+
+
 class BotTests(ServerCase):
     def make_bot(self, **fields):
         status, bot = self.app.post("/api/bots", fields)
@@ -404,21 +446,73 @@ class BotTests(ServerCase):
         return {b["id"]: b for b in self.app.get("/api/state")[1]["bots"]}
 
     def test_create_and_validate(self):
-        bot = self.make_bot(name="  Pixel\n  bot ", color="rose", model="claude-sonnet-5-5",
-                            instructions="Be a pixel.\r\nAlways.")
-        self.assertEqual((bot["name"], bot["color"], bot["model"], bot["builtin"]),
-                         ("Pixel bot", "rose", "claude-sonnet-5-5", ""))
+        bot = self.make_bot(name="  Pixel\n  bot ", color="rose", icon="game",
+                            model="claude-sonnet-5-5", instructions="Be a pixel.\r\nAlways.")
+        self.assertEqual((bot["name"], bot["color"], bot["icon"], bot["model"], bot["builtin"]),
+                         ("Pixel bot", "rose", "game", "claude-sonnet-5-5", ""))
         self.assertEqual(bot["instructions"], "Be a pixel.\nAlways.")
         plain = self.make_bot(name="Plainer")
         self.assertEqual((plain["model"], plain["instructions"]), ("claude-haiku-5-5", ""))
         self.assertIn(plain["color"], self.app.get("/api/state")[1]["colors"])
+        self.assertIn(plain["icon"], self.app.get("/api/state")[1]["icons"])
         self.assertEqual(self.roster()[bot["id"]]["name"], "Pixel bot")
+        self.assertEqual(self.roster()[bot["id"]]["icon"], "game")
         for bad in [{}, {"name": "  "}, {"name": 5}, {"name": "x", "color": "pink"}, {"name": "x", "model": "gpt"},
+                    {"name": "x", "icon": "sparkle"}, {"name": "x", "icon": 7}, {"name": "x", "icon": None},
                     {"name": "x", "instructions": "y" * 20001}, {"name": "x", "instructions": 7}]:
             status, body = self.app.post("/api/bots", bad)
             self.assertEqual((status, body["code"]), (400, "bad_request"), str(bad)[:60])
             self.assertEqual(self.app.post("/api/bots/%s/update" % bot["id"], bad or {"name": None})[0], 400)
         self.assertEqual(self.roster()[bot["id"]]["name"], "Pixel bot")
+
+    def test_icons(self):
+        app = self.app
+        icons = app.get("/api/state")[1]["icons"]
+        self.assertEqual(len(icons), 15)
+        self.assertEqual(len(set(icons)), 15)
+        # A new bot that does not choose gets the next icon in turn, the way colours go round.
+        turn = len(self.roster()) % 15
+        self.assertEqual(self.make_bot(name="Turn taker")["icon"], icons[turn])
+        # Each of the fifteen can be chosen, comes back from the server and is kept.
+        bot = self.make_bot(name="Dresser", icon="rocket")
+        self.assertEqual(bot["icon"], "rocket")
+        update = "/api/bots/%s/update" % bot["id"]
+        for icon in icons:
+            status, updated = app.post(update, {"icon": icon})
+            self.assertEqual((status, updated["icon"]), (200, icon))
+            self.assertEqual(self.roster()[bot["id"]]["icon"], icon)
+        # Other edits leave the icon alone (the loop ended on the last one).
+        status, updated = app.post(update, {"name": "Renamed", "color": "amber"})
+        self.assertEqual((status, updated["icon"], updated["name"]), (200, icons[-1], "Renamed"))
+        # A name nobody knows is refused with a plain sentence, and nothing changes.
+        for bad in ["sparkle", "Bolt", "", " bolt", "bolt\n", 7, None, ["bolt"], {"id": "bolt"}, True]:
+            status, body = app.post(update, {"icon": bad})
+            self.assertEqual((status, body["code"], body["error"]), (400, "bad_request", "Unknown icon."), repr(bad))
+        self.assertEqual(self.roster()[bot["id"]]["icon"], icons[-1])
+        # A refused icon takes the rest of that edit with it: the whole edit is checked first.
+        status, _ = app.post(update, {"name": "Never saved", "icon": "nope"})
+        self.assertEqual(status, 400)
+        self.assertEqual(self.roster()[bot["id"]]["name"], "Renamed")
+        # The built-in bots may change theirs too.
+        self.addCleanup(app.post, "/api/bots/%s/update" % LIGHTNING_ID, {"icon": "bolt"})
+        self.addCleanup(app.post, "/api/bots/%s/update" % CLAUDE_ID, {"icon": "spark"})
+        self.assertEqual(app.post("/api/bots/%s/update" % LIGHTNING_ID, {"icon": "flask"})[1]["icon"], "flask")
+        self.assertEqual(app.post("/api/bots/%s/update" % CLAUDE_ID, {"icon": "music"})[1]["icon"], "music")
+        self.assertEqual((self.roster()[LIGHTNING_ID]["icon"], self.roster()[CLAUDE_ID]["icon"]), ("flask", "music"))
+
+    def test_a_bot_saved_before_icons_gets_one(self):
+        data = Path(tempfile.mkdtemp(dir=temp_root))
+        old = [{"id": LIGHTNING_ID, "name": "Lightning", "color": "aqua", "model": "claude-haiku-5-5"},
+               {"id": "a" * 32, "name": "Old friend", "color": "rose", "model": "claude-haiku-5-5"},
+               {"id": "b" * 32, "name": "Odd one", "color": "rose", "icon": "no-such-icon"},
+               {"id": "c" * 32, "name": "Keeper", "color": "rose", "icon": "paw"}]
+        (data / "bots.json").write_text(json.dumps({"bots": old}), encoding="utf-8")
+        again = Server(data=data)
+        try:
+            bots = {b["id"]: b["icon"] for b in again.get("/api/state")[1]["bots"]}
+            self.assertEqual(bots, {LIGHTNING_ID: "bolt", "a" * 32: "robot", "b" * 32: "robot", "c" * 32: "paw"})
+        finally:
+            again.close()
 
     def test_instructions_follow_the_bot(self):
         bot = self.make_bot(name="Pirate", model="claude-opus-5-5", instructions="  Talk like a pirate.  ")
@@ -475,12 +569,14 @@ class BotTests(ServerCase):
         self.assertEqual(app.get("/api/chats/" + chat)[0], 404)
 
     def test_bots_survive_a_restart(self):
-        bot = self.make_bot(name="Lasting", color="violet")
+        bot = self.make_bot(name="Lasting", color="violet", icon="globe")
         again = Server(data=self.app.data)
         try:
             names = [b["name"] for b in again.get("/api/state")[1]["bots"]]
             self.assertEqual(names[:2], ["Lightning", "Claude"])
             self.assertIn("Lasting", names)
+            kept = {b["id"]: b for b in again.get("/api/state")[1]["bots"]}[bot["id"]]
+            self.assertEqual((kept["color"], kept["icon"]), ("violet", "globe"))
         finally:
             again.close()
 

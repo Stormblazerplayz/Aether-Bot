@@ -12,7 +12,40 @@
 
 <div id="app" class="app">
   <nav id="rail" class="rail glass edge" aria-label="Bots">
-    <div class="rail-logo" title="Aether"><span class="orb" aria-hidden="true"></span></div>
+    <div class="rail-logo" title="Aether">
+      <svg class="logo-mark" viewBox="0 0 1024 1024" aria-hidden="true">
+        <defs>
+          <linearGradient id="lm-tile" gradientUnits="userSpaceOnUse" x1="190" y1="90" x2="860" y2="980">
+            <stop offset="0" stop-color="#3a2896"/><stop offset="0.45" stop-color="#160f42"/><stop offset="1" stop-color="#060516"/>
+          </linearGradient>
+          <radialGradient id="lm-teal" gradientUnits="userSpaceOnUse" cx="250" cy="880" r="400">
+            <stop offset="0" stop-color="#3ff0c8" stop-opacity="0.6"/><stop offset="1" stop-color="#3ff0c8" stop-opacity="0"/>
+          </radialGradient>
+          <radialGradient id="lm-violet" gradientUnits="userSpaceOnUse" cx="860" cy="150" r="360">
+            <stop offset="0" stop-color="#c07bff" stop-opacity="0.55"/><stop offset="1" stop-color="#c07bff" stop-opacity="0"/>
+          </radialGradient>
+          <linearGradient id="lm-a" gradientUnits="userSpaceOnUse" x1="300" y1="820" x2="730" y2="220">
+            <stop offset="0" stop-color="#3ff0c8"/><stop offset="0.5" stop-color="#4f8cff"/><stop offset="1" stop-color="#c07bff"/>
+          </linearGradient>
+          <linearGradient id="lm-orb" gradientUnits="userSpaceOnUse" x1="470" y1="610" x2="548" y2="760">
+            <stop offset="0" stop-color="#ffffff"/><stop offset="0.28" stop-color="#3ff0c8"/><stop offset="0.75" stop-color="#4f8cff"/><stop offset="1" stop-color="#3c46be"/>
+          </linearGradient>
+          <clipPath id="lm-clip"><rect x="54" y="54" width="916" height="916" rx="230"/></clipPath>
+          <filter id="lm-blur" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="46"/></filter>
+        </defs>
+        <rect x="54" y="54" width="916" height="916" rx="230" fill="url(#lm-tile)"/>
+        <g clip-path="url(#lm-clip)">
+          <circle cx="250" cy="880" r="400" fill="url(#lm-teal)"/>
+          <circle cx="860" cy="150" r="360" fill="url(#lm-violet)"/>
+        </g>
+        <path d="M300 790 512 226 724 790" fill="none" stroke="#3ff0c8" stroke-opacity="0.6" stroke-width="142" stroke-linecap="round" stroke-linejoin="round" filter="url(#lm-blur)"/>
+        <path d="M300 790 512 226 724 790" fill="none" stroke="url(#lm-a)" stroke-width="142" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="512" cy="672" r="86" fill="url(#lm-orb)"/>
+        <circle cx="483" cy="640" r="23" fill="#ffffff" fill-opacity="0.92"/>
+        <path d="M790 192C790 236 812 262 860 262 812 262 790 288 790 332 790 288 768 262 720 262 768 262 790 236 790 192Z" fill="#ffffff"/>
+        <rect x="54" y="54" width="916" height="916" rx="230" fill="none" stroke="#ffffff" stroke-opacity="0.16" stroke-width="10"/>
+      </svg>
+    </div>
     <div id="bot-list" class="rail-bots"></div>
     <button id="new-bot" class="rail-add" type="button" aria-label="New bot" title="New bot">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
@@ -253,7 +286,10 @@
         <label class="field">Name <input id="bot-name" type="text" maxlength="40" autocomplete="off" placeholder="For example: Study buddy"></label>
         <label class="field">Model <select id="bot-model"></select></label>
       </div>
+      <h3 class="pick-title">Colour</h3>
       <div id="bot-colors" class="swatches" role="radiogroup" aria-label="Colour"></div>
+      <h3 class="pick-title">Icon</h3>
+      <div id="bot-icons" class="icon-grid" role="radiogroup" aria-label="Icon"></div>
     </section>
     <section class="modal-sec">
       <div class="sec-head">
