@@ -224,7 +224,10 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 
 /* main column and its top bar */
 .main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.topbar { z-index: 30; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 12px; padding: 10px 14px; flex-shrink: 0; }
+.topbar {
+  z-index: 30; display: grid; grid-template-columns: minmax(84px, 1fr) auto minmax(max-content, 1fr); align-items: center; gap: 12px;
+  padding: 10px 14px; flex-shrink: 0; container-type: inline-size;
+}
 .top-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .head-bot { padding: 0; border: 0; background: transparent; border-radius: 50%; flex-shrink: 0; display: grid; }
 .head-bot .avatar { width: 34px; height: 34px; font-size: 15px; }
@@ -234,7 +237,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .chat-title[contenteditable="true"] { outline: 1px solid var(--edge); border-radius: 8px; padding: 2px 6px; text-overflow: clip; }
 .top-right { display: flex; justify-content: flex-end; align-items: center; gap: 8px; min-width: 0; }
 .pick {
-  appearance: none; -webkit-appearance: none; min-width: 0; max-width: 100%; padding: 8px 32px 8px 14px; border-radius: 14px; cursor: pointer;
+  appearance: none; -webkit-appearance: none; min-width: 0; max-width: 240px; padding: 8px 32px 8px 14px; border-radius: 14px; cursor: pointer;
   background: rgba(255, 255, 255, 0.06) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23c9c5e2' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 11px center;
   border: 1px solid var(--line); font-size: 13px; color: var(--ink); text-overflow: ellipsis;
 }
@@ -250,13 +253,22 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 /* the dynamic notch */
 /* The slot keeps room for the notch in the bar, so a long chat title ends in "..." instead of running
  * under it. --nw is the notch's resting width in each mode; the open notch floats over the bar. */
-.notch-slot { --nw: 190px; position: relative; width: var(--nw); height: 38px; justify-self: center; transition: width 0.45s var(--ease); }
+.notch-slot { --nw: 190px; --w: var(--nw); position: relative; width: var(--w); height: 38px; justify-self: center; transition: width 0.45s var(--ease); }
 .notch-slot[data-mode="thinking"], .notch-slot[data-mode="writing"] { --nw: 250px; }
 .notch-slot[data-mode="todo"], .notch-slot[data-mode="update"], .notch-slot[data-mode="download"],
 .notch-slot[data-mode="nokey"], .notch-slot[data-mode="local"], .notch-slot[data-mode="off"] { --nw: 280px; }
 .notch-slot[data-mode="error"] { --nw: 320px; }
+/* On a medium window the notch gives up width before it can cover a button: what the bar's other parts need is taken off first. */
+@media (min-width: 981px) {
+  @supports (width: 1cqw) {
+    .notch-slot { --w: min(var(--nw), calc(100cqw - 350px)); }
+  }
+}
+@media (min-width: 981px) and (max-width: 1240px) {
+  .pick { max-width: 190px; }
+}
 .notch {
-  position: absolute; left: 50%; top: 0; z-index: 35; width: var(--nw); max-width: calc(100vw - 24px); overflow: hidden;
+  position: absolute; left: 50%; top: 0; z-index: 35; width: var(--w); max-width: calc(100vw - 24px); overflow: hidden;
   transform: translateX(-50%); background: #04030a; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 22px;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55), 0 0 18px -6px var(--glow), inset 0 1px 0 rgba(255, 255, 255, 0.12);
   transition: width 0.5s var(--spring), border-radius 0.45s var(--spring), box-shadow 0.4s;
@@ -466,6 +478,11 @@ textarea#input::placeholder { color: var(--muted); }
   transition: transform 0.5s var(--spring), opacity 0.25s, visibility 0s 0.5s;
 }
 .todo-panel.open { transform: none; opacity: 1; visibility: visible; transition-delay: 0s; }
+/* On a wide window the chat steps aside for the drawer, so it never covers a message. Narrower, it floats over the chat. */
+@media (min-width: 1240px) {
+  .main .thread { transition: margin-right 0.45s var(--ease); }
+  .main.todo-open .thread { margin-right: 366px; }
+}
 .todo-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .todo-head h2 { margin: 0; font-size: 18px; font-weight: 750; }
 .todo-progress { height: 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.09); overflow: hidden; flex-shrink: 0; }
@@ -625,7 +642,7 @@ textarea#input::placeholder { color: var(--muted); }
 .local-extra { margin-top: 12px; padding-top: 4px; border-top: 1px solid var(--line); }
 
 /* narrow windows: the chat list becomes a sheet next to the rail */
-@media (max-width: 860px) {
+@media (max-width: 980px) {
   .app { grid-template-columns: 64px minmax(0, 1fr); gap: 10px; padding: 10px; }
   .app.side-closed { grid-template-columns: 64px minmax(0, 1fr); }
   .rail { border-radius: 22px; }

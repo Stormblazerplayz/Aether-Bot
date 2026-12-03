@@ -1,8 +1,12 @@
-// Drives the real Aether.exe window (off-screen, muted, never focused) through its whole
-// screen, against fake_anthropic.py, and saves screenshots. Nothing touches the real API,
-// the real data folder or the system clipboard.
+// Drives Aether's whole screen against stand-in servers and saves screenshots. Nothing touches the real
+// Claude API, GitHub or Ollama, the real data folder or the system clipboard.
 //
-//   node tests/ui_probe.js [--exe path] [--shots folder]
+//   node tests/ui_probe.js [--exe path] [--shots folder] [--scale 2]
+//       The real Aether.exe window on Windows: off-screen, muted, never focused (needs the WebView2 Runtime).
+//
+//   node tests/ui_probe.js --browser <chrome or chromium> [--exe path] [--shots folder] [--scale 2]
+//       Any OS: runs `Aether.exe --serve` (--exe may be a wrapper that runs it, such as one that calls Wine)
+//       and shows its page in a headless Chrome. The same checks run; only the window frame is missing.
 'use strict';
 
 const { spawn } = require('node:child_process');
@@ -19,6 +23,9 @@ const arg = (name, fallback) => {
 };
 const EXE = path.resolve(arg('--exe', process.env.AETHER_EXE || path.join(ROOT, 'build', 'Release', 'Aether.exe')));
 const SHOTS = path.resolve(arg('--shots', path.join(ROOT, 'screenshots')));
+const BROWSER = arg('--browser', process.env.AETHER_BROWSER || '');
+const SCALE = Number(arg('--scale', '1')) || 1;
+const PYTHON = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
 
 // A visible colour-gradient PNG, made here so no binary file is needed.
 function gradientPng(width, height) {
@@ -63,13 +70,19 @@ const freePort = () => new Promise((resolve) => {
   });
 });
 
-function startFake() {
+// A stand-in server from tests/: it prints its address and then serves until it is killed.
+function startStandIn(script, args) {
   return new Promise((resolve, reject) => {
-    const proc = spawn('python', [path.join(ROOT, 'tests', 'fake_anthropic.py')], { windowsHide: true });
+    const proc = spawn(PYTHON, [path.join(ROOT, 'tests', script)].concat(args || []), { windowsHide: true });
     proc.stdout.once('data', (data) => resolve({ proc, url: String(data).trim() }));
     proc.once('error', reject);
   });
 }
+
+// Page expressions, kept short.
+const $ = (selector) => 'document.querySelector(' + JSON.stringify(selector) + ')';
+const count = (selector) => 'document.querySelectorAll(' + JSON.stringify(selector) + ').length';
+const textOf = (selector) => $(selector) + '.textContent';
 
 class Page {
   constructor(socket) {
@@ -92,7 +105,7 @@ class Page {
       } else if (message.method === 'Log.entryAdded' && message.params.entry.level === 'error') {
         const entry = message.params.entry;
         // A refused request is expected in the error steps; anything else counts.
-        if (!/status of (401|404|409|412|429|500|502|529)/.test(entry.text)) this.errors.push(entry.text + ' ' + (entry.url || ''));
+        if (!/status of (400|401|404|409|412|429|500|502|529)/.test(entry.text)) this.errors.push(entry.text + ' ' + (entry.url || ''));
       }
     });
   }
@@ -125,11 +138,11 @@ class Page {
   }
 
   click(selector) {
-    return this.eval('document.querySelector(' + JSON.stringify(selector) + ').click()');
+    return this.eval($(selector) + '.click()');
   }
 
   async type(selector, text) {
-    await this.eval('(() => { const e = document.querySelector(' + JSON.stringify(selector) + '); e.focus(); e.value = "";' +
+    await this.eval('(() => { const e = ' + $(selector) + '; e.focus(); e.value = "";' +
       ' e.dispatchEvent(new Event("input", {bubbles: true})); })()');
     await this.send('Input.insertText', { text });
   }
@@ -149,29 +162,63 @@ class Page {
   }
 
   async shot(name) {
-    await sleep(450);  // let the entrance animations finish
+    await sleep(500);  // let the entrance animations finish
     const { data } = await this.send('Page.captureScreenshot', { format: 'png' });
     fs.writeFileSync(path.join(SHOTS, name + '.png'), Buffer.from(data, 'base64'));
     console.log('shot ' + name);
   }
 
-  // Text cut off without an ellipsis, and boxes that stick out of the window sideways.
+  // The window size: a fixed size for the whole run, so every picture is the same shape.
+  size(width, height) {
+    return this.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: SCALE, mobile: false });
+  }
+
+  // Text cut off without an ellipsis, and boxes that stick out of the window sideways. Only the text itself is
+  // measured, so a glow or a badge that a box clips on purpose does not count.
   async layout(where) {
     const problems = await this.eval(`(() => {
       const out = [];
       const root = document.documentElement;
       if (root.scrollWidth > root.clientWidth + 1) out.push('page scrolls sideways: ' + root.scrollWidth);
+      const narrow = innerWidth <= 980;
+      const drawerShut = narrow && !document.querySelector('#app').classList.contains('side-open');
+      const textBounds = (box) => {
+        const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+        let left = Infinity;
+        let right = -Infinity;
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (!node.textContent.trim()) continue;
+          let parent = node.parentElement;
+          let loose = false;
+          while (parent && parent !== box) {
+            const inner = getComputedStyle(parent);
+            if (inner.position === 'absolute' || inner.position === 'fixed') loose = true; // a badge or a tooltip has its own box
+            if (inner.overflowX !== 'visible') loose = true; // a child that clips or shortens its own text is checked on its own
+            parent = parent.parentElement;
+          }
+          if (loose) continue;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const at = range.getBoundingClientRect();
+          if (!at.width) continue;
+          left = Math.min(left, at.left);
+          right = Math.max(right, at.right);
+        }
+        return right < left ? null : { left, right };
+      };
       for (const e of document.querySelectorAll('body *')) {
         const style = getComputedStyle(e);
         const box = e.getBoundingClientRect();
-        if (!box.width || !box.height || style.visibility === 'hidden' || e.closest('[hidden]')) continue;
-        if (e.closest('.sidebar') && getComputedStyle(e.closest('.sidebar')).transform !== 'none') continue;
-        if (e.closest('pre, .tablewrap, .bg, .sr')) continue;
+        if (!box.width || !box.height || style.visibility === 'hidden' || style.display === 'none') continue;
+        if (e.closest('[hidden], [inert], [aria-hidden="true"], pre, .tablewrap, .bg, .sr, .tip')) continue;
+        if (drawerShut && e.closest('#sidebar')) continue; // the closed chat list waits off-screen on purpose
         const name = e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + (e.className && typeof e.className === 'string' ? '.' + e.className.trim().split(/\\s+/).join('.') : '');
         if (box.right > innerWidth + 1 || box.left < -1) out.push('outside the window: ' + name);
         const clips = style.overflowX === 'hidden' && style.textOverflow !== 'ellipsis';
-        if (clips && e.scrollWidth > e.clientWidth + 1 && e.textContent.trim()) out.push('cut off: ' + name);
-        if (e.tagName === 'BUTTON' && e.scrollWidth > e.clientWidth + 1) out.push('button text does not fit: ' + name);
+        if (clips || e.tagName === 'BUTTON') {
+          const text = textBounds(e);
+          if (text && (text.right > box.right + 1 || text.left < box.left - 1)) out.push((e.tagName === 'BUTTON' ? 'button text does not fit: ' : 'cut off: ') + name);
+        }
       }
       return out.slice(0, 12);
     })()`);
@@ -179,25 +226,14 @@ class Page {
   }
 }
 
-async function launch(data, fakeUrl, size) {
-  const port = await freePort();
-  const env = Object.assign({}, process.env, {
-    AETHER_API_BASE: fakeUrl,
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=' + port + ' --mute-audio' +
-      ' --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding',
-  });
-  const proc = spawn(EXE, ['--offscreen', '--data', data, '--size', size || '1180x800'], { env, windowsHide: true });
+async function connect(port, wanted) {
   let target;
   const end = Date.now() + 30000;
   while (!target) {
-    if (proc.exitCode !== null) throw new Error('Aether exited with ' + proc.exitCode);
-    if (Date.now() > end) {
-      const log = path.join(data, 'window-error.log');
-      throw new Error('no page after 30 s ' + (fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : ''));
-    }
+    if (Date.now() > end) throw new Error('no page after 30 s');
     try {
       const list = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json();
-      target = list.find((t) => t.type === 'page' && t.url.startsWith('http://127.0.0.1'));
+      target = list.find((t) => t.type === 'page' && wanted(t.url));
     } catch (err) {
       // not listening yet
     }
@@ -213,25 +249,88 @@ async function launch(data, fakeUrl, size) {
   await page.send('Log.enable');
   await page.send('Page.enable');
   await page.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  return page;
+}
+
+// Starts the app. `env` names the stand-in servers. Returns what stop() needs, and the page.
+async function launch(data, env, size) {
+  const [width, height] = (size || '1280x820').split('x').map(Number);
+  const appEnv = Object.assign({}, process.env, env);
+  if (BROWSER) return launchInBrowser(data, appEnv, width, height);
+  const port = await freePort();
+  appEnv.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=' + port + ' --mute-audio' +
+    ' --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding';
+  const proc = spawn(EXE, ['--offscreen', '--data', data, '--size', width + 'x' + height], { env: appEnv, windowsHide: true });
+  let page;
+  try {
+    page = await connect(port, (url) => url.startsWith('http://127.0.0.1'));
+  } catch (err) {
+    const log = path.join(data, 'window-error.log');
+    throw new Error(err.message + ' ' + (proc.exitCode !== null ? 'Aether exited with ' + proc.exitCode + ' ' : '') +
+      (fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : ''));
+  }
   return { proc, page };
 }
 
-const stop = (proc) => new Promise((resolve) => {
-  if (proc.exitCode !== null) return resolve();
+async function launchInBrowser(data, env, width, height) {
+  const runFile = path.join(data, 'run.json');
+  fs.rmSync(runFile, { force: true }); // a run before this one may have left it behind
+  const proc = spawn(EXE, ['--serve', '--data', data], { env, windowsHide: true, stdio: 'ignore' });
+  const end = Date.now() + 40000;
+  while (!fs.existsSync(runFile)) {
+    if (proc.exitCode !== null) throw new Error('Aether exited with ' + proc.exitCode);
+    if (Date.now() > end) throw new Error('Aether did not start');
+    await sleep(100);
+  }
+  await sleep(300); // run.json is written just before the server answers
+  const url = JSON.parse(fs.readFileSync(runFile, 'utf8')).url;
+  const port = await freePort();
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'aether-ui-profile-'));
+  const browser = spawn(BROWSER, ['--headless=new', '--no-sandbox', '--disable-gpu', '--mute-audio',
+    '--remote-debugging-port=' + port, '--user-data-dir=' + profile, '--window-size=' + width + ',' + height, 'about:blank'],
+  { stdio: 'ignore', windowsHide: true });
+  const page = await connect(port, (u) => u === 'about:blank' || u.startsWith('http://127.0.0.1'));
+  await page.size(width, height);
+  await page.send('Page.navigate', { url });
+  await page.waitFor('document.readyState === "complete" && !!document.querySelector("#rail")', 30000);
+  return { proc, browser, profile, page };
+}
+
+const stopProcess = (proc) => new Promise((resolve) => {
+  if (!proc || proc.exitCode !== null) return resolve();
   proc.once('exit', resolve);
   proc.kill();
 });
+
+async function stop(app) {
+  if (!app) return;
+  await stopProcess(app.browser);
+  await stopProcess(app.proc);
+  if (app.profile) await sleep(600);
+  if (app.profile) fs.rmSync(app.profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+}
 
 // Sends a message and waits for the reply to end.
 async function ask(page, text) {
   await page.type('#input', text);
   await page.enter();
-  await page.waitFor('document.querySelector("#btn-send").classList.contains("stop")', 3000).catch(() => {});
-  await page.waitFor('!document.querySelector("#btn-send").classList.contains("stop")', 20000);
+  await page.waitFor($('#btn-send') + '.classList.contains("stop")', 3000).catch(() => {});
+  await page.waitFor('!' + $('#btn-send') + '.classList.contains("stop")', 20000);
   await sleep(250);
 }
 
 const lastReply = '[...document.querySelectorAll("#thread .msg.assistant")].pop()';
+// Where the parts of the header are, so a test can see whether the notch sits on top of anything.
+const headerSpots = `(() => {
+  const box = (e) => e.getBoundingClientRect();
+  const slot = box(document.querySelector('.notch-slot'));
+  const left = [...document.querySelectorAll('.top-left > *')].map(box).filter((b) => b.width);
+  const right = [...document.querySelectorAll('.top-right > *')].map(box).filter((b) => b.width);
+  return { notch: [Math.round(slot.left), Math.round(slot.right)],
+    leftEnds: Math.round(Math.max(...left.map((b) => b.right))), rightStarts: Math.round(Math.min(...right.map((b) => b.left))) };
+})()`;
+const notch = () => '(' + textOf('#notch-text') + ')';
+const botNames = '[...document.querySelectorAll("#bot-list .bot-btn")].map(b => b.dataset.name)';
 
 async function main() {
   fs.mkdirSync(SHOTS, { recursive: true });
@@ -241,53 +340,75 @@ async function main() {
   fs.writeFileSync(image, gradientPng(96, 64));
   const tooBig = path.join(temp, 'long-strip.png');
   fs.writeFileSync(tooBig, gradientPng(8001, 2));
-  const fake = await startFake();
-  const calls = async () => (await fetch(fake.url + '/__calls')).json();
+  const claude = await startStandIn('fake_anthropic.py');
+  const ollama = await startStandIn('fake_ollama.py', ['0.1']);
+  const older = await startStandIn('fake_github.py', ['v0.0.1']); // older than this exe: nothing to install
+  const newer = await startStandIn('fake_github.py', ['v99.0.0']); // newer, but not a program: installing must fail
+  const calls = async () => (await fetch(claude.url + '/__calls')).json();
+  const get = (url) => page.eval('fetch(' + JSON.stringify(url) +
+    ', {headers: {"X-Aether-Token": ' + $('meta[name=aether-token]') + '.content}}).then(r => r.json())');
+  const env = (extra) => Object.assign({
+    AETHER_API_BASE: claude.url, AETHER_OLLAMA_BASE: ollama.url, AETHER_UPDATE_BASE: older.url, AETHER_RAM_GB: '16',
+  }, extra);
   let app;
+  let page;
   try {
-    app = await launch(data, fake.url);
-    let page = app.page;
-    await page.waitFor('document.querySelectorAll("#bot-list .bot-item").length === 2');
-    check('first run shows Lightning and Claude', await page.eval(
-      '[...document.querySelectorAll("#bot-list .bot-name")].map(e => e.textContent).join() === "Lightning,Claude"'));
-    check('first run: empty state for Lightning',
-      await page.eval('document.querySelector("#hero-title").textContent === "What should we build?"'));
-    check('no key yet', await page.eval('document.querySelector("#key-status .txt").textContent === "No API key yet"'));
+    app = await launch(data, env());
+    page = app.page;
+
+    // ---- first run: no key yet
+    await page.waitFor(count('#bot-list .bot-btn') + ' === 2');
+    check('first run shows Lightning and Claude on the rail', await page.eval(botNames + '.join() === "Lightning,Claude"'));
+    check('first run: empty state for Lightning', await page.eval(textOf('#hero-title') + ' === "What should we build?"'));
+    check('no key yet', await page.eval(textOf('#key-status .txt') + ' === "No API key yet"'));
+    check('the notch asks for the key', await page.eval(notch() + ' === "Add your Claude key"'));
+    check('the notch starts closed and its details cannot be reached', await page.eval(
+      $('#notch-bar') + '.getAttribute("aria-expanded") === "false" && ' + $('#notch-body') + '.inert'));
     await page.layout('first run');
     await page.shot('01-first-run');
 
     await page.click('#suggest .sug');
-    check('a suggestion fills the box', await page.eval('document.querySelector("#input").value.startsWith("Plan a small app")'));
+    const suggestion = await page.eval($('#input') + '.value');
+    check('a suggestion card fills the box', suggestion.startsWith('Plan a small app'), suggestion);
     await page.enter();
-    await page.waitFor('!document.querySelector("#settings").hidden');
+    await page.waitFor('!' + $('#settings') + '.hidden');
     check('sending without a key opens Settings and keeps the text', await page.eval(
-      'document.querySelector("#key-msg").textContent.includes("Add your API key") && document.querySelector("#input").value.startsWith("Plan")'));
+      textOf('#key-msg') + '.includes("Add your API key") && ' + $('#input') + '.value.startsWith("Plan")'));
     await page.type('#key-input', 'sk-ant-test-ui-probe-0123456789abcdef');
     await page.click('#key-save');
-    await page.waitFor('document.querySelector("#key-msg").textContent === "Key saved on this PC."');
+    await page.waitFor(textOf('#key-msg') + ' === "Key saved on this PC."');
     await page.click('#key-test');
-    await page.waitFor('document.querySelector("#key-msg").textContent.startsWith("The key works")');
-    check('the key field is emptied after saving', await page.eval('document.querySelector("#key-input").value === ""'));
+    await page.waitFor(textOf('#key-msg') + '.startsWith("The key works")');
+    check('the key field is emptied after saving', await page.eval($('#key-input') + '.value === ""'));
     await page.layout('settings');
     await page.shot('02-settings');
     await page.escape();
-    check('Escape closes Settings', await page.eval('document.querySelector("#settings").hidden'));
-    check('key status updated', await page.eval('document.querySelector("#key-status").classList.contains("ok")'));
+    check('Escape closes Settings', await page.eval($('#settings') + '.hidden'));
+    check('key status updated', await page.eval($('#key-status') + '.classList.contains("ok")'));
+    check('the notch is calm once there is a key', await page.eval(notch() + ' === "Ready"'));
+
+    // The notch opens, shows what it knows, and Escape closes it.
+    await page.click('#notch-bar');
+    check('the notch opens', await page.eval(
+      $('#notch') + '.dataset.open === "true" && !' + $('#notch-body') + '.inert && ' + $('#notch-bar') + '.getAttribute("aria-expanded") === "true"'));
+    await page.shot('03-notch-idle-open');
+    await page.escape();
+    check('Escape closes the notch', await page.eval($('#notch') + '.dataset.open === "false"'));
 
     // The suggestion is still in the box: send it. This chat is also the README picture.
-    await page.send('Emulation.setDeviceMetricsOverride', { width: 1180, height: 940, deviceScaleFactor: 1, mobile: false });
+    await page.eval($('#input') + '.focus()');
     await page.enter();
-    await page.waitFor('document.querySelector("#btn-send").classList.contains("stop")', 3000).catch(() => {});
-    await page.waitFor('!document.querySelector("#btn-send").classList.contains("stop")', 30000);
+    await page.waitFor($('#btn-send') + '.classList.contains("stop")', 3000).catch(() => {});
+    await page.waitFor('!' + $('#btn-send') + '.classList.contains("stop")', 30000);
     await sleep(300);
-    check('the suggestion is answered', await page.eval(`!!${lastReply}.querySelector(".codeblock code")`));
-    await page.eval('document.querySelector("#thread").scrollTop = 0');
+    check('the suggestion is answered', await page.eval('!!' + lastReply + '.querySelector(".codeblock code")'));
+    await page.eval($('#thread') + '.scrollTop = 0');
     await page.layout('demo chat');
     await page.shot('00-demo-chat');
-    await page.send('Emulation.clearDeviceMetricsOverride');
     await page.click('#new-chat');
-    await page.waitFor('document.querySelector("#empty").hidden === false');
+    await page.waitFor($('#empty') + '.hidden === false');
 
+    // ---- Markdown
     await ask(page, '[markdown] show me the launch plan');
     const md = await page.eval(`(() => { const r = ${lastReply}; return {
       h: !!r.querySelector('.md h3'), table: !!r.querySelector('table'), code: !!r.querySelector('.codeblock code'),
@@ -299,60 +420,69 @@ async function main() {
       md.scripts === 0 && !md.injected && md.links.every((h) => /^https:/.test(h)), md);
     check('the reply shows its token count', /output tokens/.test(md.tokens), md.tokens);
     check('the chat is titled from the first message', await page.eval(
-      'document.querySelector("#chat-title").textContent === "show me the launch plan" || document.querySelector("#chat-title").textContent === "[markdown] show me the launch plan"'));
+      textOf('#chat-title') + ' === "show me the launch plan" || ' + textOf('#chat-title') + ' === "[markdown] show me the launch plan"'));
     await page.eval('navigator.clipboard.writeText = (t) => { window.__copied = t; return Promise.resolve(); }');
     await page.click('#thread .copy-code');
     await page.waitFor('window.__copied');
     check('Copy on a code block copies its code', await page.eval('window.__copied.startsWith("def greet(name):")'));
     await page.layout('markdown reply');
-    await page.shot('03-reply');
+    await page.shot('04-reply');
 
+    // ---- a long reply: the notch, the rail, Stop
     await page.type('#input', '[long] count slowly');
     await page.enter();
-    await page.waitFor(`${lastReply}.textContent.includes("Part 05")`);
-    check('while answering: Stop button and a working dot on the bot', await page.eval(
-      'document.querySelector("#btn-send").classList.contains("stop") && !!document.querySelector(".bot-item.working")'));
-    await page.click('#bot-list .bot-item:nth-child(2)');
+    await page.waitFor(lastReply + '.textContent.includes("Part 05")');
+    check('while answering: Stop button and a working ring on the bot', await page.eval(
+      $('#btn-send') + '.classList.contains("stop") && !!' + $('.bot-btn.working')));
+    check('the notch says Writing and counts words', await page.eval(
+      notch() + ' === "Writing" && ' + $('#notch') + '.dataset.mode === "writing" && /words/.test(' + textOf('#notch-meta') + ')'));
+    await page.click('#bot-list .bot-btn:nth-child(2)');
     check('switching bots waits for the reply', await page.eval(
-      'document.querySelector("#toast").textContent.includes("press Stop") && document.querySelector(".bot-item.active .bot-name").textContent === "Lightning"'));
-    await page.shot('04-streaming');
-    await page.click('#btn-send');
-    await page.waitFor(`${lastReply}.querySelector(".tag.stopped")`);
-    check('Stop keeps the partial reply', await page.eval(
-      `${lastReply}.textContent.includes("Part 00") && !${lastReply}.textContent.includes("Part 79")`));
-    check('the working dot goes away', await page.eval('!document.querySelector(".bot-item.working")'));
+      textOf('#toast') + '.includes("press Stop") && ' + $('.bot-btn.active') + '.dataset.name === "Lightning is answering"'));
+    await page.click('#notch-bar');
+    check('the open notch offers Stop', await page.eval(textOf('#notch-action') + ' === "Stop" && !' + $('#notch-action') + '.hidden'));
+    await page.shot('05-streaming-notch-open');
+    await page.click('#notch-action');
+    await page.waitFor(lastReply + '.querySelector(".tag.stopped")');
+    await page.waitFor(notch() + ' === "Stopped"', 3000);
+    check('the notch says Stopped for a moment', true);
+    check('Stop in the notch keeps the partial reply', await page.eval(
+      lastReply + '.textContent.includes("Part 00") && !' + lastReply + '.textContent.includes("Part 79")'));
+    check('the notch closes itself when its button is pressed', await page.eval($('#notch') + '.dataset.open === "false"'));
+    check('the working ring goes away', await page.eval('!' + $('.bot-btn.working')));
 
+    // ---- failures and notes under a reply
     await ask(page, '[midstream] go');
     check('a mid-reply failure shows the text and the error', await page.eval(
-      `!!${lastReply}.querySelector(".md") && !!${lastReply}.querySelector(".error-box")`));
+      '!!' + lastReply + '.querySelector(".md") && !!' + lastReply + '.querySelector(".error-box")'));
     await ask(page, '[error-rate] go');
     check('an API error is explained', await page.eval(
-      `${lastReply}.querySelector(".err-kind").textContent === "Rate limit" && ${lastReply}.querySelector(".error-box").textContent.includes("Wait a moment")`));
-    await page.shot('05-errors');
+      lastReply + '.querySelector(".err-kind").textContent === "Rate limit" && ' + lastReply + '.querySelector(".error-box").textContent.includes("Wait a moment")'));
+    await page.waitFor($('#notch') + '.dataset.mode === "error"', 4000);
+    check('the notch shows the error and what kind it was', await page.eval(
+      notch() + ' === "That did not work" && ' + textOf('#notch-meta') + ' === "Rate limit"'));
+    await page.shot('06-errors');
     await ask(page, '[max-tokens] go');
-    check('a cut-off reply says so', await page.eval(`${lastReply}.querySelector(".reply-note").textContent.startsWith("Cut off")`));
+    check('a cut-off reply says so', await page.eval(lastReply + '.querySelector(".reply-note").textContent.startsWith("Cut off")'));
     await ask(page, '[refusal] go');
-    check('a refusal says so', await page.eval(`${lastReply}.querySelector(".reply-note").textContent === "Claude declined to answer this."`));
-    const count = await page.eval('document.querySelectorAll("#thread .msg").length');
+    check('a refusal says so', await page.eval(lastReply + '.querySelector(".reply-note").textContent === "Claude declined to answer this."'));
+    const messagesBefore = await page.eval(count('#thread .msg'));
     await page.eval('[...document.querySelectorAll("#thread .act")].find(b => b.textContent === "Regenerate").click()');
-    await page.waitFor('!document.querySelector("#btn-send").classList.contains("stop")', 15000);
+    await page.waitFor('!' + $('#btn-send') + '.classList.contains("stop")', 15000);
     await sleep(300);
-    check('Regenerate replaces the last reply', await page.eval('document.querySelectorAll("#thread .msg").length') === count);
+    check('Regenerate replaces the last reply', await page.eval(count('#thread .msg')) === messagesBefore);
 
-    // A refresh after a reply must not throw the reader back to the bottom.
-    await page.eval('document.querySelector("#thread").scrollTop = 0');
-    const sizes = await page.eval('({s: document.querySelector("#thread").scrollHeight, c: document.querySelector("#thread").clientHeight})');
-    check('the thread is long enough to test scrolling', sizes.s > sizes.c + 300, sizes);
+    const sizes = await page.eval('({s: ' + $('#thread') + '.scrollHeight, c: ' + $('#thread') + '.clientHeight})');
+    check('the thread is long enough to scroll', sizes.s > sizes.c + 300, sizes);
 
-    const get = (url) => page.eval('fetch(' + JSON.stringify(url) +
-      ', {headers: {"X-Aether-Token": document.querySelector("meta[name=aether-token]").content}}).then(r => r.json())');
+    // ---- a clean page saves nothing; a model picked there is for that chat only; pictures
     const listed = (await get('/api/chats')).chats.length;
     await page.click('#new-chat');
-    await page.waitFor('document.querySelector("#empty").hidden === false');
+    await page.waitFor($('#empty') + '.hidden === false');
     await page.click('#new-chat');
     check('New chat is a clean page that saves nothing yet', (await get('/api/chats')).chats.length === listed &&
-      await page.eval('document.querySelectorAll(".chat-item.active").length === 0'));
-    await page.eval('(() => { const s = document.querySelector("#model-select"); s.value = "claude-opus-5-5";' +
+      await page.eval(count('.chat-item.active') + ' === 0'));
+    await page.eval('(() => { const s = ' + $('#model-select') + '; s.value = "claude-opus-5-5";' +
       ' s.dispatchEvent(new Event("change")); })()');
 
     const attach = async (file) => {
@@ -361,139 +491,297 @@ async function main() {
       await page.send('DOM.setFileInputFiles', { files: [file], nodeId: input.nodeId });
     };
     await attach(tooBig);
-    await page.waitFor('document.querySelector("#toast").textContent.includes("8000 pixels")');
-    check('an image over 8000 pixels is turned away', await page.eval('!document.querySelector("#chips .chip")'));
+    await page.waitFor(textOf('#toast') + '.includes("8000 pixels")');
+    check('an image over 8000 pixels is turned away', await page.eval('!' + $('#chips .chip')));
     await attach(image);
-    await page.waitFor('document.querySelector("#chips .chip") && !document.querySelector("#chips .chip.busy")');
-    check('the waiting image shows its thumbnail', await page.eval('document.querySelector("#chips .chip img").naturalWidth === 96'));
-    await page.shot('06-attached');
+    await page.waitFor($('#chips .chip') + ' && !' + $('#chips .chip.busy'));
+    check('the waiting image shows its thumbnail', await page.eval($('#chips .chip img') + '.naturalWidth === 96'));
+    await page.shot('07-attached');
     await ask(page, 'what colour is this?');
-    await page.waitFor('document.querySelector("#thread .att-row img") && document.querySelector("#thread .att-row img").naturalWidth > 0');
+    await page.waitFor($('#thread .att-row img') + ' && ' + $('#thread .att-row img') + '.naturalWidth > 0');
     const pictured = (await calls()).pop();
     check('an attached image is sent and shown', pictured.images === 1, pictured);
     check('a model picked on the clean page is for that chat only', pictured.model === 'claude-opus-5-5' &&
       (await get('/api/state')).bots[0].model === 'claude-haiku-5-5', pictured.model);
 
-    await page.waitFor('document.querySelector("#toast").hidden', 6000);  // a clean picture
+    // ---- the to-do list
+    await page.click('#new-chat');
+    await page.waitFor($('#empty') + '.hidden === false');
+    check('no list yet: no badge, and the notch does not mention one', await page.eval(
+      $('#todo-badge') + '.hidden && ' + $('#notch') + '.dataset.mode !== "todo"'));
+    await ask(page, '[todos] plan a board game');
+    check('the to-do block is cut out of the reply', await page.eval(
+      '!' + lastReply + '.textContent.includes("<todos>") && !' + lastReply + '.textContent.includes("Draw the board") && ' +
+      lastReply + '.textContent.includes("Here is the plan.")'));
+    check('the reply says it updated the list', await page.eval(
+      lastReply + '.querySelector(".todo-line").textContent === "Updated the to-do list · 1 of 3 done"'));
+    check('the badge counts the open tasks', await page.eval('!' + $('#todo-badge') + '.hidden && ' + textOf('#todo-badge') + ' === "2"'));
+    check('the notch shows the list as a ring', await page.eval(
+      $('#notch') + '.dataset.mode === "todo" && ' + textOf('#notch-meta') + ' === "1/3"'));
+    check('the notch opened itself for the list update', await page.eval($('#notch') + '.dataset.open === "true"'));
+    await ask(page, 'thanks');  // a calm "Done" lands while the notch is still open from the update
+    const closedByItself = await page.waitFor($('#notch') + '.dataset.open === "false"', 9000).then(() => true, () => false);
+    check('a notch that opened itself closes by itself, even after another reply', closedByItself);
+    if (!closedByItself) await page.escape();
+    await page.click('#btn-todo');
+    await sleep(500);
+    check('the panel lists three tasks, one done', await page.eval(
+      count('#todo-list .todo-item') + ' === 3 && ' + count('#todo-list .todo-item.done') + ' === 1 && ' +
+      textOf('#todo-count') + ' === "1 of 3 done" && ' + $('#todo-panel') + '.getAttribute("aria-hidden") === "false"'));
+    const steppedAside = await page.waitFor($('#thread') + '.getBoundingClientRect().right <= ' + $('#todo-panel') +
+      '.getBoundingClientRect().left + 1', 3000).then(() => true, () => false);
+    check('on a wide window the chat steps aside for the drawer instead of going under it', steppedAside);
+    await page.layout('to-do panel');
+    await page.shot('08-todo-panel');
+    // The notch must not sit on a button or the title at any window width (the to-do notch is one of the widest).
+    for (const width of [1500, 1240, 1180, 1100, 1000, 981, 980, 780, 440]) {
+      await page.size(width, 800);
+      await sleep(750);
+      const spots = await page.eval(headerSpots);
+      check('header at ' + width + ' wide: the notch covers nothing', spots.leftEnds <= spots.notch[0] && spots.notch[1] <= spots.rightStarts, spots);
+    }
+    await page.size(1280, 820);
+    await sleep(600);
+    const chatId = (await get('/api/chats')).chats[0].id;
+    await page.click('#todo-list .todo-item:nth-child(1) .todo-check');
+    await page.waitFor(count('#todo-list .todo-item.done') + ' === 2');
+    await sleep(300);
+    check('ticking a task is saved', (await get('/api/chats/' + chatId)).todos.filter((t) => t.done).length === 2);
+    await page.type('#todo-input', 'Buy snacks');
+    await page.enter();
+    await page.waitFor(count('#todo-list .todo-item') + ' === 4');
+    check('a task typed by hand is added at the end', await page.eval(
+      textOf('#todo-list .todo-item:last-child .todo-text') + ' === "Buy snacks" && ' + $('#todo-input') + '.value === ""'));
+    await ask(page, 'what is left?');
+    const withList = (await calls()).pop();
+    check('the next request carries the list, with the hand-made task', typeof withList.system === 'string' &&
+      withList.system.includes('Buy snacks') && withList.system.includes('Pick a colour'), withList.system);
+    await page.click('#notch-bar');  // opened by hand while the calm "Done" is still showing
+    check('opening the notch during "Done" shows the details, not an empty box', await page.eval(
+      textOf('#notch-detail') + '.startsWith("Next up: Pick a colour")'), await page.eval(textOf('#notch-detail')));
+    await page.click('#notch-bar');
+    await page.click('#todo-list .todo-item:last-child .todo-del');
+    await page.waitFor(count('#todo-list .todo-item') + ' === 3');
+    await page.click('#todo-clear-done');
+    await page.waitFor(count('#todo-list .todo-item') + ' === 1');
+    check('Clear done keeps only what is still open', await page.eval(
+      textOf('#todo-list .todo-item .todo-text') + ' === "Pick a colour"'));
+    check('the saved list matches the screen', (await get('/api/chats/' + chatId)).todos.map((t) => t.text).join() === 'Pick a colour');
+    await page.escape();
+    await sleep(400);
+    check('Escape closes the panel', await page.eval($('#todo-panel') + '.getAttribute("aria-hidden") === "true"'));
+    await page.click('#notch-bar');
+    check('the notch offers the next task and opens the list', await page.eval(
+      textOf('#notch-detail') + '.startsWith("Next up: Pick a colour") && ' + textOf('#notch-second') + ' === "Open the to-do list"'));
+    await page.click('#notch-second');
+    await sleep(400);
+    check('its button opens the list and closes the notch', await page.eval(
+      $('#todo-panel') + '.getAttribute("aria-hidden") === "false" && ' + $('#notch') + '.dataset.open === "false"'));
+    await page.escape();
+
+    // ---- a new bot
+    await page.waitFor($('#toast') + '.hidden', 6000);  // a clean picture
     await page.click('#new-bot');
-    await page.waitFor('!document.querySelector("#bot-editor").hidden');
+    await page.waitFor('!' + $('#bot-editor') + '.hidden');
     await page.type('#bot-name', 'Study buddy');
     await page.click('#bot-colors .swatch[data-color="rose"]');
-    await page.eval('document.querySelector("#bot-model").value = "claude-sonnet-5-5"');
+    await page.eval($('#bot-model') + '.value = "claude-sonnet-5-5"');
     await page.type('#bot-instructions', 'Help me revise. Ask one question at a time.');
     check('the editor previews the avatar', await page.eval(
-      'document.querySelector("#bot-preview .avatar").textContent === "S" && document.querySelector("#bot-preview .avatar").classList.contains("c-rose")'));
-    check('no delete button for a new bot', await page.eval('document.querySelector("#bot-delete").hidden'));
+      textOf('#bot-preview .avatar') + ' === "S" && ' + $('#bot-preview .avatar') + '.className.includes("rose")'));
+    check('no delete button for a new bot', await page.eval($('#bot-delete') + '.hidden'));
     await page.layout('new bot editor');
-    await page.shot('07-new-bot');
+    await page.shot('09-new-bot');
     await page.click('#bot-save');
-    await page.waitFor('document.querySelectorAll("#bot-list .bot-item").length === 3');
-    check('the new bot is selected with its own empty page', await page.eval(
-      'document.querySelector(".bot-item.active .bot-name").textContent === "Study buddy" && document.querySelector("#hero-title").textContent === "What should Study buddy help with?"'));
-    check('its chats list is its own', await page.eval(
-      'document.querySelector("#chat-list").textContent === "No chats with Study buddy yet."'));
-    await page.shot('08-bot-ready');
+    await page.waitFor(count('#bot-list .bot-btn') + ' === 3');
+    check('the new bot is selected with its own empty page and colour', await page.eval(
+      $('.bot-btn.active') + '.dataset.name === "Study buddy" && ' + textOf('#hero-title') + ' === "What should Study buddy help with?" && ' +
+      'document.body.className.includes("theme-rose")'));
+    check('its chat list is its own', await page.eval(textOf('#chat-list') + ' === "No chats with Study buddy yet."'));
     await ask(page, 'Quiz me on fractions');
     const sent = (await calls()).pop();
-    check('the bot\'s instructions and model are what Claude gets',
-      sent.system === 'Help me revise. Ask one question at a time.' && sent.model === 'claude-sonnet-5-5', sent);
+    check('the bot\'s instructions come first and its model is used', sent.model === 'claude-sonnet-5-5' &&
+      sent.system.startsWith('Help me revise. Ask one question at a time.\n\nTo-do list:') &&
+      sent.system.endsWith('The list right now is empty.'), sent);
     check('the header shows the bot and its model', await page.eval(
-      'document.querySelector("#head-sub").textContent === "Study buddy" && document.querySelector("#model-select").value === "claude-sonnet-5-5"'));
-    await page.shot('09-bot-chat');
+      textOf('#head-sub') + ' === "Study buddy · Sonnet 5.5" && ' + $('#model-select') + '.value === "claude-sonnet-5-5"'));
+    await page.shot('10-bot-chat');
 
-    await page.click('#bot-list .bot-item:nth-child(1)');
-    await page.waitFor('document.querySelector(".bot-item.active .bot-name").textContent === "Lightning"');
+    // ---- Lightning's own instructions can be changed and put back
+    await page.click('#bot-list .bot-btn:nth-child(1)');
+    await page.waitFor($('.bot-btn.active') + '.dataset.name === "Lightning"');
     check('picking Lightning shows Lightning\'s chats', await page.eval(
       '[...document.querySelectorAll(".ci-title")].some(e => e.textContent.includes("launch plan")) && ![...document.querySelectorAll(".ci-title")].some(e => e.textContent === "Quiz me on fractions")'));
-    await page.click('.bot-item:nth-child(1) .bot-edit');
-    await page.waitFor('!document.querySelector("#bot-editor").hidden');
+    await page.click('#panel-edit');
+    await page.waitFor('!' + $('#bot-editor') + '.hidden');
     check('Lightning\'s instructions are shown and editable', await page.eval(
-      'document.querySelector("#bot-instructions").value.startsWith("You are Lightning") && document.querySelector("#bot-restore").hidden && document.querySelector("#bot-delete").hidden'));
-    await page.shot('10-edit-lightning');
+      $('#bot-instructions') + '.value.startsWith("You are Lightning") && ' + $('#bot-restore') + '.hidden && ' + $('#bot-delete') + '.hidden'));
+    await page.shot('11-edit-lightning');
     await page.type('#bot-instructions', 'Just be brief.');
-    check('"Put back the original" appears once changed', await page.eval('!document.querySelector("#bot-restore").hidden'));
+    check('"Put back the original" appears once changed', await page.eval('!' + $('#bot-restore') + '.hidden'));
     await page.click('#bot-restore');
     check('and puts the original back', await page.eval(
-      'document.querySelector("#bot-instructions").value.startsWith("You are Lightning") && document.querySelector("#bot-restore").hidden'));
+      $('#bot-instructions') + '.value.startsWith("You are Lightning") && ' + $('#bot-restore') + '.hidden'));
     await page.click('#bot-save');
-    await page.waitFor('document.querySelector("#bot-editor").hidden');
-    const stored = await page.eval('fetch("/api/state", {headers: {"X-Aether-Token": document.querySelector("meta[name=aether-token]").content}}).then(r => r.json()).then(s => s.bots[0].instructions)');
-    check('an unchanged original is stored as "built-in"', stored === null, stored);
+    await page.waitFor($('#bot-editor') + '.hidden');
+    check('an unchanged original is stored as "built-in"', (await get('/api/state')).bots[0].instructions === null);
 
-    // Rename a chat by double-clicking its title.
-    await page.eval('document.querySelector("#chat-title").dispatchEvent(new MouseEvent("dblclick", {bubbles: true}))');
+    // ---- rename, search
+    await page.eval($('#chat-title') + '.dispatchEvent(new MouseEvent("dblclick", {bubbles: true}))');
     await page.send('Input.insertText', { text: 'Launch plan v2' });
     await page.enter();
     await page.waitFor('[...document.querySelectorAll(".ci-title")].some(e => e.textContent === "Launch plan v2")');
-    check('renaming updates the list and the header', await page.eval('document.querySelector("#chat-title").textContent === "Launch plan v2"'));
-
+    check('renaming updates the list and the header', await page.eval(textOf('#chat-title') + ' === "Launch plan v2"'));
     await page.type('#search', 'v2');
-    check('search filters the chats', await page.eval('document.querySelectorAll(".chat-item").length === 1'));
+    check('search filters the chats', await page.eval(count('.chat-item') + ' === 1'));
     await page.type('#search', 'zzzz');
-    check('search with no match says so', await page.eval('document.querySelector("#chat-list").textContent === "No chats match."'));
+    check('search with no match says so', await page.eval(textOf('#chat-list') + ' === "No chats match."'));
+    await page.shot('12-search-none');
     await page.type('#search', '');
 
-    // Delete the new bot: the confirm box sits on top and Escape closes only it.
-    await page.click('.bot-item:nth-child(3) .bot-edit');
+    // ---- delete a bot: the confirm box sits on top and Escape closes only it
+    await page.click('#bot-list .bot-btn:nth-child(3)');
+    await page.waitFor($('.bot-btn.active') + '.dataset.name === "Study buddy"');
+    await page.click('#panel-edit');
     await page.click('#bot-delete');
-    await page.waitFor('!document.querySelector("#confirm").hidden');
+    await page.waitFor('!' + $('#confirm') + '.hidden');
     check('delete asks first and counts its chats', await page.eval(
-      'document.querySelector("#confirm-text").textContent === \'Delete the bot "Study buddy"? Its chat is removed from this PC too.\''));
-    await page.shot('11-confirm-delete');
+      textOf('#confirm-text') + ' === \'Delete the bot "Study buddy"? Its chat is removed from this PC too.\''));
+    await page.shot('13-confirm-delete');
     await page.escape();
     check('Escape closes the confirm box, not the editor', await page.eval(
-      'document.querySelector("#confirm").hidden && !document.querySelector("#bot-editor").hidden'));
+      $('#confirm') + '.hidden && !' + $('#bot-editor') + '.hidden'));
     await page.click('#bot-delete');
     await page.click('#confirm-ok');
-    await page.waitFor('document.querySelectorAll("#bot-list .bot-item").length === 2');
-    check('the bot and its chat are gone', await page.eval(
-      'fetch("/api/chats", {headers: {"X-Aether-Token": document.querySelector("meta[name=aether-token]").content}}).then(r => r.json()).then(d => d.chats.every(c => c.title !== "Quiz me on fractions"))'));
+    await page.waitFor(count('#bot-list .bot-btn') + ' === 2');
+    check('the bot and its chat are gone', (await get('/api/chats')).chats.every((c) => c.title !== 'Quiz me on fractions'));
+    check('Lightning is back with its own look', await page.eval($('.bot-btn.active') + '.dataset.name === "Lightning" && !document.body.className.includes("theme-rose")'));
 
-    const before = await page.eval('document.querySelectorAll(".chat-item").length');
+    await page.click('.chat-item');
+    await page.waitFor('!' + $('#thread') + '.hidden');
+    const before = await page.eval(count('.chat-item'));
     await page.click('.chat-item.active .ci-del');
     await page.click('#confirm-ok');
-    await page.waitFor('document.querySelectorAll(".chat-item").length === ' + (before - 1));
-    check('deleting the open chat empties the page', await page.eval('document.querySelector("#thread").hidden'));
+    await page.waitFor(count('.chat-item') + ' === ' + (before - 1));
+    check('deleting the open chat empties the page', await page.eval($('#thread') + '.hidden'));
 
-    // A narrow window: the side list slides over and closes on a click outside or Escape.
-    await page.send('Emulation.setDeviceMetricsOverride', { width: 440, height: 640, deviceScaleFactor: 1, mobile: false });
+    // ---- updates: this exe is newer than the stand-in's only release
+    await page.click('#btn-settings');
+    await page.click('#tab-updates');
+    await page.click('#update-check');
+    await page.waitFor('!' + $('#update-check') + '.disabled && /up to date|latest|newest/i.test(' + textOf('#update-text') + ')', 15000);
+    check('with nothing newer, Updates says the app is up to date', await page.eval(
+      $('#update-install') + '.hidden && ' + $('#update-pill') + '.hidden && ' + $('#tab-dot') + '.hidden'), await page.eval(textOf('#update-text')));
+    await page.layout('settings, updates');
+    await page.shot('14-updates');
+    await page.escape();
+
+    // ---- local AI (the stand-in Ollama has qwen3:4b; the memory is pretended to be 16 GB)
+    await page.click('#btn-settings');
+    await page.click('#tab-local');
+    await page.waitFor(count('#local-list .cat') + ' > 5');
+    const fits = await page.eval(`(() => {
+      const tags = [...document.querySelectorAll('#local-list .cat .fit')].map((e) => e.textContent);
+      const n = (t) => tags.filter((x) => x === t).length;
+      return { rows: document.querySelectorAll('#local-list .cat').length, well: n('Fits well'), tight: n('Fits, close other apps'), no: n('Too big for this PC'),
+        chip: document.querySelector('#local-engine').textContent, ram: document.querySelector('#ram-title').textContent };
+    })()`);
+    check('Ollama is running and the PC has 16 GB', fits.chip === 'Ollama is running' && fits.ram === 'This PC has 16 GB of memory', fits);
+    check('on 16 GB: 7 models fit well, 1 is tight, 3 are too big', fits.rows === 11 && fits.well === 7 && fits.tight === 1 && fits.no === 3, fits);
+    check('the installed model is marked and offered', await page.eval(
+      textOf('#local-list .cat[data-model="qwen3:4b"] .cat-act') + '.includes("Use in this chat")'));
+    await page.layout('settings, local AI');
+    await page.shot('15-local-ai');
+
+    // A slow download, watched from the notch.
+    await page.type('#local-custom', 'slow-test:1b');
+    await page.click('#local-custom-get');
+    await page.waitFor($('#notch') + '.dataset.mode === "local"', 6000);
+    await page.escape();
+    await page.click('#notch-bar');
+    await sleep(500);
+    const download = await page.eval('({text: ' + textOf('#notch-text') + ', meta: ' + textOf('#notch-meta') + ', button: ' + textOf('#notch-action') + '})');
+    check('the notch shows the download with its percentage and a Cancel button',
+      /^Getting /.test(download.text) && /^\d+%$/.test(download.meta) && download.button === 'Cancel download', download);
+    await page.shot('16-notch-download');
+    await page.click('#notch-bar');
+    await page.waitFor($('#notch') + '.dataset.mode !== "local"', 30000);
+    check('the notch goes back to normal when the download ends', await page.eval(
+      $('#notch') + '.dataset.mode !== "local" && ' + count('#local-list .cat.installed') + ' >= 1'));
+
+    // A chat on the local model.
+    await page.click('#new-chat');
+    await page.waitFor($('#empty') + '.hidden === false');
+    await page.click('#btn-settings');
+    await page.click('#tab-local');
+    await page.waitFor($('#local-list .cat[data-model="qwen3:4b"].installed'));
+    await page.eval('[...document.querySelectorAll("#local-list .cat[data-model=\\"qwen3:4b\\"] .btn")].find(b => b.textContent === "Use in this chat").click()');
+    await page.escape();
+    check('"Use in this chat" picks the local model', await page.eval($('#model-select') + '.value === "local:qwen3:4b"'));
+    check('the empty page says the chat stays on this PC', await page.eval(textOf('#hero-sub') + '.includes("Nothing leaves it")'));
+    await ask(page, 'Say hello in five words');
+    check('the local model answers', await page.eval(lastReply + '.textContent.includes("You said: Say hello in five words")'));
+    check('the header names the model and says it is local', await page.eval(textOf('#head-sub') + '.endsWith("Qwen3 4B · local")'));
+    await page.waitFor(notch() + ' === "Ready"', 6000);
+    check('the notch says it runs on this PC', await page.eval(textOf('#notch-meta') + ' === "On this PC"'));
+    await page.shot('17-local-chat');
+
+    // ---- a narrow window: the chat list slides over, with a scrim; a click outside or Escape closes it
+    await page.size(780, 820);
     await sleep(400);
-    await page.eval('document.querySelector(".chat-item").click()');
-    await sleep(400);
-    await page.layout('narrow chat');
-    await page.shot('12-narrow');
+    await page.layout('780 wide');
+    await page.shot('18-narrow');
     await page.click('#btn-sidebar');
-    await page.waitFor('document.querySelector("#app").classList.contains("side-open")');
-    await page.shot('13-narrow-list');
-    await page.mouse(410, 300);
-    check('a click outside closes the side list', await page.eval('!document.querySelector("#app").classList.contains("side-open")'));
+    await page.waitFor($('#app') + '.classList.contains("side-open")');
+    await page.shot('19-narrow-list');
+    await page.mouse(700, 400);
+    check('a click outside closes the chat list', await page.eval('!' + $('#app') + '.classList.contains("side-open")'));
     await page.click('#btn-sidebar');
     await page.escape();
-    check('Escape closes the side list', await page.eval('!document.querySelector("#app").classList.contains("side-open")'));
+    check('Escape closes the chat list', await page.eval('!' + $('#app') + '.classList.contains("side-open")'));
+    await page.size(420, 760);
+    await sleep(400);
+    await page.layout('420 wide');
+    await page.shot('20-phone');
     await page.click('#head-bot');
-    await page.waitFor('!document.querySelector("#bot-editor").hidden');
-    await page.layout('narrow bot editor');
-    await page.shot('14-narrow-editor');
+    await page.waitFor('!' + $('#bot-editor') + '.hidden');
+    await page.layout('420 wide bot editor');
+    await page.shot('21-phone-editor');
     await page.escape();
-    await page.send('Emulation.clearDeviceMetricsOverride');
+    await page.size(1280, 820);
 
     check('no errors in the page', page.errors.length === 0, page.errors);
 
-    // Everything comes back after a restart.
-    await stop(app.proc);
-    app = await launch(data, fake.url, '900x700');
+    // ---- everything comes back after a restart; Ollama is gone, and a newer (broken) release is on offer
+    await stop(app);
+    app = await launch(data, env({ AETHER_OLLAMA_BASE: 'http://127.0.0.1:' + (await freePort()), AETHER_UPDATE_BASE: newer.url }), '1100x760');
     page = app.page;
-    await page.waitFor('document.querySelectorAll("#bot-list .bot-item").length === 2 && document.querySelectorAll("#thread .msg").length > 0');
+    await page.waitFor(count('#bot-list .bot-btn') + ' === 2 && ' + count('#thread .msg') + ' > 0');
     check('chats, bots and the key survive a restart', await page.eval(
-      'document.querySelector("#key-status").classList.contains("ok") && document.querySelectorAll(".chat-item").length >= 1'));
-    await page.layout('900 wide');
-    await page.shot('15-restart-900');
+      $('#key-status') + '.classList.contains("ok") && ' + count('.chat-item') + ' >= 1'));
+    check('the chat that was open is open again, on its local model', await page.eval($('#model-select') + '.value === "local:qwen3:4b"'));
+    await page.waitFor(notch() + ' !== "Ready"', 6000).catch(() => {});
+    check('with Ollama gone, the notch says Local AI is off', await page.eval(
+      notch() + ' === "Local AI is off" && ' + $('#notch') + '.dataset.mode === "off"'), await page.eval(notch()));
+    await page.shot('22-local-off');
+    await page.click('#btn-settings');
+    await page.click('#tab-updates');
+    await page.click('#update-check');
+    await page.waitFor('!' + $('#update-check') + '.disabled && ' + $('#update-text') + '.classList.contains("err")', 30000);
+    const failure = await page.eval(textOf('#update-text'));
+    check('a newer release that cannot start is refused, with a reason', failure.length > 10 && await page.eval(
+      $('#update-install') + '.hidden && ' + $('#update-pill') + '.hidden && ' + $('#tab-dot') + '.hidden'), failure);
+    await page.layout('900 wide, updates problem');
+    await page.shot('23-update-problem');
+    await page.escape();
     check('no errors after the restart', page.errors.length === 0, page.errors);
-    check('window position is not saved off-screen', !fs.existsSync(path.join(data, 'window.json')));
-    check('no window error log', !fs.existsSync(path.join(data, 'window-error.log')));
+    if (!BROWSER) {
+      check('window position is not saved off-screen', !fs.existsSync(path.join(data, 'window.json')));
+      check('no window error log', !fs.existsSync(path.join(data, 'window-error.log')));
+    }
   } finally {
-    if (app) await stop(app.proc);
-    fake.proc.kill();
+    await stop(app);
+    for (const server of [claude, ollama, older, newer]) server.proc.kill();
     await sleep(1500);  // let the browser processes release their profile
     fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
   }

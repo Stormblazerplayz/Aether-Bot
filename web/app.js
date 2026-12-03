@@ -1478,7 +1478,8 @@
   function notchModel() {
     const n = state.notch;
     const bot = currentBot();
-    if (n.flash) return n.flash;
+    // A calm flash ("Done", "Stopped") has no details, so a notch opened by hand shows the real state instead.
+    if (n.flash && !(n.open && !n.flashOpen && n.flash.mode === 'done')) return n.flash;
     if (state.busy) {
       const words = state.turn ? countWords(state.turn.text) : 0;
       const spent = clock(Date.now() - n.startedAt);
@@ -1543,7 +1544,9 @@
     const n = state.notch;
     clearTimeout(n.flashTimer);
     n.flash = model;
-    n.flashOpen = !!open && !n.open;
+    // The notch closes itself again only when a flash opened it. A newer flash (a calm "Done" after a list
+    // update, or an error right after one) must not make it forget that, or it would stay open for good.
+    n.flashOpen = n.flashOpen || (!!open && !n.open);
     if (open) n.open = true;
     renderNotch();
     n.flashTimer = setTimeout(() => {
@@ -1661,6 +1664,7 @@
     panel.classList.toggle('open', open);
     panel.setAttribute('aria-hidden', open ? 'false' : 'true');
     panel.inert = !open;
+    $('.main').classList.toggle('todo-open', open); // on a wide window the chat steps aside for the drawer
     $('#btn-todo').classList.toggle('on', open);
     $('#btn-todo').setAttribute('aria-expanded', open ? 'true' : 'false');
     if (open && !currentTodos().length) setTimeout(() => $('#todo-input').focus(), 80);
@@ -1971,7 +1975,7 @@
   }
 
   // ---- layout
-  const wide = window.matchMedia('(min-width: 861px)');
+  const wide = window.matchMedia('(min-width: 981px)');
 
   function toggleSidebar() {
     const app = $('#app');

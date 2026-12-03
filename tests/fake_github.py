@@ -168,3 +168,19 @@ class FakeGitHub:
             self.files = files
             self.exe_mode = exe_mode
             self.api_status = 200
+
+
+if __name__ == "__main__":
+    # Standalone (the UI check): python fake_github.py [TAG [EXE_FILE [SECONDS_PER_128KB]]]
+    # Serves one release, so the Updates tab has something to look at. With no arguments the release is
+    # v99.0.0 with a few bytes that are not a program, so installing it fails at the start-up check.
+    import sys
+
+    tag = sys.argv[1] if len(sys.argv) > 1 else "v99.0.0"
+    exe = open(sys.argv[2], "rb").read() if len(sys.argv) > 2 else b"MZ not a program"
+    fake = FakeGitHub()
+    fake.pace = float(sys.argv[3]) if len(sys.argv) > 3 else 0
+    fake.publish(tag, exe, notes="Faster start-up and a brighter look.\nFixes a rare crash when closing the app.")
+    print(fake.url, flush=True)
+    while True:
+        time.sleep(3600)

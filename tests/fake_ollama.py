@@ -284,7 +284,10 @@ class FakeOllama:
 
 
 if __name__ == "__main__":
-    fake = FakeOllama(delay=0.03)
+    # Standalone (the UI check): python fake_ollama.py [SECONDS_PER_DOWNLOAD_STEP]
+    import sys
+
+    fake = FakeOllama(delay=0.03, pull_delay=float(sys.argv[1]) if len(sys.argv) > 1 else 0.03)
     print(fake.url, flush=True)
     while True:
         time.sleep(3600)
