@@ -1,33 +1,121 @@
 # Aether
 
-A Claude chat app for Windows that uses your own Anthropic API key. One small `.exe`,
-written in C++, with a roster of bots you can shape.
+A chat app for Windows. Talk to Claude with your own Anthropic API key, or to AI models that run
+on your own PC. One small `.exe`, written in C++, with a roster of bots you can shape.
 
-![A chat with the Lightning bot](docs/chat.png)
+![A chat with the Lightning bot](docs/chat.jpg)
 
 ## What it does
 
-- **Bots.** Lightning (a builder) and plain Claude to start with. Make your own with a name,
-  colour, model and instructions. Each bot keeps its own chats.
+- **Bots.** A vertical rail on the left holds your bots. Lightning (a builder) and plain Claude come
+  first; add your own with a name, a colour, a model and instructions. Every bot has its own colours
+  and its own chats.
+- **The notch.** The pill at the top of the chat shows what is going on: thinking, writing, your
+  to-do list, a download, an update, a missing key, an error. Press it for details and its buttons.
+- **To-do lists.** A chat can have a list that the bot keeps for you. See [To-do lists](#to-do-lists).
+- **Local AI.** Chat with models on your own PC through Ollama. No key, nothing leaves the PC, and
+  the list is sized for a 16 GB machine. See [Local AI](#local-ai).
 - **Chats.** Replies stream in, with Stop and Regenerate. Search, rename and delete.
 - **Formatting.** Markdown, tables, and code blocks with a Copy button.
-- **Images.** Attach, paste or drop up to 4 per message (PNG, JPEG, GIF, WEBP; 5 MB each,
+- **Images.** Attach, paste or drop up to 4 per message for Claude (PNG, JPEG, GIF, WEBP; 5 MB each,
   8000 pixels a side at most).
-- **Models.** Haiku 5.5 (default), Sonnet 5.5, Opus 5.5 and Fable 5.2.
+- **Models.** Claude Haiku 5.5 (default), Sonnet 5.5, Opus 5.5 and Fable 5.2, plus any local model.
+- **Updates.** Aether updates itself from this repository's Releases. See [Updates](#updates).
 
 | First run | Making a bot |
 |:--:|:--:|
-| ![The first screen](docs/home.png) | ![The new bot window](docs/new-bot.png) |
+| ![The first screen](docs/home.jpg) | ![The new bot window](docs/new-bot.jpg) |
 
-*The pictures were taken against the test stand-in, so the reply in them is a sample.*
+*The pictures were taken against the test stand-ins, so the replies in them are samples.*
+
+## The notch
+
+The notch is a small pill in the header. It changes with what Aether is doing, and it opens into a
+card with details and buttons when you press it (Escape or a click outside closes it).
+
+![The notch: ready, thinking, writing, a to-do list and a download](docs/notch.jpg)
+
+| It says | When | Buttons |
+|:--|:--|:--|
+| **Ready** | Nothing is happening | Open the to-do list |
+| **Thinking**, **Writing** | Claude or a local model is answering, with a clock and a word count | Stop |
+| The next task and `1/4` | The chat has a to-do list | Open the to-do list |
+| **Getting Qwen3 4B** and a percentage | A local model is downloading | Cancel download |
+| **Updating to 1.0.1**, then **Update 1.0.1 ready** | A new version is on its way | Restart now, Later |
+| **Add your Claude key** | A Claude bot is selected and no key is saved yet | Add my key, Set up local AI |
+| **Local AI is off** | A local model is selected but Ollama is missing or stopped | Get Ollama or Start Ollama |
+| **That did not work** | A reply failed, with what kind of problem it was | |
+| **Done**, **Stopped** | A reply just ended | |
+
+## To-do lists
+
+Ask a bot to plan something ("Help me plan a board game night") and it can keep a to-do list for
+that chat.
+
+![A chat with the to-do drawer open](docs/todo.jpg)
+
+- The bot ends its reply with a list. Aether cuts the list out of the text, saves it with the chat
+  and shows it in the **To-do** drawer (the list button next to the model menu) and in the notch.
+  The reply keeps one small line, for example *Updated the to-do list · 1 of 4 done*.
+- You can tick, edit (click a task's words), add, delete and clear tasks yourself whenever the bot is
+  not writing. A list holds up to 40 tasks of up to 160 characters.
+- Every message carries the list, so the bot always knows what is left. You do not have to write
+  anything for this: Aether adds the rules after the instructions of every bot, yours too.
+- **Regenerate** puts the list back the way it was before the reply it replaces.
+
+## Local AI
+
+Local AI runs a model on your own PC through [Ollama](https://ollama.com/download/windows), which is
+free. It needs no key, nothing you type leaves the PC, and it works without internet once the model
+is downloaded.
+
+![Settings, Local AI](docs/local-ai.jpg)
+
+1. Install Ollama. If it is missing, the notch and **Settings > Local AI** say so and have a button.
+2. Open **Settings > Local AI**. Aether shows how much memory the PC has and a list of models, each
+   marked *Fits well*, *Fits, close other apps* or *Too big for this PC*.
+3. Press **Get** next to a model (a good first pick is marked). The download shows in the notch and
+   you can keep chatting meanwhile.
+4. Press **Use in this chat**, or pick the model in the model menu of any chat. Any bot can use it.
+
+**Sized for 16 GB.** A model fits well when it needs at most 55% of the PC's memory, which leaves the
+rest for Windows and your other apps. Up to 65% it still runs, with a warning to close other apps.
+Above that Aether refuses to start it instead of letting the PC crawl. On a 16 GB PC that is
+7 models that fit well, 1 that is tight and 3 that are too big:
+
+| Model | Memory while chatting | Download | On 16 GB |
+|:--|--:|--:|:--|
+| Llama 3.2 1B | 1.9 GB | 1.3 GB | fits well |
+| Llama 3.2 3B | 3.2 GB | 2.0 GB | fits well |
+| Qwen3 4B | 4.0 GB | 2.5 GB | fits well (first pick) |
+| Phi-4 mini | 4.1 GB | 2.5 GB | fits well |
+| Gemma 3 4B | 4.7 GB | 3.3 GB | fits well |
+| Qwen2.5 Coder 7B | 5.5 GB | 4.7 GB | fits well |
+| Qwen3 8B | 6.7 GB | 5.2 GB | fits well |
+| Gemma 3 12B | 10.0 GB | 8.1 GB | close other apps |
+| Qwen3 14B | 10.9 GB | 9.3 GB | too big |
+| gpt-oss 20B | 15.5 GB | 14.0 GB | too big |
+| Qwen3 30B | 20.1 GB | 19.0 GB | too big |
+
+The memory figure is the model's file, plus room to remember 8192 tokens, plus a little for the
+program. It is an estimate. With more memory more models fit; with less, fewer. You can also type
+another Ollama model name; Aether then judges it by the size of its file.
+
+- Local models answer without "thinking" (it is slow without a big graphics card), keep up to 8192
+  tokens in mind, and write at most 4096 tokens per answer.
+- They cannot see pictures yet. Pick a Claude model for that.
+- A model that has not been used for 5 minutes leaves memory by itself. **Free up memory now** in
+  Settings does it at once.
+- Aether talks to Ollama only on `127.0.0.1:11434`.
 
 ## Your key and your data
 
 - Paste your key in **Settings**. It is encrypted with Windows DPAPI for your Windows account
-  and is never shown again.
-- Chats, bots, images and the key are kept in `%LOCALAPPDATA%\Aether`.
-- Aether's own code connects to the Claude API and to its own server on `127.0.0.1`, nothing else.
-- API use is billed to your Anthropic account.
+  and is never shown again. Local AI does not need one.
+- Chats, bots, to-do lists, images and the key are kept in `%LOCALAPPDATA%\Aether`.
+- Aether's own code connects to the Claude API (when you use a Claude model), to GitHub (to look for
+  updates), to Ollama on this PC, and to its own server on `127.0.0.1`. Nothing else.
+- API use is billed to your Anthropic account. Local AI is free.
 
 ## Updates
 
@@ -36,8 +124,9 @@ Aether updates itself from this repository's [Releases](../../releases).
 - A few seconds after it opens, and every 6 hours after that, it asks GitHub for the newest release.
 - A newer release is downloaded to `%LOCALAPPDATA%\Aether\update`, checked against its SHA-256,
   and started once to see that it runs. Nothing is installed unless all of that passes.
-- **Update 1.0.1 ready** then shows in the side list. Click it to restart into the new version,
-  or just close Aether: the next time you open it, the update goes in before the window shows.
+- The notch then says **Update 1.0.1 ready**, and a pill stays in the chat list. Press **Restart now**
+  to switch to the new version, or just close Aether: the next time you open it, the update goes in
+  before the window shows.
 - **Settings > Updates** has *Check for updates* and a switch for the automatic check.
 - It only talks to GitHub's own addresses (`api.github.com`, `github.com`, `*.githubusercontent.com`)
   over https. Your chats and key are never sent anywhere.
@@ -66,11 +155,15 @@ Visual Studio 2022 Build Tools with C++, and CMake 3.24 or newer.
 powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
-That makes `Aether.exe` in the project folder. Run it, open Settings, paste your key.
+That makes `Aether.exe` in the project folder. Run it, open Settings, paste your key (or set up
+Local AI).
+
+The files in `web/` are built into the exe, so a change to the screen needs a rebuild.
 
 ## Test it
 
-Needs Python 3 and Node.js 22 or newer. No test calls the real API or needs a key.
+Needs Python 3 and Node.js 22 or newer. No test calls the real Claude API, GitHub or Ollama, and
+none needs a key. Stand-in servers in `tests/` play those parts.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File build.ps1 -Test
@@ -82,7 +175,17 @@ node tests/ui_probe.js
 
 The first runs the C++, Markdown and API tests. It also builds a second copy numbered 99.0.0
 (`build-new\`), which the update tests install over a copy of the first one. The second command
-drives the real window off-screen against the stand-in and saves pictures to `screenshots\`.
+drives the real window off-screen against the stand-ins, checks every screen and state (first run,
+chats, Stop, errors, to-do lists, Local AI, updates, narrow windows and more) and saves pictures to
+`screenshots\`.
+
+Where there is no WebView2 (Linux, a build server), the same checks can run in Chrome or Chromium:
+
+```bash
+node tests/ui_probe.js --browser /path/to/chromium --exe /path/to/Aether.exe
+```
+
+`--exe` may also be a wrapper script that starts the exe, for example through Wine.
 
 ## Command line
 
@@ -95,16 +198,31 @@ drives the real window off-screen against the stand-in and saves pictures to `sc
 | `--expect-version 1.2.3` | Exit 0 if this exe is that version, then stop (the update's start-up check) |
 | `--after-update <pid>` | Wait for that process to close first (added by an update when it restarts Aether) |
 
+### Environment variables
+
+You do not need these. The tests use them to point Aether at stand-ins.
+
+| Variable | Meaning |
+|:--|:--|
+| `AETHER_HOME` | The data folder, like `--data` |
+| `AETHER_API_BASE` | Address to use instead of the Claude API |
+| `AETHER_OLLAMA_BASE` | Address to use instead of Ollama on `127.0.0.1:11434` |
+| `AETHER_OLLAMA_EXE` | Path of `ollama.exe`, when it is not in the usual place |
+| `AETHER_RAM_GB` | Pretend the PC has this much memory (to see the Local AI list for another size) |
+| `AETHER_UPDATE_BASE` | Address to use instead of GitHub for updates (with `--serve`, this also turns updates on) |
+| `AETHER_UPDATE_AUTO=1` | With `--serve`, check for updates by itself |
+
 ## Layout
 
 | Folder | What is in it |
 |:--|:--|
-| `src/` | The app: window, local server, Claude API client, storage |
-| `web/` | The screen (HTML, CSS, JavaScript), built into the exe |
+| `src/` | The app: window, local server, Claude and Ollama clients, to-do lists, updater, storage |
+| `web/` | The screen: `index.html`, `styles.css`, `app.js` (the screen's logic) and `lib.js` (Markdown and helpers), built into the exe |
 | `presets/` | Lightning's instructions |
 | `res/`, `tools/` | Icon and Windows resources |
 | `third_party/` | Microsoft's WebView2 loader and its licence |
-| `tests/` | Tests and the stand-ins for the Claude API and GitHub |
+| `tests/` | Tests, the screen check, and stand-ins for Claude, Ollama and GitHub |
+| `docs/` | The pictures in this file |
 | `.github/` | The release workflow |
 
 ## Licence
