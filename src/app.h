@@ -6,6 +6,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -15,6 +16,7 @@
 #include "json.h"
 #include "store.h"
 #include "turn.h"
+#include "updater.h"
 #include "upstream.h"
 #include "vault.h"
 
@@ -30,10 +32,13 @@ struct Assets {
 
 class App {
 public:
-    App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream);
+    App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream, UpdaterConfig updates = {});
 
     bool start(std::string& error);
     void stop();  // cancels replies in progress and stops the server
+
+    // Called (on another thread) when an update has been started and this copy should close.
+    void set_quit_handler(std::function<void()> quit) { quit_ = std::move(quit); }
 
     std::string url() const;  // http://127.0.0.1:port/
     const std::filesystem::path& data_dir() const { return store_.root(); }
@@ -50,6 +55,7 @@ private:
     void create_bot(HttpResponse& res, const Json& body);
     void bot_action(HttpResponse& res, const std::string& bot_id, const std::string& action, const Json& body);
     void create_chat(HttpResponse& res, const Json& body);
+    void install_update(HttpResponse& res);
     Json bot_view(const Json& bot) const;  // a bot as the page sees it
     Json state();
     std::optional<std::string> get_key();  // throws if the saved key cannot be read
@@ -57,6 +63,8 @@ private:
     Store store_;
     KeyVault vault_;
     Upstream upstream_;
+    Updater updater_;
+    std::function<void()> quit_;
     Assets assets_;
     std::string token_;
     std::set<std::string> hosts_;

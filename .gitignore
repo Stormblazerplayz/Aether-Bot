@@ -1,6 +1,8 @@
 # build output and test runs
 /build/
+/build-new/
 /Aether.exe
+/Aether.exe.old*
 /screenshots/
 __pycache__/
 *.pyc

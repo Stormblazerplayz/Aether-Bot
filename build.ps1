@@ -17,6 +17,13 @@ if ($Test) {
     if ($LASTEXITCODE) { throw 'C++ unit tests failed' }
     node --test (Join-Path $root 'tests\test_markdown.js') | Out-Host
     if ($LASTEXITCODE) { throw 'Node tests failed' }
+    # The update tests install a newer Aether, so build the same source once more, numbered 99.0.0.
+    $buildNew = Join-Path $root 'build-new'
+    cmake -S $root -B $buildNew -G 'Visual Studio 17 2022' -A x64 -DAETHER_VERSION_OVERRIDE=99.0.0 | Out-Host
+    if ($LASTEXITCODE) { throw 'cmake configure (update tests) failed' }
+    cmake --build $buildNew --config Release --target Aether --parallel | Out-Host
+    if ($LASTEXITCODE) { throw 'build (update tests) failed' }
+    $env:AETHER_NEW_EXE = Join-Path $buildNew 'Release\Aether.exe'
     $env:AETHER_EXE = Join-Path $build 'Release\Aether.exe'
     python -m unittest discover -s (Join-Path $root 'tests') -t $root -v | Out-Host
     if ($LASTEXITCODE) { throw 'API tests failed' }

@@ -6,6 +6,7 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <atomic>
 #include <functional>
 
 #include "../res/resource.h"
@@ -21,6 +22,8 @@ using Microsoft::WRL::ComPtr;
 
 constexpr const wchar_t* kClassName = L"AetherWindow";
 constexpr COLORREF kBackground = RGB(5, 11, 22);
+
+std::atomic<HWND> g_window{nullptr};  // for request_close(), which other threads call
 
 // A COM callback object around a function.
 template <typename Interface, typename... Args>
@@ -134,6 +137,7 @@ LRESULT Window::handle(UINT msg, WPARAM w, LPARAM l) {
             DestroyWindow(hwnd_);
             return 0;
         case WM_DESTROY:
+            g_window = nullptr;
             if (controller_) controller_->Close();
             web_.Reset();
             controller_.Reset();
@@ -202,6 +206,7 @@ bool Window::create() {
         }
     }
     ShowWindow(hwnd_, show);
+    g_window = hwnd_;
     return true;
 }
 
@@ -350,6 +355,11 @@ int Window::run() {
 }
 
 }  // namespace
+
+void request_close() {
+    HWND hwnd = g_window.load();
+    if (hwnd) PostMessageW(hwnd, WM_CLOSE, 0, 0);
+}
 
 int run_window(HINSTANCE instance, const WindowOptions& options) {
     HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);

@@ -1,0 +1,10 @@
+// Made by CMake from the project version. Do not edit it:
+// change project(... VERSION ...) in CMakeLists.txt, or build with -DAETHER_VERSION_OVERRIDE=1.2.3.
+#ifndef AETHER_VERSION_H
+#define AETHER_VERSION_H
+
+#define AETHER_VERSION_STR "@AETHER_VERSION@"
+#define AETHER_VERSION_STR4 "@AETHER_VERSION@.0"
+#define AETHER_VERSION_RC @AETHER_VERSION_MAJOR@,@AETHER_VERSION_MINOR@,@AETHER_VERSION_PATCH@,0
+
+#endif

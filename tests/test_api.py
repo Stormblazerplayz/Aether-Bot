@@ -18,9 +18,15 @@ import unittest
 from pathlib import Path
 
 from tests.fake_anthropic import UTF8_TEXT, FakeAnthropic
+from tests.fake_github import FakeGitHub
 
 ROOT = Path(__file__).resolve().parent.parent
 EXE = Path(os.environ.get("AETHER_EXE") or ROOT / "build" / "Release" / "Aether.exe")
+# The update tests that install need a second build of this same source with a newer version:
+#   cmake -DAETHER_VERSION_OVERRIDE=99.0.0 ...   (build.ps1 -Test makes it). Without it they are skipped.
+NEW_EXE = os.environ.get("AETHER_NEW_EXE")
+# The exe's own bytes. (AETHER_REAL_EXE is only set by a runner whose AETHER_EXE is a launcher script.)
+REAL_EXE = Path(os.environ.get("AETHER_REAL_EXE") or EXE)
 KEY = "sk-ant-test-0123456789abcdefghij"
 LIGHTNING_ID = "0" * 31 + "1"
 CLAUDE_ID = "0" * 31 + "2"
@@ -50,22 +56,34 @@ def tearDownModule():
 class Server:
     """One Aether.exe --serve with its own data folder."""
 
-    def __init__(self, data=None, api_base=None):
+    def __init__(self, data=None, api_base=None, env=None, command=None, attach=None):
+        """Starts Aether. env adds environment variables; command replaces the exe's path.
+        attach (a run.json) talks to a copy that is already running, such as one an update started."""
         self.data = Path(data or tempfile.mkdtemp(dir=temp_root))
-        env = dict(os.environ, AETHER_API_BASE=api_base or fake.url)
-        self.proc = subprocess.Popen([str(EXE), "--serve", "--data", str(self.data)], env=env)
-        run_file = self.data / "run.json"
-        deadline = time.time() + 20
-        while True:
-            try:
-                run = json.loads(run_file.read_text(encoding="utf-8"))
-                if run["pid"] == self.proc.pid:
-                    break
-            except (OSError, ValueError, KeyError):
-                pass
-            assert self.proc.poll() is None, "Aether exited: %s" % self.proc.returncode
-            assert time.time() < deadline, "Aether did not start"
-            time.sleep(0.03)
+        self.proc = None
+        if attach is None:
+            # Updates are off unless a test asks for a stand-in, whatever the shell has set.
+            all_env = {k: v for k, v in os.environ.items() if not k.startswith("AETHER_UPDATE")}
+            all_env["AETHER_API_BASE"] = api_base or fake.url
+            all_env.update(env or {})
+            run_file = self.data / "run.json"
+            if run_file.exists():
+                run_file.unlink()  # a copy that was killed leaves its file behind
+            self.proc = subprocess.Popen((command or [str(EXE)]) + ["--serve", "--data", str(self.data)], env=all_env)
+            deadline = time.time() + 20
+            while True:
+                try:
+                    run = json.loads(run_file.read_text(encoding="utf-8"))
+                    if run["pid"] == self.proc.pid:
+                        break
+                except (OSError, ValueError, KeyError):
+                    pass
+                assert self.proc.poll() is None, "Aether exited: %s" % self.proc.returncode
+                assert time.time() < deadline, "Aether did not start"
+                time.sleep(0.03)
+        else:
+            run = attach
+        self.pid = run["pid"]
         self.port = int(re.search(r":(\d+)/", run["url"]).group(1))
         self.page = self.request("GET", "/", token=False)
         self.token = re.search(r'name="aether-token" content="([^"]+)"', self.page[2].decode()).group(1)
@@ -143,6 +161,10 @@ class Server:
         return self.post("/api/uploads", {"name": name, "data": base64.b64encode(data).decode()})
 
     def close(self):
+        if self.proc is None:  # started by an update, not by us
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/PID", str(self.pid), "/F", "/T"], capture_output=True)
+            return
         self.proc.terminate()
         self.proc.wait(10)
 
@@ -758,6 +780,381 @@ class OfflineTests(unittest.TestCase):
             self.assertEqual([m["text"] for m in saved["messages"]], ["remember me", "You said: remember me."])
         finally:
             again.close()
+
+
+def wait_for_run(data, not_pid=None, timeout=40):
+    """Waits for the run.json of an Aether that an update started (a different process than before)."""
+    run_file = Path(data) / "run.json"
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            run = json.loads(run_file.read_text(encoding="utf-8"))
+            if run["pid"] != not_pid:
+                return run
+        except (OSError, ValueError, KeyError):
+            pass
+        time.sleep(0.1)
+    raise AssertionError("the updated Aether did not start")
+
+
+def wait_until(test, what, timeout=20):
+    deadline = time.time() + timeout
+    while not test():
+        assert time.time() < deadline, "timed out waiting for " + what
+        time.sleep(0.1)
+
+
+def runner_for(copy):
+    """(command, env) that run `copy`, a copy of the exe under test."""
+    if os.environ.get("AETHER_REAL_EXE"):  # AETHER_EXE is a launcher script that runs AETHER_REAL_EXE
+        return [str(EXE)], {"AETHER_REAL_EXE": str(copy)}
+    return [str(copy)], {}
+
+
+class UpdateTests(unittest.TestCase):
+    """Updating from GitHub, against fake_github.py. Nothing reaches the internet."""
+
+    def setUp(self):
+        self.gh = FakeGitHub()
+        self.addCleanup(self.gh.close)
+
+    def start(self, data=None, env=None, command=None):
+        all_env = {"AETHER_UPDATE_BASE": self.gh.url}
+        all_env.update(env or {})
+        app = Server(data=data, env=all_env, command=command)
+        self.addCleanup(app.close)
+        return app
+
+    def settle(self, app, timeout=60):
+        deadline = time.time() + timeout
+        while True:
+            status, body = app.get("/api/update")
+            self.assertEqual(status, 200, body)
+            if body["state"] not in ("checking", "downloading"):
+                return body
+            self.assertLess(time.time(), deadline, "the update never finished: %r" % body)
+            time.sleep(0.1)
+
+    def check(self, app):
+        status, body = app.post("/api/update/check")
+        self.assertEqual(status, 200, body)
+        return self.settle(app)
+
+    def staged_files(self, app):
+        folder = app.data / "update"
+        return sorted(p.name for p in folder.glob("Aether-*")) if folder.exists() else []
+
+    def assertNothingKept(self, app, body):
+        self.assertFalse(body["ready"], body)
+        self.assertEqual(self.staged_files(app), [])
+        self.assertFalse((app.data / "update" / "staged.json").exists())
+
+    # ---- what is offered
+
+    def test_updates_are_off_unless_a_stand_in_is_named(self):
+        app = Server()
+        self.addCleanup(app.close)
+        status, body = app.get("/api/update")
+        self.assertEqual(status, 200)
+        self.assertFalse(body["enabled"])
+        self.assertEqual(body["state"], "off")
+        status, body = app.post("/api/update/check")
+        self.assertEqual((status, body["code"]), (409, "updates_off"))
+        self.assertFalse(app.get("/api/state")[1]["update"]["enabled"])
+
+    def test_the_state_reports_the_version_and_update_status(self):
+        app = self.start()
+        info = app.get("/api/state")[1]
+        self.assertEqual(info["update"]["current"], info["version"])
+        self.assertTrue(info["update"]["enabled"])
+        self.assertEqual(info["update"]["state"], "idle")
+        self.assertTrue(info["update"]["auto"])
+        self.assertFalse(info["update"]["ready"])
+        self.assertEqual(self.gh.count(), 0, "nothing is fetched until a check is asked for")
+
+    def test_no_release_yet(self):
+        app = self.start()
+        body = self.check(app)
+        self.assertEqual(body["state"], "ok")
+        self.assertIn("No release", body["message"])
+        self.assertNothingKept(app, body)
+
+    def test_same_or_older_version_is_not_offered(self):
+        app = self.start()
+        current = app.get("/api/state")[1]["version"]
+        for tag in ("v" + current, current, "v0.0.1"):
+            self.gh.publish(tag, REAL_EXE.read_bytes())
+            body = self.check(app)
+            self.assertEqual((body["state"], body["message"]), ("ok", ""), tag)
+            self.assertNothingKept(app, body)
+        self.assertEqual(self.gh.exe_downloads(), 0, "nothing was downloaded")
+
+    def test_drafts_prereleases_and_odd_tags_are_skipped(self):
+        app = self.start()
+        for options in ({"draft": True}, {"prerelease": True}, {}):
+            tag = "nightly" if not options else "v99.0.0"
+            self.gh.publish(tag, b"x" * 200000, **options)
+            body = self.check(app)
+            self.assertEqual(body["state"], "ok", tag)
+            self.assertNothingKept(app, body)
+        self.assertEqual(self.gh.exe_downloads(), 0)
+
+    def test_github_problems_are_explained(self):
+        app = self.start()
+        self.gh.publish_status(403)
+        body = self.check(app)
+        self.assertEqual(body["state"], "error")
+        self.assertIn("limiting", body["message"])
+        self.gh.publish_status(500)
+        body = self.check(app)
+        self.assertEqual(body["state"], "error")
+        self.assertIn("HTTP 500", body["message"])
+        self.assertNothingKept(app, body)
+
+    def test_a_release_still_being_built_is_reported(self):
+        app = self.start()
+        self.gh.publish("v99.0.0", assets=False)
+        body = self.check(app)
+        self.assertEqual(body["state"], "ok")
+        self.assertIn("not uploaded yet", body["message"])
+        self.assertNothingKept(app, body)
+
+    def test_a_release_without_a_checksum_is_not_installed(self):
+        app = self.start()
+        self.gh.publish("v99.0.0", b"x" * 200000, sha="none")
+        body = self.check(app)
+        self.assertIn("no checksum", body["message"])
+        self.assertNothingKept(app, body)
+        self.assertEqual(self.gh.exe_downloads(), 0)
+
+    # ---- what is refused
+
+    def refused(self, app, expect, **publish):
+        self.gh.publish("v99.0.0", **publish)
+        body = self.check(app)
+        self.assertEqual(body["state"], "error", body)
+        self.assertIn(expect, body["message"])
+        self.assertNothingKept(app, body)
+
+    def test_a_download_that_does_not_match_its_checksum_is_thrown_away(self):
+        self.refused(self.start(), "did not match", exe=REAL_EXE.read_bytes(), sha="bad")
+
+    def test_a_checksum_for_another_file_is_refused(self):
+        self.refused(self.start(), "checksum file is not valid", exe=REAL_EXE.read_bytes(), sha="other")
+
+    def test_checksums_that_disagree_are_refused(self):
+        self.refused(self.start(), "disagree", exe=REAL_EXE.read_bytes(), sha="split")
+
+    def test_an_error_page_is_not_installed_even_with_a_matching_checksum(self):
+        self.refused(self.start(), "not a 64-bit Windows program", exe=b"<html>not found</html>" * 10000)
+
+    def test_a_tiny_download_is_refused(self):
+        self.refused(self.start(), "too small", exe=b"MZ" + b"\0" * 5000)
+
+    def test_a_download_cut_short_is_refused(self):
+        app = self.start()
+        self.gh.publish("v99.0.0", REAL_EXE.read_bytes(), exe_mode="short")
+        body = self.check(app)
+        self.assertEqual(body["state"], "error", body)
+        self.assertNothingKept(app, body)
+
+    def test_a_program_that_is_not_the_version_it_claims_is_refused(self):
+        # This build is 1.0.0-something; labelled 99.0.0 it must fail its own start-up check.
+        self.refused(self.start(), "start-up check", exe=REAL_EXE.read_bytes())
+
+    def test_addresses_outside_github_are_refused(self):
+        for address in ("http://127.0.0.1:1/Aether.exe", "https://evil.example.com/Aether.exe",
+                        "http://localhost:%d/x" % self.gh.port):
+            app = self.start()
+            self.refused(app, "will not download from", exe=REAL_EXE.read_bytes(), exe_url=address)
+        self.assertEqual(self.gh.count("/download/"), 0, "not even the checksum is fetched for a refused address")
+
+    def test_a_redirect_to_another_address_is_refused(self):
+        self.refused(self.start(), "will not download from", exe=REAL_EXE.read_bytes(), exe_mode="away")
+
+    # ---- settings and access
+
+    def test_the_automatic_setting_is_kept(self):
+        app = self.start()
+        status, body = app.post("/api/update/settings", {"auto": False})
+        self.assertEqual((status, body["auto"]), (200, False))
+        self.assertEqual(app.post("/api/update/settings", {"auto": "yes"})[0], 400)
+        self.assertEqual(app.post("/api/update/settings", {})[0], 400)
+        app.close()
+        again = self.start(data=app.data)
+        self.assertFalse(again.get("/api/update")[1]["auto"])
+        self.assertTrue(again.post("/api/update/settings", {"auto": True})[1]["auto"])
+
+    def test_install_needs_a_downloaded_update(self):
+        app = self.start()
+        status, body = app.post("/api/update/install")
+        self.assertEqual((status, body["code"]), (409, "no_update"))
+
+    def test_update_routes_need_the_session_token(self):
+        app = self.start()
+        for method, path in (("GET", "/api/update"), ("POST", "/api/update/check"), ("POST", "/api/update/install"),
+                             ("POST", "/api/update/settings")):
+            body = b"{}" if method == "POST" else None
+            self.assertEqual(app.request(method, path, body, token=False)[0], 403, path)
+
+    def test_it_checks_by_itself_soon_after_starting(self):
+        app = self.start(env={"AETHER_UPDATE_AUTO": "1"})
+        current = app.get("/api/state")[1]["version"]
+        self.gh.publish("v" + current, REAL_EXE.read_bytes())
+        wait_until(lambda: app.get("/api/update")[1]["checkedAt"], "the first automatic check", 30)
+        self.assertGreaterEqual(self.gh.count("/repos/"), 1)
+
+    def test_automatic_checks_can_be_switched_off(self):
+        data = Path(tempfile.mkdtemp(dir=temp_root))
+        (data / "update").mkdir()
+        (data / "update" / "settings.json").write_text('{"auto": false}')
+        app = self.start(data=data, env={"AETHER_UPDATE_AUTO": "1"})
+        time.sleep(6)  # longer than the start-up delay
+        self.assertEqual(self.gh.count(), 0)
+        self.assertEqual(app.get("/api/update")[1]["state"], "idle")
+
+    # ---- installing (needs a second build, version 99.0.0)
+
+    def new_bytes(self):
+        return Path(NEW_EXE).read_bytes()
+
+    def staged_ok(self, app, body):
+        self.assertEqual(body["state"], "ok", body)
+        self.assertTrue(body["ready"], body)
+        self.assertEqual((body["readyVersion"], body["latest"]), ("99.0.0", "99.0.0"))
+        self.assertEqual(self.staged_files(app), ["Aether-99.0.0.exe"])
+        self.assertEqual((app.data / "update" / "Aether-99.0.0.exe").read_bytes(), self.new_bytes())
+
+    @unittest.skipUnless(NEW_EXE, "set AETHER_NEW_EXE to a build of this source with version 99.0.0")
+    def test_a_new_version_is_downloaded_checked_and_kept(self):
+        app = self.start()
+        self.gh.publish("v99.0.0", self.new_bytes(), notes="Faster chats.")
+        body = self.check(app)
+        self.staged_ok(app, body)
+        self.assertEqual(body["notes"], "Faster chats.")
+        self.assertTrue(body["pageUrl"].startswith("https://github.com/"))
+        downloads = self.gh.exe_downloads()
+        self.assertEqual(self.check(app)["readyVersion"], "99.0.0")
+        self.assertEqual(self.gh.exe_downloads(), downloads, "the same version is not downloaded twice")
+        self.assertEqual(app.get("/api/state")[1]["update"]["readyVersion"], "99.0.0")
+
+    @unittest.skipUnless(NEW_EXE, "set AETHER_NEW_EXE to a build of this source with version 99.0.0")
+    def test_github_digest_alone_or_with_the_file_is_enough(self):
+        for sha in ("digest", "both"):
+            app = self.start()
+            self.gh.publish("v99.0.0", self.new_bytes(), sha=sha)
+            self.staged_ok(app, self.check(app))
+
+    @unittest.skipUnless(NEW_EXE, "set AETHER_NEW_EXE to a build of this source with version 99.0.0")
+    def test_a_redirect_inside_the_stand_in_is_followed(self):
+        app = self.start()
+        self.gh.publish("v99.0.0", self.new_bytes(), exe_mode="redirect")
+        self.staged_ok(app, self.check(app))
+        self.assertGreaterEqual(self.gh.count("/blob/"), 1)
+
+    @unittest.skipUnless(NEW_EXE, "set AETHER_NEW_EXE to a build of this source with version 99.0.0")
+    def test_a_newer_release_replaces_a_downloaded_one(self):
+        app = self.start()
+        self.gh.publish("v98.0.0", self.new_bytes())  # wrong label for these bytes: refused at the start-up check
+        self.assertEqual(self.check(app)["state"], "error")
+        self.gh.publish("v99.0.0", self.new_bytes())
+        self.staged_ok(app, self.check(app))
+        # A bad later release never throws away the good download.
+        self.gh.publish("v99.0.1", REAL_EXE.read_bytes(), sha="bad")
+        body = self.check(app)
+        self.assertEqual(body["state"], "error")
+        self.assertTrue(body["ready"])
+        self.assertEqual(self.staged_files(app), ["Aether-99.0.0.exe"])
+
+    @unittest.skipUnless(NEW_EXE, "set AETHER_NEW_EXE to a build of this source with version 99.0.0")
+    def test_install_waits_for_a_reply_in_progress(self):
+        app = self.start()
+        app.save_key()
+        self.gh.publish("v99.0.0", self.new_bytes())
+        self.staged_ok(app, self.check(app))
+        chat = app.new_chat()
+        conn, res = app.open_stream(chat, {"text": "[long] wait"})
+        res.readline()
+        status, body = app.post("/api/update/install")
+        self.assertEqual((status, body["code"]), (409, "busy"))
+        app.post("/api/chats/%s/stop" % chat)
+        res.read()
+        conn.close()
+        self.assertTrue(app.get("/api/update")[1]["ready"], "still there to install later")
+
+    def copy_of_the_exe(self):
+        folder = Path(tempfile.mkdtemp(dir=temp_root))
+        copy = folder / "Aether.exe"
+        shutil.copy2(REAL_EXE, copy)
+        return copy
+
+    def assertUpdatedInPlace(self, copy, data, not_pid=None):
+        run = wait_for_run(data, not_pid)
+        new = Server(data=data, attach=run)
+        self.addCleanup(new.close)
+        info = new.get("/api/state")[1]
+        self.assertEqual(info["version"], "99.0.0")
+        self.assertTrue(info["update"]["justUpdated"])
+        self.assertFalse(info["update"]["ready"], "the downloaded copy is used up")
+        self.assertEqual(copy.read_bytes(), self.new_bytes(), "the exe on disk is the new one")
+        wait_until(lambda: not list(copy.parent.glob("Aether.exe.old*")), "the old exe to be cleaned up")
+        wait_until(lambda: not list((data / "update").glob("Aether-*")), "the downloaded copy to be cleaned up")
+        self.assertFalse((data / "update" / "staged.json").exists())
+        return new
+
+    @unittest.skipUnless(NEW_EXE, "set AETHER_NEW_EXE to a build of this source with version 99.0.0")
+    def test_restart_to_update_swaps_the_exe_and_starts_the_new_one(self):
+        copy = self.copy_of_the_exe()
+        command, extra = runner_for(copy)
+        data = Path(tempfile.mkdtemp(dir=temp_root))
+        old = self.start(data=data, env=extra, command=command)
+        chat = old.new_chat()
+        old.post("/api/chats/%s/update" % chat, {"title": "Keep me"})
+        self.gh.publish("v99.0.0", self.new_bytes())
+        self.staged_ok(old, self.check(old))
+        before = old.pid
+        status, body = old.post("/api/update/install")
+        self.assertEqual((status, body), (200, {"ok": True}))
+        new = self.assertUpdatedInPlace(copy, data, not_pid=before)
+        self.assertNotEqual(new.pid, before)
+        old.proc.wait(30)  # the old copy closed itself
+        titles = [c["title"] for c in new.get("/api/chats")[1]["chats"]]
+        self.assertIn("Keep me", titles, "chats survive the update")
+
+    @unittest.skipUnless(NEW_EXE, "set AETHER_NEW_EXE to a build of this source with version 99.0.0")
+    def test_a_downloaded_update_is_installed_when_aether_starts_next(self):
+        copy = self.copy_of_the_exe()
+        command, extra = runner_for(copy)
+        data = Path(tempfile.mkdtemp(dir=temp_root))
+        old = self.start(data=data, env=extra, command=command)
+        self.gh.publish("v99.0.0", self.new_bytes())
+        self.staged_ok(old, self.check(old))
+        old.close()  # the user closes Aether without restarting
+        self.assertEqual(copy.read_bytes(), REAL_EXE.read_bytes(), "nothing changes until the next start")
+        env = dict(os.environ, AETHER_API_BASE=fake.url, AETHER_UPDATE_BASE=self.gh.url, **extra)
+        (data / "run.json").unlink(missing_ok=True)
+        starter = subprocess.Popen(command + ["--serve", "--data", str(data)], env=env)
+        self.addCleanup(lambda: starter.poll() is None and starter.kill())
+        self.assertUpdatedInPlace(copy, data)
+
+    @unittest.skipUnless(NEW_EXE, "set AETHER_NEW_EXE to a build of this source with version 99.0.0")
+    def test_a_damaged_download_is_never_installed(self):
+        copy = self.copy_of_the_exe()
+        command, extra = runner_for(copy)
+        data = Path(tempfile.mkdtemp(dir=temp_root))
+        old = self.start(data=data, env=extra, command=command)
+        self.gh.publish("v99.0.0", self.new_bytes())
+        self.staged_ok(old, self.check(old))
+        staged = data / "update" / "Aether-99.0.0.exe"
+        staged.write_bytes(staged.read_bytes()[:-1] + b"!")  # damaged on disk after the check
+        status, body = old.post("/api/update/install")
+        self.assertEqual(status, 500, body)
+        self.assertIn("damaged", body["error"])
+        self.assertEqual(copy.read_bytes(), REAL_EXE.read_bytes(), "the running exe was not touched")
+        after = old.get("/api/update")[1]
+        self.assertFalse(after["ready"])
+        self.assertEqual(after["state"], "error")
+        self.assertEqual(old.get("/api/state")[0], 200, "and Aether keeps running")
 
 
 if __name__ == "__main__":

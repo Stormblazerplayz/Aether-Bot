@@ -1,6 +1,9 @@
 #include "app.h"
 
 #include <algorithm>
+#include <thread>
+
+#include <windows.h>
 
 #include "config.h"
 #include "messages.h"
@@ -93,16 +96,19 @@ std::string apply_bot_fields(const Json& body, Json& bot) {
 
 }  // namespace
 
-App::App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream)
+App::App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream, UpdaterConfig updates)
     : store_(data_dir),
       vault_(data_dir / "api-key.bin"),
       upstream_(std::move(upstream)),
+      updater_(std::move(updates), data_dir),
       assets_(std::move(assets)),
       token_(new_token()) {}
 
 bool App::start(std::string& error) {
+    updater_.start();
     if (!server_.start([this](const HttpRequest& req, HttpResponse& res) { handle(req, res); }, config::kMaxJsonBytes,
                        error)) {
+        updater_.stop();
         return false;
     }
     // Requests are only accepted for these two names. Set before the first request can arrive
@@ -114,6 +120,7 @@ bool App::start(std::string& error) {
 }
 
 void App::stop() {
+    updater_.stop();
     active_.cancel_all();
     server_.stop();
 }
@@ -221,6 +228,7 @@ Json App::state() {
     body.set("models", std::move(models));
     body.set("bots", std::move(bots));
     body.set("colors", std::move(colors));
+    body.set("update", updater_.status());
     return body;
 }
 
@@ -234,6 +242,7 @@ Json App::bot_view(const Json& bot) const {
 void App::api_get(const HttpRequest& req, HttpResponse& res) {
     const std::string& path = req.path;
     if (path == "/api/state") return send_json(res, 200, state());
+    if (path == "/api/update") return send_json(res, 200, updater_.status());
     if (path == "/api/chats") {
         Json body = Json::object();
         body.set("chats", store_.list_chats());
@@ -263,6 +272,19 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
     if (path == "/api/bots") return create_bot(res, body);
     if (path == "/api/chats") return create_chat(res, body);
     if (path == "/api/uploads") return upload(res, body);
+    if (path == "/api/update/check") {
+        if (!updater_.check_now()) return send_error(res, 409, "Updates are switched off in this mode.", "updates_off");
+        return send_json(res, 200, updater_.status());
+    }
+    if (path == "/api/update/settings") {
+        const Json* automatic = body.find("auto");
+        if (!automatic || !automatic->is_bool()) {
+            return send_error(res, 400, "Say whether to check for updates automatically (true or false).", "bad_request");
+        }
+        updater_.set_auto(automatic->boolean());
+        return send_json(res, 200, updater_.status());
+    }
+    if (path == "/api/update/install") return install_update(res);
     std::string id, action;
     if (parse_chat_route(path, id, action) && !action.empty()) return chat_action(res, id, action, body);
     if (parse_item_route(path, "/api/bots/", {"update", "delete"}, id, action) && !action.empty()) {
@@ -315,6 +337,26 @@ void App::create_chat(HttpResponse& res, const Json& body) {
     std::string m = model ? model->str() : bot->get_str("model");
     if (!config::is_model(m)) return send_error(res, 400, "Unknown model.", "bad_request");
     send_json(res, 200, store_.create_chat(bot->get_str("id"), m));
+}
+
+void App::install_update(HttpResponse& res) {
+    if (!updater_.status().at("ready").boolean()) {
+        return send_error(res, 409, "There is no update ready to install.", "no_update");
+    }
+    if (active_.size() > 0) {
+        return send_error(res, 409, "A reply is still being written. Wait for it to finish, then restart.", "busy");
+    }
+    std::string error = updater_.install();
+    if (!error.empty()) return send_error(res, 500, error, "update_failed");
+    send_json(res, 200, ok_json(true));
+    // The page gets its answer first; then this copy closes and the new one takes over.
+    std::function<void()> quit = quit_;
+    if (quit) {
+        std::thread([quit] {
+            Sleep(500);
+            quit();
+        }).detach();
+    }
 }
 
 void App::save_key(HttpResponse& res, const Json& body) {

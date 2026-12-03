@@ -1,0 +1,92 @@
+name: Release
+
+# Publishes Aether.exe so every Aether can update itself.
+#   Easiest: Actions > Release > Run workflow > type a version like 1.0.1.
+#   Or: publish a release on GitHub yourself (tag v1.0.1); this attaches the files to it.
+# The number you give is the version of the exe that gets built.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish, like 1.0.1 (higher than the last one)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Work out the version
+        id: version
+        shell: pwsh
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.event.release.tag_name }}
+          INPUT: ${{ inputs.version }}
+        run: |
+          $raw = if ($env:EVENT -eq 'release') { $env:TAG } else { $env:INPUT }
+          if ($raw -notmatch '^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+            throw "The version must look like 1.2.3 (got '$raw')."
+          }
+          $version = $raw.TrimStart('v')
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "tag=v$version" >> $env:GITHUB_OUTPUT
+
+      - name: Build
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DAETHER_VERSION_OVERRIDE=${{ steps.version.outputs.version }}"
+          if ($LASTEXITCODE) { throw 'cmake configure failed' }
+          cmake --build build --config Release --parallel
+          if ($LASTEXITCODE) { throw 'build failed' }
+
+      - name: Check the build
+        shell: pwsh
+        run: |
+          & build\Release\aether_tests.exe
+          if ($LASTEXITCODE) { throw 'C++ tests failed' }
+          node --test tests/test_markdown.js
+          if ($LASTEXITCODE) { throw 'Node tests failed' }
+          # Aether.exe is a window program, so PowerShell only waits for it through Start-Process.
+          $run = Start-Process -FilePath build\Release\Aether.exe -ArgumentList '--expect-version', '${{ steps.version.outputs.version }}' -Wait -PassThru
+          if ($run.ExitCode -ne 0) { throw "The built exe is not version ${{ steps.version.outputs.version }}." }
+
+      - name: Check the build against the app tests
+        # Shown in the run, but it never stops a release: build.ps1 -Test runs the full set on your PC.
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $env:AETHER_EXE = "$PWD\build\Release\Aether.exe"
+          python -m unittest discover -s tests -t . -v
+          if ($LASTEXITCODE) { throw 'API tests failed' }
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item build\Release\Aether.exe dist\Aether.exe
+          $hash = (Get-FileHash dist\Aether.exe -Algorithm SHA256).Hash.ToLower()
+          [System.IO.File]::WriteAllText("$PWD\dist\Aether.exe.sha256", "$hash  Aether.exe`n")
+          "SHA-256 $hash"
+
+      - name: Publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if ($env:EVENT -eq 'release') {
+            gh release upload $env:TAG dist/Aether.exe dist/Aether.exe.sha256 --clobber
+          } else {
+            gh release create $env:TAG dist/Aether.exe dist/Aether.exe.sha256 --title "Aether $env:VERSION" --generate-notes --target $env:GITHUB_SHA
+          }
+          if ($LASTEXITCODE) { throw 'Could not publish the files.' }

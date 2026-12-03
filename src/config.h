@@ -4,9 +4,11 @@
 #include <cstddef>
 #include <string_view>
 
+#include "aether_version.h"  // made by CMake from the project version
+
 namespace aether::config {
 
-inline constexpr const char* kVersion = "1.0.0";
+inline constexpr const char* kVersion = AETHER_VERSION_STR;
 
 struct Model {
     const char* id;

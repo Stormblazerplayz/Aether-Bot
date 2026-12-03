@@ -50,6 +50,9 @@
     thumbs: new Map(),
     toastTimer: 0,
     editing: null, // the bot editor: {id, color}; id null for a new bot
+    update: null, // what /api/update last said
+    updateTimer: 0,
+    announced: '', // the update version the page has already told the user about
   };
 
   const $ = (sel) => document.querySelector(sel);
@@ -205,13 +208,14 @@
     }, () => toast('Copy failed.'));
   }
 
-  function confirmBox(text, okLabel) {
+  function confirmBox(text, okLabel, calm) {
     return new Promise((resolve) => {
       const modal = $('#confirm');
       const ok = $('#confirm-ok');
       const cancel = $('#confirm-cancel');
       $('#confirm-text').textContent = text;
       ok.textContent = okLabel || 'Delete';
+      ok.classList.toggle('danger', !calm); // red for deleting, plain for everything else
       modal.hidden = false;
       cancel.focus();
       const finish = (value) => {
@@ -834,6 +838,8 @@
     } else {
       setNote('#key-msg', state.hasKey ? 'A key is saved. Paste a new one to replace it.' : 'No key saved yet.');
     }
+    renderUpdate();
+    pollUpdate();
     setTimeout(() => $('#key-input').focus(), 30);
   }
 
@@ -884,6 +890,146 @@
       setNote('#key-msg', 'The key was forgotten.', 'ok');
     } catch (err) {
       setNote('#key-msg', err.message, 'err');
+    }
+  }
+
+  // ---- updates
+  const updateBusy = (u) => u.state === 'checking' || u.state === 'downloading' || u.state === 'installing';
+
+  function describeUpdate(u) {
+    if (!u.enabled) return { text: 'Updates are switched off in this mode.', kind: '' };
+    if (u.state === 'checking') return { text: 'Looking for a new version on GitHub...', kind: '' };
+    if (u.state === 'downloading') {
+      const pct = u.total > 0 ? Math.min(99, Math.floor((u.done * 100) / u.total)) : -1;
+      return { text: 'Downloading version ' + u.latest + (pct >= 0 ? ' (' + pct + '%)' : '...'), kind: '' };
+    }
+    if (u.state === 'installing') {
+      return { text: 'Installing version ' + u.readyVersion + '. Aether closes and opens again.', kind: '' };
+    }
+    const parts = [];
+    let kind = '';
+    if (u.state === 'error') {
+      parts.push(u.message || 'The update check did not work.');
+      kind = 'err';
+    }
+    if (u.ready) {
+      parts.push('Version ' + u.readyVersion + ' is ready. Restart Aether to finish updating.');
+      if (!kind) kind = 'ok';
+    } else if (u.state !== 'error') {
+      if (u.message) parts.push(u.message);
+      else if (u.state === 'idle') parts.push('Not checked yet.');
+      else parts.push('Aether is up to date (version ' + u.current + ').');
+      if (!u.message && u.state !== 'idle') kind = 'ok';
+    }
+    return { text: parts.join(' '), kind: kind };
+  }
+
+  function renderUpdate() {
+    const u = state.update;
+    if (!u) return;
+    const busy = updateBusy(u);
+    const ready = u.ready && u.state !== 'installing';
+    $('#update-version').textContent = 'Version ' + u.current;
+    const line = describeUpdate(u);
+    setNote('#update-text', line.text, line.kind);
+    const check = $('#update-check');
+    check.disabled = busy || !u.enabled;
+    check.textContent = u.state === 'checking' ? 'Checking...' : 'Check for updates';
+    const install = $('#update-install');
+    install.hidden = !ready;
+    install.disabled = busy;
+    $('#update-auto').checked = !!u.auto;
+    const bar = $('#update-bar');
+    const sized = u.state === 'downloading' && u.total > 0;
+    bar.hidden = !(u.state === 'checking' || u.state === 'downloading');
+    bar.classList.toggle('busy', !bar.hidden && !sized);
+    bar.firstElementChild.style.width = sized ? Math.min(100, (u.done * 100) / u.total) + '%' : '';
+    const page = $('#update-page');
+    page.hidden = !(u.pageUrl && (u.ready || u.state === 'downloading'));
+    if (!page.hidden) page.href = u.pageUrl;
+    const notes = $('#update-notes');
+    notes.hidden = !(u.ready && u.notes);
+    notes.textContent = u.ready ? u.notes : '';
+    const pill = $('#update-pill');
+    pill.hidden = !ready;
+    pill.disabled = busy;
+    pill.querySelector('.txt').textContent = 'Update ' + u.readyVersion + ' ready';
+    pill.title = 'Restart Aether to install version ' + u.readyVersion;
+  }
+
+  // Tells the user once per version, and once after an update has just been installed.
+  function announceUpdate() {
+    const u = state.update;
+    if (!u) return;
+    if (u.ready && u.readyVersion !== state.announced) {
+      state.announced = u.readyVersion;
+      toast('Version ' + u.readyVersion + ' is ready. Use the Update button to restart.');
+    }
+    if (u.justUpdated) {
+      let seen = '';
+      try {
+        seen = sessionStorage.getItem('aether-updated') || '';
+        sessionStorage.setItem('aether-updated', u.current);
+      } catch (err) {
+        // Not remembered: the note may show again after a reload.
+      }
+      if (seen !== u.current) toast('Aether updated to version ' + u.current + '.');
+    }
+  }
+
+  async function pollUpdate() {
+    clearTimeout(state.updateTimer);
+    try {
+      state.update = await api('/api/update');
+      renderUpdate();
+      announceUpdate();
+    } catch (err) {
+      // Aether is closing, or restarting after an update: nothing to show.
+    }
+    const waiting = state.update && updateBusy(state.update);
+    state.updateTimer = setTimeout(pollUpdate, waiting ? 800 : 30000);
+  }
+
+  async function checkUpdates() {
+    try {
+      state.update = await api('/api/update/check', 'POST', {});
+      renderUpdate();
+      pollUpdate();
+    } catch (err) {
+      setNote('#update-text', err.message, 'err');
+    }
+  }
+
+  async function installUpdate() {
+    const u = state.update;
+    if (!u || !u.ready) return;
+    if (state.busy) {
+      toast('Wait for the reply to finish, then restart.');
+      return;
+    }
+    const ok = await confirmBox('Restart Aether to install version ' + u.readyVersion + '? Your chats are saved.',
+      'Restart now', true);
+    if (!ok) return;
+    $('#update-install').disabled = true;
+    $('#update-pill').disabled = true;
+    setNote('#update-text', 'Installing... Aether closes and opens again.');
+    try {
+      await api('/api/update/install', 'POST', {});
+      toast('Restarting to finish the update...');
+    } catch (err) {
+      toast(err.message);
+      setNote('#update-text', err.message, 'err');
+      pollUpdate();
+    }
+  }
+
+  async function setAutoUpdates(on) {
+    try {
+      state.update = await api('/api/update/settings', 'POST', { auto: on });
+      renderUpdate();
+    } catch (err) {
+      setNote('#update-text', err.message, 'err');
+      $('#update-auto').checked = !on;
     }
   }
 
@@ -1171,6 +1317,10 @@
     $('#key-save').addEventListener('click', saveKey);
     $('#key-test').addEventListener('click', testKey);
     $('#key-forget').addEventListener('click', forgetKey);
+    $('#update-check').addEventListener('click', checkUpdates);
+    $('#update-install').addEventListener('click', installUpdate);
+    $('#update-pill').addEventListener('click', installUpdate);
+    $('#update-auto').addEventListener('change', (event) => setAutoUpdates(event.target.checked));
     $('#settings').addEventListener('click', (event) => {
       if (event.target.id === 'settings' || event.target.closest('[data-close]')) closeSettings();
     });
@@ -1231,6 +1381,10 @@
       state.colors = info.colors;
       state.bots = info.bots;
       $('#about').textContent = 'Aether ' + info.version;
+      state.update = info.update;
+      renderUpdate();
+      announceUpdate();
+      state.updateTimer = setTimeout(pollUpdate, 800);
       fillModels();
       renderSwatches();
       updateKeyStatus();

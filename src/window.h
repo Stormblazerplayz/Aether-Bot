@@ -20,4 +20,7 @@ struct WindowOptions {
 // Runs until the window is closed. Returns the process exit code.
 int run_window(HINSTANCE instance, const WindowOptions& options);
 
+// Closes the window the way its close button does. Safe to call from any thread.
+void request_close();
+
 }  // namespace aether
