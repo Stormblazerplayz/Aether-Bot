@@ -179,6 +179,9 @@ drives the real window off-screen against the stand-ins, checks every screen and
 chats, Stop, errors, to-do lists, Local AI, updates, narrow windows and more) and saves pictures to
 `screenshots\`.
 
+Add `--new-exe build-new\Release\Aether.exe` (the 99.0.0 copy that `build.ps1 -Test` makes) to also go
+through an update that works: the download in the notch, the "ready" notice and the restart question.
+
 Where there is no WebView2 (Linux, a build server), the same checks can run in Chrome or Chromium:
 
 ```bash

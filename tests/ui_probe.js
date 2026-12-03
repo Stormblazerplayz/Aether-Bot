@@ -1,12 +1,16 @@
 // Drives Aether's whole screen against stand-in servers and saves screenshots. Nothing touches the real
 // Claude API, GitHub or Ollama, the real data folder or the system clipboard.
 //
-//   node tests/ui_probe.js [--exe path] [--shots folder] [--scale 2]
+//   node tests/ui_probe.js [--exe path] [--new-exe path] [--shots folder] [--scale 2]
 //       The real Aether.exe window on Windows: off-screen, muted, never focused (needs the WebView2 Runtime).
 //
-//   node tests/ui_probe.js --browser <chrome or chromium> [--exe path] [--shots folder] [--scale 2]
+//   node tests/ui_probe.js --browser <chrome or chromium> [--exe path] [--new-exe path] [--shots folder] [--scale 2]
 //       Any OS: runs `Aether.exe --serve` (--exe may be a wrapper that runs it, such as one that calls Wine)
 //       and shows its page in a headless Chrome. The same checks run; only the window frame is missing.
+//
+//   --new-exe (or AETHER_NEW_EXE) is a build of the same source numbered 99.0.0, the one build.ps1 -Test makes in
+//   build-new\. With it the check also goes through an update that works: download, ready, the restart question.
+//   Without it those screens are skipped.
 'use strict';
 
 const { spawn } = require('node:child_process');
@@ -24,6 +28,8 @@ const arg = (name, fallback) => {
 const EXE = path.resolve(arg('--exe', process.env.AETHER_EXE || path.join(ROOT, 'build', 'Release', 'Aether.exe')));
 const SHOTS = path.resolve(arg('--shots', path.join(ROOT, 'screenshots')));
 const BROWSER = arg('--browser', process.env.AETHER_BROWSER || '');
+const NEW_EXE_ARG = arg('--new-exe', process.env.AETHER_NEW_EXE || '');
+const NEW_EXE = NEW_EXE_ARG && fs.existsSync(path.resolve(NEW_EXE_ARG)) ? path.resolve(NEW_EXE_ARG) : '';
 const SCALE = Number(arg('--scale', '1')) || 1;
 const PYTHON = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
 
@@ -344,6 +350,7 @@ async function main() {
   const ollama = await startStandIn('fake_ollama.py', ['0.1']);
   const older = await startStandIn('fake_github.py', ['v0.0.1']); // older than this exe: nothing to install
   const newer = await startStandIn('fake_github.py', ['v99.0.0']); // newer, but not a program: installing must fail
+  let good;  // newer and real: only when --new-exe is given
   const calls = async () => (await fetch(claude.url + '/__calls')).json();
   const get = (url) => page.eval('fetch(' + JSON.stringify(url) +
     ', {headers: {"X-Aether-Token": ' + $('meta[name=aether-token]') + '.content}}).then(r => r.json())');
@@ -771,7 +778,7 @@ async function main() {
     const failure = await page.eval(textOf('#update-text'));
     check('a newer release that cannot start is refused, with a reason', failure.length > 10 && await page.eval(
       $('#update-install') + '.hidden && ' + $('#update-pill') + '.hidden && ' + $('#tab-dot') + '.hidden'), failure);
-    await page.layout('900 wide, updates problem');
+    await page.layout('1100 wide, updates problem');
     await page.shot('23-update-problem');
     await page.escape();
     check('no errors after the restart', page.errors.length === 0, page.errors);
@@ -779,9 +786,48 @@ async function main() {
       check('window position is not saved off-screen', !fs.existsSync(path.join(data, 'window.json')));
       check('no window error log', !fs.existsSync(path.join(data, 'window-error.log')));
     }
+
+    // ---- an update that works: the notch shows the download, then "ready"; the pill and Settings offer the restart
+    if (NEW_EXE) {
+      await stop(app);
+      good = await startStandIn('fake_github.py', ['v99.0.0', NEW_EXE, '0.4']);  // slow enough to be seen
+      app = await launch(data, env({ AETHER_UPDATE_BASE: good.url, AETHER_UPDATE_AUTO: '1' }), '1280x820');
+      page = app.page;
+      await page.waitFor(count('#bot-list .bot-btn') + ' === 2');
+      // The notch changes by itself, so record the modes it goes through.
+      await page.eval('(() => { window.__modes = []; new MutationObserver(() => window.__modes.push(' + $('#notch') +
+        '.dataset.mode)).observe(' + $('#notch') + ', { attributes: true, attributeFilter: ["data-mode"] }); })()');
+      await page.waitFor($('#notch') + '.dataset.mode === "update"', 120000);
+      check('the notch showed the download before it said ready', await page.eval('window.__modes.includes("download")'), await page.eval('window.__modes'));
+      check('the notch says the update is ready and offers Restart now and Later', await page.eval(
+        notch() + ' === "Update 99.0.0 ready" && ' + textOf('#notch-meta') + ' === "Restart" && ' + $('#notch') + '.dataset.open === "true" && ' +
+        textOf('#notch-action') + ' === "Restart now" && ' + textOf('#notch-second') + ' === "Later"'), await page.eval(notch()));
+      await page.shot('24-update-ready');
+      await page.click('#notch-second');
+      check('Later closes the notch, and the pill stays in the chat list', await page.eval(
+        $('#notch') + '.dataset.open === "false" && !' + $('#update-pill') + '.hidden && !' + $('#tab-dot') + '.hidden'));
+      await page.click('#btn-settings');
+      await page.click('#tab-updates');
+      check('Settings > Updates offers the restart and shows the release notes', await page.eval(
+        '!' + $('#update-install') + '.hidden && ' + textOf('#update-notes') + '.includes("Faster start-up")'), await page.eval(textOf('#update-text')));
+      await page.layout('settings, update ready');
+      await page.shot('25-update-ready-settings');
+      await page.escape();
+      await page.click('#update-pill');
+      await page.waitFor('!' + $('#confirm') + '.hidden');
+      check('the restart is asked about first, with the version', await page.eval(
+        textOf('#confirm-text') + ' === "Restart Aether to install version 99.0.0? Your chats are saved." && ' + textOf('#confirm-ok') + ' === "Restart now"'));
+      await page.shot('26-update-confirm');
+      await page.click('#confirm-cancel');
+      await sleep(400);
+      check('cancelling keeps everything as it was', await page.eval('!' + $('#update-pill') + '.hidden && ' + $('#confirm') + '.hidden'));
+      check('no errors during the update', page.errors.length === 0, page.errors);
+    } else {
+      console.log('skipped: the update-ready screens (give --new-exe, a build numbered 99.0.0)');
+    }
   } finally {
     await stop(app);
-    for (const server of [claude, ollama, older, newer]) server.proc.kill();
+    for (const server of [claude, ollama, older, newer, good]) if (server) server.proc.kill();
     await sleep(1500);  // let the browser processes release their profile
     fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
   }

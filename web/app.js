@@ -75,6 +75,7 @@
     editing: null, // the bot editor: {id, color}; id null for a new bot
     update: null, // what /api/update last said
     updateTimer: 0,
+    openedAt: Date.now(), // when this page opened: the automatic update check runs a few seconds later
     announced: '', // the update version the page has already told the user about
     todoOpen: false,
     local: null, // what /api/local last said
@@ -1187,7 +1188,9 @@
       // Aether is closing, or restarting after an update: nothing to show.
     }
     const waiting = state.update && updateBusy(state.update);
-    state.updateTimer = setTimeout(pollUpdate, waiting ? 800 : 30000);
+    // Right after the window opens the automatic check is about to run, so look more often for a minute.
+    const early = Date.now() - state.openedAt < 60000;
+    state.updateTimer = setTimeout(pollUpdate, waiting ? 800 : early ? 2500 : 30000);
   }
 
   async function checkUpdates() {

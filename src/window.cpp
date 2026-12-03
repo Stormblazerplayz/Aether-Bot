@@ -7,7 +7,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <exception>
 #include <functional>
+#include <utility>
 
 #include "../res/resource.h"
 #include "json.h"

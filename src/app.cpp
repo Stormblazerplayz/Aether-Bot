@@ -1,6 +1,7 @@
 #include "app.h"
 
 #include <algorithm>
+#include <initializer_list>
 #include <thread>
 
 #include <windows.h>
