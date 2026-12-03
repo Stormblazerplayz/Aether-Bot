@@ -1,0 +1,40 @@
+// Turns stored chat messages into Messages API input, and the small text rules around them.
+#pragma once
+
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+
+#include "config.h"
+#include "json.h"
+
+namespace aether {
+
+// "png", "jpg", "gif" or "webp" from the file's first bytes, or nullptr.
+const char* sniff_image(std::string_view raw);
+std::string media_type(std::string_view ext);
+
+// upload id -> (media type, base64 data), or nothing if the file is gone.
+using ImageLoader = std::function<std::optional<std::pair<std::string, std::string>>(const std::string&)>;
+
+// messages: stored messages in order. Only the last image_turns user messages send their
+// images again, to keep requests small, and a message Claude refused does not send them
+// again at all. Consecutive turns with one role are joined.
+Json build_api_messages(const Json& messages, const ImageLoader& load_image,
+                        size_t image_turns = config::kImageHistoryTurns, size_t max_chars = config::kMaxHistoryChars);
+
+// Chat title from the first message: first non-blank line, markdown marks stripped, 48 characters.
+std::string title_from(std::string_view text);
+
+// A safe attachment name: printable characters only, 80 at most.
+std::string clean_name(const Json* value);
+
+// A safe bot name: printable characters, single spaces, at most 40. Empty if nothing is left.
+std::string clean_bot_name(std::string_view raw);
+
+// The system prompt a bot sends: its own instructions, or its built-in text.
+std::string bot_instructions(const Json& bot, std::string_view lightning);
+
+}  // namespace aether

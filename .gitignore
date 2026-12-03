@@ -1,0 +1,11 @@
+# build output and test runs
+/build/
+/Aether.exe
+/screenshots/
+__pycache__/
+*.pyc
+
+# anything personal, should it ever end up in the folder
+data/
+*.log
+.env

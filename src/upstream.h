@@ -1,0 +1,71 @@
+// The only code that talks to the Anthropic API (HTTPS through WinHTTP).
+//
+// C++ has no official Anthropic SDK, so this speaks the Messages API directly:
+// POST /v1/messages with server-sent events. Errors become short kinds the page knows.
+// Error messages never include the API key.
+#pragma once
+
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "json.h"
+
+namespace aether {
+
+struct UpstreamError {
+    std::string kind;
+    std::string message;
+};
+
+struct Usage {
+    std::string stop_reason;
+    long long input_tokens = -1;  // -1: not reported
+    long long output_tokens = -1;
+};
+
+struct ApiEndpoint {
+    std::string host = "api.anthropic.com";
+    unsigned short port = 443;
+    bool secure = true;
+};
+
+// AETHER_API_BASE can point the app at a stand-in API for testing, but only on this PC:
+// anything other than http://127.0.0.1:port or http://localhost:port is ignored.
+std::optional<ApiEndpoint> parse_loopback_base(std::string_view url);
+
+UpstreamError error_for_status(int status, std::string_view body);
+UpstreamError error_for_type(const std::string& type, const std::string& message, int status);
+
+// Splits a text/event-stream into events. Bytes may arrive split anywhere.
+class SseParser {
+public:
+    void feed(std::string_view chunk,
+              const std::function<void(const std::string& event, const std::string& data)>& on_event);
+
+private:
+    std::string line_;
+    std::string event_;
+    std::string data_;
+};
+
+class Upstream {
+public:
+    explicit Upstream(ApiEndpoint endpoint = {}) : endpoint_(std::move(endpoint)) {}
+
+    // Streams a reply. body is the request without "stream". on_text receives each piece and
+    // returns false to stop. cancelled() is checked between reads and while waiting to retry.
+    // Returns nothing on success (or when stopped).
+    std::optional<UpstreamError> stream(const std::string& api_key, Json body,
+                                        const std::function<bool(const std::string&)>& on_text,
+                                        const std::function<bool()>& cancelled, Usage& usage) const;
+
+    // One tiny request to check the key and model.
+    std::optional<UpstreamError> ping(const std::string& api_key, const std::string& model) const;
+
+private:
+    ApiEndpoint endpoint_;
+};
+
+}  // namespace aether

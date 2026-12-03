@@ -1,0 +1,36 @@
+cmake_minimum_required(VERSION 3.24)
+project(Aether VERSION 1.0.0 LANGUAGES CXX RC)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# Static C runtime: Aether.exe needs no Visual C++ redistributable.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+if(MSVC)
+  add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/W4> $<$<COMPILE_LANGUAGE:CXX>:/utf-8>
+                      $<$<COMPILE_LANGUAGE:CXX>:/permissive->)
+endif()
+
+add_library(aether_core STATIC
+  src/app.cpp src/http.cpp src/json.cpp src/messages.cpp src/store.cpp
+  src/turn.cpp src/upstream.cpp src/util.cpp src/vault.cpp)
+target_include_directories(aether_core PUBLIC src)
+target_link_libraries(aether_core PUBLIC ws2_32 winhttp bcrypt crypt32)
+
+set(AETHER_EMBEDDED
+  ${CMAKE_CURRENT_SOURCE_DIR}/web/index.html
+  ${CMAKE_CURRENT_SOURCE_DIR}/web/styles.css
+  ${CMAKE_CURRENT_SOURCE_DIR}/web/app.js
+  ${CMAKE_CURRENT_SOURCE_DIR}/web/lib.js
+  ${CMAKE_CURRENT_SOURCE_DIR}/presets/lightning.txt
+  ${CMAKE_CURRENT_SOURCE_DIR}/third_party/WebView2Loader.dll
+  ${CMAKE_CURRENT_SOURCE_DIR}/res/aether.ico)
+# Rebuild the resources whenever an embedded file changes.
+set_source_files_properties(res/aether.rc PROPERTIES OBJECT_DEPENDS "${AETHER_EMBEDDED}")
+
+add_executable(Aether WIN32 src/main.cpp src/window.cpp res/aether.rc res/app.manifest)
+target_include_directories(Aether PRIVATE res)
+target_link_libraries(Aether PRIVATE aether_core ole32 shell32 dwmapi)
+
+add_executable(aether_tests tests/cpp/test_main.cpp)
+target_link_libraries(aether_tests PRIVATE aether_core)
