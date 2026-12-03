@@ -88,6 +88,10 @@ std::string apply_bot_fields(const Json& body, Json& bot) {
         if (!config::is_any_model(v->str())) return "Unknown model.";
         bot.set("model", *v);
     }
+    if (const Json* v = body.find("lightning")) {
+        if (!v->is_bool()) return "Say whether this bot builds on Lightning (true or false).";
+        bot.set("lightning", *v);
+    }
     if (const Json* v = body.find("instructions")) {
         if (v->is_null()) {
             bot.set("instructions", Json());  // back to the built-in text
@@ -177,6 +181,7 @@ void App::handle(const HttpRequest& req, HttpResponse& res) {
                 if (name == "styles.css") res.send(200, "text/css; charset=utf-8", assets_.styles_css);
                 else if (name == "app.js") res.send(200, "application/javascript; charset=utf-8", assets_.app_js);
                 else if (name == "lib.js") res.send(200, "application/javascript; charset=utf-8", assets_.lib_js);
+                else if (name == "icons.js") res.send(200, "application/javascript; charset=utf-8", assets_.icons_js);
                 else not_found(res);
             } else if (path.rfind("/api/", 0) == 0) {
                 if (!allowed(req, res, true)) return;
@@ -314,13 +319,15 @@ void App::create_bot(HttpResponse& res, const Json& body) {
     bot.set("color", config::kBotColors[roster.size() % std::size(config::kBotColors)]);
     bot.set("icon", config::kBotIcons[roster.size() % std::size(config::kBotIcons)]);
     bot.set("model", config::kDefaultModel);
+    bot.set("lightning", true);  // a new bot builds on Lightning unless it says otherwise
     bot.set("instructions", "");
     Json fields = body;
     if (!fields.find("name")) fields.set("name", Json());
     std::string problem = apply_bot_fields(fields, bot);
     if (!problem.empty()) return send_error(res, 400, problem, "bad_request");
     send_json(res, 200, bot_view(store_.create_bot(bot.get_str("name"), bot.get_str("color"), bot.get_str("icon"),
-                                                   bot.get_str("model"), bot.at("instructions"))));
+                                                   bot.get_str("model"), bot.at("lightning").boolean(),
+                                                   bot.at("instructions"))));
 }
 
 void App::bot_action(HttpResponse& res, const std::string& bot_id, const std::string& action, const Json& body) {
@@ -329,6 +336,11 @@ void App::bot_action(HttpResponse& res, const std::string& bot_id, const std::st
         Json checked = Json::object();
         std::string problem = apply_bot_fields(body, checked);
         if (!problem.empty()) return send_error(res, 400, problem, "bad_request");
+        const Json* builds_on = checked.find("lightning");
+        if (bot_id == config::kLightningBotId && builds_on && builds_on->boolean()) {
+            return send_error(res, 400, "Lightning is the base the other bots build on. It can't build on itself.",
+                              "bad_request");
+        }
         return send_json(res, 200, bot_view(store_.update_bot(bot_id, [&](Json& bot) {
             for (const std::string& key : checked.keys()) bot.set(key, checked.at(key));
         })));

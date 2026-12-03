@@ -140,7 +140,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         if (updates.enabled && !options.after_update_pid && apply_pending_update(options.data)) ExitProcess(0);
 
         Assets assets{resource(instance, IDR_INDEX), resource(instance, IDR_STYLES), resource(instance, IDR_APPJS),
-                      resource(instance, IDR_LIBJS), resource(instance, IDR_LIGHTNING)};
+                      resource(instance, IDR_LIBJS), resource(instance, IDR_ICONSJS),
+                      resource(instance, IDR_LIGHTNING)};
         ApiEndpoint endpoint;
         std::string base = env_var(L"AETHER_API_BASE");  // a stand-in API on this PC, for tests
         if (!base.empty()) {

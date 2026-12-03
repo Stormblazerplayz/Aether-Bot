@@ -15,35 +15,49 @@
     <div class="rail-logo" title="Aether">
       <svg class="logo-mark" viewBox="0 0 1024 1024" aria-hidden="true">
         <defs>
-          <linearGradient id="lm-tile" gradientUnits="userSpaceOnUse" x1="190" y1="90" x2="860" y2="980">
-            <stop offset="0" stop-color="#3a2896"/><stop offset="0.45" stop-color="#160f42"/><stop offset="1" stop-color="#060516"/>
-          </linearGradient>
-          <radialGradient id="lm-teal" gradientUnits="userSpaceOnUse" cx="250" cy="880" r="400">
-            <stop offset="0" stop-color="#3ff0c8" stop-opacity="0.6"/><stop offset="1" stop-color="#3ff0c8" stop-opacity="0"/>
-          </radialGradient>
-          <radialGradient id="lm-violet" gradientUnits="userSpaceOnUse" cx="860" cy="150" r="360">
-            <stop offset="0" stop-color="#c07bff" stop-opacity="0.55"/><stop offset="1" stop-color="#c07bff" stop-opacity="0"/>
-          </radialGradient>
-          <linearGradient id="lm-a" gradientUnits="userSpaceOnUse" x1="300" y1="820" x2="730" y2="220">
-            <stop offset="0" stop-color="#3ff0c8"/><stop offset="0.5" stop-color="#4f8cff"/><stop offset="1" stop-color="#c07bff"/>
-          </linearGradient>
-          <linearGradient id="lm-orb" gradientUnits="userSpaceOnUse" x1="470" y1="610" x2="548" y2="760">
-            <stop offset="0" stop-color="#ffffff"/><stop offset="0.28" stop-color="#3ff0c8"/><stop offset="0.75" stop-color="#4f8cff"/><stop offset="1" stop-color="#3c46be"/>
-          </linearGradient>
+          <linearGradient id="lm-tile" gradientUnits="userSpaceOnUse" x1="170" y1="80" x2="870" y2="990"><stop offset="0" stop-color="#46d6d6"/><stop offset="0.5" stop-color="#5280ff"/><stop offset="1" stop-color="#8454f4"/></linearGradient>
+          <linearGradient id="lm-front" gradientUnits="userSpaceOnUse" x1="300" y1="200" x2="720" y2="780"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#dee5ff"/></linearGradient>
+          <radialGradient id="lm-light" gradientUnits="userSpaceOnUse" cx="230" cy="130" r="720"><stop offset="0" stop-color="#fff" stop-opacity="0.22"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
           <clipPath id="lm-clip"><rect x="54" y="54" width="916" height="916" rx="230"/></clipPath>
-          <filter id="lm-blur" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="46"/></filter>
+          <filter id="lm-soft" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024"><feGaussianBlur stdDeviation="24"/></filter>
+          <filter id="lm-bevel" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024" color-interpolation-filters="sRGB">
+            <feOffset in="SourceAlpha" dx="12" dy="13" result="in"/>
+            <feComposite in="SourceAlpha" in2="in" operator="out" result="lit"/>
+            <feFlood flood-color="#ffffff" flood-opacity="0.95"/><feComposite in2="lit" operator="in" result="litc"/>
+            <feOffset in="SourceAlpha" dx="-11" dy="-12" result="in2"/>
+            <feComposite in="SourceAlpha" in2="in2" operator="out" result="dark"/>
+            <feFlood flood-color="#5864e2" flood-opacity="0.5"/><feComposite in2="dark" operator="in" result="darkc"/>
+            <feGaussianBlur in="SourceAlpha" stdDeviation="22" result="blur"/>
+            <feComposite in="SourceAlpha" in2="blur" operator="out" result="edge"/>
+            <feFlood flood-color="#5864e2" flood-opacity="0.34"/><feComposite in2="edge" operator="in" result="edgec"/>
+            <feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="edgec"/><feMergeNode in="darkc"/><feMergeNode in="litc"/></feMerge>
+          </filter>
+          <path id="lm-a" d="M256 737 L482 217 L708 737 M325.5 577 L638.5 577"/>
         </defs>
         <rect x="54" y="54" width="916" height="916" rx="230" fill="url(#lm-tile)"/>
-        <g clip-path="url(#lm-clip)">
-          <circle cx="250" cy="880" r="400" fill="url(#lm-teal)"/>
-          <circle cx="860" cy="150" r="360" fill="url(#lm-violet)"/>
+        <rect x="54" y="54" width="916" height="916" rx="230" fill="url(#lm-light)"/>
+        <g clip-path="url(#lm-clip)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+          <use href="#lm-a" transform="translate(75 99)" stroke="#0e0a46" stroke-opacity="0.42" stroke-width="122" filter="url(#lm-soft)"/>
+          <use href="#lm-a" transform="translate(60 70)" stroke="#2c2e94" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(56.7 66.1)" stroke="#303399" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(53.3 62.2)" stroke="#34379e" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(50 58.3)" stroke="#383ca3" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(46.7 54.4)" stroke="#3c41a8" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(43.3 50.6)" stroke="#4045ad" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(40 46.7)" stroke="#444ab2" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(36.7 42.8)" stroke="#484fb7" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(33.3 38.9)" stroke="#4c53bc" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(30 35)" stroke="#5058c1" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(26.7 31.1)" stroke="#545dc6" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(23.3 27.2)" stroke="#5861cb" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(20 23.3)" stroke="#5c66d0" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(16.7 19.4)" stroke="#606bd5" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(13.3 15.6)" stroke="#646fda" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(10 11.7)" stroke="#6874df" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(6.7 7.8)" stroke="#6c79e4" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(3.3 3.9)" stroke="#707de9" stroke-width="122"/>
+          <g filter="url(#lm-bevel)"><use href="#lm-a" stroke="url(#lm-front)" stroke-width="122"/></g>
         </g>
-        <path d="M300 790 512 226 724 790" fill="none" stroke="#3ff0c8" stroke-opacity="0.6" stroke-width="142" stroke-linecap="round" stroke-linejoin="round" filter="url(#lm-blur)"/>
-        <path d="M300 790 512 226 724 790" fill="none" stroke="url(#lm-a)" stroke-width="142" stroke-linecap="round" stroke-linejoin="round"/>
-        <circle cx="512" cy="672" r="86" fill="url(#lm-orb)"/>
-        <circle cx="483" cy="640" r="23" fill="#ffffff" fill-opacity="0.92"/>
-        <path d="M790 192C790 236 812 262 860 262 812 262 790 288 790 332 790 288 768 262 720 262 768 262 790 236 790 192Z" fill="#ffffff"/>
-        <rect x="54" y="54" width="916" height="916" rx="230" fill="none" stroke="#ffffff" stroke-opacity="0.16" stroke-width="10"/>
       </svg>
     </div>
     <div id="bot-list" class="rail-bots"></div>
@@ -296,7 +310,9 @@
         <h3>Instructions</h3>
         <button id="bot-restore" class="act" type="button" hidden>Put back the original</button>
       </div>
-      <p class="muted small">What this bot is told before every chat. Empty means plain Claude.</p>
+      <label id="bot-lightning-row" class="tick"><input id="bot-lightning" type="checkbox" aria-describedby="bot-lightning-hint"><span>Build on Lightning</span></label>
+      <p id="bot-lightning-hint" class="muted small tick-hint">Lightning is the builder bot. With this on, this bot works the way Lightning does, and the words below go on top.</p>
+      <p id="bot-instructions-hint" class="muted small">What this bot is told before every chat. Empty means plain Claude.</p>
       <textarea id="bot-instructions" rows="10" maxlength="20000" placeholder="For example: You help me revise for tests. Ask me one question at a time."></textarea>
     </section>
     <footer class="modal-foot">
@@ -321,6 +337,7 @@
 <div id="toast" class="toast" role="status" hidden></div>
 
 <script src="/static/lib.js"></script>
+<script src="/static/icons.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

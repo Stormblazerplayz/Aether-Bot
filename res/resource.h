@@ -8,3 +8,4 @@
 #define IDR_LIBJS 204
 #define IDR_LIGHTNING 205
 #define IDR_LOADER 206
+#define IDR_ICONSJS 207

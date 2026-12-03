@@ -24,7 +24,7 @@ static std::string bot_of(const Json& chat) {
 }
 
 static Json new_bot(const std::string& id, const std::string& name, const std::string& color,
-                    const std::string& icon, const std::string& model, const std::string& builtin,
+                    const std::string& icon, const std::string& model, const std::string& builtin, bool lightning,
                     Json instructions) {
     Json bot = Json::object();
     bot.set("id", id);
@@ -33,6 +33,7 @@ static Json new_bot(const std::string& id, const std::string& name, const std::s
     bot.set("icon", icon);
     bot.set("model", model);
     bot.set("builtin", builtin);
+    bot.set("lightning", lightning);
     bot.set("instructions", std::move(instructions));
     bot.set("created", now_iso());
     return bot;
@@ -52,9 +53,13 @@ static Json tidy_bot(const Json& saved) {
                : builtin == "claude"  ? config::kClaudeIcon
                                       : config::kFallbackIcon;
     }
+    // Does the bot build on Lightning's way of working? A bot saved before the switch existed does, except the
+    // plain Claude bot; Lightning itself is the base and never builds on anything.
+    const Json& switch_on = saved.at("lightning");
+    const bool lightning = builtin == "lightning" ? false : switch_on.is_bool() ? switch_on.boolean() : builtin.empty();
     const Json& instructions = saved.at("instructions");
     Json bot = new_bot(id, name.empty() ? "Bot" : name, config::is_bot_color(color) ? color : "aqua", icon,
-                       config::is_any_model(model) ? model : config::kDefaultModel, builtin,
+                       config::is_any_model(model) ? model : config::kDefaultModel, builtin, lightning,
                        instructions.is_string() ? instructions : Json());
     bot.set("created", saved.get_str("created"));
     return bot;
@@ -93,11 +98,11 @@ Json Store::bots() {
     if (!has_lightning) {
         list.items().insert(list.items().begin(),
                             new_bot(config::kLightningBotId, "Lightning", "aqua", config::kLightningIcon,
-                                    config::kDefaultModel, "lightning", Json()));
+                                    config::kDefaultModel, "lightning", false, Json()));
     }
     if (!parsed) {
         list.push(new_bot(config::kClaudeBotId, "Claude", "blue", config::kClaudeIcon, config::kDefaultModel,
-                          "claude", Json()));
+                          "claude", false, Json()));
     }
     // A file that is there but cannot be opened right now is left alone.
     if (exists && !readable) return list;
@@ -119,11 +124,11 @@ std::optional<Json> Store::find_bot(const std::string& id) {
 }
 
 Json Store::create_bot(const std::string& name, const std::string& color, const std::string& icon,
-                       const std::string& model, Json instructions) {
+                       const std::string& model, bool lightning, Json instructions) {
     std::lock_guard<std::recursive_mutex> guard(lock_);
     Json list = bots();
     if (list.size() >= config::kMaxBots) throw std::runtime_error("too many bots");
-    Json bot = new_bot(new_id(), name, color, icon, model, "", std::move(instructions));
+    Json bot = new_bot(new_id(), name, color, icon, model, "", lightning, std::move(instructions));
     list.push(bot);
     write_bots(list);
     return bot;

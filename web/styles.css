@@ -118,7 +118,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .bot-btn .avatar { width: 60px; height: 60px; transition: border-radius 0.35s var(--spring), box-shadow 0.3s; }
 .bot-btn:hover { transform: translateY(-2px) scale(1.06); }
 .bot-btn:hover .avatar, .bot-btn.active .avatar { border-radius: 21px; }
-.bot-btn.active .avatar { box-shadow: inset 0 -5px 9px rgba(0, 0, 0, 0.28), inset 0 2px 3px rgba(255, 255, 255, 0.5), 0 0 0 2px #0b0a1a, 0 0 0 4px var(--a1), 0 8px 24px var(--glow); }
+.bot-btn.active .avatar { box-shadow: var(--bevel), 0 0 0 2px #0b0a1a, 0 0 0 4px var(--a1), 0 8px 24px var(--glow); }
 .bot-btn::before {
   content: ""; position: absolute; left: -15px; top: 50%; width: 5px; height: 0; border-radius: 0 6px 6px 0;
   background: var(--a1); box-shadow: 0 0 12px var(--glow); transform: translateY(-50%); transition: height 0.3s var(--spring);
@@ -161,32 +161,45 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .icon-btn:hover { color: var(--ink); background: rgba(255, 255, 255, 0.11); transform: translateY(-1px); }
 .icon-btn:active { transform: scale(0.94); }
 
-/* avatars: little glossy spheres, one colour per bot */
+/* avatars: a small 2.5D robot face on a tile, one colour per bot. icons.js draws the faces; every part of a
+ * drawing names a tone (w a b c d k g x) and the tones here are shades of the bot's colour (--hue). The light
+ * comes from the top left: fronts look lit, the wall behind them is shaded, a soft shadow falls down and right. */
 .avatar {
+  --bevel: inset 0 1.5px 0 rgba(255, 255, 255, 0.5), inset 0 -2.5px 0 rgba(0, 0, 0, 0.16);
+  --tw: #fff;
+  --ta: color-mix(in srgb, #fff 90%, var(--hue));
+  --tb: color-mix(in srgb, #fff 70%, var(--hue));
+  --tc: color-mix(in srgb, #0a1838 20%, color-mix(in srgb, #fff 38%, var(--hue)));
+  --td: color-mix(in srgb, #0a1838 38%, color-mix(in srgb, #fff 24%, var(--hue)));
+  --tk: color-mix(in srgb, #02101e 76%, var(--hue));
+  --tg: #fff;
+  --ty: #ffe58f;
+  --tx: color-mix(in srgb, #000 70%, var(--hue));
   position: relative; width: 28px; height: 28px; flex-shrink: 0; display: grid; place-items: center; border-radius: 50%;
   font-weight: 750; font-size: 13px; line-height: 1; color: #07101a; user-select: none;
-  box-shadow: inset 0 -5px 9px rgba(0, 0, 0, 0.28), inset 0 2px 3px rgba(255, 255, 255, 0.5), 0 5px 14px color-mix(in srgb, var(--o2) 38%, transparent);
+  background: radial-gradient(130% 110% at 16% 6%, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0) 55%), linear-gradient(150deg, var(--o1), var(--o2));
+  box-shadow: var(--bevel), 0 5px 14px color-mix(in srgb, var(--o2) 38%, transparent);
 }
-.avatar::before {
-  content: ""; position: absolute; left: 14%; top: 8%; width: 52%; height: 34%; border-radius: 50%; pointer-events: none;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0));
-}
-/* An icon is drawn in three shades: i1 the main ink, i2 a softer ink, i3 a light detail; s1 s2 s3 are the same as lines. */
-.avatar svg { width: 60%; height: 60%; overflow: visible; fill: none; stroke: none; }
-.avatar svg .i1 { fill: #07101a; }
-.avatar svg .i2 { fill: rgba(7, 16, 26, 0.5); }
-.avatar svg .i3 { fill: rgba(255, 255, 255, 0.88); }
-.avatar svg .s1, .avatar svg .s2, .avatar svg .s3 { fill: none; stroke-linecap: round; stroke-linejoin: round; }
-.avatar svg .s1 { stroke: #07101a; }
-.avatar svg .s2 { stroke: rgba(7, 16, 26, 0.5); }
-.avatar svg .s3 { stroke: rgba(255, 255, 255, 0.88); }
+.avatar svg { width: 78%; height: 78%; overflow: visible; fill: none; stroke: none; stroke-width: 0.7; stroke-linejoin: round; stroke-linecap: round; }
+.avatar svg .w { --t: var(--tw); }
+.avatar svg .a { --t: var(--ta); }
+.avatar svg .b { --t: var(--tb); }
+.avatar svg .c { --t: var(--tc); }
+.avatar svg .d { --t: var(--td); }
+.avatar svg .k { --t: var(--tk); }
+.avatar svg .g { --t: var(--tg); }
+.avatar svg .x { --t: var(--tx); }
+.avatar svg .y { --t: var(--ty); }
+.avatar svg :is(.w, .a, .b, .c, .d, .k, .g, .x, .y, .wl) { fill: var(--t); stroke: var(--t); }
+.avatar svg .sh { opacity: 0.36; }
 .avatar.big { width: 84px; height: 84px; }
-.c-aqua { --o1: #6af5d9; --o2: #3db8f5; background: linear-gradient(145deg, var(--o1), var(--o2)); }
-.c-blue { --o1: #86b8ff; --o2: #7a74ff; background: linear-gradient(145deg, var(--o1), var(--o2)); }
-.c-green { --o1: #b0f9c1; --o2: #2fd48c; background: linear-gradient(145deg, var(--o1), var(--o2)); }
-.c-violet { --o1: #d2b6ff; --o2: #7d86ff; background: linear-gradient(145deg, var(--o1), var(--o2)); }
-.c-amber { --o1: #ffe493; --o2: #ff9a54; background: linear-gradient(145deg, var(--o1), var(--o2)); }
-.c-rose { --o1: #ffb7cf; --o2: #ff6f8e; background: linear-gradient(145deg, var(--o1), var(--o2)); }
+.c-aqua { --o1: #34dcc6; --o2: #1f93e4; --hue: #27b8d6; }
+.c-blue { --o1: #6ea2ff; --o2: #5a56ee; --hue: #6479f6; }
+.c-green { --o1: #4fdc8e; --o2: #139f78; --hue: #2fbd84; }
+.c-violet { --o1: #ad84ff; --o2: #5e62ec; --hue: #8573f6; }
+.c-amber { --o1: #ffc548; --o2: #f1672a; --hue: #f89a38; }
+.c-rose { --o1: #ff80a4; --o2: #e5436e; --hue: #f2608a; }
+.swatch { background: linear-gradient(145deg, var(--o1), var(--o2)); }
 
 /* the chat list for the chosen bot */
 .panel { display: flex; flex-direction: column; gap: 14px; padding: 20px 16px 16px; min-height: 0; }
@@ -290,7 +303,6 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 }
 .notch-icon { position: relative; width: 24px; height: 24px; flex-shrink: 0; display: grid; place-items: center; }
 .notch-icon .avatar { width: 24px; height: 24px; font-size: 11px; }
-.notch-icon .avatar svg { width: 60%; height: 60%; }
 .notch-icon .bars { display: flex; align-items: center; justify-content: center; gap: 3px; height: 18px; }
 .notch-icon .bars i { width: 3.5px; height: 4px; border-radius: 3px; background: var(--grad); animation: eq 0.9s ease-in-out infinite; }
 .notch-icon .bars i:nth-child(2) { animation-delay: 0.15s; }
@@ -602,11 +614,14 @@ textarea#input::placeholder { color: var(--muted); }
 .icon-opt .avatar { width: 100%; height: 100%; border-radius: 18px; opacity: 0.62; transition: opacity 0.2s, box-shadow 0.25s; }
 .icon-opt:hover { transform: translateY(-2px) scale(1.06); }
 .icon-opt:hover .avatar { opacity: 1; }
-.icon-opt.on .avatar { opacity: 1; box-shadow: inset 0 -5px 9px rgba(0, 0, 0, 0.28), inset 0 2px 3px rgba(255, 255, 255, 0.5), 0 0 0 2px #0d0b1f, 0 0 0 4px var(--ink), 0 8px 22px var(--glow); }
+.icon-opt.on .avatar { opacity: 1; box-shadow: var(--bevel), 0 0 0 2px #0d0b1f, 0 0 0 4px var(--ink), 0 8px 22px var(--glow); }
 .icon-opt:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 .swatch:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 @media (max-width: 640px) { .icon-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 .sec-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+/* the "Build on Lightning" switch sits right under the Instructions heading, its hint lined up with its label */
+#bot-editor .tick { margin: 8px 0 0; font-size: 13.5px; color: var(--ink); font-weight: 600; }
+#bot-editor .modal-sec .tick-hint { margin: 2px 0 8px 24px; }
 .modal-sec textarea {
   width: 100%; margin-top: 8px; padding: 10px 14px; resize: vertical; border-radius: 14px;
   background: rgba(255, 255, 255, 0.06); border: 1px solid var(--line); color: var(--ink);

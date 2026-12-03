@@ -8,6 +8,7 @@ IDR_INDEX      RCDATA "../web/index.html"
 IDR_STYLES     RCDATA "../web/styles.css"
 IDR_APPJS      RCDATA "../web/app.js"
 IDR_LIBJS      RCDATA "../web/lib.js"
+IDR_ICONSJS    RCDATA "../web/icons.js"
 IDR_LIGHTNING  RCDATA "../presets/lightning.txt"
 IDR_LOADER     RCDATA "../third_party/WebView2Loader.dll"
 

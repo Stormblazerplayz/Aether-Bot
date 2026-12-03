@@ -6,6 +6,7 @@ AETHER_EXE picks the exe (default build\\Release\\Aether.exe). Nothing leaves th
 """
 import base64
 import http.client
+import importlib.util
 import json
 import os
 import re
@@ -45,6 +46,16 @@ def lightning_text():
 
 
 TODO_RULES = "To-do list:"
+
+
+def built_on_lightning(name, own="", base=None):
+    """What a bot that builds on Lightning sends as its own part of the system text: Lightning's instructions
+    (as edited, if base is given), who the bot is, then its own instructions, which win where they differ."""
+    text = (lightning_text() if base is None else base) + '\n\nYou are called "%s"' % name
+    text += ", not Lightning; the text above is Lightning's way of working, which you share."
+    if own:
+        text += " Your own instructions follow. Where they differ from the text above, follow your own.\n\n" + own
+    return text
 
 
 def bot_part(system):
@@ -214,7 +225,8 @@ class PageTests(ServerCase):
         self.assertGreaterEqual(len(self.app.token), 40)
 
     def test_static_files(self):
-        for name, kind in [("app.js", "javascript"), ("lib.js", "javascript"), ("styles.css", "text/css")]:
+        for name, kind in [("app.js", "javascript"), ("lib.js", "javascript"), ("icons.js", "javascript"),
+                           ("styles.css", "text/css")]:
             status, headers, data = self.app.request("GET", "/static/" + name, token=False)
             self.assertEqual(status, 200, name)
             self.assertIn(kind, headers["content-type"])
@@ -429,6 +441,50 @@ class IconTests(unittest.TestCase):
             self.assertTrue(data in exe, "the %d px picture is not inside %s: rebuild it" % (w, REAL_EXE.name))
 
 
+    def load_tool(self, name):
+        spec = importlib.util.spec_from_file_location(name, ROOT / "tools" / (name + ".py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_the_page_logo_is_the_icon_picture(self):
+        """The logo at the top of the rail is written by tools/logo_svg.py, from the numbers the icon file uses."""
+        logo = self.load_tool("logo_svg")
+        page = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        updated = logo.page_with_logo(page)
+        self.assertIsNotNone(updated, "web/index.html has no logo")
+        self.assertTrue(updated == page, "the page logo is out of date: run  python tools/logo_svg.py --write")
+
+    def test_the_letter_sits_in_the_middle_of_the_tile(self):
+        """The letter and its wall together are centred on the tile, and fit inside it with room to spare."""
+        logo = self.load_tool("logo_svg")
+        tile = logo.TILE
+        for kind in ("detail", "simple"):
+            left, top, right, bottom = logo.extent(kind)
+            self.assertAlmostEqual((left + right) / 2, 512, delta=1, msg=kind + " sideways")
+            self.assertAlmostEqual((top + bottom) / 2, 512, delta=1, msg=kind + " up and down")
+            self.assertGreaterEqual(left - tile["x"], 100, kind + " left margin")
+            self.assertGreaterEqual(tile["x"] + tile["size"] - right, 100, kind + " right margin")
+            self.assertGreaterEqual(top - tile["y"], 70, kind + " top margin")
+            self.assertGreaterEqual(tile["y"] + tile["size"] - bottom, 70, kind + " bottom margin")
+
+    def test_the_letters_numbers_are_what_the_page_draws(self):
+        """Every slice of the wall in the page's logo is a step of the same depth, running from far to near."""
+        logo = self.load_tool("logo_svg")
+        page = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        steps = re.findall(r'<use href="#lm-a" transform="translate\(([\d.]+) ([\d.]+)\)" stroke="#[0-9a-f]{6}" stroke-width="%d"/>'
+                           % logo.LETTER["detail"]["stroke"], page)
+        n = logo.LETTER["detail"]["slices"]
+        dx, dy = logo.DEPTH["detail"]
+        self.assertEqual(len(steps), n)
+        self.assertEqual((float(steps[0][0]), float(steps[0][1])), (float(dx), float(dy)), "the far end is the full depth")
+        last = (float(steps[-1][0]), float(steps[-1][1]))
+        self.assertAlmostEqual(last[0], dx / n, delta=0.06)
+        self.assertAlmostEqual(last[1], dy / n, delta=0.06)
+        xs = [float(x) for x, _y in steps]
+        self.assertEqual(xs, sorted(xs, reverse=True), "slices must go from far to near")
+
+
 class BotTests(ServerCase):
     def make_bot(self, **fields):
         status, bot = self.app.post("/api/bots", fields)
@@ -453,13 +509,17 @@ class BotTests(ServerCase):
         self.assertEqual(bot["instructions"], "Be a pixel.\nAlways.")
         plain = self.make_bot(name="Plainer")
         self.assertEqual((plain["model"], plain["instructions"]), ("claude-haiku-5-5", ""))
+        self.assertIs(plain["lightning"], True)  # a new bot builds on Lightning unless it says otherwise
+        self.assertIs(self.make_bot(name="Bare", lightning=False)["lightning"], False)
         self.assertIn(plain["color"], self.app.get("/api/state")[1]["colors"])
         self.assertIn(plain["icon"], self.app.get("/api/state")[1]["icons"])
         self.assertEqual(self.roster()[bot["id"]]["name"], "Pixel bot")
         self.assertEqual(self.roster()[bot["id"]]["icon"], "game")
         for bad in [{}, {"name": "  "}, {"name": 5}, {"name": "x", "color": "pink"}, {"name": "x", "model": "gpt"},
                     {"name": "x", "icon": "sparkle"}, {"name": "x", "icon": 7}, {"name": "x", "icon": None},
-                    {"name": "x", "instructions": "y" * 20001}, {"name": "x", "instructions": 7}]:
+                    {"name": "x", "instructions": "y" * 20001}, {"name": "x", "instructions": 7},
+                    {"name": "x", "lightning": "yes"}, {"name": "x", "lightning": 1}, {"name": "x", "lightning": None},
+                    {"name": "x", "lightning": [True]}]:
             status, body = self.app.post("/api/bots", bad)
             self.assertEqual((status, body["code"]), (400, "bad_request"), str(bad)[:60])
             self.assertEqual(self.app.post("/api/bots/%s/update" % bot["id"], bad or {"name": None})[0], 400)
@@ -518,12 +578,17 @@ class BotTests(ServerCase):
         bot = self.make_bot(name="Pirate", model="claude-opus-5-5", instructions="  Talk like a pirate.  ")
         chat = self.app.new_chat(botId=bot["id"])
         self.assertEqual(self.app.chat(chat)["model"], "claude-opus-5-5")
-        self.assertEqual(self.system_sent(chat), "Talk like a pirate.")
+        self.assertEqual(self.system_sent(chat), built_on_lightning("Pirate", "Talk like a pirate."))
         # An edit reaches the bot's older chats.
         self.app.post("/api/bots/%s/update" % bot["id"], {"instructions": "Talk like a robot."})
-        self.assertEqual(self.system_sent(chat, "again"), "Talk like a robot.")
+        self.assertEqual(self.system_sent(chat, "again"), built_on_lightning("Pirate", "Talk like a robot."))
         self.app.post("/api/bots/%s/update" % bot["id"], {"instructions": None})
-        self.assertIsNone(self.system_sent(chat, "and again"))
+        self.assertEqual(self.system_sent(chat, "and again"), built_on_lightning("Pirate"))
+        # With the switch off, nothing but its own words go out.
+        self.app.post("/api/bots/%s/update" % bot["id"], {"lightning": False, "instructions": "Talk like a pirate."})
+        self.assertEqual(self.system_sent(chat, "plain"), "Talk like a pirate.")
+        self.app.post("/api/bots/%s/update" % bot["id"], {"instructions": None})
+        self.assertIsNone(self.system_sent(chat, "nothing"))
 
         lightning = self.app.new_chat()
         self.addCleanup(self.app.post, "/api/bots/%s/update" % LIGHTNING_ID, {"instructions": None})
@@ -532,6 +597,93 @@ class BotTests(ServerCase):
         status, restored = self.app.post("/api/bots/%s/update" % LIGHTNING_ID, {"instructions": None})
         self.assertIsNone(restored["instructions"])
         self.assertEqual(self.system_sent(lightning, "back"), lightning_text())
+
+    def test_bots_build_on_lightning(self):
+        app = self.app
+        bot = self.make_bot(name="Study buddy", instructions="Ask one question at a time.")
+        self.assertIs(bot["lightning"], True)
+        roster = self.roster()
+        self.assertIs(roster[bot["id"]]["lightning"], True)
+        self.assertIs(roster[LIGHTNING_ID]["lightning"], False)  # the base builds on nothing
+        self.assertIs(roster[CLAUDE_ID]["lightning"], False)  # plain Claude stays plain
+        chat = app.new_chat(botId=bot["id"])
+        self.assertEqual(self.system_sent(chat), built_on_lightning("Study buddy", "Ask one question at a time."))
+
+        # Switched off: only its own instructions go out. The same edit changes nothing else.
+        update = "/api/bots/%s/update" % bot["id"]
+        status, updated = app.post(update, {"lightning": False})
+        self.assertEqual((status, updated["lightning"], updated["name"], updated["instructions"]),
+                         (200, False, "Study buddy", "Ask one question at a time."))
+        self.assertEqual(self.system_sent(chat, "off"), "Ask one question at a time.")
+        # On again, and a rename shows in the text at once, in the bot's older chats too.
+        status, updated = app.post(update, {"lightning": True, "name": "Quiz master"})
+        self.assertEqual((status, updated["lightning"]), (200, True))
+        self.assertEqual(self.system_sent(chat, "on"), built_on_lightning("Quiz master", "Ask one question at a time."))
+        # Other edits leave the switch alone.
+        self.assertIs(app.post(update, {"color": "amber"})[1]["lightning"], True)
+        # No instructions of its own: Lightning's way of working and who it is.
+        app.post(update, {"instructions": ""})
+        self.assertEqual(self.system_sent(chat, "bare"), built_on_lightning("Quiz master"))
+
+        # What Lightning's owner edits reaches the bots built on it; a bot with the switch off does not follow.
+        self.addCleanup(app.post, "/api/bots/%s/update" % LIGHTNING_ID, {"instructions": None})
+        app.post("/api/bots/%s/update" % LIGHTNING_ID, {"instructions": "  Be Lightning my way.  "})
+        self.assertEqual(self.system_sent(chat, "edited"), built_on_lightning("Quiz master", base="Be Lightning my way."))
+        # Emptied on purpose: there is nothing to build on, so only the bot's own words go out.
+        app.post("/api/bots/%s/update" % LIGHTNING_ID, {"instructions": ""})
+        app.post(update, {"instructions": "Own words."})
+        self.assertEqual(self.system_sent(chat, "emptied"), "Own words.")
+        app.post("/api/bots/%s/update" % LIGHTNING_ID, {"instructions": None})
+        self.assertEqual(self.system_sent(chat, "back"), built_on_lightning("Quiz master", "Own words."))
+
+        # Lightning itself is not changed by any of this, and is never told to build on itself.
+        self.assertEqual(self.system_sent(app.new_chat(), "me"), lightning_text())
+        status, body = app.post("/api/bots/%s/update" % LIGHTNING_ID, {"lightning": True})
+        self.assertEqual(status, 400, body)
+        self.assertEqual(body["code"], "bad_request")
+        self.assertIn("can't build on itself", body["error"])
+        self.assertIs(self.roster()[LIGHTNING_ID]["lightning"], False)
+        self.assertEqual(app.post("/api/bots/%s/update" % LIGHTNING_ID, {"lightning": False})[1]["lightning"], False)
+
+        # The plain Claude bot may switch it on; its name goes in too. Back off, it is plain again.
+        self.addCleanup(app.post, "/api/bots/%s/update" % CLAUDE_ID, {"lightning": False})
+        plain = app.new_chat(botId=CLAUDE_ID)
+        self.assertIsNone(self.system_sent(plain, "plain"))
+        app.post("/api/bots/%s/update" % CLAUDE_ID, {"lightning": True})
+        self.assertEqual(self.system_sent(plain, "switched on"), built_on_lightning("Claude"))
+        app.post("/api/bots/%s/update" % CLAUDE_ID, {"lightning": False})
+        self.assertIsNone(self.system_sent(plain, "plain again"))
+
+        # A wrong value is refused with a plain sentence, and takes the rest of that edit with it.
+        for wrong in ["yes", "true", 1, 0, None, [], {}]:
+            status, body = app.post(update, {"name": "Never saved", "lightning": wrong})
+            self.assertEqual((status, body["code"]), (400, "bad_request"), repr(wrong))
+            self.assertEqual(body["error"], "Say whether this bot builds on Lightning (true or false).")
+        self.assertEqual(self.roster()[bot["id"]]["name"], "Quiz master")
+
+    def test_a_bot_saved_before_the_switch_builds_on_lightning(self):
+        data = Path(tempfile.mkdtemp(dir=temp_root))
+        old = [{"id": LIGHTNING_ID, "name": "Lightning", "color": "aqua", "lightning": True},
+               {"id": CLAUDE_ID, "name": "Claude", "color": "blue"},
+               {"id": "a" * 32, "name": "Old friend", "color": "rose", "instructions": "Be kind."},
+               {"id": "b" * 32, "name": "Plain one", "color": "rose", "lightning": False},
+               {"id": "c" * 32, "name": "Odd one", "color": "rose", "lightning": "no"}]
+        (data / "bots.json").write_text(json.dumps({"bots": old}), encoding="utf-8")
+        again = Server(data=data)
+        try:
+            bots = {b["id"]: b["lightning"] for b in again.get("/api/state")[1]["bots"]}
+            self.assertEqual(bots, {LIGHTNING_ID: False, CLAUDE_ID: False, "a" * 32: True, "b" * 32: False, "c" * 32: True})
+            # The choice is kept across a restart.
+            self.assertEqual(again.post("/api/bots/%s/update" % ("a" * 32), {"lightning": False})[1]["lightning"], False)
+        finally:
+            again.close()
+        third = Server(data=data)
+        try:
+            bots = {b["id"]: b["lightning"] for b in third.get("/api/state")[1]["bots"]}
+            self.assertEqual(bots["a" * 32], False)
+            self.assertEqual(bots["c" * 32], True)
+        finally:
+            third.close()
 
     def test_delete_takes_its_chats(self):
         app = self.app
@@ -946,6 +1098,14 @@ class TodoTests(ServerCase):
         chat = app.new_chat(botId=bot["id"])
         before = len(fake.calls)
         app.ask(chat, "ahoy")
+        # a new bot builds on Lightning, so Lightning's way of working comes first and the rules come last
+        self.assertTrue(fake.calls[before]["system"].startswith(
+            built_on_lightning("Pirate", "Talk like a pirate.") + "\n\nTo-do list:"), fake.calls[before]["system"][-200:])
+        # with the switch off the bot's own words are all there is before the rules
+        status, _ = app.post("/api/bots/%s/update" % bot["id"], {"lightning": False})
+        self.assertEqual(status, 200)
+        before = len(fake.calls)
+        app.ask(chat, "ahoy again")
         self.assertTrue(fake.calls[before]["system"].startswith("Talk like a pirate.\n\nTo-do list:"))
         app.post("/api/bots/%s/delete" % bot["id"])
 
@@ -1332,6 +1492,23 @@ class LocalChatTests(LocalCase):
         self.assertEqual(self.ollama.calls[before]["roles"], ["system", "user", "assistant", "user"])
         self.assertIn("You said: Hello there.", self.ollama.calls[before]["textsAll"])
 
+    def test_a_local_model_gets_the_bots_text_too(self):
+        app = self.app
+        status, bot = app.post("/api/bots", {"name": "Tiny helper", "instructions": "Answer in one line."})
+        self.assertEqual(status, 200, bot)
+        chat = app.new_chat(botId=bot["id"], model="local:qwen3:4b")
+        before = len(self.ollama.calls)
+        app.ask(chat, "hi")
+        call = self.ollama.calls[before]
+        self.assertEqual(bot_part(call["system"]), built_on_lightning("Tiny helper", "Answer in one line."))
+        self.assertIn(TODO_RULES, call["system"])
+        self.assertLess(len(call["system"]), 12000)  # it must leave room in an 8192-token window
+        # With the switch off, only its own words reach the local model.
+        app.post("/api/bots/%s/update" % bot["id"], {"lightning": False})
+        before = len(self.ollama.calls)
+        app.ask(chat, "again")
+        self.assertEqual(bot_part(self.ollama.calls[before]["system"]), "Answer in one line.")
+
     def test_a_local_model_needs_no_claude_key(self):
         app = self.app
         app.post("/api/key/clear")
@@ -1350,7 +1527,7 @@ class LocalChatTests(LocalCase):
         app.ask(chat, "hi")
         call = self.ollama.calls[before]
         self.assertEqual(call["model"], "qwen3:4b")
-        self.assertTrue(call["system"].startswith("Be brief.\n\nTo-do list:"))
+        self.assertTrue(call["system"].startswith(built_on_lightning("Offline pal", "Be brief.") + "\n\nTo-do list:"))
         # A Claude chat can be switched to a local model, and back.
         other = app.new_chat()
         status, updated = app.post("/api/chats/%s/update" % other, {"model": "local:qwen3:4b"})

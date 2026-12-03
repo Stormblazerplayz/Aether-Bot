@@ -38,7 +38,13 @@ std::string clean_line(std::string_view raw, size_t max_chars);
 // A safe bot name: printable characters, single spaces, at most 40. Empty if nothing is left.
 std::string clean_bot_name(std::string_view raw);
 
-// The system prompt a bot sends: its own instructions, or its built-in text.
+// A bot's own instructions: what it was given, or (for Lightning) its built-in text. Empty if it has none.
 std::string bot_instructions(const Json& bot, std::string_view lightning);
+
+// The system text a bot sends before the to-do rules. A bot that builds on Lightning (its "lightning" switch) starts
+// with Lightning's instructions as they stand now (the ones its owner edited, else the built-in text), then says who
+// it is, then adds its own instructions, which win where they differ. Lightning itself and a bot with the switch off
+// send their own instructions only. lightning_bot is Lightning's entry in the roster (null if it cannot be found).
+std::string compose_instructions(const Json& bot, const Json& lightning_bot, std::string_view lightning);
 
 }  // namespace aether

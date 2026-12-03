@@ -247,8 +247,9 @@ async function connect(port, wanted) {
   }
   const socket = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
-    socket.addEventListener('open', resolve, { once: true });
-    socket.addEventListener('error', reject, { once: true });
+    const timer = setTimeout(() => reject(new Error('the page did not answer within 20 s')), 20000);
+    socket.addEventListener('open', () => { clearTimeout(timer); resolve(); }, { once: true });
+    socket.addEventListener('error', (err) => { clearTimeout(timer); reject(err); }, { once: true });
   });
   const page = new Page(socket);
   await page.send('Runtime.enable');
@@ -302,9 +303,18 @@ async function launchInBrowser(data, env, width, height) {
   return { proc, browser, profile, page };
 }
 
+// Asks a program to end. One that ignores the request is ended by force after 5 s, and one that is stuck is not waited
+// for after 10 s: a wait with no end here would sit in the final cleanup and hide the error that brought us there.
 const stopProcess = (proc) => new Promise((resolve) => {
-  if (!proc || proc.exitCode !== null) return resolve();
-  proc.once('exit', resolve);
+  // (a program ended by a signal has no exit code, only a signal, and it never says "exit" again)
+  if (!proc || proc.exitCode !== null || proc.signalCode !== null) return resolve();
+  const force = setTimeout(() => proc.kill('SIGKILL'), 5000);
+  const giveUp = setTimeout(() => resolve(), 10000);
+  proc.once('exit', () => {
+    clearTimeout(force);
+    clearTimeout(giveUp);
+    resolve();
+  });
   proc.kill();
 });
 
@@ -338,6 +348,28 @@ const headerSpots = `(() => {
 // The fifteen bot icons, in the order of the picker (config::kBotIcons), and the names the picker gives them.
 const ICON_IDS = ['bolt', 'spark', 'robot', 'book', 'pencil', 'code', 'rocket', 'bulb', 'flask', 'maths', 'music', 'palette', 'game', 'globe', 'paw'];
 const ICON_NAMES = ['Bolt', 'Spark', 'Robot', 'Book', 'Pencil', 'Code', 'Rocket', 'Idea', 'Science', 'Maths', 'Music', 'Art', 'Games', 'World', 'Animals'];
+// Lightning's way of working, and what a bot that builds on it sends as its own part of the system text (src/messages.cpp):
+// Lightning's text, who the bot is, then its own instructions, which win where they differ.
+const LIGHTNING = fs.readFileSync(path.join(ROOT, 'presets', 'lightning.txt'), 'utf8').replace(/\r\n?/g, '\n').trim();
+const builtOnLightning = (name, own) => LIGHTNING + '\n\nYou are called "' + name + '", not Lightning; the text above is ' +
+  'Lightning\'s way of working, which you share.' + (own ? ' Your own instructions follow. Where they differ from the text above, follow your own.\n\n' + own : '');
+// Where the solid parts of every face in the picker sit on the 24 x 24 grid they are drawn on: [left, top, right, bottom]
+// for each tile. The soft shadow is left out, it may reach a little further.
+const faceBoxes = `(() => [...document.querySelectorAll('#bot-icons .icon-opt svg')].map((svg) => {
+  const toSvg = svg.getScreenCTM().inverse();
+  let box = [1e9, 1e9, -1e9, -1e9];
+  for (const part of svg.querySelectorAll(':scope > g > *')) {
+    if (part.classList.contains('sh')) continue;
+    const r = part.getBBox();
+    const m = toSvg.multiply(part.getScreenCTM());
+    for (const [px, py] of [[r.x, r.y], [r.x + r.width, r.y], [r.x, r.y + r.height], [r.x + r.width, r.y + r.height]]) {
+      const x = m.a * px + m.c * py + m.e;
+      const y = m.b * px + m.d * py + m.f;
+      box = [Math.min(box[0], x), Math.min(box[1], y), Math.max(box[2], x), Math.max(box[3], y)];
+    }
+  }
+  return box.map((v) => Math.round(v * 100) / 100);
+}))()`;
 const notch = () => '(' + textOf('#notch-text') + ')';
 const botNames = '[...document.querySelectorAll("#bot-list .bot-btn")].map(b => b.dataset.name)';
 
@@ -607,6 +639,18 @@ async function main() {
       $('#todo-panel') + '.getAttribute("aria-hidden") === "false" && ' + $('#notch') + '.dataset.open === "false"'));
     await page.escape();
 
+    // ---- plain Claude's editor: the "Build on Lightning" switch is there, and off
+    await page.click('#bot-list .bot-btn:nth-child(2)');
+    await page.waitFor($('.bot-btn.active') + '.dataset.name === "Claude"');
+    await page.click('#panel-edit');
+    await page.waitFor('!' + $('#bot-editor') + '.hidden');
+    check('plain Claude has the "Build on Lightning" switch, and it starts off', await page.eval(
+      '!' + $('#bot-lightning-row') + '.hidden && !' + $('#bot-lightning') + '.checked && ' +
+      textOf('#bot-instructions-hint') + '.includes("Empty means plain Claude")') &&
+      (await get('/api/state')).bots[1].lightning === false);
+    await page.click('#bot-editor [data-close]');
+    await page.waitFor($('#bot-editor') + '.hidden');
+
     // ---- a new bot
     await page.waitFor($('#toast') + '.hidden', 6000);  // a clean picture
     await page.click('#new-bot');
@@ -617,10 +661,26 @@ async function main() {
       'tiles.map(t => t.dataset.icon).join() === ' + JSON.stringify(ICON_IDS.join()) + ' && ' +
       'tiles.map(t => t.getAttribute("aria-label")).join() === ' + JSON.stringify(ICON_NAMES.join()) + ' && ' +
       'new Set(tiles.map(t => t.querySelector("svg").innerHTML)).size === 15; })()'));
+    const faces = await page.eval(faceBoxes);
+    check('every face stays on its tile, wall and all', faces.length === 15 &&
+      faces.every(([left, top, right, bottom]) => left >= -0.25 && top >= -0.25 && right <= 24.25 && bottom <= 24.25), faces);
+    check('every face is 2.5D: a wall of slices behind the front, a lit edge and a soft shadow', await page.eval(
+      '[...document.querySelectorAll("#bot-icons .icon-opt svg")].every(s => s.querySelectorAll(".wl").length >= 10 && ' +
+      's.querySelectorAll(' + JSON.stringify('g[filter="url(#aeClay)"]') + ').length >= 1 && s.querySelectorAll(".sh").length === 1)'));
     check('a new bot starts on the next icon in turn (the third, Robot), and only that tile is picked and tabbable', await page.eval(
       '(() => { const tiles = [...document.querySelectorAll("#bot-icons .icon-opt")];' +
       ' return tiles.filter(t => t.getAttribute("aria-checked") === "true").map(t => t.dataset.icon).join() === "robot" && ' +
       'tiles.filter(t => t.tabIndex === 0).length === 1; })()'));
+    check('a new bot builds on Lightning: the switch is on and says what it does', await page.eval(
+      '!' + $('#bot-lightning-row') + '.hidden && ' + $('#bot-lightning') + '.checked && ' +
+      textOf('#bot-lightning-row') + '.trim() === "Build on Lightning" && ' + textOf('#bot-lightning-hint') + '.includes("builder bot") && ' +
+      textOf('#bot-instructions-hint') + '.startsWith("Added after Lightning")'));
+    await page.click('#bot-lightning');
+    check('switching it off changes the line above the instructions', await page.eval(
+      '!' + $('#bot-lightning') + '.checked && ' + textOf('#bot-instructions-hint') + '.startsWith("What this bot is told")'));
+    await page.click('#bot-lightning');
+    check('and switching it on puts that line back', await page.eval(
+      $('#bot-lightning') + '.checked && ' + textOf('#bot-instructions-hint') + '.startsWith("Added after Lightning")'));
     await page.type('#bot-name', 'Study buddy');
     await page.click('#bot-colors .swatch[data-color="rose"]');
     await page.click('#bot-icons .icon-opt[data-icon="rocket"]');
@@ -659,7 +719,8 @@ async function main() {
     const marks = await page.eval('["#bot-list .bot-btn.active", "#head-bot", "#panel-avatar", "#hero-avatar"].map(s => document.querySelector(s + " svg").innerHTML)');
     check('the new bot wears its icon in the rail, the header, the chat list and on the empty page',
       marks.every((m) => m === marks[0]) && marks[0].length > 100, marks.map((m) => m.length));
-    check('and the server kept the icon and the colour', await get('/api/state').then((s) => s.bots[2].icon === 'rocket' && s.bots[2].color === 'rose'));
+    check('and the server kept the icon, the colour and the switch', await get('/api/state').then((s) =>
+      s.bots[2].icon === 'rocket' && s.bots[2].color === 'rose' && s.bots[2].lightning === true));
     await ask(page, 'Quiz me on fractions');
     const sent = (await calls()).pop();  // this reply's request, taken before anything else is sent
     check('a finished reply leaves "Done" on the notch for a moment', await page.eval(notch() + ' === "Done"'));
@@ -669,11 +730,14 @@ async function main() {
       await page.waitFor(notch() + ' !== "Done"', 1200).then(() => true, () => false));
     await page.waitFor('!' + $('#btn-send') + '.classList.contains("stop")', 20000);
     await sleep(250);
-    check('its replies carry the same icon', await page.eval(
-      'document.querySelector("#thread .avatar.mark svg").innerHTML === ' + JSON.stringify(marks[0])));
-    check('the bot\'s instructions come first and its model is used', sent.model === 'claude-sonnet-5-5' &&
-      sent.system.startsWith('Help me revise. Ask one question at a time.\n\nTo-do list:') &&
-      sent.system.endsWith('The list right now is empty.'), sent);
+    check('its replies carry the same face, drawn a little lighter', await page.eval(
+      '(() => { const holder = document.createElement("div"); holder.innerHTML = AetherIcons.svg("rocket", true);' +  // the page's own way of drawing it small
+      ' const mark = document.querySelector("#thread .avatar.mark svg").innerHTML;' +
+      ' return mark === holder.firstChild.innerHTML && mark !== ' + JSON.stringify(marks[0]) + '; })()'));
+    check('the bot builds on Lightning: Lightning\'s way of working comes first, then its own words; its model is used',
+      sent.model === 'claude-sonnet-5-5' &&
+      sent.system.startsWith(builtOnLightning('Study buddy', 'Help me revise. Ask one question at a time.') + '\n\nTo-do list:') &&
+      sent.system.endsWith('The list right now is empty.'), sent.system.slice(0, 300));
     check('the header shows the bot and its model', await page.eval(
       textOf('#head-sub') + ' === "Study buddy · Sonnet 5.5" && ' + $('#model-select') + '.value === "claude-sonnet-5-5"'));
     await page.shot('10-bot-chat');
@@ -688,6 +752,9 @@ async function main() {
     check('Lightning\'s instructions are shown and editable', await page.eval(
       $('#bot-instructions') + '.value.startsWith("You are Lightning") && ' + $('#bot-restore') + '.hidden && ' + $('#bot-delete') + '.hidden'));
     check('Lightning\'s editor has the bolt picked', await page.eval($('#bot-icons .icon-opt[aria-checked="true"]') + '.dataset.icon === "bolt"'));
+    check('Lightning has no "Build on Lightning" switch, it is the base, and its hint is the plain one', await page.eval(
+      $('#bot-lightning-row') + '.hidden && ' + $('#bot-lightning-hint') + '.hidden && ' +
+      textOf('#bot-instructions-hint') + '.startsWith("What this bot is told")'));
     await page.shot('11-edit-lightning');
     await page.type('#bot-instructions', 'Just be brief.');
     check('"Put back the original" appears once changed', await page.eval('!' + $('#bot-restore') + '.hidden'));
@@ -696,7 +763,8 @@ async function main() {
       $('#bot-instructions') + '.value.startsWith("You are Lightning") && ' + $('#bot-restore') + '.hidden'));
     await page.click('#bot-save');
     await page.waitFor($('#bot-editor') + '.hidden');
-    check('an unchanged original is stored as "built-in"', (await get('/api/state')).bots[0].instructions === null);
+    check('an unchanged original is stored as "built-in", and Lightning never builds on itself', await get('/api/state').then((s) =>
+      s.bots[0].instructions === null && s.bots[0].lightning === false));
 
     // ---- rename, search
     await page.eval($('#chat-title') + '.dispatchEvent(new MouseEvent("dblclick", {bubbles: true}))');
@@ -716,8 +784,16 @@ async function main() {
     await page.waitFor($('.bot-btn.active') + '.dataset.name === "Study buddy"');
     await page.click('#panel-edit');
     check('the editor opens on the bot\'s own icon', await page.eval($('#bot-icons .icon-opt[aria-checked="true"]') + '.dataset.icon === "rocket"'));
+    check('and on its own switch: still building on Lightning', await page.eval(
+      $('#bot-lightning') + '.checked && !' + $('#bot-lightning-row') + '.hidden'));
+    await page.click('#bot-lightning');
     await page.click('#bot-icons .icon-opt[data-icon="book"]');
     await page.click('#bot-save');
+    await page.waitFor($('#bot-editor') + '.hidden');
+    check('switching it off is kept', (await get('/api/state')).bots[2].lightning === false);
+    await page.click('#panel-edit');
+    check('and the editor shows it off the next time', await page.eval('!' + $('#bot-lightning') + '.checked'));
+    await page.click('#bot-editor [data-close]');
     await page.waitFor($('#bot-editor') + '.hidden');
     check('a changed icon shows at once in the rail and the header, and is kept', await page.eval(
       $('#bot-list .bot-btn.active svg') + '.innerHTML === ' + $('#head-bot svg') + '.innerHTML && ' + $('#head-bot svg') + '.innerHTML !== ' + JSON.stringify(marks[0])) &&

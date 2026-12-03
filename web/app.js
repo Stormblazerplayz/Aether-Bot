@@ -51,96 +51,11 @@
   const icon = (name) => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + ICON_PATHS[name] + '"/></svg>';
   const ICON_TRASH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V5h6v2M6.5 7l1 12h9l1-12"/></svg>';
   const ICON_EDIT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17v3zM14 7.5l3 3"/></svg>';
-  // The 15 icons a bot can wear, drawn on a 24 x 24 grid. i1 is the main ink, i2 a softer ink and i3 a light
-  // detail; s1, s2 and s3 are the same three as lines. styles.css colours them (.avatar svg).
-  // The order and names must match config::kBotIcons in src/config.h.
-  const BOT_ICONS = {
-    bolt:
-      '<path class="i1" d="M13.4 1.8 4.4 13.5h6.2l-1.2 8.7 10.2-12.3h-6.4z"/>' +
-      '<path class="i3" d="M12.5 5.2 8.3 11h3.2z"/>',
-    spark:
-      '<path class="i1" d="M11 2c.8 5.3 3.3 7.8 8.6 8.6-5.3.8-7.8 3.3-8.6 8.6-.8-5.3-3.3-7.8-8.6-8.6C7.7 9.8 10.2 7.3 11 2z"/>' +
-      '<path class="i2" d="M19 14.8c.3 2.2 1.2 3.1 3.4 3.4-2.2.3-3.1 1.2-3.4 3.4-.3-2.2-1.2-3.1-3.4-3.4 2.2-.3 3.1-1.2 3.4-3.4z"/>' +
-      '<circle class="i3" cx="11" cy="10.6" r="1.5"/>',
-    robot:
-      '<rect class="i1" x="4.2" y="7.4" width="15.6" height="12.4" rx="4.4"/>' +
-      '<rect class="i2" x="1.8" y="11.6" width="2.8" height="4.8" rx="1.3"/>' +
-      '<rect class="i2" x="19.4" y="11.6" width="2.8" height="4.8" rx="1.3"/>' +
-      '<path class="s1" d="M12 7.6V4.8" stroke-width="1.8"/>' +
-      '<circle class="i1" cx="12" cy="3.5" r="1.7"/>' +
-      '<rect class="i3" x="6.4" y="10" width="11.2" height="6.6" rx="2.7"/>' +
-      '<circle class="i1" cx="9.7" cy="13.3" r="1.35"/><circle class="i1" cx="14.3" cy="13.3" r="1.35"/>',
-    book:
-      '<path class="i1" d="M2.6 5.5C5.6 4.3 9.2 4.5 11.4 6.5v13.3C9.2 18 5.7 17.8 2.6 19z"/>' +
-      '<path class="i1" d="M21.4 5.5c-3-1.2-6.6-1-8.8 1v13.3c2.2-1.8 5.7-2 8.8-.8z"/>' +
-      '<path class="s3" d="M5 8.4c1.8-.5 3.6-.3 4.9.6M5 11.7c1.8-.5 3.6-.3 4.9.6M14.1 9c1.3-.9 3.1-1.1 4.9-.6M14.1 12.3c1.3-.9 3.1-1.1 4.9-.6" stroke-width="1.4"/>' +
-      '<path class="i2" d="M2.6 19c3.1-1.2 6.6-1 8.8.8l.6.9.6-.9c2.2-1.8 5.7-2 8.8-.8v1.6c-3.1-1.2-6.6-1-8.8.8l-.6.8-.6-.8c-2.2-1.8-5.7-2-8.8-.8z"/>',
-    pencil:
-      '<g transform="rotate(45 12 12)">' +
-      '<rect class="i2" x="9.5" y="1.6" width="5" height="4" rx="1.6"/>' +
-      '<rect class="i3" x="9.5" y="5.9" width="5" height="1.8"/>' +
-      '<rect class="i1" x="9.5" y="7.9" width="5" height="9"/>' +
-      '<rect class="i2" x="12.6" y="7.9" width="1.9" height="9"/>' +
-      '<path class="i2" d="M9.5 17.1h5L12 22.4z"/>' +
-      '<path class="i1" d="M11 20.2h2L12 22.4z"/>' +
-      '</g>',
-    code:
-      '<path class="s1" d="M8.3 7.3 3.7 12l4.6 4.7" stroke-width="2.5"/>' +
-      '<path class="s1" d="M15.7 7.3 20.3 12l-4.6 4.7" stroke-width="2.5"/>' +
-      '<path class="s2" d="M13.7 4.8 10.3 19.2" stroke-width="2.5"/>',
-    rocket:
-      '<path class="i2" d="M6.9 11.8 3.2 16.3v3.7l3.7-2.4zM17.1 11.8l3.7 4.5V20l-3.7-2.4z"/>' +
-      '<path class="i1" d="M12 1.5c3.8 2.7 5.5 6.2 5.5 10.7v4.4h-11v-4.4C6.5 7.7 8.2 4.2 12 1.5z"/>' +
-      '<circle class="i3" cx="12" cy="9.2" r="2.3"/>' +
-      '<rect class="i2" x="6.5" y="14.4" width="11" height="2.2"/>' +
-      '<path class="i3" d="M9.2 17.9h5.6L12 22.8z"/>',
-    bulb:
-      '<path class="i1" d="M12 2.1a6.7 6.7 0 0 0-4 12c.7.5 1.1 1.3 1.1 2.1v.7h5.8v-.7c0-.8.4-1.6 1.1-2.1a6.7 6.7 0 0 0-4-12z"/>' +
-      '<rect class="i2" x="9" y="18.1" width="6" height="2.1" rx="1"/>' +
-      '<rect class="i2" x="10" y="20.6" width="4" height="1.5" rx=".75"/>' +
-      '<path class="i3" d="M12 5.4c.5 2.5 1.6 3.6 4.1 4.1-2.5.5-3.6 1.6-4.1 4.1-.5-2.5-1.6-3.6-4.1-4.1 2.5-.5 3.6-1.6 4.1-4.1z"/>',
-    flask:
-      '<rect class="i2" x="8.2" y="1.8" width="7.6" height="2.1" rx="1.05"/>' +
-      '<path class="i1" d="M9.7 3.9h4.6v4.8l5 8.4c.9 1.6-.2 3.6-2 3.6H6.7c-1.8 0-2.9-2-2-3.6l5-8.4z"/>' +
-      '<path class="i3" d="M7.9 15.3h8.2l2.1 3.5c.2.4-.1.9-.5.9H6.3c-.4 0-.7-.5-.5-.9z"/>' +
-      '<circle class="i1" cx="10.6" cy="17.5" r=".95"/><circle class="i1" cx="13.6" cy="16.9" r=".7"/>',
-    maths:
-      '<path class="s1" d="M4.2 7.2h15.6" stroke-width="2.5"/>' +
-      '<path class="s1" d="M9.2 7.4c-.1 4-.5 8-1.6 11.3" stroke-width="2.5"/>' +
-      '<path class="s2" d="M14.9 7.4v8.2c0 2 1.1 3.1 3 3.1" stroke-width="2.5"/>',
-    music:
-      '<path class="i1" d="M8.2 5.4 19 3.2v3.9L8.2 9.3z"/>' +
-      '<path class="s1" d="M8.4 7.5v10M18.9 5.3v9.8" stroke-width="1.9" stroke-linecap="butt"/>' +
-      '<ellipse class="i1" cx="6" cy="18" rx="3.1" ry="2.5" transform="rotate(-20 6 18)"/>' +
-      '<ellipse class="i1" cx="16.5" cy="15.9" rx="3.1" ry="2.5" transform="rotate(-20 16.5 15.9)"/>',
-    palette:
-      '<path class="i1" d="M12 2.5C6.7 2.5 2.7 6.3 2.7 11.2c0 4.6 3.7 7.9 8 7.9 1.3 0 2.2-.7 2.2-1.8 0-.9-.5-1.3-.5-2.2 0-1.1.9-1.8 2-1.8h2.5c2.4 0 4.4-1.5 4.4-4.4C21.3 5.9 17.3 2.5 12 2.5z"/>' +
-      '<circle class="i3" cx="7.5" cy="10.1" r="1.55"/><circle class="i3" cx="11" cy="6.6" r="1.55"/>' +
-      '<circle class="i3" cx="15.6" cy="7.4" r="1.55"/><circle class="i3" cx="18.1" cy="11.4" r="1.4"/>' +
-      '<circle class="s3" cx="8.6" cy="15" r="1.5" stroke-width="1.3"/>',
-    game:
-      '<path class="i1" d="M7.4 6.6h9.2c2.8 0 4.3 1.5 5.1 4.7l.8 3.7c.5 2.4-.9 4.4-3.1 4.4-1.3 0-2.3-.6-3.1-1.7l-1-1.3H8.7l-1 1.3c-.8 1.1-1.8 1.7-3.1 1.7-2.2 0-3.6-2-3.1-4.4l.8-3.7c.8-3.2 2.3-4.7 5.1-4.7z"/>' +
-      '<path class="i3" d="M5.2 11.4h5.2V13H5.2z"/><path class="i3" d="M7 9.6h1.6v5.2H7z"/>' +
-      '<circle class="i3" cx="16" cy="11.2" r="1.25"/><circle class="i3" cx="18.6" cy="13.7" r="1.25"/>',
-    globe:
-      '<circle class="i1" cx="12" cy="12" r="9.4"/>' +
-      '<ellipse class="s3" cx="12" cy="12" rx="4.1" ry="9.4" stroke-width="1.3"/>' +
-      '<path class="s3" d="M2.8 12h18.4M3.9 7.4h16.2M3.9 16.6h16.2" stroke-width="1.3"/>',
-    paw:
-      '<path class="i1" d="M12 11.5c-3.2 0-6 3.1-6 5.8 0 2 1.6 2.9 3.2 2.9 1 0 1.8-.5 2.8-.5s1.8.5 2.8.5c1.6 0 3.2-.9 3.2-2.9 0-2.7-2.8-5.8-6-5.8z"/>' +
-      '<ellipse class="i1" cx="5.1" cy="10.3" rx="1.9" ry="2.5" transform="rotate(-18 5.1 10.3)"/>' +
-      '<ellipse class="i1" cx="9.2" cy="6" rx="2" ry="2.8" transform="rotate(-6 9.2 6)"/>' +
-      '<ellipse class="i1" cx="14.8" cy="6" rx="2" ry="2.8" transform="rotate(6 14.8 6)"/>' +
-      '<ellipse class="i1" cx="18.9" cy="10.3" rx="1.9" ry="2.5" transform="rotate(18 18.9 10.3)"/>' +
-      '<ellipse class="i3" cx="10.3" cy="15.4" rx="1.5" ry="1" transform="rotate(-30 10.3 15.4)"/>'
-  };
-  const BOT_ICON_NAMES = {
-    bolt: 'Bolt', spark: 'Spark', robot: 'Robot', book: 'Book', pencil: 'Pencil', code: 'Code', rocket: 'Rocket',
-    bulb: 'Idea', flask: 'Science', maths: 'Maths', music: 'Music', palette: 'Art', game: 'Games', globe: 'World',
-    paw: 'Animals',
-  };
+  // The 15 icons a bot can wear are drawn by icons.js (2.5D art on a 24 x 24 grid); styles.css colours them.
+  // The names and their order match config::kBotIcons in src/config.h.
+  const BOT_ICON_NAMES = AetherIcons.LABELS;
   // A bot saved by an older Aether has no icon: it gets the one its kind always had.
-  const iconOf = (bot) => (BOT_ICONS[bot.icon] ? bot.icon
+  const iconOf = (bot) => (AetherIcons.NAMES.includes(bot.icon) ? bot.icon
     : bot.builtin === 'lightning' ? 'bolt' : bot.builtin === 'claude' ? 'spark' : 'robot');
   const MAX_TODOS = 40;
   const MAX_TODO_CHARS = 160;
@@ -294,11 +209,11 @@
     return state.bots.some((b) => b.id === chat.botId) ? chat.botId : LIGHTNING_ID;
   }
 
-  // A glossy sphere in the bot's colour with its icon on it.
+  // A tile in the bot's colour with its 2.5D icon standing on it.
   function avatar(bot, extra) {
     const node = el('span', 'avatar c-' + (bot.color || 'aqua') + (extra ? ' ' + extra : ''));
     node.setAttribute('aria-hidden', 'true');
-    node.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + BOT_ICONS[iconOf(bot)] + '</svg>';
+    node.innerHTML = AetherIcons.svg(iconOf(bot), extra === 'mark'); // the tiny marks are drawn lighter
     return node;
   }
 
@@ -1345,6 +1260,20 @@
     return { builtin: saved.builtin, color: editing.color, icon: editing.icon, name: $('#bot-name').value };
   }
 
+  // Does a bot build on Lightning? The server always says; if it ever did not, custom bots would (that is the default).
+  // Lightning itself is the base, so it never does.
+  function buildsOnLightning(bot) {
+    if (bot.builtin === 'lightning') return false;
+    return typeof bot.lightning === 'boolean' ? bot.lightning : !bot.builtin;
+  }
+
+  // The line above the instructions box says what the words in it will do, which depends on the switch.
+  function updateLightningHint() {
+    $('#bot-instructions-hint').textContent = $('#bot-lightning').checked && !$('#bot-lightning-row').hidden
+      ? "Added after Lightning's way of working. Where they differ, these words win. Empty means just Lightning's way of working."
+      : 'What this bot is told before every chat. Empty means plain Claude.';
+  }
+
   function updateEditorPreview() {
     $('#bot-preview').replaceChildren(avatar(editorBot(), 'big'));
     const saved = state.editing.id ? botById(state.editing.id) : null;
@@ -1437,6 +1366,12 @@
       : '';
     $('#bot-delete').hidden = !bot || bot.id === LIGHTNING_ID;
     $('#bot-save').textContent = bot ? 'Save' : 'Create bot';
+    // Lightning is the base the others build on, so it has no switch; every other bot does (new ones start on).
+    const isBase = !!bot && bot.builtin === 'lightning';
+    $('#bot-lightning').checked = bot ? buildsOnLightning(bot) : true;
+    $('#bot-lightning-row').hidden = isBase;
+    $('#bot-lightning-hint').hidden = isBase;
+    updateLightningHint();
     setNote('#bot-msg', '');
     updateEditorPreview();
     $('#bot-editor').hidden = false;
@@ -1462,6 +1397,7 @@
       model: $('#bot-model').value,
       instructions: instructions,
     };
+    if (!(saved && saved.builtin === 'lightning')) body.lightning = $('#bot-lightning').checked;
     // Unchanged built-in text is kept as "built-in", so it stays current.
     if (saved && saved.builtin === 'lightning' && normalized(instructions) === normalized(saved.defaultInstructions)) {
       body.instructions = null;
@@ -2322,6 +2258,7 @@
       }
     });
     $('#bot-instructions').addEventListener('input', updateEditorPreview);
+    $('#bot-lightning').addEventListener('change', updateLightningHint);
     $('#bot-restore').addEventListener('click', () => {
       $('#bot-instructions').value = botById(state.editing.id).defaultInstructions;
       updateEditorPreview();

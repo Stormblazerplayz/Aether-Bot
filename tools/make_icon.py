@@ -1,42 +1,34 @@
-"""Draws res/aether.ico: a glowing aurora "A" with an orb in it, on a night-sky tile.
+"""Draws res/aether.ico: a chunky 2.5D clay "A" standing on a bright tile.
 
-The same mark is drawn by hand as an SVG in web/index.html (the logo at the top of the rail), with the
-same shapes and colours; if you change one, change the other.
+The picture is the same as the logo at the top of the rail (web/index.html). Its numbers live in
+tools/logo_svg.py, which also writes that logo as SVG, so the exe and the page cannot drift apart.
 
     python3 tools/make_icon.py            writes res/aether.ico
     python3 tools/make_icon.py --png DIR  also writes DIR/aether-<size>.png for every size
 
-Needs Pillow (pip install pillow). The big sizes carry the whole picture (glow, gloss, a sparkle); the
-small ones (32 pixels and under) are drawn simpler and bolder so they stay clear in a taskbar.
+Needs Pillow (pip install pillow). The sizes of 40 pixels and up carry the whole picture (a soft shadow, a lit
+rim, a wall of shaded slices); the small ones (32 and under) are bolder and plainer so they stay clear in a
+taskbar. The output is the same every time it is run.
 """
 import argparse
-import math
+import sys
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
-MASTER = 1024
-SS = 3  # shapes are drawn three times bigger and shrunk, so their edges are smooth
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import logo_svg as spec  # noqa: E402  (the numbers shared with the SVG logo)
 
-# The colours of the app's "aurora night" look.
-AQUA = (63, 240, 200)
-BLUE = (79, 140, 255)
-VIOLET = (192, 123, 255)
-INK_TOP = (58, 40, 150)
-INK_MID = (22, 15, 66)
-INK_END = (6, 5, 22)
+MASTER = spec.GRID
+SS = 3  # shapes are drawn three times bigger and shrunk, so their edges are smooth
 
 
 # ---- small drawing helpers (Pillow only)
-def lerp(a, b, k):
-    return tuple(round(a[i] + (b[i] - a[i]) * k) for i in range(len(a)))
-
-
 def colour_at(stops, t):
     t = min(1.0, max(0.0, t))
     for (a, ca), (b, cb) in zip(stops, stops[1:]):
         if a <= t <= b:
-            return lerp(ca, cb, 0 if b == a else (t - a) / (b - a))
+            return spec.mix(ca, cb, 0 if b == a else (t - a) / (b - a))
     return stops[-1][1]
 
 
@@ -46,8 +38,7 @@ def gradient(size, stops, p0, p1):
     ramp = Image.new("RGBA", (n, 1))
     for i in range(n):
         t = (i - 512) / 1023.0  # the ramp covers t = 0..1 in the middle half of the strip
-        c = colour_at(stops, t)
-        ramp.putpixel((i, 0), c + (255,) if len(c) == 3 else c)
+        ramp.putpixel((i, 0), colour_at(stops, t) + (255,))
     dx, dy = p1[0] - p0[0], p1[1] - p0[1]
     length2 = dx * dx + dy * dy
     scale = 1023.0 / length2
@@ -63,50 +54,34 @@ def shrink(mask, size):
     return mask.resize((size, size), Image.LANCZOS)
 
 
-def squircle_points(cx, cy, half, n=5.0, steps=720, scale=1.0):
-    pts = []
-    for i in range(steps):
-        t = 2 * math.pi * i / steps
-        c, s = math.cos(t), math.sin(t)
-        x = math.copysign(abs(c) ** (2 / n), c)
-        y = math.copysign(abs(s) ** (2 / n), s)
-        pts.append(((cx + x * half) * scale, (cy + y * half) * scale))
-    return pts
-
-
-def squircle_mask(size, cx, cy, half):
+def tile_mask(size):
+    t = spec.TILE
     m = new_mask(size)
-    ImageDraw.Draw(m).polygon(squircle_points(cx, cy, half, scale=SS), fill=255)
+    box = ((t["x"]) * SS, (t["y"]) * SS, (t["x"] + t["size"]) * SS - 1, (t["y"] + t["size"]) * SS - 1)
+    ImageDraw.Draw(m).rounded_rectangle(box, radius=t["radius"] * SS, fill=255)
     return shrink(m, size)
 
 
-def thick_line_mask(size, points, width):
-    """A line through points with round ends and round corners."""
+def letter_mask(size, kind):
+    """The letter: its legs and bar are lines of one width with round ends and a round corner at the top."""
+    width = spec.LETTER[kind]["stroke"]
+    lines = spec.letter_lines(kind)
     m = new_mask(size)
     d = ImageDraw.Draw(m)
-    pts = [(x * SS, y * SS) for x, y in points]
-    d.line(pts, fill=255, width=round(width * SS))
     r = width * SS / 2
-    for x, y in pts:
+    left, apex, right = lines[0][0], lines[0][1], lines[1][1]
+    legs = [(x * SS, y * SS) for x, y in (left, apex, right)]
+    d.line(legs, fill=255, width=round(width * SS))
+    bar = [(x * SS, y * SS) for x, y in lines[2]]
+    d.line(bar, fill=255, width=round(width * SS))
+    for x, y in legs + bar:
         d.ellipse((x - r, y - r, x + r, y + r), fill=255)
     return shrink(m, size)
 
 
-def circle_mask(size, cx, cy, r):
+def ellipse_mask(size, box):
     m = new_mask(size)
-    ImageDraw.Draw(m).ellipse(((cx - r) * SS, (cy - r) * SS, (cx + r) * SS, (cy + r) * SS), fill=255)
-    return shrink(m, size)
-
-
-def star_mask(size, cx, cy, r):
-    """A four-pointed sparkle: long points, sides curved in (an astroid)."""
-    m = new_mask(size)
-    pts = []
-    for i in range(200):
-        t = 2 * math.pi * i / 200
-        c, s = math.cos(t), math.sin(t)
-        pts.append(((cx + c ** 3 * r) * SS, (cy + s ** 3 * r) * SS))
-    ImageDraw.Draw(m).polygon(pts, fill=255)
+    ImageDraw.Draw(m).ellipse(tuple(v * SS for v in box), fill=255)
     return shrink(m, size)
 
 
@@ -117,21 +92,13 @@ def shifted(mask, dx, dy):
 
 
 def fill(size, colour, mask, opacity=1.0):
-    layer = Image.new("RGBA", (size, size), colour if len(colour) == 4 else colour + (255,))
-    alpha = mask.point(lambda v: round(v * opacity))
-    if len(colour) == 4:
-        alpha = ImageChops.multiply(alpha, Image.new("L", (size, size), colour[3]))
-    layer.putalpha(alpha)
+    layer = Image.new("RGBA", (size, size), tuple(colour) + (255,))
+    layer.putalpha(mask.point(lambda v: round(v * opacity)))
     return layer
 
 
 def paint(base, layer):
     return Image.alpha_composite(base, layer)
-
-
-def glow(size, mask, colour, radius, opacity):
-    blurred = mask.filter(ImageFilter.GaussianBlur(radius))
-    return fill(size, colour, blurred, opacity)
 
 
 def with_mask(image, mask):
@@ -141,107 +108,63 @@ def with_mask(image, mask):
 
 
 # ---- the picture
-class Mark:
-    """The geometry of the icon on a 1024 grid. detail=False is the simple version for tiny sizes."""
-
-    def __init__(self, detail):
-        self.detail = detail
-        self.tile_half = 458
-        self.cx = 512
-        self.cy = 512
-        if detail:
-            self.apex = (512, 226)
-            self.feet = ((300, 790), (724, 790))
-            self.stroke = 142
-            self.orb = (512, 672, 86)
-        else:
-            self.apex = (512, 214)
-            self.feet = ((282, 800), (742, 800))
-            self.stroke = 172
-            self.orb = (512, 688, 92)
-
-    def leg_points(self):
-        return [self.feet[0], self.apex, self.feet[1]]
-
-
-def draw(size, detail):
-    m = Mark(detail)
+def draw(kind):
+    """The whole icon at 1024 x 1024. kind is "detail" (40 pixels and up) or "simple" (the small sizes)."""
     S = MASTER
+    detail = kind == "detail"
+    letter = spec.LETTER[kind]
+    dx, dy = spec.DEPTH[kind]
     img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
 
     # the tile, with a soft shadow under it
-    tile = squircle_mask(S, m.cx, m.cy, m.tile_half)
+    tile = tile_mask(S)
     if detail:
-        shadow = shifted(tile, 0, 16).filter(ImageFilter.GaussianBlur(16))
-        img = paint(img, fill(S, (0, 0, 8), shadow, 0.5))
-    base = gradient(S, [(0, INK_TOP), (0.45, INK_MID), (1, INK_END)], (190, 90), (860, 980))
+        shadow = shifted(tile, 0, 18).filter(ImageFilter.GaussianBlur(18))
+        img = paint(img, fill(S, (0, 0, 24), shadow, 0.45))
+    base = gradient(S, spec.TILE_STOPS, spec.TILE_FROM, spec.TILE_TO)
     img = paint(img, with_mask(base, tile))
-
     if detail:
-        # aurora light inside the tile: teal low on the left, violet high on the right
-        light = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-        d = ImageDraw.Draw(light)
-        d.ellipse((-60, 560, 560, 1180), fill=AQUA + (150,))
-        d.ellipse((520, -170, 1180, 450), fill=VIOLET + (130,))
-        d.ellipse((330, 330, 760, 760), fill=BLUE + (46,))
-        light = light.filter(ImageFilter.GaussianBlur(120))
-        img = paint(img, with_mask(light, tile))
-        # a lit edge along the top of the tile and a dark one along the bottom (glass)
-        lit = ImageChops.subtract(tile, shifted(tile, 0, 7))
-        rim = gradient(S, [(0, (255, 255, 255, 120)), (0.4, (255, 255, 255, 18)), (1, (255, 255, 255, 0))], (300, 60), (620, 400))
-        img = paint(img, with_mask(rim, lit))
-        dark = ImageChops.subtract(tile, shifted(tile, 0, -10))
-        img = paint(img, fill(S, (0, 0, 20), dark, 0.45))
+        # light from the top left
+        light = Image.new("L", (S, S), 0)
+        light.paste(ellipse_mask(S, (-420, -470, 880, 830)).filter(ImageFilter.GaussianBlur(120)))
+        img = paint(img, with_mask(fill(S, (255, 255, 255), light, 0.30), tile))
+        # a lit edge along the top of the tile and a dark one along the bottom
+        img = paint(img, fill(S, (255, 255, 255), ImageChops.subtract(tile, shifted(tile, 0, 8)), 0.42))
+        img = paint(img, fill(S, (0, 0, 40), ImageChops.subtract(tile, shifted(tile, 0, -14)), 0.2))
     else:
-        edge = ImageChops.subtract(tile, shifted(tile, 0, 14))
-        img = paint(img, fill(S, (255, 255, 255), edge, 0.28))
+        img = paint(img, fill(S, (255, 255, 255), ImageChops.subtract(tile, shifted(tile, 0, 14)), 0.3))
 
-    # the "A"
-    a_mask = thick_line_mask(S, m.leg_points(), m.stroke)
+    # the letter, on its own layer so the tile can clip it
+    layer = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    front = letter_mask(S, kind)
+    cast = shifted(front, dx * 1.25, dy * 1.3 + 8).filter(ImageFilter.GaussianBlur(24 if detail else 16))
+    layer = paint(layer, fill(S, spec.SHADOW, cast, 0.42 if detail else 0.34))
+    n = letter["slices"]
+    for i in range(n, 0, -1):
+        k = i / n
+        wall = shifted(front, dx * k, dy * k)
+        layer = paint(layer, fill(S, spec.mix(spec.WALL_NEAR, spec.WALL_FAR, k), wall))
+    face = gradient(S, [(0, spec.FRONT_LIGHT), (1, spec.FRONT_SHADE)], (300, 200), (720, 780))
+    layer = paint(layer, with_mask(face, front))
+    # the bevel: a soft shade just inside every edge, a blue-grey rim bottom right and a white rim top left
+    scale = 1.0 if detail else 1.3
     if detail:
-        # a glow behind it, and its own shadow
-        img = paint(img, glow(S, a_mask, AQUA, 46, 0.55))
-        img = paint(img, fill(S, (0, 0, 14), shifted(a_mask, 0, 22).filter(ImageFilter.GaussianBlur(20)), 0.5))
-    fill_a = gradient(S, [(0, AQUA), (0.5, BLUE), (1, VIOLET)], (300, 820), (730, 220))
-    img = paint(img, with_mask(fill_a, a_mask))
-    if detail:
-        # gloss: light from above, a little shade below, and a bright line along the upper edges
-        top = gradient(S, [(0, (255, 255, 255, 120)), (1, (255, 255, 255, 0))], (0, 200), (0, 560))
-        img = paint(img, with_mask(top, a_mask))
-        shade = gradient(S, [(0, (0, 10, 40, 0)), (1, (0, 10, 40, 110))], (0, 520), (0, 840))
-        img = paint(img, with_mask(shade, a_mask))
-        edge = ImageChops.subtract(a_mask, shifted(a_mask, 0, 9))
-        img = paint(img, fill(S, (255, 255, 255), edge, 0.55))
-
-    # the orb inside it
-    ox, oy, r = m.orb
-    orb_mask = circle_mask(S, ox, oy, r)
-    if detail:
-        img = paint(img, glow(S, orb_mask, AQUA, 34, 0.7))
-    orb_fill = gradient(S, [(0, (255, 255, 255)), (0.28, AQUA), (0.75, BLUE), (1, (60, 70, 190))], (ox - r * 0.5, oy - r * 0.8), (ox + r * 0.6, oy + r))
-    img = paint(img, with_mask(orb_fill, orb_mask))
-    if detail:
-        spot = circle_mask(S, ox - r * 0.34, oy - r * 0.4, r * 0.26).filter(ImageFilter.GaussianBlur(5))
-        img = paint(img, fill(S, (255, 255, 255), spot, 0.95))
-        under = ImageChops.subtract(orb_mask, shifted(orb_mask, 0, -12))
-        img = paint(img, fill(S, (10, 20, 80), under, 0.35))
-
-        # a sparkle, high on the right
-        spark = star_mask(S, 790, 262, 70)
-        img = paint(img, glow(S, spark, (255, 255, 255), 22, 0.8))
-        img = paint(img, fill(S, (255, 255, 255), spark, 1.0))
-
-    if size == S:
-        return img
-    return img.resize((size, size), Image.LANCZOS)
+        soft = ImageChops.multiply(front, ImageChops.invert(front.filter(ImageFilter.GaussianBlur(22))))
+        layer = paint(layer, fill(S, spec.RIM_SHADE, soft, 0.34))
+    dark = ImageChops.subtract(front, shifted(front, -11 * scale, -12 * scale))
+    layer = paint(layer, fill(S, spec.RIM_SHADE, dark, 0.5))
+    lit = ImageChops.subtract(front, shifted(front, 12 * scale, 13 * scale))
+    layer = paint(layer, fill(S, (255, 255, 255), lit, 0.95))
+    img = paint(img, with_mask(layer, tile))
+    return img
 
 
 SIZES = [256, 128, 64, 48, 40, 32, 24, 20, 16]
 
 
 def frames():
-    full = draw(MASTER, True)
-    simple = draw(MASTER, False)
+    full = draw("detail")
+    simple = draw("simple")
     out = {}
     for s in SIZES:
         source = full if s >= 40 else simple
@@ -264,7 +187,7 @@ def main():
         folder.mkdir(parents=True, exist_ok=True)
         for s, image in made.items():
             image.save(folder / ("aether-%d.png" % s))
-        draw(MASTER, True).save(folder / "aether-1024.png")
+        draw("detail").save(folder / "aether-1024.png")
         print("wrote the PNGs to", folder)
 
 

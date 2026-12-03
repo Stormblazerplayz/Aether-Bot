@@ -51,7 +51,7 @@ jobs:
         run: |
           & build\Release\aether_tests.exe
           if ($LASTEXITCODE) { throw 'C++ tests failed' }
-          node --test tests/test_markdown.js
+          node --test tests/test_markdown.js tests/test_icons.js
           if ($LASTEXITCODE) { throw 'Node tests failed' }
           # Aether.exe is a window program, so PowerShell only waits for it through Start-Process.
           $run = Start-Process -FilePath build\Release\Aether.exe -ArgumentList '--expect-version', '${{ steps.version.outputs.version }}' -Wait -PassThru

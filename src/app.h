@@ -28,6 +28,7 @@ struct Assets {
     std::string styles_css;
     std::string app_js;
     std::string lib_js;
+    std::string icons_js;   // the bot icons (drawn in the browser)
     std::string lightning;  // the Lightning instructions
 };
 

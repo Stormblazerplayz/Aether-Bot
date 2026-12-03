@@ -230,6 +230,54 @@ static void test_messages() {
     bot.set("instructions", Json());
     CHECK(bot_instructions(bot, "L").empty());
 
+    // A bot that builds on Lightning sends Lightning's instructions, then who it is, then its own, which win.
+    Json base = Json::object();  // Lightning's entry in the roster
+    base.set("builtin", "lightning");
+    base.set("instructions", Json());
+    Json custom = Json::object();
+    custom.set("builtin", "");
+    custom.set("name", "Pirate");
+    custom.set("lightning", true);
+    custom.set("instructions", "  Talk like a pirate.  ");
+    const std::string who =
+        "\n\nYou are called \"Pirate\", not Lightning; the text above is Lightning's way of working, which you share.";
+    const std::string wins = " Your own instructions follow. Where they differ from the text above, follow your own.";
+    CHECK(compose_instructions(custom, base, "  L  ") == "L" + who + wins + "\n\nTalk like a pirate.");
+    custom.set("instructions", "");  // nothing of its own: Lightning's text and who it is
+    CHECK(compose_instructions(custom, base, "L") == "L" + who);
+    custom.set("instructions", Json());  // null is the same for a custom bot: it has no built-in text
+    CHECK(compose_instructions(custom, base, "L") == "L" + who);
+    // Lightning's owner edited it: the bots built on it follow the edit, not the built-in text.
+    base.set("instructions", "  My Lightning.  ");
+    CHECK(compose_instructions(custom, base, "L") == "My Lightning." + who);
+    // Lightning emptied on purpose: nothing to build on, so only the bot's own instructions.
+    base.set("instructions", "");
+    custom.set("instructions", "Own.");
+    CHECK(compose_instructions(custom, base, "L") == "Own.");
+    // If Lightning cannot be found, the built-in text stands in for it.
+    CHECK(compose_instructions(custom, Json(), "L") == "L" + who + wins + "\n\nOwn.");
+    // The switch off, missing or not a real true/false: the bot's own instructions only.
+    custom.set("lightning", false);
+    CHECK(compose_instructions(custom, base, "L") == "Own.");
+    custom.set("lightning", "yes");
+    CHECK(compose_instructions(custom, Json(), "L") == "Own.");
+    Json bare = Json::object();
+    bare.set("builtin", "");
+    bare.set("instructions", "Own.");
+    CHECK(compose_instructions(bare, Json(), "L") == "Own.");
+    // The plain Claude bot may switch it on like any other.
+    Json claude = Json::object();
+    claude.set("builtin", "claude");
+    claude.set("name", "Claude");
+    claude.set("lightning", true);
+    claude.set("instructions", Json());
+    CHECK(compose_instructions(claude, Json(), "L") == "L\n\nYou are called \"Claude\", not Lightning; the text above is "
+                                                       "Lightning's way of working, which you share.");
+    // Lightning itself never builds on anything, even if its entry claims so.
+    base.set("instructions", Json());
+    base.set("lightning", true);
+    CHECK(compose_instructions(base, base, "L") == "L");
+
     CHECK(clean_bot_name("  My \n bot\t ") == "My bot");
     CHECK(clean_bot_name("a\xE2\x80\xAEg\x1b") == "ag");
     CHECK(clean_bot_name(" \n ").empty());
@@ -246,11 +294,19 @@ static void test_bots(const fs::path& dir) {
     CHECK(roster.items()[1].get_str("builtin") == "claude");
     CHECK(roster.items()[0].get_str("icon") == "bolt");   // Lightning wears the bolt
     CHECK(roster.items()[1].get_str("icon") == "spark");  // plain Claude wears the spark
+    // Neither built-in bot builds on Lightning to begin with (Lightning is the base; plain Claude is plain).
+    CHECK(roster.items()[0].at("lightning").is_bool() && !roster.items()[0].at("lightning").boolean());
+    CHECK(roster.items()[1].at("lightning").is_bool() && !roster.items()[1].at("lightning").boolean());
     std::error_code ec;
     CHECK(fs::exists(dir / "bots.json", ec));
 
-    Json mine = store.create_bot("Mine", "rose", "palette", "claude-opus-5-5", Json("Be kind."));
+    Json mine = store.create_bot("Mine", "rose", "palette", "claude-opus-5-5", true, Json("Be kind."));
     CHECK(store.bots().size() == 3);
+    CHECK(mine.at("lightning").is_bool() && mine.at("lightning").boolean());
+    CHECK(store.find_bot(mine.get_str("id"))->at("lightning").boolean());
+    store.update_bot(mine.get_str("id"), [](Json& b) { b.set("lightning", false); });
+    CHECK(!store.find_bot(mine.get_str("id"))->at("lightning").boolean());
+    store.update_bot(mine.get_str("id"), [](Json& b) { b.set("lightning", true); });
     CHECK(mine.get_str("icon") == "palette");
     CHECK(store.find_bot(mine.get_str("id"))->get_str("icon") == "palette");
     CHECK(store.find_bot(mine.get_str("id"))->get_str("instructions") == "Be kind.");
@@ -298,6 +354,26 @@ static void test_bots(const fs::path& dir) {
     CHECK(roster.items()[3].get_str("icon") == "robot");
     CHECK(roster.items()[4].get_str("icon") == "robot");
     CHECK(roster.items()[5].get_str("icon") == "globe");
+
+    // A bot saved before the Lightning switch existed builds on Lightning, except the plain Claude bot; Lightning
+    // itself never does, whatever the file says. An explicit true or false is kept; anything else is the default.
+    write_file_atomic(dir / "bots.json",
+                      R"({"bots":[{"id":"00000000000000000000000000000001","name":"Lightning","lightning":true},)"
+                      R"({"id":"00000000000000000000000000000002","name":"Claude"},)"
+                      R"({"id":"0000000000000000000000000000000a","name":"Old"},)"
+                      R"({"id":"0000000000000000000000000000000b","name":"Off","lightning":false},)"
+                      R"({"id":"0000000000000000000000000000000c","name":"On","lightning":true},)"
+                      R"({"id":"0000000000000000000000000000000d","name":"Odd","lightning":"no"},)"
+                      R"({"id":"0000000000000000000000000000000e","name":"Number","lightning":0}]})");
+    roster = store.bots();
+    CHECK(roster.size() == 7);
+    CHECK(!roster.items()[0].at("lightning").boolean());                                   // Lightning: never
+    CHECK(roster.items()[1].at("lightning").is_bool() && !roster.items()[1].at("lightning").boolean());  // Claude: off
+    CHECK(roster.items()[2].at("lightning").is_bool() && roster.items()[2].at("lightning").boolean());   // old: on
+    CHECK(roster.items()[3].at("lightning").is_bool() && !roster.items()[3].at("lightning").boolean());  // asked off
+    CHECK(roster.items()[4].at("lightning").is_bool() && roster.items()[4].at("lightning").boolean());   // asked on
+    CHECK(roster.items()[5].at("lightning").is_bool() && roster.items()[5].at("lightning").boolean());   // odd: default
+    CHECK(roster.items()[6].at("lightning").is_bool() && roster.items()[6].at("lightning").boolean());   // odd: default
 
     // A damaged file is kept aside, not overwritten.
     write_file_atomic(dir / "bots.json", "{oops");

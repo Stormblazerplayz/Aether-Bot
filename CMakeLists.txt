@@ -41,6 +41,7 @@ set(AETHER_EMBEDDED
   ${CMAKE_CURRENT_SOURCE_DIR}/web/styles.css
   ${CMAKE_CURRENT_SOURCE_DIR}/web/app.js
   ${CMAKE_CURRENT_SOURCE_DIR}/web/lib.js
+  ${CMAKE_CURRENT_SOURCE_DIR}/web/icons.js
   ${CMAKE_CURRENT_SOURCE_DIR}/presets/lightning.txt
   ${CMAKE_CURRENT_SOURCE_DIR}/third_party/WebView2Loader.dll
   ${CMAKE_CURRENT_SOURCE_DIR}/res/aether.ico

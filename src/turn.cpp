@@ -176,8 +176,11 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
     request.set("model", local ? std::string(config::local_tag_of(model)) : model);
     request.set("max_tokens", config::kMaxOutputTokens);
     request.set("messages", std::move(messages));
-    // The bot is read now, so an edit to its instructions applies to its older chats too.
-    std::string system = bot ? bot_instructions(*bot, lightning) : std::string();
+    // The bot is read now, so an edit to its instructions applies to its older chats too (and an edit to
+    // Lightning's reaches every bot built on it).
+    const std::optional<Json> lightning_bot = store.find_bot(config::kLightningBotId);
+    std::string system = bot ? compose_instructions(*bot, lightning_bot ? *lightning_bot : Json(), lightning)
+                             : std::string();
     if (!system.empty()) system += "\n\n";
     system += todo_instructions(todos);
     request.set("system", system);

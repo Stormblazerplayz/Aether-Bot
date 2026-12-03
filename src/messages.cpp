@@ -201,4 +201,21 @@ std::string bot_instructions(const Json& bot, std::string_view lightning) {
     return bot.get_str("builtin") == "lightning" ? trim(lightning) : std::string();
 }
 
+std::string compose_instructions(const Json& bot, const Json& lightning_bot, std::string_view lightning) {
+    const std::string own = bot_instructions(bot, lightning);
+    const Json& on = bot.at("lightning");
+    if (bot.get_str("builtin") == "lightning" || !on.is_bool() || !on.boolean()) return own;
+    // Lightning as it is now: what its owner wrote in the editor, or the built-in text.
+    const std::string base = lightning_bot.is_object() ? bot_instructions(lightning_bot, lightning) : trim(lightning);
+    if (base.empty()) return own;  // Lightning has been emptied on purpose: there is nothing to build on
+    std::string out = base;
+    out += "\n\nYou are called \"" + bot.get_str("name") +
+           "\", not Lightning; the text above is Lightning's way of working, which you share.";
+    if (!own.empty()) {
+        out += " Your own instructions follow. Where they differ from the text above, follow your own.\n\n";
+        out += own;
+    }
+    return out;
+}
+
 }  // namespace aether

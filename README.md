@@ -8,8 +8,9 @@ on your own PC. One small `.exe`, written in C++, with a roster of bots you can 
 ## What it does
 
 - **Bots.** A big vertical rail on the left holds your bots. Lightning (a builder) and plain Claude
-  come first; add your own with a name, a colour, one of 15 icons, a model and instructions. Every
-  bot has its own look and its own chats. See [Bots and icons](#bots-and-icons).
+  come first; add your own with a name, a colour, one of 15 faces, a model and instructions. Every
+  bot has its own look and its own chats, and builds on Lightning's way of working unless you switch
+  that off. See [Bots and icons](#bots-and-icons).
 - **The notch.** The pill at the top of the chat shows what is going on: thinking, writing, your
   to-do list, a download, an update, a missing key, an error. Press it for details and its buttons.
 - **To-do lists.** A chat can have a list that the bot keeps for you. See [To-do lists](#to-do-lists).
@@ -30,11 +31,11 @@ on your own PC. One small `.exe`, written in C++, with a roster of bots you can 
 
 ## Bots and icons
 
-Press **+** under the bots in the rail to make a bot. Choose a name, a colour and an icon, then the
-model and the instructions. The icon and the colour follow the bot everywhere: the rail, the header,
+Press **+** under the bots in the rail to make a bot. Choose a name, a colour and a face, then the
+model and the instructions. The face and the colour follow the bot everywhere: the rail, the header,
 the chat list, the empty page and every reply.
 
-![The new bot window, with its 15 icons](docs/new-bot.jpg)
+![The new bot window, with its 15 faces](docs/new-bot.jpg)
 
 | | | | | |
 |:--:|:--:|:--:|:--:|:--:|
@@ -42,13 +43,37 @@ the chat list, the empty page and every reply.
 | Code | Rocket | Idea | Science | Maths |
 | Music | Art | Games | World | Animals |
 
-- A new bot starts on the next icon in turn, so a fresh roster is not all the same shape. Change it
+- Every face is a small friendly robot in 2.5D: lit from the top left, standing on a thick wall of
+  shaded slices that runs back to the lower right, with a soft shadow on its tile. Each wears
+  something that fits its name (a bolt, a mortarboard, headphones, a beret, cat ears).
+- The faces are drawn in code, in `web/icons.js`, from a few shared tones (light, body, wall, dark,
+  glow, warm). `styles.css` turns the tones into shades of the bot's colour, so every face works in
+  every colour.
+- A new bot starts on the next face in turn, so a fresh roster is not all the same shape. Change it
   whenever you like (press a tile, or use the arrow keys, Home and End).
 - Lightning keeps the bolt and Claude the spark until you pick something else. A bot saved by an older
   version gets the robot.
 - The left side is roomy on purpose: a 96 px rail with big round bots and a chat list 310 to 360 px
   wide. On a window 1100 px wide or less the rail slims down to 76 px and the chat list slides out
   from the header's list button.
+
+### Building on Lightning
+
+Lightning's instructions (`presets/lightning.txt`) are a way of working: say what "done" looks like,
+build the riskiest part first, state your assumptions, never ship placeholders, check the work and say
+what was and was not checked. **Every bot you make builds on that way of working.** The **Build on
+Lightning** switch in a bot's editor is on for new bots.
+
+- **On:** every chat with the bot starts with Lightning's instructions, then one line saying who the
+  bot is (*You are called "Study buddy", not Lightning*), then the bot's own instructions. Where its
+  own words and Lightning's disagree, its own win. With no instructions of its own, the bot is just
+  Lightning's way of working under its own name.
+- **Off:** the bot is told only its own instructions (empty means plain Claude).
+- New bots and bots saved by an older version start **on**. Plain Claude starts **off**. Either can be
+  switched. Lightning has no switch, because it is the base.
+- If you change Lightning's instructions (**Edit** on Lightning), every bot built on it follows.
+- It costs room: Lightning's text is about 900 tokens. That is nothing for Claude, and about a ninth of
+  the 8192 tokens a local model keeps in mind, so switch it off for a local model that has little to spare.
 
 ## The notch
 
@@ -185,19 +210,28 @@ needs a rebuild.
 
 ### The app icon
 
-<p><img src="docs/app-icon.png" width="128" alt="The Aether icon: a glowing A with an orb inside, on a night-sky tile"></p>
+<p><img src="docs/app-icon.png" width="128" alt="The Aether icon: a chunky white letter A with a thick shaded wall behind it, standing on an aqua, blue and violet tile"></p>
 
-`res/aether.ico` (the file icon, the taskbar and the window) is drawn by a script, so you can change
-the picture and redraw it:
+The icon is a chunky clay letter A in the same 2.5D style as the bot faces: lit from the top left, a
+wall of shaded slices behind it and a soft shadow. `res/aether.ico` (the file icon, the taskbar and
+the window) is drawn by a script, so you can change the picture and redraw it:
 
 ```powershell
 pip install pillow
 python tools/make_icon.py
 ```
 
-It makes nine sizes, from 16 to 256 pixels; the small ones are drawn simpler and bolder so they stay
-clear in the taskbar. The same mark is the logo at the top of the rail, drawn by hand as an SVG in
-`web/index.html`; if you change one, change the other.
+It makes nine sizes, from 16 to 256 pixels; the small ones are drawn plainer and bolder so they stay
+clear in the taskbar. The same picture is the logo at the top of the rail. Its numbers (the tile, the
+letter, how deep the wall is, the colours) live in `tools/logo_svg.py`, which both the icon and the
+logo come from. After you change a number there, write the logo into the page (this needs no Pillow):
+
+```powershell
+python tools/logo_svg.py --write
+```
+
+A test checks that the logo in `web/index.html` is exactly what that script writes, so the icon and
+the logo cannot drift apart.
 
 ## Test it
 
@@ -212,10 +246,11 @@ powershell -ExecutionPolicy Bypass -File build.ps1 -Test
 node tests/ui_probe.js
 ```
 
-The first runs the C++, Markdown and API tests. It also builds a second copy numbered 99.0.0
-(`build-new\`), which the update tests install over a copy of the first one. The second command
+The first runs the C++, Markdown, bot-face and API tests. It also builds a second copy numbered 99.0.0
+(`build-new\`), which the update tests install over a copy of the first one. The Markdown and face
+tests are plain Node tests (`node --test tests/test_markdown.js tests/test_icons.js`). The second command
 drives the real window off-screen against the stand-ins, checks every screen and state (first run,
-chats, Stop, errors, to-do lists, Local AI, updates, narrow windows and more) and saves pictures to
+chats, Stop, errors, to-do lists, bots and their faces, Local AI, updates, narrow windows and more) and saves pictures to
 `screenshots\`.
 
 Add `--new-exe build-new\Release\Aether.exe` (the 99.0.0 copy that `build.ps1 -Test` makes) to also go
@@ -259,9 +294,9 @@ You do not need these. The tests use them to point Aether at stand-ins.
 | Folder | What is in it |
 |:--|:--|
 | `src/` | The app: window, local server, Claude and Ollama clients, to-do lists, updater, storage |
-| `web/` | The screen: `index.html`, `styles.css`, `app.js` (the screen's logic) and `lib.js` (Markdown and helpers), built into the exe |
-| `presets/` | Lightning's instructions |
-| `res/`, `tools/` | The app icon (`aether.ico`, drawn by `tools/make_icon.py`) and Windows resources |
+| `web/` | The screen: `index.html`, `styles.css`, `app.js` (the screen's logic), `icons.js` (the 15 bot faces) and `lib.js` (Markdown and helpers), built into the exe |
+| `presets/` | Lightning's instructions, which every bot builds on unless you switch that off |
+| `res/`, `tools/` | The app icon (`aether.ico`, drawn by `tools/make_icon.py` from the numbers in `tools/logo_svg.py`) and Windows resources |
 | `third_party/` | Microsoft's WebView2 loader and its licence |
 | `tests/` | Tests, the screen check, and stand-ins for Claude, Ollama and GitHub |
 | `docs/` | The pictures in this file |
