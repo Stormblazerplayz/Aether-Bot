@@ -9,7 +9,7 @@
   --bg2: #0c0a1c;
   --ink: #f4f2ff;
   --ink2: #c9c5e2;
-  --muted: #8e8aab;
+  --muted: #a19dbf;
   --line: rgba(255, 255, 255, 0.1);
   --glass: rgba(17, 15, 34, 0.66);
   --green: #6ff0a8;
@@ -373,7 +373,10 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
   background: linear-gradient(110deg, #fff 0%, var(--a1) 45%, var(--a2) 100%); -webkit-background-clip: text; background-clip: text; color: transparent;
 }
 .hero p { margin: 0; color: var(--ink2); }
-.suggest { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; width: min(800px, 100%); }
+/* the starter cards wrap in rows of up to three that share the row's width; a short last row fills the width too, so no
+   lone card is left-aligned */
+.suggest { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; width: min(800px, 100%); }
+.suggest > .sug { flex: 1 1 calc((100% - 28px) / 3); min-width: 180px; }
 .sug {
   position: relative; display: flex; flex-direction: column; gap: 8px; text-align: left; padding: 16px 16px 18px; border-radius: 22px;
   border: 1px solid var(--line); color: var(--ink2); line-height: 1.4; overflow: hidden;
@@ -510,7 +513,7 @@ textarea#input {
   flex: 1; min-width: 0; min-height: 38px; max-height: 220px; resize: none; padding: 8px 4px;
   background: transparent; border: 0; outline: none; font-size: 15px; line-height: 1.45;
 }
-textarea#input::placeholder { color: var(--muted); }
+input::placeholder, textarea::placeholder { color: var(--muted); }
 .send {
   width: 42px; height: 42px; flex-shrink: 0; display: inline-grid; place-items: center; padding: 0; border: 0; border-radius: 50%;
   background: var(--grad); color: #07060f; box-shadow: 0 8px 22px var(--glow), inset 0 1px 0 rgba(255, 255, 255, 0.55);
@@ -550,6 +553,12 @@ textarea#input::placeholder { color: var(--muted); }
 .work-slider::-moz-range-progress { height: 6px; border-radius: 999px; background: var(--a1); }
 .work-slider::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 3px #07060f, 0 0 12px var(--glow); }
 .work-value { flex: 0 0 auto; min-width: 7.5em; text-align: right; font-weight: 650; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* a narrow composer (560 px and under): the value stays on the label's row at the right,
+   and the slider takes a full row below */
+@media (max-width: 560px) {
+  .composer .work-row .work-value { order: 1; min-width: 0; margin-left: auto; }
+  .composer .work-row .work-slider { order: 2; flex: 1 1 100%; }
+}
 /* the Sound pane's volume row lines up with the checkbox above it, and its own slider keeps its width */
 #soundSettings .work-row { padding: 12px 0 0; font-size: 13px; color: var(--ink2); }
 #soundSettings .work-slider { flex: 1 1 120px; }
@@ -646,10 +655,11 @@ textarea#input::placeholder { color: var(--muted); }
 .tab.on { color: #07060f; background: var(--grad); box-shadow: 0 4px 14px var(--glow); }
 .tab-dot { position: absolute; top: 5px; right: 9px; width: 8px; height: 8px; border-radius: 50%; background: var(--a1); box-shadow: 0 0 8px var(--glow); }
 .tab.on .tab-dot { background: #07060f; box-shadow: none; }
-/* a window under 640 px: the five tabs wrap into rows of three rather than squeeze their words */
+/* a window under 640 px: the five tabs make a row of three and a row of two, each row filling the width (no gap) */
 @media (max-width: 640px) {
-  .tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .tab { white-space: nowrap; }
+  .tabs { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .tab { white-space: nowrap; grid-column: span 2; }
+  .tab:nth-child(n + 4) { grid-column: span 3; }
 }
 .pane { padding: 14px 0 10px; }
 .pane[hidden] { display: none; }
