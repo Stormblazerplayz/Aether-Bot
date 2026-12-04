@@ -204,7 +204,12 @@ def text_of(events):
 
 def kinds_of(events):
     """The event types in order, without the text deltas: a reply streams its words, and these tests check its steps."""
-    return [e["t"] for e in events if e["t"] != "delta"]
+    return [e["t"] for e in steps_of(events)]
+
+
+def steps_of(events):
+    """The events without the text deltas, so that a position in the list is a step of the run."""
+    return [e for e in events if e["t"] != "delta"]
 
 
 def default_tools():
@@ -1926,10 +1931,11 @@ class ToolRunTests(ServerCase):
         app = self.app
         cursor = app.get("/api/notices?after=-1")[1]["last"]
         events = app.ask(app.new_chat(), "[tool-notify] Tell me the plan.")
+        steps = steps_of(events)
         self.assertEqual(kinds_of(events), ["start", "tool", "auto", "start", "done"])
-        self.assertEqual((events[1]["name"], events[1]["ok"], events[1]["summary"]),
+        self.assertEqual((steps[1]["name"], steps[1]["ok"], steps[1]["summary"]),
                          ("notify", True, "Notice: The plan is ready to read."))
-        self.assertEqual((events[2]["kind"], events[2]["pass"]), ("tools", 2))
+        self.assertEqual((steps[2]["kind"], steps[2]["pass"]), ("tools", 2))
         items = app.get("/api/notices?after=%d" % cursor)[1]["items"]
         self.assertEqual([(i["title"], i["text"], i["kind"]) for i in items],
                          [("Plan ready", "The plan is ready to read.", "info")])
@@ -1938,9 +1944,10 @@ class ToolRunTests(ServerCase):
         app = self.app
         before = int(time.time() * 1000)
         events = app.ask(app.new_chat(), "[tool-remind] Plan the reminder.")
+        steps = steps_of(events)
         after = int(time.time() * 1000)
         self.assertEqual(kinds_of(events), ["start", "tool", "auto", "start", "done"])
-        self.assertEqual((events[1]["name"], events[1]["ok"], events[1]["summary"]),
+        self.assertEqual((steps[1]["name"], steps[1]["ok"], steps[1]["summary"]),
                          ("remind", True, "Reminder in 1 min: Read the plan again."))
         due = [r["dueAt"] for r in app.get("/api/reminders")[1] if r["text"] == "Read the plan again."]
         self.assertEqual(len(due), 1)
@@ -1967,8 +1974,9 @@ class ToolRunTests(ServerCase):
         self.assertEqual(app.post("/api/tools", {"enabled": False})[0], 200)
         self.addCleanup(app.post, "/api/tools", default_tools())
         events = app.ask(app.new_chat(), "[tool-off] Set a reminder.")
+        steps = steps_of(events)
         self.assertEqual(kinds_of(events), ["start", "tool", "done"])
-        self.assertEqual((events[1]["name"], events[1]["ok"], events[1]["summary"]),
+        self.assertEqual((steps[1]["name"], steps[1]["ok"], steps[1]["summary"]),
                          ("remind", False, "Tools are off here."))
         self.assertIn("Setting a reminder.", text_of(events))
         self.assertNotIn("<tool>", text_of(events))
@@ -1977,8 +1985,9 @@ class ToolRunTests(ServerCase):
 
     def test_tests_are_refused_while_the_tests_are_off(self):
         events = self.app.ask(self.app.new_chat(), "[tool-tests] Run my tests.")
+        steps = steps_of(events)
         self.assertEqual(kinds_of(events), ["start", "tool", "auto", "start", "done"])
-        self.assertEqual((events[1]["name"], events[1]["ok"], events[1]["summary"]),
+        self.assertEqual((steps[1]["name"], steps[1]["ok"], steps[1]["summary"]),
                          ("run_tests", False, "Running tests is off in Settings."))
 
     def test_tests_on_run_the_command_and_the_model_gets_the_output(self):
@@ -1987,8 +1996,9 @@ class ToolRunTests(ServerCase):
         self.addCleanup(app.post, "/api/tools", default_tools())
         before = len(fake.calls)
         events = app.ask(app.new_chat(), "[tool-tests] Run my tests.")
+        steps = steps_of(events)
         self.assertEqual(kinds_of(events), ["start", "tool", "auto", "start", "done"])
-        self.assertEqual((events[1]["name"], events[1]["ok"], events[1]["summary"]),
+        self.assertEqual((steps[1]["name"], steps[1]["ok"], steps[1]["summary"]),
                          ("run_tests", True, "Tests passed."))
         sent = " | ".join(c["textsAll"] for c in fake.calls[before:])
         self.assertIn("Exit code 0.", sent)
@@ -1998,8 +2008,9 @@ class ToolRunTests(ServerCase):
     def test_a_note_is_kept_for_the_bot(self):
         app = self.app
         events = app.ask(app.new_chat(botId=CLAUDE_ID), "[tool-note] Keep a note.")
+        steps = steps_of(events)
         self.assertEqual(kinds_of(events), ["start", "tool", "auto", "start", "done"])
-        self.assertEqual((events[1]["name"], events[1]["ok"], events[1]["summary"]),
+        self.assertEqual((steps[1]["name"], steps[1]["ok"], steps[1]["summary"]),
                          ("note", True, "Note: Keep the answers short."))
         self.assertIn("Keep the answers short.", system_after(app, app.new_chat(botId=CLAUDE_ID)))
 
@@ -2040,11 +2051,12 @@ class TimedRunTests(ServerCase):
 
     def test_each_pass_is_reported_and_the_run_ends_when_the_bot_is_done(self):
         events = self.timed("[work-2] Make a plan.")
+        steps = steps_of(events)
         self.assertEqual(kinds_of(events), ["work", "start", "auto", "work", "start", "work", "done"])
-        first, after_one, last = events[0]["work"], events[3]["work"], events[5]["work"]
+        first, after_one, last = steps[0]["work"], steps[3]["work"], steps[5]["work"]
         self.assertEqual((first["on"], first["minutes"], first["pass"]), (True, 480, 1))
         self.assertEqual((after_one["pass"], after_one["percent"]), (2, 20))
-        self.assertEqual(events[2]["kind"], "timer")
+        self.assertEqual(steps[2]["kind"], "timer")
         self.assertEqual((last["ended"], last["reason"], last["passes"]), (True, "finished", 2))
         self.assertIn("Pass 2 of the work.", text_of(events))
         self.assertNotIn("<progress>", text_of(events))
@@ -2052,16 +2064,18 @@ class TimedRunTests(ServerCase):
 
     def test_a_run_that_makes_no_progress_stops_as_idle(self):
         events = self.timed("[work-idle] Keep going.")
+        steps = steps_of(events)
         self.assertEqual(kinds_of(events), ["work"] + ["start", "auto", "work"] * 3 + ["start", "work", "done"])
         self.assertEqual({e["kind"] for e in events if e["t"] == "auto"}, {"timer"})
-        self.assertEqual((events[-2]["work"]["reason"], events[-2]["work"]["passes"]), ("idle", 4))
+        self.assertEqual((steps[-2]["work"]["reason"], steps[-2]["work"]["passes"]), ("idle", 4))
 
     def test_a_tool_round_in_a_timed_run_goes_on_with_the_timer(self):
         events = self.timed("[work-tool] Add up the sum.")
+        steps = steps_of(events)
         self.assertEqual(kinds_of(events), ["work", "start", "tool", "auto", "work", "start", "work", "done"])
-        self.assertEqual((events[2]["name"], events[2]["ok"], events[2]["summary"]), ("calc", True, "2+2*3 = 8"))
-        self.assertEqual(events[3]["kind"], "timer")
-        self.assertEqual((events[-2]["work"]["reason"], events[-2]["work"]["passes"]), ("finished", 2))
+        self.assertEqual((steps[2]["name"], steps[2]["ok"], steps[2]["summary"]), ("calc", True, "2+2*3 = 8"))
+        self.assertEqual(steps[3]["kind"], "timer")
+        self.assertEqual((steps[-2]["work"]["reason"], steps[-2]["work"]["passes"]), ("finished", 2))
 
     def test_without_a_timer_the_run_is_one_pass(self):
         events = self.app.ask(self.app.new_chat(), "[work-2] Make a plan.")
