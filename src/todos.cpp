@@ -51,8 +51,8 @@ std::string new_unique_id(std::set<std::string>& used) {
     }
 }
 
-// One line of a block: its task, or nothing for a blank line, a fence or a heading.
-bool read_line(std::string_view raw, std::string& text, bool& done) {
+// One line of a block: its task (cut to max_chars), or nothing for a blank line, a fence or a heading.
+bool read_line(std::string_view raw, size_t max_chars, std::string& text, bool& done) {
     std::string s = trim(raw);
     done = false;
     if (s.empty() || starts_with(s, "```") || starts_with(s, "~~~")) return false;
@@ -99,11 +99,15 @@ bool read_line(std::string_view raw, std::string& text, bool& done) {
         s = trim(std::string_view(s).substr(2, s.size() - 4));
     }
     if (!marked && !s.empty() && s.back() == ':') return false;  // a heading line, not a task
-    text = clean_line(s, kMaxTodoChars);
+    text = clean_line(s, max_chars);
     return !text.empty();
 }
 
 }  // namespace
+
+bool read_list_line(std::string_view raw, size_t max_chars, std::string& text, bool& done) {
+    return read_line(raw, max_chars, text, done);
+}
 
 Json todos_to_json(const TodoList& list) {
     Json out = Json::array();
@@ -167,7 +171,7 @@ TodoList parse_todo_block(std::string_view block, const TodoList& old) {
         if (end == std::string_view::npos) end = block.size();
         std::string text;
         bool done = false;
-        if (read_line(block.substr(start, end - start), text, done)) {
+        if (read_line(block.substr(start, end - start), kMaxTodoChars, text, done)) {
             std::string words = same_words(text);
             if (seen.insert(words).second) {
                 std::string id;

@@ -38,6 +38,10 @@ TodoList todos_from_json(const Json& value);
 // A list sent by the page. False, with the reason, when it is not a list or is too long.
 bool todos_from_page(const Json& value, TodoList& out, std::string& problem);
 
+// One line of a list the bot wrote, with its bullet, number or "[ ]" box taken off and the text cleaned and cut to
+// max_chars. done says the line was ticked or struck out. False for a blank line, a code fence, a rule or a heading.
+bool read_list_line(std::string_view raw, size_t max_chars, std::string& text, bool& done);
+
 // The lines of a <todos> block. "- [ ] text" and "- [x] text" are the usual form; numbered lines,
 // "* " bullets, "[✓]", "~~struck~~" text and plain lines are understood too. A task whose words match
 // a task in old keeps that task's id.

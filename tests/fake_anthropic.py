@@ -23,6 +23,21 @@ Markers in the last user message choose the behaviour:
   [todos-inline] mentions <todos> inside a sentence (it must stay visible)
   [todos-long]  a closed block, then a long reply (for Stop after the list was sent)
   [todos-open-long] a block that stays open while a long list keeps coming (for Stop inside a block)
+  [next]        a reply that ends with a <next> block (buttons), in 5-character pieces
+  [next-split]  the same, one character at a time
+  [next-todos]  a <next> block, then a <todos> block
+  [todos-next]  a <todos> block, then a <next> block
+  [next-open]   a <next> block that is never closed
+  [next-inline] mentions <next> inside a sentence (it must stay visible)
+  [next-many]   more lines than a reply may offer, with repeats, quotes and bullets of every kind
+  [next-html]   buttons whose words look like HTML (they must stay plain text)
+  [next-wide]   buttons that are far too long for one line
+  [next-only]   a reply that is nothing but a <next> block
+  [next-once]   buttons the first time this message is asked, a plain reply every time after (for Regenerate)
+  [next-long]   a closed <next> block, then a long reply (for Stop after the buttons were written)
+  [next-midstream] a closed <next> block, then an error event
+  [next-twice]  two <next> blocks with buttons, then a third with nothing in it (the last one that offers any wins)
+  [next-open-error] a <next> block that is never closed, then an error event
 "Plan a small app..." gets a sample build answer (the README picture). Anything else
 answers "You said: <text>." A key containing "reject" gets 401.
 """
@@ -88,6 +103,12 @@ FILE.write_text(json.dumps(habits))
 ```
 
 Next, I can add streaks or a small window for it.
+
+<next>
+- Add streaks
+- Add a small window
+- Explain the code
+</next>
 """
 
 TODO_TEXT = "Here is the plan.\n\n<todos>\n- [ ] Draw the board\n- [ ] Pick a colour\n- [x] Read the rules\n</todos>"
@@ -97,6 +118,40 @@ TODO_MID = "Before.\n<todos>\n- [ ] Middle task\n</todos>\nAfter."
 TODO_ONLY = "<todos>\n- [ ] Only task\n</todos>"
 TODO_INLINE = "Use the <todos> tag to keep a list, like <todos>this</todos> in a sentence."
 TODO_CLEAR = "Cleared.\n<todos></todos>"
+
+NEXT_TEXT = "Here is an answer.\n\n<next>\n- Show me an example\n- Make it harder\n- Explain it simply\n</next>"
+NEXT_THEN_TODOS = (
+    "Here is the plan.\n\n<next>\n- Start with the board\n- Pick the colour first\n</next>\n"
+    "<todos>\n- [ ] Draw the board\n- [ ] Pick a colour\n- [x] Read the rules\n</todos>"
+)
+TODOS_THEN_NEXT = (
+    "Here is the plan.\n\n<todos>\n- [ ] Draw the board\n- [ ] Pick a colour\n- [x] Read the rules\n</todos>\n"
+    "<next>\n- Start with the board\n- Pick the colour first\n</next>"
+)
+NEXT_OPEN = "Starting.\n<next>\n- One\n- Two"
+NEXT_INLINE = "Use the <next> tag to offer buttons, like <next>this</next> in a sentence."
+NEXT_MANY = (
+    'Lots.\n<next>\n- One\n- one\n- "Two"\n3. Three\n* Four\n- Five\n- Six\n</next>'
+)
+NEXT_ONLY = "<next>\n- Only button\n</next>"
+NEXT_HTML = (
+    'Careful.\n\n<next>\n- <img src=x onerror="window.__injected=true">Open it\n'
+    "- <b>Bold</b> & \"quotes\" and 'ticks'\n</next>"
+)
+NEXT_WIDE = (
+    "Long ones.\n\n<next>\n"
+    "- Walk me through the whole plan one small step at a time, and stop after each step so I can check it first\n"
+    "- Explain the second idea again, with a different example, and then give me a short test about it to try\n"
+    "- Short one\n"
+    "- Rewrite everything above in simpler words that a ten year old could follow without any help at all\n"
+    "</next>"
+)
+NEXT_SECOND = "Second try, no buttons."
+NEXT_TWICE = (
+    "First idea.\n\n<next>\n- Old one\n- Old two\n</next>\n\n"
+    "On second thought, here is a better list.\n\n<next>\n- Better one\n- Better two\n</next>\n\n"
+    "<next>\n- ...\n</next>"
+)
 
 UTF8_TEXT ="Café 東京 — rocket \U0001F680 and family \U0001F468‍\U0001F469‍\U0001F467 done."
 
@@ -124,6 +179,7 @@ class FakeAnthropic:
         self.delay = delay
         self.calls = []
         self.flaky_seen = set()
+        self.next_seen = set()
         self.hold = threading.Event()
         self.lock = threading.Lock()
         fake = self
@@ -286,6 +342,20 @@ class FakeAnthropic:
             raw(b"")
             handler.wfile.write(b"0\r\n\r\n")
             return
+        if "[next-midstream]" in newest:
+            for i in range(0, len(NEXT_TEXT), 5):
+                delta(NEXT_TEXT[i : i + 5], index)
+            event("error", {"type": "error", "error": {"type": "overloaded_error", "message": "overloaded"}})
+            raw(b"")
+            handler.wfile.write(b"0\r\n\r\n")
+            return
+        if "[next-open-error]" in newest:
+            for i in range(0, len(NEXT_OPEN), 5):
+                delta(NEXT_OPEN[i : i + 5], index)
+            event("error", {"type": "error", "error": {"type": "overloaded_error", "message": "overloaded"}})
+            raw(b"")
+            handler.wfile.write(b"0\r\n\r\n")
+            return
         if "[drop]" in newest:
             delta("Partial before the cut. ", index)
             time.sleep(0.2)
@@ -301,6 +371,37 @@ class FakeAnthropic:
             pieces = [DEMO[i : i + 6] for i in range(0, len(DEMO), 6)]
         elif "[utf8]" in newest:
             pieces = [UTF8_TEXT]
+        elif "[next-long]" in newest:
+            pieces = [NEXT_TEXT[i : i + 5] for i in range(0, len(NEXT_TEXT), 5)]
+            pieces += ["\nPart %02d of a long reply. " % i for i in range(80)]
+        elif "[next-split]" in newest:
+            pieces = list(NEXT_TEXT)
+        elif "[next-todos]" in newest:
+            pieces = [NEXT_THEN_TODOS[i : i + 5] for i in range(0, len(NEXT_THEN_TODOS), 5)]
+        elif "[todos-next]" in newest:
+            pieces = [TODOS_THEN_NEXT[i : i + 5] for i in range(0, len(TODOS_THEN_NEXT), 5)]
+        elif "[next-open]" in newest:
+            pieces = [NEXT_OPEN[i : i + 5] for i in range(0, len(NEXT_OPEN), 5)]
+        elif "[next-inline]" in newest:
+            pieces = [NEXT_INLINE[i : i + 5] for i in range(0, len(NEXT_INLINE), 5)]
+        elif "[next-many]" in newest:
+            pieces = [NEXT_MANY[i : i + 5] for i in range(0, len(NEXT_MANY), 5)]
+        elif "[next-only]" in newest:
+            pieces = [NEXT_ONLY[i : i + 5] for i in range(0, len(NEXT_ONLY), 5)]
+        elif "[next-html]" in newest:
+            pieces = [NEXT_HTML[i : i + 5] for i in range(0, len(NEXT_HTML), 5)]
+        elif "[next-wide]" in newest:
+            pieces = [NEXT_WIDE[i : i + 5] for i in range(0, len(NEXT_WIDE), 5)]
+        elif "[next-twice]" in newest:
+            pieces = [NEXT_TWICE[i : i + 5] for i in range(0, len(NEXT_TWICE), 5)]
+        elif "[next-once]" in newest:
+            with self.lock:
+                first = text not in self.next_seen
+                self.next_seen.add(text)
+            whole = NEXT_TEXT if first else NEXT_SECOND
+            pieces = [whole[i : i + 5] for i in range(0, len(whole), 5)]
+        elif "[next]" in newest:
+            pieces = [NEXT_TEXT[i : i + 5] for i in range(0, len(NEXT_TEXT), 5)]
         elif "[todos-open-long]" in newest:
             pieces = ["Starting.\n", "<todos>\n", "- [ ] One\n"] + ["- [ ] Task %02d\n" % i for i in range(80)]
         elif "[todos-long]" in newest:

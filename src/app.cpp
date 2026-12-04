@@ -92,6 +92,10 @@ std::string apply_bot_fields(const Json& body, Json& bot) {
         if (!v->is_bool()) return "Say whether this bot builds on Lightning (true or false).";
         bot.set("lightning", *v);
     }
+    if (const Json* v = body.find("proactive")) {
+        if (!v->is_bool()) return "Say whether this bot is proactive (true or false).";
+        bot.set("proactive", *v);
+    }
     if (const Json* v = body.find("instructions")) {
         if (v->is_null()) {
             bot.set("instructions", Json());  // back to the built-in text
@@ -320,6 +324,7 @@ void App::create_bot(HttpResponse& res, const Json& body) {
     bot.set("icon", config::kBotIcons[roster.size() % std::size(config::kBotIcons)]);
     bot.set("model", config::kDefaultModel);
     bot.set("lightning", true);  // a new bot builds on Lightning unless it says otherwise
+    bot.set("proactive", true);  // and works ahead of the person unless it says otherwise
     bot.set("instructions", "");
     Json fields = body;
     if (!fields.find("name")) fields.set("name", Json());
@@ -327,7 +332,7 @@ void App::create_bot(HttpResponse& res, const Json& body) {
     if (!problem.empty()) return send_error(res, 400, problem, "bad_request");
     send_json(res, 200, bot_view(store_.create_bot(bot.get_str("name"), bot.get_str("color"), bot.get_str("icon"),
                                                    bot.get_str("model"), bot.at("lightning").boolean(),
-                                                   bot.at("instructions"))));
+                                                   bot.at("proactive").boolean(), bot.at("instructions"))));
 }
 
 void App::bot_action(HttpResponse& res, const std::string& bot_id, const std::string& action, const Json& body) {

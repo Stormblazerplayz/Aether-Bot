@@ -47,6 +47,7 @@
     key: 'M14.5 9.5a4 4 0 1 1-1.2-2.8L21 7v3h-2v2h-3l-2.2 2.2',
     chip: 'M8 8h8v8H8zM10 3v3M14 3v3M10 18v3M14 18v3M3 10h3M3 14h3M18 10h3M18 14h3',
     list: 'M9 6h11M9 12h11M9 18h11M4 6l1.2 1.2L7 5.2M4 12l1.2 1.2L7 11.2M4 18l1.2 1.2L7 17.2',
+    next: 'M5 12h13M12.5 6.5 18 12l-5.5 5.5',
   };
   const icon = (name) => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + ICON_PATHS[name] + '"/></svg>';
   const ICON_TRASH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V5h6v2M6.5 7l1 12h9l1-12"/></svg>';
@@ -58,6 +59,8 @@
   const iconOf = (bot) => (AetherIcons.NAMES.includes(bot.icon) ? bot.icon
     : bot.builtin === 'lightning' ? 'bolt' : bot.builtin === 'claude' ? 'spark' : 'robot');
   const MAX_TODOS = 40;
+  const MAX_NEXT = 4; // buttons under a reply; the server keeps the same limits (src/proactive.h)
+  const MAX_NEXT_CHARS = 80;
   const MAX_TODO_CHARS = 160;
 
   const state = {
@@ -518,10 +521,42 @@
     const who = state.chat && isLocalModel(state.chat.model) ? 'The model' : 'Claude';
     if (reason === 'max_tokens') return 'Cut off at the reply length limit. Send "continue" for the rest.';
     if (reason === 'refusal') return who + ' declined to answer this.';
-    if (!message.text && !message.error && !message.todosChanged) {
+    if (!message.text && !message.error && !message.todosChanged && !nextSteps(message).length) {
       return message.stopped ? 'Stopped before any text arrived.' : who + ' sent no text.';
     }
     return '';
+  }
+
+  // The next steps a reply offered. The server tidies them, but a chat file can be edited by hand, so they are
+  // checked again here: only strings, one line each, none repeated, at most MAX_NEXT of at most MAX_NEXT_CHARS.
+  function nextSteps(message) {
+    const out = [];
+    if (!message || !Array.isArray(message.next)) return out;
+    for (const item of message.next) {
+      if (typeof item !== 'string') continue;
+      const line = item.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+      const text = Array.from(line).slice(0, MAX_NEXT_CHARS).join('').trim();
+      if (text && !out.includes(text)) out.push(text);
+      if (out.length === MAX_NEXT) break;
+    }
+    return out;
+  }
+
+  // The buttons under the newest reply. Each one sends its own words as the next message. The words are only ever
+  // set as text, never as markup.
+  function nextNode(steps) {
+    const row = el('div', 'next-row');
+    row.setAttribute('role', 'group');
+    row.setAttribute('aria-label', 'Ways to go on');
+    for (const text of steps) {
+      const button = el('button', 'next-btn');
+      button.type = 'button';
+      button.innerHTML = icon('next');
+      button.appendChild(el('span', '', text));
+      button.addEventListener('click', () => sendNext(text));
+      row.appendChild(button);
+    }
+    return row;
   }
 
   // A reply that changed the to-do list says so, and the line opens the list.
@@ -538,7 +573,8 @@
     return button;
   }
 
-  function messageNode(message, isLast, bot) {
+  // isLast: the newest reply (it can be regenerated). isEnd: nothing comes after it, so its buttons are still on offer.
+  function messageNode(message, isLast, bot, isEnd) {
     if (message.role === 'user') {
       const wrap = el('div', 'msg user');
       if (message.attachments && message.attachments.length) {
@@ -568,6 +604,10 @@
     if (note) body.appendChild(el('div', 'reply-note', note));
     if (message.todosChanged && !message.error) body.appendChild(todoLine(message));
     body.appendChild(footNode(message, isLast));
+    // Only the end of the chat offers next steps, and only after a reply that was finished (the server keeps none
+    // for a stopped or failed one; this keeps a hand-edited file from showing them either).
+    const steps = isEnd && !state.busy && !message.error && !message.stopped ? nextSteps(message) : [];
+    if (steps.length) body.appendChild(nextNode(steps));
     reply.appendChild(body);
     wrap.appendChild(reply);
     return wrap;
@@ -588,7 +628,8 @@
     const inner = el('div', 'thread-inner');
     let lastAssistant = -1;
     messages.forEach((m, index) => { if (m.role === 'assistant') lastAssistant = index; });
-    messages.forEach((m, index) => inner.appendChild(messageNode(m, index === lastAssistant, bot)));
+    messages.forEach((m, index) => inner.appendChild(
+      messageNode(m, index === lastAssistant, bot, index === messages.length - 1)));
     thread.appendChild(inner);
     if (keepPosition && !wasNear) thread.scrollTop = top;
     else keepScrolled(true);
@@ -888,6 +929,13 @@
     }
   }
 
+  // Claude needs the person's key; a model on this PC does not. Without one the settings open, and nothing is sent.
+  function keyMissing() {
+    if (state.hasKey || isLocalModel(selectedModel())) return false;
+    openSettings('Add your API key to start chatting.', 'claude');
+    return true;
+  }
+
   async function send() {
     if (state.busy) return;
     const input = $('#input');
@@ -898,10 +946,7 @@
     }
     const attachments = state.pending.filter((p) => p.id);
     if (!text && !attachments.length) return;
-    if (!state.hasKey && !isLocalModel(selectedModel())) {
-      openSettings('Add your API key to start chatting.', 'claude');
-      return;
-    }
+    if (keyMissing()) return;
     if (attachments.length && isLocalModel(selectedModel())) {
       toast('Local models cannot see pictures yet. Pick a Claude model, or remove the picture.');
       return;
@@ -930,14 +975,23 @@
     await runTurn(turn, { body: { text, attachments: sentAtts }, restore });
   }
 
+  // A next-step button was pressed: its words go out as the next message. The composer is left exactly as it was,
+  // with the words and pictures waiting in it, and gets the keyboard back.
+  async function sendNext(text) {
+    if (state.busy || !state.chat || !text) return;
+    if (keyMissing()) return;
+    $('#input').focus();
+    state.chat.messages.push({ id: 'local', role: 'user', text, attachments: [] });
+    const turn = startTurnUI(true);
+    // Nothing to give back to the composer if the message never left: the chat is reloaded, and the buttons with it.
+    await runTurn(turn, { body: { text, attachments: [] }, restore: null });
+  }
+
   async function regenerate() {
     if (state.busy || !state.chat) return;
     const messages = state.chat.messages;
     if (!messages.length || messages[messages.length - 1].role !== 'assistant') return;
-    if (!state.hasKey && !isLocalModel(selectedModel())) {
-      openSettings('Add your API key to start chatting.', 'claude');
-      return;
-    }
+    if (keyMissing()) return;
     messages.pop();
     const turn = startTurnUI(false);
     await runTurn(turn, { body: { regenerate: true }, restore: null });
@@ -1267,6 +1321,11 @@
     return typeof bot.lightning === 'boolean' ? bot.lightning : !bot.builtin;
   }
 
+  // Is a bot proactive? Every bot is until it is switched off, built-in ones too; the server always says.
+  function isProactive(bot) {
+    return typeof bot.proactive === 'boolean' ? bot.proactive : true;
+  }
+
   // The line above the instructions box says what the words in it will do, which depends on the switch.
   function updateLightningHint() {
     $('#bot-instructions-hint').textContent = $('#bot-lightning').checked && !$('#bot-lightning-row').hidden
@@ -1372,6 +1431,7 @@
     $('#bot-lightning-row').hidden = isBase;
     $('#bot-lightning-hint').hidden = isBase;
     updateLightningHint();
+    $('#bot-proactive').checked = bot ? isProactive(bot) : true; // every bot, Lightning too, can be proactive
     setNote('#bot-msg', '');
     updateEditorPreview();
     $('#bot-editor').hidden = false;
@@ -1398,6 +1458,7 @@
       instructions: instructions,
     };
     if (!(saved && saved.builtin === 'lightning')) body.lightning = $('#bot-lightning').checked;
+    body.proactive = $('#bot-proactive').checked;
     // Unchanged built-in text is kept as "built-in", so it stays current.
     if (saved && saved.builtin === 'lightning' && normalized(instructions) === normalized(saved.defaultInstructions)) {
       body.instructions = null;

@@ -11,6 +11,9 @@ on your own PC. One small `.exe`, written in C++, with a roster of bots you can 
   come first; add your own with a name, a colour, one of 15 faces, a model and instructions. Every
   bot has its own look and its own chats, and builds on Lightning's way of working unless you switch
   that off. See [Bots and icons](#bots-and-icons).
+- **Proactive bots.** Every bot does the whole job, picks a sensible reading of an unclear request
+  and tells you which one, and offers buttons under its reply for what to do next. It is a switch in
+  the bot's editor. See [Proactive bots](#proactive-bots).
 - **The notch.** The pill at the top of the chat shows what is going on: thinking, writing, your
   to-do list, a download, an update, a missing key, an error. Press it for details and its buttons.
 - **To-do lists.** A chat can have a list that the bot keeps for you. See [To-do lists](#to-do-lists).
@@ -74,6 +77,29 @@ Lightning** switch in a bot's editor is on for new bots.
 - If you change Lightning's instructions (**Edit** on Lightning), every bot built on it follows.
 - It costs room: Lightning's text is about 900 tokens. That is nothing for Claude, and about a ninth of
   the 8192 tokens a local model keeps in mind, so switch it off for a local model that has little to spare.
+
+### Proactive bots
+
+Every bot is **proactive** until you switch **Be proactive** off in its editor, Lightning and plain
+Claude too. A proactive bot is told to do the whole job instead of describing it, to pick the most
+sensible reading of an unclear request and say in one line which one it picked, to ask a question only
+when a wrong guess would waste a lot of work, and to try another way before it says it is stuck.
+
+![A reply with three next-step buttons under it](docs/next-steps.jpg)
+
+- **Next-step buttons.** A proactive bot can end a reply with a short `<next>` block of two or three
+  things you might say next. Aether cuts the block out of the text, saves its lines with the reply and
+  shows them as buttons under the newest reply. Press one and its words are sent as your next message.
+  There are at most 4 buttons of at most 80 characters (a longer line stops at a word), and they are
+  shown as plain text, so a reply cannot slip markup into them.
+- The buttons belong to the end of the chat. They go when you send anything (a button or your own
+  words) and when you press **Regenerate**. A reply you stopped, or one that failed, gets none. Your
+  half-written message and any pictures waiting in the box stay where they are when you press a button.
+- The rules come after Lightning's text and the bot's own instructions and before the to-do rules, and
+  cost about 270 tokens. Like Lightning, switch them off for a local model that has little room to spare.
+- With the switch off the rules are not sent, but a reply that still ends with a `<next>` block still
+  gets its buttons.
+- New bots and bots saved by an older version start **on**.
 
 ## The notch
 
@@ -250,8 +276,8 @@ The first runs the C++, Markdown, bot-face and API tests. It also builds a secon
 (`build-new\`), which the update tests install over a copy of the first one. The Markdown and face
 tests are plain Node tests (`node --test tests/test_markdown.js tests/test_icons.js`). The second command
 drives the real window off-screen against the stand-ins, checks every screen and state (first run,
-chats, Stop, errors, to-do lists, bots and their faces, Local AI, updates, narrow windows and more) and saves pictures to
-`screenshots\`.
+chats, Stop, errors, to-do lists, bots and their faces, next-step buttons, Local AI, updates, narrow
+windows and more) and saves pictures to `screenshots\`.
 
 Add `--new-exe build-new\Release\Aether.exe` (the 99.0.0 copy that `build.ps1 -Test` makes) to also go
 through an update that works: the download in the notch, the "ready" notice and the restart question.
@@ -293,7 +319,7 @@ You do not need these. The tests use them to point Aether at stand-ins.
 
 | Folder | What is in it |
 |:--|:--|
-| `src/` | The app: window, local server, Claude and Ollama clients, to-do lists, updater, storage |
+| `src/` | The app: window, local server, Claude and Ollama clients, to-do lists, next-step buttons, updater, storage |
 | `web/` | The screen: `index.html`, `styles.css`, `app.js` (the screen's logic), `icons.js` (the 15 bot faces) and `lib.js` (Markdown and helpers), built into the exe |
 | `presets/` | Lightning's instructions, which every bot builds on unless you switch that off |
 | `res/`, `tools/` | The app icon (`aether.ico`, drawn by `tools/make_icon.py` from the numbers in `tools/logo_svg.py`) and Windows resources |

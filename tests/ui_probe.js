@@ -326,16 +326,25 @@ async function stop(app) {
   if (app.profile) fs.rmSync(app.profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
 }
 
-// Sends a message and waits for the reply to end.
-async function ask(page, text) {
-  await page.type('#input', text);
-  await page.enter();
+// Waits for a reply that has been started to end (a very quick one may be over before Stop is ever seen).
+async function settle(page) {
   await page.waitFor($('#btn-send') + '.classList.contains("stop")', 3000).catch(() => {});
   await page.waitFor('!' + $('#btn-send') + '.classList.contains("stop")', 20000);
   await sleep(250);
 }
 
+// Sends a message and waits for the reply to end.
+async function ask(page, text) {
+  await page.type('#input', text);
+  await page.enter();
+  await settle(page);
+}
+
 const lastReply = '[...document.querySelectorAll("#thread .msg.assistant")].pop()';
+// The words on the next-step buttons under the newest reply, in order.
+const nextWords = '[...document.querySelectorAll("#thread .next-btn")].map(b => b.querySelector("span").textContent)';
+// What the fake Claude writes for "[next-html]": two buttons whose words look like markup.
+const HTML_WORDS = '<img src=x onerror="window.__injected=true">Open it|<b>Bold</b> & "quotes" and \'ticks\'';
 // Where the parts of the header are, so a test can see whether the notch sits on top of anything.
 const headerSpots = `(() => {
   const box = (e) => e.getBoundingClientRect();
@@ -457,6 +466,10 @@ async function main() {
     await page.waitFor('!' + $('#btn-send') + '.classList.contains("stop")', 30000);
     await sleep(300);
     check('the suggestion is answered', await page.eval('!!' + lastReply + '.querySelector(".codeblock code")'));
+    await page.waitFor(count('#thread .next-btn') + ' === 3', 4000).catch(() => {});
+    check('and Lightning, who is proactive like every bot, offers three next steps as buttons that are not part of the text',
+      await page.eval(nextWords + '.join("|") === "Add streaks|Add a small window|Explain the code" && !' + lastReply +
+        '.querySelector(".md").textContent.includes("next>")'), await page.eval(nextWords));
     await page.eval($('#thread') + '.scrollTop = 0');
     await page.layout('demo chat');
     await page.shot('00-demo-chat');
@@ -648,6 +661,9 @@ async function main() {
       '!' + $('#bot-lightning-row') + '.hidden && !' + $('#bot-lightning') + '.checked && ' +
       textOf('#bot-instructions-hint') + '.includes("Empty means plain Claude")') &&
       (await get('/api/state')).bots[1].lightning === false);
+    check('plain Claude is proactive too: the "Be proactive" switch is there, and on', await page.eval(
+      '!' + $('#bot-proactive-row') + '.hidden && ' + $('#bot-proactive') + '.checked') &&
+      (await get('/api/state')).bots[1].proactive === true);
     await page.click('#bot-editor [data-close]');
     await page.waitFor($('#bot-editor') + '.hidden');
 
@@ -681,6 +697,15 @@ async function main() {
     await page.click('#bot-lightning');
     check('and switching it on puts that line back', await page.eval(
       $('#bot-lightning') + '.checked && ' + textOf('#bot-instructions-hint') + '.startsWith("Added after Lightning")'));
+    check('a new bot is proactive: the switch is on, named, and says what it does', await page.eval(
+      '!' + $('#bot-proactive-row') + '.hidden && ' + $('#bot-proactive') + '.checked && ' +
+      textOf('#bot-proactive-row') + '.trim() === "Be proactive" && ' + $('#bot-proactive') + '.getAttribute("aria-describedby") === "bot-proactive-hint" && ' +
+      textOf('#bot-proactive-hint') + '.includes("buttons under its replies")'));
+    await page.click('#bot-proactive');
+    check('the switch turns off by itself, without touching the Lightning switch', await page.eval(
+      '!' + $('#bot-proactive') + '.checked && ' + $('#bot-lightning') + '.checked'));
+    await page.click('#bot-proactive');
+    check('and back on', await page.eval($('#bot-proactive') + '.checked'));
     await page.type('#bot-name', 'Study buddy');
     await page.click('#bot-colors .swatch[data-color="rose"]');
     await page.click('#bot-icons .icon-opt[data-icon="rocket"]');
@@ -719,8 +744,8 @@ async function main() {
     const marks = await page.eval('["#bot-list .bot-btn.active", "#head-bot", "#panel-avatar", "#hero-avatar"].map(s => document.querySelector(s + " svg").innerHTML)');
     check('the new bot wears its icon in the rail, the header, the chat list and on the empty page',
       marks.every((m) => m === marks[0]) && marks[0].length > 100, marks.map((m) => m.length));
-    check('and the server kept the icon, the colour and the switch', await get('/api/state').then((s) =>
-      s.bots[2].icon === 'rocket' && s.bots[2].color === 'rose' && s.bots[2].lightning === true));
+    check('and the server kept the icon, the colour and both switches', await get('/api/state').then((s) =>
+      s.bots[2].icon === 'rocket' && s.bots[2].color === 'rose' && s.bots[2].lightning === true && s.bots[2].proactive === true));
     await ask(page, 'Quiz me on fractions');
     const sent = (await calls()).pop();  // this reply's request, taken before anything else is sent
     check('a finished reply leaves "Done" on the notch for a moment', await page.eval(notch() + ' === "Done"'));
@@ -734,13 +759,243 @@ async function main() {
       '(() => { const holder = document.createElement("div"); holder.innerHTML = AetherIcons.svg("rocket", true);' +  // the page's own way of drawing it small
       ' const mark = document.querySelector("#thread .avatar.mark svg").innerHTML;' +
       ' return mark === holder.firstChild.innerHTML && mark !== ' + JSON.stringify(marks[0]) + '; })()'));
+    const buddyText = builtOnLightning('Study buddy', 'Help me revise. Ask one question at a time.');
     check('the bot builds on Lightning: Lightning\'s way of working comes first, then its own words; its model is used',
-      sent.model === 'claude-sonnet-5-5' &&
-      sent.system.startsWith(builtOnLightning('Study buddy', 'Help me revise. Ask one question at a time.') + '\n\nTo-do list:') &&
+      sent.model === 'claude-sonnet-5-5' && sent.system.startsWith(buddyText + '\n\n') &&
       sent.system.endsWith('The list right now is empty.'), sent.system.slice(0, 300));
+    check('then come the proactive rules, and last the to-do rules',
+      sent.system.startsWith(buddyText + '\n\nBe proactive:') && sent.system.includes('\n\nTo-do list:') &&
+      sent.system.indexOf('\n\nBe proactive:') < sent.system.indexOf('\n\nTo-do list:') && sent.system.includes('<next>'), sent.system.slice(0, 300));
     check('the header shows the bot and its model', await page.eval(
       textOf('#head-sub') + ' === "Study buddy · Sonnet 5.5" && ' + $('#model-select') + '.value === "claude-sonnet-5-5"'));
     await page.shot('10-bot-chat');
+
+    // ---- a proactive bot: buttons under its newest reply for what to do next
+    const buddy = (await get('/api/chats')).chats.find((c) => c.title === 'Quiz me on fractions').id;
+    const savedNext = async () => ((await get('/api/chats/' + buddy)).messages.filter((m) => m.role === 'assistant').pop() || {}).next;
+    check('replies that wrote no <next> block have no buttons, and the saved chat has no lines for them',
+      await page.eval(count('#thread .next-row') + ' === 0 && ' + count('#thread .next-btn') + ' === 0') &&
+      (await get('/api/chats/' + buddy)).messages.every((m) => !('next' in m)));
+    await ask(page, '[next] show me how');
+    await page.waitFor(count('#thread .next-btn') + ' === 3', 4000);
+    check('a reply that ends with a <next> block offers its lines as buttons under the newest reply', await page.eval(
+      nextWords + '.join("|") === "Show me an example|Make it harder|Explain it simply"'), await page.eval(nextWords));
+    check('the block itself is never part of the reply text', await page.eval(
+      '(() => { const text = ' + lastReply + '.querySelector(".md").textContent;' +
+      ' return text.includes("Here is an answer.") && !text.includes("next>") && !text.includes("Make it harder"); })()'));
+    check('the buttons sit under Copy and Regenerate, in a labelled group of real buttons', await page.eval(
+      '(() => { const row = ' + lastReply + '.querySelector(".next-row");' +
+      ' return !!row && row.previousElementSibling.classList.contains("msg-foot") && row.getAttribute("role") === "group" &&' +
+      ' row.getAttribute("aria-label") === "Ways to go on" && row.children.length === 3 &&' +
+      ' [...row.children].every((b) => b.tagName === "BUTTON" && b.type === "button" && !!b.querySelector("svg")); })()'));
+    check('the saved chat keeps the same three lines',
+      ((await savedNext()) || []).join('|') === 'Show me an example|Make it harder|Explain it simply');
+    await page.layout('next-step buttons');
+    await page.shot('10b-next-steps');
+
+    // A button sends its own words as the next message. The box, and the picture waiting in it, stay as they are.
+    await page.type('#input', 'a half-written thought');
+    await attach(image);
+    await page.waitFor($('#chips .chip') + ' && !' + $('#chips .chip.busy'));
+    await page.eval($('#thread .next-row .next-btn:nth-child(2)') + '.focus()');  // a real click gives the button the keyboard
+    await page.click('#thread .next-row .next-btn:nth-child(2)');
+    await settle(page);
+    const pressed = (await calls()).pop();
+    check('the words of the button went out as the message, without the waiting picture',
+      pressed.text === 'Make it harder' && pressed.images === 0, pressed);
+    check('the half-written text and the picture are still in the box, and the keyboard is back there', await page.eval(
+      $('#input') + '.value === "a half-written thought" && ' + count('#chips .chip') + ' === 1 && document.activeElement === ' + $('#input')));
+    check('the chat shows the button\'s words as the person\'s message, with no picture on it', await page.eval(
+      '(() => { const mine = [...document.querySelectorAll("#thread .msg.user")].pop();' +
+      ' return mine.textContent.includes("Make it harder") && !mine.querySelector(".att-row"); })()'));
+    check('only the newest reply has buttons: the old ones are gone, and the new reply wrote none', await page.eval(
+      count('#thread .next-btn') + ' === 0 && ' + lastReply + '.textContent.includes("You said: Make it harder")'));
+    await page.click('#chips .chip button');
+    await page.type('#input', '');
+
+    // A reply that is stopped keeps no buttons, even when its <next> block had been written already.
+    await page.type('#input', '[next-long] go on');
+    await page.enter();
+    await page.waitFor(lastReply + '.textContent.includes("Part 05")');
+    check('while a reply is being written there are no buttons', await page.eval(count('#thread .next-btn') + ' === 0'));
+    await page.click('#btn-send');
+    await page.waitFor(lastReply + '.querySelector(".tag.stopped")');
+    await sleep(300);
+    check('a stopped reply offers no buttons, and none are saved',
+      await page.eval(count('#thread .next-btn') + ' === 0') && (await savedNext()) === undefined);
+
+    // The same when the reply fails after its block was written.
+    await ask(page, '[next-midstream] go');
+    check('a reply that fails after writing its block shows the error and offers no buttons', await page.eval(
+      '!!' + lastReply + '.querySelector(".error-box") && ' + count('#thread .next-btn') + ' === 0') && (await savedNext()) === undefined);
+
+    // Regenerate starts the reply over: the old buttons go at once, and only what the new reply wrote comes back.
+    await ask(page, '[next-once] try me');
+    await page.waitFor(count('#thread .next-btn') + ' === 3', 4000);
+    await page.eval('[...document.querySelectorAll("#thread .act")].find(b => b.textContent === "Regenerate").click()');
+    check('Regenerate takes the old buttons away at once', await page.eval(count('#thread .next-btn') + ' === 0'));
+    await settle(page);
+    check('and the new reply, written without a block, has none', await page.eval(
+      lastReply + '.textContent.includes("Second try, no buttons.") && ' + count('#thread .next-btn') + ' === 0') &&
+      (await savedNext()) === undefined);
+
+    // A reply that is nothing but buttons is not "empty".
+    await ask(page, '[next-only] go');
+    await page.waitFor(count('#thread .next-btn') + ' === 1', 4000);
+    check('a reply that is only buttons shows them, with no "sent no text" note', await page.eval(
+      nextWords + '.join("|") === "Only button" && !' + lastReply + '.querySelector(".reply-note") && !' + lastReply + '.querySelector(".md")'),
+    await page.eval(lastReply + '.textContent'));
+
+    // To-do list and buttons in one reply: both show, and neither block is in the text.
+    await ask(page, '[todos-next] plan a board game');
+    await page.waitFor(count('#thread .next-btn') + ' === 2', 4000);
+    check('a reply that updates the to-do list and offers buttons shows both, and neither block is in the text', await page.eval(
+      nextWords + '.join("|") === "Start with the board|Pick the colour first" && ' +
+      lastReply + '.querySelector(".todo-line").textContent === "Updated the to-do list · 1 of 3 done" && ' +
+      '(() => { const text = ' + lastReply + '.querySelector(".md").textContent;' +
+      ' return text.includes("Here is the plan.") && !text.includes("<todos>") && !text.includes("next>"); })()'),
+    await page.eval(lastReply + '.textContent'));
+
+    // At most four buttons, tidied; words that look like HTML stay words; long ones wrap instead of being cut off.
+    await ask(page, '[next-many] go');
+    await page.waitFor(count('#thread .next-btn') + ' === 4', 4000);
+    check('no more than four buttons, tidied: bullets, numbers and quotes off, repeats once', await page.eval(
+      nextWords + '.join("|") === "One|Two|Three|Four"'), await page.eval(nextWords));
+    await ask(page, '[next-html] go');
+    await page.waitFor(count('#thread .next-btn') + ' === 2', 4000);
+    check('buttons whose words look like HTML stay plain text', await page.eval(
+      '(() => { const spans = [...document.querySelectorAll("#thread .next-btn span")];' +
+      ' return spans.map((s) => s.textContent).join("|") === ' + JSON.stringify(HTML_WORDS) + ' && spans.every((s) => s.children.length === 0) &&' +
+      ' !document.querySelector("#thread .next-btn img, #thread .next-btn b") && window.__injected !== true; })()'), await page.eval(nextWords));
+    await ask(page, '[next-wide] go');
+    await page.waitFor(count('#thread .next-btn') + ' === 4', 4000);
+    await page.size(420, 800);
+    await sleep(700);
+    await page.eval($('#thread') + '.scrollTop = ' + $('#thread') + '.scrollHeight');
+    await sleep(300);
+    const wide = await page.eval(`(() => {
+      const thread = document.querySelector('#thread').getBoundingClientRect();
+      const buttons = [...document.querySelectorAll('#thread .next-btn')].map((b) => {
+        const box = b.getBoundingClientRect();
+        return { left: Math.round(box.left), right: Math.round(box.right), height: Math.round(box.height), chars: b.querySelector('span').textContent.length };
+      });
+      return { thread: [Math.round(thread.left), Math.round(thread.right)], buttons };
+    })()`);
+    check('long buttons are cut at a word inside 80 characters, and a short one stays short', wide.buttons.map((b) => b.chars).join() === '76,75,9,74', wide);
+    check('on a 420 px window every button stays inside the chat, and the long ones wrap instead of being cut off',
+      wide.buttons.length === 4 && wide.buttons.every((b) => b.left >= wide.thread[0] && b.right <= wide.thread[1]) &&
+      [0, 1, 3].every((i) => wide.buttons[i].height >= wide.buttons[2].height + 14), wide);
+    await page.layout('next-step buttons, 420 wide');
+    await page.shot('10c-next-steps-narrow');
+    await page.size(1280, 820);
+    await sleep(600);
+
+    // The page looks at a reply's buttons again before showing them, because a chat file can be edited by hand or
+    // come from another version. Each case below rewrites the newest reply in the saved chat, opens the chat
+    // again, and looks at what the page makes of it. The file is put back at the end.
+    const buddyFile = path.join(data, 'chats', buddy + '.json');
+    const buddyOriginal = fs.readFileSync(buddyFile, 'utf8');
+    const shownBefore = await page.eval(nextWords);
+    const rewriteNewest = async (change) => {
+      const doc = JSON.parse(buddyOriginal);
+      change(doc.messages.filter((m) => m.role === 'assistant').pop());
+      fs.writeFileSync(buddyFile, JSON.stringify(doc));
+      await page.click('.chat-item[data-id="' + buddy + '"]');
+      await sleep(500);
+    };
+    await rewriteNewest((m) => { m.next = ['Hand one', 'Hand two']; });
+    check('a chat file edited by hand to list two lines shows two buttons (so the edits below do reach the page)',
+      await page.eval(nextWords + '.join("|") === "Hand one|Hand two"'), await page.eval(nextWords));
+    await rewriteNewest((m) => { m.next = ['Hand one', 'Hand two']; m.stopped = true; });
+    check('a stopped reply shows no buttons, even when its file lists some', await page.eval(
+      count('#thread .next-btn') + ' === 0 && !!' + lastReply + '.querySelector(".tag.stopped")'));
+    await rewriteNewest((m) => { m.next = ['Hand one', 'Hand two']; m.error = 'The service is busy.'; m.errorKind = 'server'; });
+    check('and neither does a failed reply', await page.eval(
+      count('#thread .next-btn') + ' === 0 && !!' + lastReply + '.querySelector(".error-box")'));
+    await rewriteNewest((m) => { m.next = 'Just words, not a list'; });
+    check('and a file where <next> is not a list shows no buttons and breaks nothing', await page.eval(
+      count('#thread .next-btn') + ' === 0 && ' + count('#thread .next-row') + ' === 0 && !!' + lastReply + '.querySelector(".md")'));
+    await rewriteNewest((m) => {
+      m.next = ['  One  ', 'Two\n\nthree', '', 5, null, { a: 1 }, 'x'.repeat(200), 'One', 'Four', 'Five', 'Six'];
+    });
+    check('and a long, untidy list is tidied again: one line each, no repeats, at most four, at most 80 characters',
+      await page.eval(nextWords + '.join("|") === ' + JSON.stringify('One|Two three|' + 'x'.repeat(80) + '|Four')), await page.eval(nextWords));
+    await page.size(420, 800);
+    await sleep(700);
+    const crowd = await page.eval(`(() => {
+      const thread = document.querySelector('#thread').getBoundingClientRect();
+      return [...document.querySelectorAll('#thread .next-btn')].map((b) => {
+        const box = b.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(b.querySelector('span'));
+        const words = range.getBoundingClientRect();
+        return { chars: b.querySelector('span').textContent.length, inside: box.left >= thread.left && box.right <= thread.right,
+                 over: Math.round(words.right - box.right), tall: Math.round(words.height) };
+      });
+    })()`);
+    check('a word of 80 letters with no gaps breaks into lines inside its button on a 420 px window',
+      crowd.length === 4 && crowd.every((b) => b.inside && b.over <= 0) && crowd[2].chars === 80 && crowd[2].tall > 30, crowd);
+    await page.size(1280, 820);
+    await sleep(600);
+    fs.writeFileSync(buddyFile, buddyOriginal);
+    await page.click('.chat-item[data-id="' + buddy + '"]');
+    await sleep(500);
+    check('with the chat file put back, the four buttons that were there before are back',
+      await page.eval(nextWords + '.join("|") === ' + JSON.stringify(shownBefore.join('|'))) && shownBefore.length === 4, shownBefore);
+
+    // With no key, a button does what the message box does: Settings open, and nothing is sent.
+    await page.click('#btn-settings');
+    await page.click('#tab-claude');
+    await page.click('#key-forget');
+    await page.waitFor('!' + $('#confirm') + '.hidden');
+    await page.click('#confirm-ok');
+    await page.waitFor(textOf('#key-msg') + ' === "The key was forgotten."');
+    await page.escape();
+    await page.waitFor($('#settings') + '.hidden');
+    const askedBefore = (await calls()).length;
+    const mineBefore = await page.eval(count('#thread .msg.user'));
+    await page.eval(`(() => {
+      window.__sent = 0;
+      window.__realFetch = window.fetch;
+      window.fetch = function (url, options) {
+        if (String(url).endsWith('/messages') && options && options.method === 'POST') window.__sent++;
+        return window.__realFetch.apply(this, arguments);
+      };
+      return true;
+    })()`);
+    await page.click('#thread .next-row .next-btn:nth-child(1)');
+    await sleep(500);
+    check('a button pressed with no key opens Settings, asks for the key, and sends nothing', await page.eval(
+      '!' + $('#settings') + '.hidden && ' + textOf('#key-msg') + '.includes("Add your API key") && window.__sent === 0 && ' +
+      count('#thread .msg.user') + ' === ' + mineBefore + ' && ' + count('#thread .next-btn') + ' === 4') &&
+      (await calls()).length === askedBefore);
+    await page.type('#key-input', 'sk-ant-test-ui-probe-0123456789abcdef');
+    await page.click('#key-save');
+    await page.waitFor(textOf('#key-msg') + ' === "Key saved on this PC."');
+    await page.escape();
+    await page.waitFor($('#settings') + '.hidden');
+    await page.eval('(() => { window.fetch = window.__realFetch; return true; })()');
+
+    // The switch in the editor: off, the rules stay home; on again, they go out again.
+    await page.click('#panel-edit');
+    await page.waitFor('!' + $('#bot-editor') + '.hidden');
+    check('the editor opens on the bot\'s own switch: proactive', await page.eval($('#bot-proactive') + '.checked'));
+    await page.click('#bot-proactive');
+    await page.click('#bot-save');
+    await page.waitFor($('#bot-editor') + '.hidden');
+    check('switching it off is kept', (await get('/api/state')).bots[2].proactive === false);
+    await ask(page, 'Quiz me again');
+    const quiet = (await calls()).pop();
+    check('a bot that is not proactive sends no proactive rules, and keeps the rest of its text',
+      quiet.system.startsWith(buddyText + '\n\nTo-do list:') && !quiet.system.includes('Be proactive:') && !quiet.system.includes('<next>'),
+      quiet.system.slice(0, 300));
+    await page.click('#panel-edit');
+    await page.waitFor('!' + $('#bot-editor') + '.hidden');
+    check('and the editor shows it off the next time', await page.eval('!' + $('#bot-proactive') + '.checked'));
+    await page.click('#bot-proactive');
+    await page.click('#bot-save');
+    await page.waitFor($('#bot-editor') + '.hidden');
+    check('switching it back on is kept', (await get('/api/state')).bots[2].proactive === true);
 
     // ---- Lightning's own instructions can be changed and put back
     await page.click('#bot-list .bot-btn:nth-child(1)');
@@ -755,6 +1010,9 @@ async function main() {
     check('Lightning has no "Build on Lightning" switch, it is the base, and its hint is the plain one', await page.eval(
       $('#bot-lightning-row') + '.hidden && ' + $('#bot-lightning-hint') + '.hidden && ' +
       textOf('#bot-instructions-hint') + '.startsWith("What this bot is told")'));
+    check('but Lightning can be proactive: its "Be proactive" switch is there, and on', await page.eval(
+      '!' + $('#bot-proactive-row') + '.hidden && ' + $('#bot-proactive') + '.checked') &&
+      (await get('/api/state')).bots[0].proactive === true);
     await page.shot('11-edit-lightning');
     await page.type('#bot-instructions', 'Just be brief.');
     check('"Put back the original" appears once changed', await page.eval('!' + $('#bot-restore') + '.hidden'));

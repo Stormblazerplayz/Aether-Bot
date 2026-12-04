@@ -15,6 +15,7 @@ Markers in the last user message choose what /api/chat does:
   [todos]        a reply with a <todos> block, in small pieces
   [todos-more]   a second list that keeps one task and changes the rest
   [todos-clear]  an empty <todos> block
+  [next]         a reply that ends with a <next> block (buttons), in small pieces
   [memory]       500: the model needs more memory than there is
   [midstream]    a piece, then an error line (the runner crashed)
   [drop]         a piece, then the connection is cut
@@ -30,6 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 THINK_PIECES = ["<thi", "nk>SECRET", "-THOUGHT</th", "ink>\n\n", "The answer ", "is 42."]
 TODO_TEXT = "Here is the plan.\n\n<todos>\n- [ ] Draw the board\n- [ ] Pick a colour\n- [x] Read the rules\n</todos>"
 TODO_MORE = "Done with the first one.\n<todos>\n- [x] Draw the board\n- [ ] Pick a colour\n- [ ] Show the score\n</todos>"
+NEXT_TEXT = "Here is an answer.\n\n<next>\n- Show me an example\n- Make it harder\n- Explain it simply\n</next>"
 
 
 def canonical(name):
@@ -236,6 +238,9 @@ class FakeOllama:
             elif "[todos]" in text:
                 for i in range(0, len(TODO_TEXT), 4):
                     piece(TODO_TEXT[i:i + 4], 0)
+            elif "[next]" in text:
+                for i in range(0, len(NEXT_TEXT), 4):
+                    piece(NEXT_TEXT[i:i + 4], 0)
             elif "[length]" in text:
                 piece("This reply was cut")
                 reason = "length"

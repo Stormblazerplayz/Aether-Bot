@@ -17,6 +17,7 @@
 #include "json.h"
 #include "local_ai.h"
 #include "messages.h"
+#include "proactive.h"
 #include "sha256.h"
 #include "store.h"
 #include "todos.h"
@@ -300,13 +301,38 @@ static void test_bots(const fs::path& dir) {
     std::error_code ec;
     CHECK(fs::exists(dir / "bots.json", ec));
 
-    Json mine = store.create_bot("Mine", "rose", "palette", "claude-opus-5-5", true, Json("Be kind."));
+    // Both built-in bots work ahead of the person to begin with.
+    CHECK(roster.items()[0].at("proactive").is_bool() && roster.items()[0].at("proactive").boolean());
+    CHECK(roster.items()[1].at("proactive").is_bool() && roster.items()[1].at("proactive").boolean());
+
+    Json mine = store.create_bot("Mine", "rose", "palette", "claude-opus-5-5", true, true, Json("Be kind."));
     CHECK(store.bots().size() == 3);
     CHECK(mine.at("lightning").is_bool() && mine.at("lightning").boolean());
+    CHECK(mine.at("proactive").is_bool() && mine.at("proactive").boolean());
     CHECK(store.find_bot(mine.get_str("id"))->at("lightning").boolean());
     store.update_bot(mine.get_str("id"), [](Json& b) { b.set("lightning", false); });
     CHECK(!store.find_bot(mine.get_str("id"))->at("lightning").boolean());
+    CHECK(store.find_bot(mine.get_str("id"))->at("proactive").boolean());  // the other switch is not touched
     store.update_bot(mine.get_str("id"), [](Json& b) { b.set("lightning", true); });
+    store.update_bot(mine.get_str("id"), [](Json& b) { b.set("proactive", false); });
+    CHECK(!store.find_bot(mine.get_str("id"))->at("proactive").boolean());
+    CHECK(store.find_bot(mine.get_str("id"))->at("lightning").boolean());
+    {
+        Store again(dir);  // both switches are kept across a restart
+        CHECK(!again.find_bot(mine.get_str("id"))->at("proactive").boolean());
+        CHECK(again.find_bot(mine.get_str("id"))->at("lightning").boolean());
+    }
+    store.update_bot(mine.get_str("id"), [](Json& b) { b.set("proactive", true); });
+    // The two switches do not get swapped on the way in, whichever way round they are.
+    Json calm = store.create_bot("Calm", "aqua", "book", "claude-haiku-5-5", true, false, Json());
+    CHECK(calm.at("lightning").boolean() && !calm.at("proactive").boolean());
+    CHECK(store.find_bot(calm.get_str("id"))->at("lightning").boolean() && !store.find_bot(calm.get_str("id"))->at("proactive").boolean());
+    Json plain = store.create_bot("Plain", "aqua", "book", "claude-haiku-5-5", false, true, Json());
+    CHECK(!plain.at("lightning").boolean() && plain.at("proactive").boolean());
+    CHECK(!store.find_bot(plain.get_str("id"))->at("lightning").boolean() && store.find_bot(plain.get_str("id"))->at("proactive").boolean());
+    store.delete_bot(calm.get_str("id"));
+    store.delete_bot(plain.get_str("id"));
+    CHECK(store.bots().size() == 3);
     CHECK(mine.get_str("icon") == "palette");
     CHECK(store.find_bot(mine.get_str("id"))->get_str("icon") == "palette");
     CHECK(store.find_bot(mine.get_str("id"))->get_str("instructions") == "Be kind.");
@@ -374,6 +400,31 @@ static void test_bots(const fs::path& dir) {
     CHECK(roster.items()[4].at("lightning").is_bool() && roster.items()[4].at("lightning").boolean());   // asked on
     CHECK(roster.items()[5].at("lightning").is_bool() && roster.items()[5].at("lightning").boolean());   // odd: default
     CHECK(roster.items()[6].at("lightning").is_bool() && roster.items()[6].at("lightning").boolean());   // odd: default
+
+    // A bot saved before the proactive switch existed works ahead of the person, the built-ins too. An explicit
+    // true or false is kept (Lightning may be switched off like any other); anything else is the default.
+    write_file_atomic(dir / "bots.json",
+                      R"({"bots":[{"id":"00000000000000000000000000000001","name":"Lightning","proactive":false},)"
+                      R"({"id":"00000000000000000000000000000002","name":"Claude"},)"
+                      R"({"id":"0000000000000000000000000000000a","name":"Old"},)"
+                      R"({"id":"0000000000000000000000000000000b","name":"Off","proactive":false},)"
+                      R"({"id":"0000000000000000000000000000000c","name":"On","proactive":true},)"
+                      R"({"id":"0000000000000000000000000000000d","name":"Odd","proactive":"no"},)"
+                      R"({"id":"0000000000000000000000000000000e","name":"Number","proactive":0},)"
+                      R"({"id":"0000000000000000000000000000000f","name":"Null","proactive":null}]})");
+    roster = store.bots();
+    CHECK(roster.size() == 8);
+    CHECK(roster.items()[0].at("proactive").is_bool() && !roster.items()[0].at("proactive").boolean());  // asked off
+    for (size_t i = 1; i < roster.size(); ++i) CHECK(roster.items()[i].at("proactive").is_bool());       // always a real bool
+    CHECK(roster.items()[1].at("proactive").boolean());   // Claude: default on
+    CHECK(roster.items()[2].at("proactive").boolean());   // old: default on
+    CHECK(!roster.items()[3].at("proactive").boolean());  // asked off
+    CHECK(roster.items()[4].at("proactive").boolean());   // asked on
+    CHECK(roster.items()[5].at("proactive").boolean());   // odd: default
+    CHECK(roster.items()[6].at("proactive").boolean());   // odd: default
+    CHECK(roster.items()[7].at("proactive").boolean());   // null: default
+    // The Lightning switch is not read from the proactive one, nor the other way round.
+    CHECK(roster.items()[2].at("lightning").boolean() && roster.items()[3].at("lightning").boolean());
 
     // A damaged file is kept aside, not overwritten.
     write_file_atomic(dir / "bots.json", "{oops");
@@ -911,7 +962,7 @@ static Cut run_filter(TagFilter filter, const std::vector<std::string>& pieces, 
 
 struct FilterCase {
     const char* name;
-    bool think;  // the <think> filter instead of the <todos> one
+    int kind;  // 0 the <todos> filter, 1 the <think> filter, 2 the <next> filter
     std::string text;
     bool done;
     Cut want;
@@ -947,9 +998,27 @@ static void test_tag_filter() {
         {"thinking is cut anywhere in a line", true, "Well <think>secret</think> done", true, {"Well done", {"secret"}}},
         {"thinking first", true, "<think>secret</think>\n\nAnswer", true, {"Answer", {"secret"}}},
         {"thinking never closed", true, "<think>still going", false, {"", {}}},
+        {"a next tag is not a todos tag", false, "<next>\n- x\n</next>", true, {"<next>\n- x\n</next>", {}}},
+        {"next block at the end", 2, "Done.\n\n<next>\n- Show me an example\n- Make it harder\n</next>", true,
+         {"Done.\n\n", {"\n- Show me an example\n- Make it harder\n"}}},
+        {"next block in the middle", 2, "A\n<next>\n- x\n</next>\nB", true, {"A\nB", {"\n- x\n"}}},
+        {"next block only", 2, "<next>\n- x\n</next>", true, {"", {"\n- x\n"}}},
+        {"blank space after a next block goes", 2, "<next>\n- x\n</next>\n\n  Answer", true, {"Answer", {"\n- x\n"}}},
+        {"upper case next tags", 2, "<NEXT>\n- x\n</Next>", true, {"", {"\n- x\n"}}},
+        {"empty next block", 2, "Done.\n<next></next>", true, {"Done.\n", {""}}},
+        {"two next blocks", 2, "A\n<next>\n- a\n</next>\nB\n<next>\n- b\n</next>\nC", true,
+         {"A\nB\nC", {"\n- a\n", "\n- b\n"}}},
+        {"next mention inside a sentence", 2, "Use the <next> tag, like <next>this</next> in a sentence.", true,
+         {"Use the <next> tag, like <next>this</next> in a sentence.", {}}},
+        {"a todos tag is not a next tag", 2, "<todos>\n- [ ] x\n</todos>", true, {"<todos>\n- [ ] x\n</todos>", {}}},
+        {"half a next tag at the end is let go", 2, "Hello <ne", true, {"Hello <ne", {}}},
+        {"next never closed, reply ended", 2, "Start\n<next>\n- x", true, {"Start\n", {"\n- x"}}},
+        {"next never closed, reply stopped", 2, "Start\n<next>\n- x", false, {"Start\n", {}}},
     };
     for (const FilterCase& c : cases) {
-        const auto make = [&] { return c.think ? make_think_filter() : make_todo_filter(); };
+        const auto make = [&] {
+            return c.kind == 1 ? make_think_filter() : c.kind == 2 ? make_next_filter() : make_todo_filter();
+        };
         const Cut whole = run_filter(make(), {c.text}, c.done);
         if (!(whole == c.want)) std::printf("  case '%s': got [%s] and %zu blocks\n", c.name, whole.shown.c_str(), whole.blocks.size());
         CHECK(whole == c.want);
@@ -982,6 +1051,183 @@ static void test_tag_filter() {
     filter.feed("a\n<todos>\n- [ ] x\n</todos>");
     CHECK(filter.finish(true).empty() && filter.finish(true).empty());
     CHECK(filter.blocks().size() == 1);
+    TagFilter again = make_next_filter();
+    again.feed("a\n<next>\n- x\n</next>");
+    CHECK(again.finish(true).empty() && again.finish(true).empty());
+    CHECK(again.blocks().size() == 1);
+}
+
+// A reply goes through the to-do filter and then, whatever that lets through, the <next> filter (run_turn does it
+// the same way). Whatever way the pieces fall, the person sees the same text and both blocks are found.
+struct Chain {
+    std::string shown;
+    std::vector<std::string> todos;
+    std::vector<std::string> next;
+    bool operator==(const Chain& other) const {
+        return shown == other.shown && todos == other.todos && next == other.next;
+    }
+};
+
+static Chain run_chain(const std::vector<std::string>& pieces, bool done) {
+    TagFilter todo = make_todo_filter();
+    TagFilter next = make_next_filter();
+    Chain out;
+    for (const std::string& piece : pieces) out.shown += next.feed(todo.feed(piece));
+    out.shown += next.feed(todo.finish(done));
+    out.shown += next.finish(done);
+    out.todos = todo.blocks();
+    out.next = next.blocks();
+    return out;
+}
+
+struct ChainCase {
+    const char* name;
+    std::string text;
+    bool done;
+    Chain want;
+};
+
+static void test_both_filters() {
+    const std::vector<ChainCase> cases = {
+        {"to-dos then next", "Here you go.\n\n<todos>\n- [ ] a\n</todos>\n<next>\n- b\n</next>", true,
+         {"Here you go.\n\n", {"\n- [ ] a\n"}, {"\n- b\n"}}},
+        {"next then to-dos", "Here you go.\n\n<next>\n- b\n</next>\n<todos>\n- [ ] a\n</todos>", true,
+         {"Here you go.\n\n", {"\n- [ ] a\n"}, {"\n- b\n"}}},
+        {"on one line after each other", "A\n<todos>\n- [ ] a\n</todos><next>\n- b\n</next>", true,
+         {"A\n", {"\n- [ ] a\n"}, {"\n- b\n"}}},
+        {"a space between them", "A\n<todos>\n- [ ] a\n</todos> <next>\n- b\n</next>", true,
+         {"A\n", {"\n- [ ] a\n"}, {"\n- b\n"}}},
+        {"text between them", "A\n<next>\n- b\n</next>\nMiddle\n<todos>\n- [ ] a\n</todos>\nEnd", true,
+         {"A\nMiddle\nEnd", {"\n- [ ] a\n"}, {"\n- b\n"}}},
+        {"an empty to-do block", "<todos></todos><next>\n- b\n</next>", true, {"", {""}, {"\n- b\n"}}},
+        {"only a to-do block", "Plan\n<todos>\n- [ ] a\n</todos>", true, {"Plan\n", {"\n- [ ] a\n"}, {}}},
+        {"only a next block", "Answer\n<next>\n- b\n</next>", true, {"Answer\n", {}, {"\n- b\n"}}},
+        {"neither", "Just text with <todos> and <next> in a sentence.", true,
+         {"Just text with <todos> and <next> in a sentence.", {}, {}}},
+        {"a mention then a real block", "Use <next> in text.\n<todos>\n- [ ] a\n</todos>", true,
+         {"Use <next> in text.\n", {"\n- [ ] a\n"}, {}}},
+        {"next left open, reply ended", "A\n<todos>\n- [ ] a\n</todos>\n<next>\n- b", true,
+         {"A\n", {"\n- [ ] a\n"}, {"\n- b"}}},
+        {"next left open, reply stopped", "A\n<todos>\n- [ ] a\n</todos>\n<next>\n- b", false,
+         {"A\n", {"\n- [ ] a\n"}, {}}},
+        {"both blocks cut off, reply stopped", "A\n<next>\n- b\n</next>\n<todos>\n- [ ] a", false,
+         {"A\n", {}, {"\n- b\n"}}},
+    };
+    for (const ChainCase& c : cases) {
+        const Chain whole = run_chain({c.text}, c.done);
+        if (!(whole == c.want)) {
+            std::printf("  case '%s': got [%s], %zu to-do blocks, %zu next blocks\n", c.name, whole.shown.c_str(),
+                        whole.todos.size(), whole.next.size());
+        }
+        CHECK(whole == c.want);
+        size_t bad_two = 0, bad_three = 0;
+        for (size_t i = 0; i <= c.text.size(); ++i) {
+            if (!(run_chain({c.text.substr(0, i), c.text.substr(i)}, c.done) == c.want)) ++bad_two;
+            for (size_t j = i; j <= c.text.size(); ++j) {
+                if (!(run_chain({c.text.substr(0, i), c.text.substr(i, j - i), c.text.substr(j)}, c.done) == c.want)) {
+                    ++bad_three;
+                }
+            }
+        }
+        std::vector<std::string> single;
+        for (char ch : c.text) single.push_back(std::string(1, ch));
+        const bool one_by_one = run_chain(single, c.done) == c.want;
+        if (bad_two || bad_three || !one_by_one) {
+            std::printf("  case '%s': %zu bad two-piece cuts, %zu bad three-piece cuts, one by one %s\n", c.name, bad_two,
+                        bad_three, one_by_one ? "ok" : "BAD");
+        }
+        CHECK(bad_two == 0);
+        CHECK(bad_three == 0);
+        CHECK(one_by_one);
+    }
+}
+
+// ---------------------------------------------------------------- proactive bots
+
+static void test_proactive() {
+    // The buttons in a block: one per line.
+    CHECK(parse_next_block("\n- Show me an example\n- Make it harder\n") == NextList({"Show me an example", "Make it harder"}));
+    CHECK(parse_next_block("\r\n- A\r\n- B\r\n") == NextList({"A", "B"}));
+    CHECK(parse_next_block("").empty());
+    CHECK(parse_next_block("\n\n  \n").empty());
+    // Every way a small model writes a line.
+    CHECK(parse_next_block("* Star\n+ Plus\n\xE2\x80\xA2 Bullet\n1. Numbered\n") == NextList({"Star", "Plus", "Bullet", "Numbered"}));
+    CHECK(parse_next_block("2) Paren\n**Bold**\nPlain line\n\t- Indented\n") == NextList({"Paren", "Bold", "Plain line", "Indented"}));
+    CHECK(parse_next_block("- [ ] Ticked\n- [x] Done\n~~Struck~~\n") == NextList({"Ticked", "Done", "Struck"}));
+    // Headings, fences and rules are not buttons.
+    CHECK(parse_next_block("Next steps:\n```\n- A\n```\n---\n***\n___\n") == NextList({"A"}));
+    // Quotes round a whole line come off; quotes inside the words stay.
+    CHECK(parse_next_block("\"Quoted\"\n'Single'\n\xE2\x80\x9C" "Curly\xE2\x80\x9D\n`Code`\n") ==
+          NextList({"Quoted", "Single", "Curly", "Code"}));
+    CHECK(parse_next_block("- \"Make it harder\"\n- \xC2\xAB" "Guillemets\xC2\xBB\n- \xE2\x80\x98" "Curly single\xE2\x80\x99\n") ==
+          NextList({"Make it harder", "Guillemets", "Curly single"}));
+    CHECK(parse_next_block("\"a\" and \"b\"\n") == NextList({"\"a\" and \"b\""}));
+    CHECK(parse_next_block("It's fine\n'90s music\n\"half\n") == NextList({"It's fine", "'90s music", "\"half"}));
+    CHECK(parse_next_block("\"  spaced  \"\n") == NextList({"spaced"}));
+    // Lines with no words in them are not buttons.
+    CHECK(parse_next_block("\"\n...\n?\n- ok\n>\n") == NextList({"ok"}));
+    // At most four, 80 characters each, whole characters only, and a repeat (in any letter case) is dropped.
+    CHECK(kMaxNext == 4 && kMaxNextChars == 80);
+    CHECK(parse_next_block("- a1\n- a2\n- a3\n- a4\n- a5\n- a6\n") == NextList({"a1", "a2", "a3", "a4"}));
+    CHECK(parse_next_block("- a1\n- A1\n- a1\n- a2\n- a3\n- a4\n- a5\n") == NextList({"a1", "a2", "a3", "a4"}));
+    CHECK(parse_next_block("- Same\n- same  \n- SAME\n- Other\n") == NextList({"Same", "Other"}));
+    CHECK(parse_next_block("- a  b\n- A B\n- a\xC2\xA0" "b\n") == NextList({"a b"}));
+    CHECK(parse_next_block("- " + std::string(200, 'x') + "\n") == NextList({std::string(80, 'x')}));
+    CHECK(parse_next_block("- " + std::string(79, 'x') + " " + std::string(10, 'y') + "\n") == NextList({std::string(79, 'x')}));  // no stray space
+    CHECK(parse_next_block("\"" + std::string(100, 'y') + "\"\n") == NextList({std::string(80, 'y')}));  // quotes go before the cut
+    std::string accents;
+    for (int i = 0; i < 200; ++i) accents += "\xC3\xA9";
+    NextList cut_accents = parse_next_block("- " + accents + "\n");
+    CHECK(cut_accents.size() == 1 && cut_accents[0].size() == 160 && utf8_count(cut_accents[0]) == 80);
+    // A long line stops at a space when that gives up only a word or so, so a button never ends in half a word.
+    CHECK(parse_next_block("- Walk me through the whole plan one small step at a time, and stop after each step so I can check it first\n") ==
+          NextList({"Walk me through the whole plan one small step at a time, and stop after each"}));
+    CHECK(parse_next_block("- " + std::string(60, 'w') + " " + std::string(30, 'x') + "\n") == NextList({std::string(60, 'w')}));
+    CHECK(parse_next_block("- " + std::string(60, 'w') + ", " + std::string(30, 'x') + "\n") == NextList({std::string(60, 'w')}));  // no comma left
+    CHECK(parse_next_block("- " + std::string(50, 'w') + " " + std::string(40, 'x') + "\n") ==
+          NextList({std::string(50, 'w') + " " + std::string(29, 'x')}));  // a long word is cut where it is
+    CHECK(parse_next_block("- " + std::string(70, 'w') + " " + std::string(9, 'x') + " " + std::string(5, 'y') + "\n") ==
+          NextList({std::string(70, 'w') + " " + std::string(9, 'x')}));  // the cut falls on a space: all 80 stay
+    CHECK(parse_next_block("- " + std::string(65, 'w') + " " + std::string(14, 'x') + "\n") ==
+          NextList({std::string(65, 'w') + " " + std::string(14, 'x')}));  // exactly 80: nothing is cut
+    std::string accent_word_a;
+    std::string accent_word_b;
+    for (int i = 0; i < 60; ++i) accent_word_a += "\xC3\xA9";
+    for (int i = 0; i < 30; ++i) accent_word_b += "\xC3\xA9";
+    CHECK(parse_next_block("- " + accent_word_a + " " + accent_word_b + "\n") == NextList({accent_word_a}));  // whole characters
+    // The same words are the same button wherever the cut falls.
+    CHECK(parse_next_block("- " + std::string(60, 'w') + " " + std::string(30, 'x') + "\n- " + std::string(60, 'W') + " " +
+                           std::string(25, 'z') + "\n") == NextList({std::string(60, 'w')}));
+    // Hidden characters never reach a button.
+    CHECK(parse_next_block("- a\xE2\x80\xAE" "b\x1b\n- c\xE2\x80\x8B" "d\n") == NextList({"ab", "cd"}));
+
+    Json written = next_to_json({"a", "b"});
+    CHECK(written.is_array() && written.size() == 2 && written.items()[0].is_string() && written.items()[1].str() == "b");
+    CHECK(next_to_json({}).is_array() && next_to_json({}).size() == 0);
+
+    // What a bot is told. Off only when the switch says so.
+    Json bot = Json::object();
+    bot.set("proactive", true);
+    const std::string rules = proactive_instructions(bot);
+    CHECK(rules.rfind("Be proactive:", 0) == 0);
+    CHECK(rules.find("<next>\n- Show me an example\n- Make it harder\n</next>") != std::string::npos);
+    CHECK(rules.find("<todos>") != std::string::npos);  // it says where the block goes relative to the other one
+    CHECK(rules.find('\r') == std::string::npos);
+    CHECK(!rules.empty() && rules.back() != '\n');
+    CHECK(rules.size() < 1700);  // small models on this PC read it on every turn
+    bot.set("proactive", false);
+    CHECK(proactive_instructions(bot).empty());
+    for (const Json& other : {Json(), Json("no"), Json("false"), Json(0), Json(1)}) {
+        bot.set("proactive", other);
+        CHECK(proactive_instructions(bot) == rules);
+    }
+    CHECK(proactive_instructions(Json::object()) == rules);
+    CHECK(proactive_instructions(Json()) == rules);
+    // The example in the rules is a block the filter understands.
+    TagFilter example = make_next_filter();
+    const std::string left = example.feed(rules) + example.finish(true);
+    CHECK(example.blocks().size() == 1 && parse_next_block(example.blocks()[0]) == NextList({"Show me an example", "Make it harder"}));
+    CHECK(left.find("Show me an example") == std::string::npos && left.find("Never mention the block") != std::string::npos);
 }
 
 // ---------------------------------------------------------------- Local AI
@@ -1203,6 +1449,8 @@ int main() {
     test_todo_blocks();
     test_todo_json();
     test_tag_filter();
+    test_both_filters();
+    test_proactive();
     test_local_rules();
     test_local_http_pieces();
     test_clean_line();

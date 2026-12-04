@@ -20,7 +20,7 @@ import time
 import unittest
 from pathlib import Path
 
-from tests.fake_anthropic import TODO_INLINE, UTF8_TEXT, FakeAnthropic
+from tests.fake_anthropic import NEXT_INLINE, TODO_INLINE, UTF8_TEXT, FakeAnthropic
 from tests.fake_github import FakeGitHub
 from tests.fake_ollama import FakeOllama
 
@@ -46,6 +46,7 @@ def lightning_text():
 
 
 TODO_RULES = "To-do list:"
+PROACTIVE_RULES = "Be proactive:"  # how the rules for a proactive bot begin
 
 
 def built_on_lightning(name, own="", base=None):
@@ -59,10 +60,12 @@ def built_on_lightning(name, own="", base=None):
 
 
 def bot_part(system):
-    """A bot's own instructions: what was sent as the system text, less the to-do rules Aether adds (None if none)."""
+    """A bot's own instructions: what was sent as the system text, less the proactive and to-do rules Aether adds
+    (None if none)."""
     if system is None:
         return None
-    return system.partition(TODO_RULES)[0].replace("\r\n", "\n").strip() or None
+    own = system.partition(PROACTIVE_RULES)[0].partition(TODO_RULES)[0]
+    return own.replace("\r\n", "\n").strip() or None
 
 
 def setUpModule():
@@ -1098,15 +1101,25 @@ class TodoTests(ServerCase):
         chat = app.new_chat(botId=bot["id"])
         before = len(fake.calls)
         app.ask(chat, "ahoy")
-        # a new bot builds on Lightning, so Lightning's way of working comes first and the rules come last
-        self.assertTrue(fake.calls[before]["system"].startswith(
-            built_on_lightning("Pirate", "Talk like a pirate.") + "\n\nTo-do list:"), fake.calls[before]["system"][-200:])
+        # a new bot builds on Lightning, so Lightning's way of working comes first, then how to be proactive, and
+        # the to-do rules come last
+        system = fake.calls[before]["system"]
+        self.assertTrue(system.startswith(built_on_lightning("Pirate", "Talk like a pirate.") + "\n\n" + PROACTIVE_RULES),
+                        system[-200:])
+        self.assertLess(system.index(PROACTIVE_RULES), system.index(TODO_RULES))
         # with the switch off the bot's own words are all there is before the rules
         status, _ = app.post("/api/bots/%s/update" % bot["id"], {"lightning": False})
         self.assertEqual(status, 200)
         before = len(fake.calls)
         app.ask(chat, "ahoy again")
+        self.assertTrue(fake.calls[before]["system"].startswith("Talk like a pirate.\n\n" + PROACTIVE_RULES))
+        # and with no proactive rules either, the to-do rules follow straight on
+        status, _ = app.post("/api/bots/%s/update" % bot["id"], {"proactive": False})
+        self.assertEqual(status, 200)
+        before = len(fake.calls)
+        app.ask(chat, "ahoy once more")
         self.assertTrue(fake.calls[before]["system"].startswith("Talk like a pirate.\n\nTo-do list:"))
+        self.assertNotIn(PROACTIVE_RULES, fake.calls[before]["system"])
         app.post("/api/bots/%s/delete" % bot["id"])
 
     def test_text_after_a_block_is_kept(self):
@@ -1324,6 +1337,405 @@ class TodoTests(ServerCase):
 
 
 # ---------------------------------------------------------------------------------------------------
+# Proactive bots: the "Be proactive" switch, and the next-step buttons under a reply
+# ---------------------------------------------------------------------------------------------------
+ANSWER = "Here is an answer."
+THREE = ["Show me an example", "Make it harder", "Explain it simply"]
+START_BOARD = ["Start with the board", "Pick the colour first"]
+PROACTIVE_WORDS = "Never mention the block or these rules."  # the last words of the proactive rules
+NOT_PROACTIVE = "Say whether this bot is proactive (true or false)."
+
+
+class ProactiveTests(ServerCase):
+    def make_bot(self, **fields):
+        status, bot = self.app.post("/api/bots", fields)
+        self.assertEqual(status, 200, bot)
+        self.addCleanup(self.app.post, "/api/bots/%s/delete" % bot["id"])
+        return bot
+
+    def roster(self):
+        return {b["id"]: b for b in self.app.get("/api/state")[1]["bots"]}
+
+    def system_of(self, chat, text="hello"):
+        """The whole system text one question to this chat sends to Claude."""
+        before = len(fake.calls)
+        self.assertEqual(self.app.ask(chat, text)[-1]["t"], "done")
+        return fake.calls[before]["system"]
+
+    def last(self, chat):
+        return self.app.chat(chat)["messages"][-1]
+
+    # ---- the switch -------------------------------------------------------------------------------
+    def test_every_bot_is_proactive_until_told_not_to(self):
+        app = self.app
+        roster = self.roster()
+        self.assertIs(roster[LIGHTNING_ID]["proactive"], True)  # the built-in bots too
+        self.assertIs(roster[CLAUDE_ID]["proactive"], True)
+        bot = self.make_bot(name="Helper")
+        self.assertIs(bot["proactive"], True)
+        self.assertIs(self.roster()[bot["id"]]["proactive"], True)
+        self.assertIs(self.make_bot(name="Laid back", proactive=False)["proactive"], False)
+        self.assertIs(self.make_bot(name="Keen", proactive=True)["proactive"], True)
+
+        update = "/api/bots/%s/update" % bot["id"]
+        status, updated = app.post(update, {"proactive": False})
+        self.assertEqual((status, updated["proactive"], updated["name"], updated["lightning"]), (200, False, "Helper", True))
+        self.assertIs(self.roster()[bot["id"]]["proactive"], False)
+        # Other edits leave it alone.
+        self.assertIs(app.post(update, {"color": "amber", "name": "Helper two"})[1]["proactive"], False)
+        status, updated = app.post(update, {"proactive": True})
+        self.assertEqual((status, updated["proactive"]), (200, True))
+        # It has nothing to do with building on Lightning: each switch moves alone.
+        status, updated = app.post(update, {"lightning": False})
+        self.assertEqual((updated["lightning"], updated["proactive"]), (False, True))
+        status, updated = app.post(update, {"lightning": True, "proactive": False})
+        self.assertEqual((updated["lightning"], updated["proactive"]), (True, False))
+
+        # The built-in bots may switch it off, and on again.
+        for builtin in (LIGHTNING_ID, CLAUDE_ID):
+            self.addCleanup(app.post, "/api/bots/%s/update" % builtin, {"proactive": True})
+            status, updated = app.post("/api/bots/%s/update" % builtin, {"proactive": False})
+            self.assertEqual((status, updated["proactive"]), (200, False))
+            self.assertIs(self.roster()[builtin]["proactive"], False)
+            self.assertIs(app.post("/api/bots/%s/update" % builtin, {"proactive": True})[1]["proactive"], True)
+
+    def test_a_wrong_value_is_refused(self):
+        app = self.app
+        bot = self.make_bot(name="Strict")
+        update = "/api/bots/%s/update" % bot["id"]
+        for wrong in ["yes", "true", "false", 1, 0, None, [], [True], {}]:
+            status, body = app.post("/api/bots", {"name": "Never made", "proactive": wrong})
+            self.assertEqual((status, body["code"], body["error"]), (400, "bad_request", NOT_PROACTIVE), repr(wrong))
+            status, body = app.post(update, {"name": "Never saved", "proactive": wrong})
+            self.assertEqual((status, body["code"], body["error"]), (400, "bad_request", NOT_PROACTIVE), repr(wrong))
+        # It takes the rest of that edit with it, and no bot was made.
+        self.assertEqual(self.roster()[bot["id"]]["name"], "Strict")
+        self.assertNotIn("Never made", [b["name"] for b in self.roster().values()])
+        self.assertIs(self.roster()[bot["id"]]["proactive"], True)
+
+    def test_a_bot_saved_before_the_switch_is_proactive(self):
+        data = Path(tempfile.mkdtemp(dir=temp_root))
+        old = [{"id": LIGHTNING_ID, "name": "Lightning", "color": "aqua", "lightning": False},
+               {"id": CLAUDE_ID, "name": "Claude", "color": "blue", "lightning": False},
+               {"id": "a" * 32, "name": "Old friend", "color": "rose", "instructions": "Be kind."},
+               {"id": "b" * 32, "name": "Quiet one", "color": "rose", "proactive": False},
+               {"id": "c" * 32, "name": "Odd one", "color": "rose", "proactive": "no"},
+               {"id": "d" * 32, "name": "Keen one", "color": "rose", "proactive": True}]
+        (data / "bots.json").write_text(json.dumps({"bots": old}), encoding="utf-8")
+
+        def switches(app):
+            return {b["id"]: b["proactive"] for b in app.get("/api/state")[1]["bots"]}
+
+        again = Server(data=data)
+        try:
+            self.assertEqual(switches(again), {LIGHTNING_ID: True, CLAUDE_ID: True, "a" * 32: True, "b" * 32: False,
+                                               "c" * 32: True, "d" * 32: True})
+            # A choice is kept across a restart, and the old bot's other words are not touched.
+            self.assertIs(again.post("/api/bots/%s/update" % ("a" * 32), {"proactive": False})[1]["proactive"], False)
+            self.assertIs(again.post("/api/bots/%s/update" % LIGHTNING_ID, {"proactive": False})[1]["proactive"], False)
+        finally:
+            again.close()
+        third = Server(data=data)
+        try:
+            self.assertEqual(switches(third), {LIGHTNING_ID: False, CLAUDE_ID: True, "a" * 32: False, "b" * 32: False,
+                                               "c" * 32: True, "d" * 32: True})
+            bots = {b["id"]: b for b in third.get("/api/state")[1]["bots"]}
+            self.assertEqual(bots["a" * 32]["instructions"], "Be kind.")
+        finally:
+            third.close()
+
+    # ---- the rules a proactive bot is given -------------------------------------------------------
+    def test_the_rules_go_out_with_every_chat(self):
+        app = self.app
+        # The built-in Lightning bot: its own way of working, then how to be proactive, then the to-do rules.
+        system = self.system_of(app.new_chat())
+        self.assertTrue(system.startswith(lightning_text() + "\n\n" + PROACTIVE_RULES), system[:120])
+        head, _, tail = system.partition(TODO_RULES)
+        self.assertTrue(head.endswith(PROACTIVE_WORDS + "\n\n"), head[-80:])
+        self.assertEqual(system.count(PROACTIVE_RULES), 1)
+        self.assertEqual(system.count(TODO_RULES), 1)
+        for line in ["do the whole job instead of describing it", "pick the most sensible reading",
+                     "<next>\n- Show me an example\n- Make it harder\n</next>", "Put it after any <todos> block."]:
+            self.assertIn(line, head)
+        # Plain Claude has no words of its own, so the rules are all there is until the to-do rules.
+        system = self.system_of(app.new_chat(botId=CLAUDE_ID))
+        self.assertTrue(system.startswith(PROACTIVE_RULES), system[:80])
+        self.assertTrue(system.partition(TODO_RULES)[0].endswith(PROACTIVE_WORDS + "\n\n"))
+        # A bot of the person's own: built on Lightning, its own words, the proactive rules, the to-do rules.
+        bot = self.make_bot(name="Chef", instructions="Cook things.")
+        system = self.system_of(app.new_chat(botId=bot["id"]))
+        self.assertTrue(system.startswith(built_on_lightning("Chef", "Cook things.") + "\n\n" + PROACTIVE_RULES))
+        self.assertLess(system.index(PROACTIVE_RULES), system.index(TODO_RULES))
+
+    def test_the_switch_takes_the_rules_away_and_nothing_else(self):
+        app = self.app
+        bot = self.make_bot(name="Chef", instructions="Cook things.", proactive=False)
+        chat = app.new_chat(botId=bot["id"])
+        on_lightning = built_on_lightning("Chef", "Cook things.")
+        system = self.system_of(chat)
+        self.assertNotIn(PROACTIVE_RULES, system)
+        self.assertNotIn("Be proactive", system)
+        self.assertTrue(system.startswith(on_lightning + "\n\n" + TODO_RULES), system[:60])  # the to-do rules stay
+        self.assertEqual(system.count(TODO_RULES), 1)
+        # Switched on in the editor, the very next question carries the rules, in the bot's older chats too.
+        app.post("/api/bots/%s/update" % bot["id"], {"proactive": True})
+        system = self.system_of(chat, "again")
+        self.assertTrue(system.startswith(on_lightning + "\n\n" + PROACTIVE_RULES))
+        self.assertIn(TODO_RULES, system)
+        # And off again, with Lightning off as well: the bot's words and the to-do rules, nothing else.
+        app.post("/api/bots/%s/update" % bot["id"], {"proactive": False, "lightning": False})
+        self.assertTrue(self.system_of(chat, "bare").startswith("Cook things.\n\n" + TODO_RULES))
+        # The built-in bots follow the switch too: Lightning with it off sends its own text and the to-do rules.
+        self.addCleanup(app.post, "/api/bots/%s/update" % LIGHTNING_ID, {"proactive": True})
+        app.post("/api/bots/%s/update" % LIGHTNING_ID, {"proactive": False})
+        system = self.system_of(app.new_chat())
+        self.assertNotIn(PROACTIVE_RULES, system)
+        self.assertTrue(system.startswith(lightning_text() + "\n\n" + TODO_RULES), system[:60])
+        # Plain Claude with it off has only the to-do rules.
+        self.addCleanup(app.post, "/api/bots/%s/update" % CLAUDE_ID, {"proactive": True})
+        app.post("/api/bots/%s/update" % CLAUDE_ID, {"proactive": False})
+        self.assertTrue(self.system_of(app.new_chat(botId=CLAUDE_ID)).startswith(TODO_RULES))
+
+    # ---- buttons ----------------------------------------------------------------------------------
+    def test_the_block_becomes_buttons_and_never_shows(self):
+        app = self.app
+        chat = app.new_chat()
+        events = app.ask(chat, "[next] go")
+        # Buttons are not an event of their own: they are on the saved reply, and the page reloads it.
+        self.assertEqual([e["t"] for e in events if e["t"] != "delta"], ["start", "done"])
+        self.assertEqual(text_of(events).rstrip(), ANSWER)
+        blob = json.dumps(events)
+        for leaked in ("<next", "</next", "Show me an example", "Make it harder", "- "):
+            self.assertNotIn(leaked, blob)
+        saved = app.chat(chat)
+        user, reply = saved["messages"]
+        self.assertEqual(reply["text"], ANSWER)  # the blank line before the block went with it
+        self.assertEqual(reply["next"], THREE)
+        self.assertNotIn("next", user)
+        self.assertNotIn("todosChanged", reply)
+        self.assertEqual(saved["todos"], [])
+        # The buttons belong to the saved reply only: the chat list does not carry them.
+        listed = [c for c in app.get("/api/chats")[1]["chats"] if c["id"] == chat][0]
+        self.assertNotIn("next", listed)
+
+    def test_a_block_cut_into_single_characters(self):
+        app = self.app
+        chat = app.new_chat()
+        events = app.ask(chat, "[next-split] go")
+        self.assertEqual(text_of(events).rstrip(), ANSWER)
+        self.assertNotIn("<", text_of(events))
+        self.assertNotIn("Show me", text_of(events))
+        reply = self.last(chat)
+        self.assertEqual((reply["text"], reply["next"]), (ANSWER, THREE))
+
+    def test_buttons_and_the_to_do_list_in_either_order(self):
+        app = self.app
+        for marker in ("[next-todos]", "[todos-next]"):
+            chat = app.new_chat()
+            events = app.ask(chat, marker + " go")
+            self.assertEqual([e["t"] for e in events if e["t"] != "delta"], ["start", "todos", "done"], marker)
+            self.assertEqual([words(e["todos"]) for e in todo_events(events)], [PLAN], marker)
+            self.assertEqual(text_of(events).rstrip(), "Here is the plan.", marker)
+            blob = json.dumps(events)
+            for leaked in ("<next", "</next", "<todos", "</todos", "Start with the board", "Pick the colour first"):
+                self.assertNotIn(leaked, blob, marker)
+            saved = app.chat(chat)
+            self.assertEqual(words(saved["todos"]), PLAN, marker)
+            reply = saved["messages"][-1]
+            self.assertEqual((reply["text"], reply["next"], reply["todosChanged"]), ("Here is the plan.", START_BOARD, True),
+                             marker)
+
+    def test_a_block_left_open_counts_when_the_reply_ends_normally(self):
+        app = self.app
+        chat = app.new_chat()
+        events = app.ask(chat, "[next-open] go")
+        self.assertEqual(events[-1]["t"], "done")
+        self.assertEqual(text_of(events).rstrip(), "Starting.")
+        reply = self.last(chat)
+        self.assertEqual((reply["text"], reply["next"]), ("Starting.", ["One", "Two"]))
+
+    def test_the_last_block_that_offers_buttons_wins(self):
+        app = self.app
+        chat = app.new_chat()
+        events = app.ask(chat, "[next-twice] go")
+        self.assertEqual(events[-1]["t"], "done")
+        blob = json.dumps(events)
+        for leaked in ("<next", "</next", "Old one", "Better one"):
+            self.assertNotIn(leaked, blob)
+        self.assertNotIn("...", text_of(events))
+        said = "First idea.\n\nOn second thought, here is a better list."
+        self.assertEqual(text_of(events).rstrip(), said)
+        reply = self.last(chat)
+        # The second list replaced the first, and the third block, with nothing to offer, changed nothing.
+        self.assertEqual((reply["text"], reply["next"]), (said, ["Better one", "Better two"]))
+
+    def test_an_error_inside_an_open_block_shows_none_of_it(self):
+        app = self.app
+        chat = app.new_chat()
+        events = app.ask(chat, "[next-open-error] go")
+        self.assertEqual((events[-1]["t"], events[-1]["kind"]), ("error", "server"))
+        # Exactly what was said before the block started: shown, and kept the same way.
+        self.assertEqual(text_of(events), "Starting.\n")
+        self.assertNotIn("<next", json.dumps(events))
+        self.assertNotIn("One", text_of(events))
+        reply = self.last(chat)
+        self.assertEqual((reply["text"], reply["errorKind"]), ("Starting.\n", "server"))
+        self.assertNotIn("next", reply)
+
+    def test_a_mention_inside_a_sentence_is_not_a_block(self):
+        app = self.app
+        chat = app.new_chat()
+        events = app.ask(chat, "[next-inline] go")
+        self.assertEqual(text_of(events), NEXT_INLINE)
+        reply = self.last(chat)
+        self.assertEqual(reply["text"], NEXT_INLINE)
+        self.assertNotIn("next", reply)
+
+    def test_a_block_typed_by_the_person_is_only_text(self):
+        app = self.app
+        chat = app.new_chat()
+        typed = "<next>\n- sneaky\n</next>"
+        app.ask(chat, typed)
+        user = app.chat(chat)["messages"][0]
+        self.assertEqual(user["text"], typed)
+        self.assertNotIn("next", user)
+        self.assertNotIn("next", self.last(chat))
+
+    def test_buttons_are_tidied_and_there_are_never_more_than_four(self):
+        app = self.app
+        chat = app.new_chat()
+        events = app.ask(chat, "[next-many] go")
+        self.assertEqual(text_of(events).rstrip(), "Lots.")
+        # "One" and "one" are the same button, the quotes and the bullets (-, *, 3.) come off, and Five and Six
+        # do not fit.
+        self.assertEqual(self.last(chat)["next"], ["One", "Two", "Three", "Four"])
+
+    def test_markup_in_a_button_is_only_text(self):
+        app = self.app
+        chat = app.new_chat()
+        events = app.ask(chat, "[next-html] go")
+        self.assertEqual(text_of(events).rstrip(), "Careful.")
+        # Nothing is changed on the way: it is the page's job to show it as plain text, and the page does.
+        self.assertEqual(self.last(chat)["next"],
+                         ['<img src=x onerror="window.__injected=true">Open it', "<b>Bold</b> & \"quotes\" and 'ticks'"])
+
+    def test_long_buttons_are_cut(self):
+        app = self.app
+        chat = app.new_chat()
+        app.ask(chat, "[next-wide] go")
+        buttons = self.last(chat)["next"]
+        self.assertEqual(len(buttons), 4)
+        # A line over 80 characters stops at a word, so no button ends in half of one.
+        self.assertEqual(buttons, [
+            "Walk me through the whole plan one small step at a time, and stop after each",
+            "Explain the second idea again, with a different example, and then give me a",
+            "Short one",
+            "Rewrite everything above in simpler words that a ten year old could follow",
+        ])
+        self.assertEqual([len(b) for b in buttons], [76, 75, 9, 74])
+
+    def test_a_reply_that_is_only_buttons(self):
+        app = self.app
+        chat = app.new_chat()
+        events = app.ask(chat, "[next-only] go")
+        self.assertEqual([e["t"] for e in events], ["start", "done"])
+        reply = self.last(chat)
+        self.assertEqual((reply["text"], reply["next"]), ("", ["Only button"]))
+        # An empty reply is not sent back, so the next question joins the one before it.
+        before = len(fake.calls)
+        self.assertEqual(app.ask(chat, "and now?")[-1]["t"], "done")
+        self.assertEqual(fake.calls[before]["roles"], ["user"])
+
+    def test_the_buttons_do_not_go_back_to_the_model(self):
+        app = self.app
+        chat = app.new_chat()
+        app.ask(chat, "[next] first")
+        before = len(fake.calls)
+        app.ask(chat, "what now")
+        call = fake.calls[before]
+        self.assertEqual(call["roles"], ["user", "assistant", "user"])
+        self.assertIn(ANSWER, call["textsAll"])
+        for leaked in ("<next", "Show me an example", "Make it harder", "Explain it simply"):
+            self.assertNotIn(leaked, call["textsAll"])
+        # What the model wrote last time is gone from the new reply's buttons too.
+        self.assertNotIn("next", self.last(chat))
+
+    def test_a_bot_with_the_switch_off_still_gets_buttons_when_the_model_writes_them(self):
+        app = self.app
+        bot = self.make_bot(name="Quiet", proactive=False)
+        chat = app.new_chat(botId=bot["id"])
+        events = app.ask(chat, "[next] go")
+        self.assertEqual(text_of(events).rstrip(), ANSWER)
+        self.assertEqual(self.last(chat)["next"], THREE)
+
+    def test_stop_keeps_no_buttons(self):
+        app = self.app
+        chat = app.new_chat()
+        conn, res = app.open_stream(chat, {"text": "[next-long] go"})
+        seen = ""
+        while "Part 00" not in seen:  # the block is closed and the long reply after it has begun
+            event = json.loads(res.readline())
+            if event["t"] == "delta":
+                seen += event["text"]
+        self.assertEqual(app.post("/api/chats/%s/stop" % chat)[1], {"ok": True})
+        rest = finish_stream(conn, res)
+        self.assertEqual(rest[-1]["t"], "stopped")
+        reply = self.last(chat)
+        self.assertTrue(reply["stopped"])
+        self.assertNotIn("next", reply)
+        self.assertTrue(reply["text"].startswith(ANSWER))
+        self.assertNotIn("<next", reply["text"])
+        self.assertNotIn("Show me", reply["text"])
+        self.assertNotIn("<next", seen + json.dumps(rest))
+
+    def test_an_error_keeps_no_buttons(self):
+        app = self.app
+        chat = app.new_chat()
+        events = app.ask(chat, "[next-midstream] go")
+        self.assertEqual((events[-1]["t"], events[-1]["kind"]), ("error", "server"))
+        self.assertEqual(text_of(events).rstrip(), ANSWER)
+        self.assertNotIn("<next", json.dumps(events))
+        reply = self.last(chat)
+        self.assertEqual((reply["text"], reply["errorKind"]), (ANSWER, "server"))
+        self.assertNotIn("next", reply)
+
+    def test_regenerate_drops_the_old_buttons(self):
+        app = self.app
+        chat = app.new_chat()
+        app.ask(chat, "[next-once] regenerate me")
+        self.assertEqual(self.last(chat)["next"], THREE)
+        events = app.ask(chat, "", regenerate=True)
+        self.assertEqual(events[-1]["t"], "done")
+        saved = app.chat(chat)
+        self.assertEqual(len(saved["messages"]), 2)
+        reply = saved["messages"][-1]
+        self.assertEqual(reply["text"], "Second try, no buttons.")
+        self.assertNotIn("next", reply)
+
+    def test_buttons_survive_a_restart(self):
+        app = Server()
+        try:
+            app.save_key()
+            chat = app.new_chat()
+            app.ask(chat, "[next] remember")
+            saved = app.chat(chat)
+            self.assertEqual(saved["messages"][-1]["next"], THREE)
+        finally:
+            app.close()
+        again = Server(data=app.data)
+        try:
+            self.assertEqual(again.chat(chat), saved)
+            # The chat goes on, and the new reply has no buttons of its own.
+            again.save_key()
+            again.ask(chat, "go on")
+            kept = again.chat(chat)["messages"]
+            self.assertEqual((kept[1]["next"], len(kept)), (THREE, 4))
+            self.assertNotIn("next", kept[3])
+        finally:
+            again.close()
+
+
+# ---------------------------------------------------------------------------------------------------
 # Local AI: models on this PC, through Ollama. fake_ollama.py stands in for it.
 # ---------------------------------------------------------------------------------------------------
 CATALOG = ["llama3.2:1b", "llama3.2:3b", "qwen3:4b", "phi4-mini", "gemma3:4b", "qwen2.5-coder:7b", "qwen3:8b",
@@ -1527,7 +1939,7 @@ class LocalChatTests(LocalCase):
         app.ask(chat, "hi")
         call = self.ollama.calls[before]
         self.assertEqual(call["model"], "qwen3:4b")
-        self.assertTrue(call["system"].startswith(built_on_lightning("Offline pal", "Be brief.") + "\n\nTo-do list:"))
+        self.assertTrue(call["system"].startswith(built_on_lightning("Offline pal", "Be brief.") + "\n\n" + PROACTIVE_RULES))
         # A Claude chat can be switched to a local model, and back.
         other = app.new_chat()
         status, updated = app.post("/api/chats/%s/update" % other, {"model": "local:qwen3:4b"})
@@ -1635,6 +2047,37 @@ class LocalChatTests(LocalCase):
         self.assertEqual(words(app.chat(chat)["todos"]), PLAN_MORE)
         app.ask(chat, "[todos-clear] done")
         self.assertEqual(app.chat(chat)["todos"], [])
+
+    def test_the_buttons_work_with_a_local_model(self):
+        app = self.app
+        chat = app.new_chat(model="local:qwen3:4b")
+        before = len(self.ollama.calls)
+        events = app.ask(chat, "[next] go")
+        self.assertEqual([e["t"] for e in events if e["t"] != "delta"], ["start", "done"])
+        self.assertEqual(text_of(events).rstrip(), "Here is an answer.")
+        self.assertNotIn("<next", json.dumps(events))
+        reply = app.chat(chat)["messages"][-1]
+        self.assertEqual((reply["text"], reply["next"]),
+                         ("Here is an answer.", ["Show me an example", "Make it harder", "Explain it simply"]))
+        # The small model is told how, in the same words, and the whole text still fits its window.
+        system = self.ollama.calls[before]["system"]
+        self.assertLess(system.index(PROACTIVE_RULES), system.index(TODO_RULES))
+        self.assertIn("<next>\n- Show me an example", system)
+        self.assertLess(len(system), 12000)
+        # With the switch off a local bot is not told, and the to-do rules stay.
+        status, bot = app.post("/api/bots", {"name": "Calm one", "model": "local:qwen3:4b", "proactive": False})
+        self.assertEqual((status, bot["proactive"]), (200, False))
+        before = len(self.ollama.calls)
+        app.ask(app.new_chat(botId=bot["id"]), "hi")
+        system = self.ollama.calls[before]["system"]
+        self.assertNotIn(PROACTIVE_RULES, system)
+        self.assertIn(TODO_RULES, system)
+        app.post("/api/bots/%s/delete" % bot["id"])
+        # The buttons are not said back to the model.
+        before = len(self.ollama.calls)
+        app.ask(chat, "go on")
+        self.assertEqual(self.ollama.calls[before]["roles"], ["system", "user", "assistant", "user"])
+        self.assertNotIn("Show me an example", self.ollama.calls[before]["textsAll"])
 
     def test_stop_ends_the_reply_and_hangs_up_on_ollama(self):
         app = self.app

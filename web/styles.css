@@ -449,6 +449,20 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .tag.stopped { color: var(--amber); border-color: rgba(255, 207, 112, 0.35); }
 .tag.local { color: var(--green); border-color: rgba(111, 240, 168, 0.35); }
 .msg-foot:empty { display: none; }
+/* next steps the bot offers under its newest reply: each one is a message waiting to be sent; long ones wrap */
+.next-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; animation: rise 0.32s var(--ease) both; }
+.next-btn {
+  display: inline-flex; align-items: flex-start; gap: 7px; min-width: 0; max-width: 100%; padding: 7px 15px 7px 11px;
+  font-size: 13.5px; line-height: 1.35; text-align: left; color: var(--ink2); border-radius: 18px;
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.025));
+  border: 1px solid var(--line); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  transition: transform 0.2s var(--spring), color 0.2s, background 0.2s, border-color 0.2s, box-shadow 0.25s;
+}
+.next-btn svg { width: 15px; height: 15px; margin-top: 2px; color: var(--a1); stroke-width: 2.2; transition: transform 0.2s var(--spring); }
+.next-btn span { min-width: 0; overflow-wrap: anywhere; }
+.next-btn:hover { color: var(--ink); background: var(--tint); border-color: var(--edge); transform: translateY(-1px); box-shadow: 0 8px 20px -10px var(--glow); }
+.next-btn:hover svg { transform: translateX(2px); }
+.next-btn:active { transform: scale(0.98); }
 .error-box {
   display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: 16px;
   border: 1px solid rgba(255, 111, 142, 0.38); background: rgba(255, 111, 142, 0.09); color: #ffd6df;
@@ -622,6 +636,8 @@ textarea#input::placeholder { color: var(--muted); }
 /* the "Build on Lightning" switch sits right under the Instructions heading, its hint lined up with its label */
 #bot-editor .tick { margin: 8px 0 0; font-size: 13.5px; color: var(--ink); font-weight: 600; }
 #bot-editor .modal-sec .tick-hint { margin: 2px 0 8px 24px; }
+/* the line about the instructions box starts a new group, so it does not read as part of the switch above it */
+#bot-editor #bot-proactive-hint + #bot-instructions-hint { margin-top: 16px; }
 .modal-sec textarea {
   width: 100%; margin-top: 8px; padding: 10px 14px; resize: vertical; border-radius: 14px;
   background: rgba(255, 255, 255, 0.06); border: 1px solid var(--line); color: var(--ink);

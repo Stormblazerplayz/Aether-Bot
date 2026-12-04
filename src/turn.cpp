@@ -7,6 +7,7 @@
 
 #include "config.h"
 #include "messages.h"
+#include "proactive.h"
 #include "util.h"
 
 namespace aether {
@@ -181,6 +182,12 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
     const std::optional<Json> lightning_bot = store.find_bot(config::kLightningBotId);
     std::string system = bot ? compose_instructions(*bot, lightning_bot ? *lightning_bot : Json(), lightning)
                              : std::string();
+    // Then, for a bot that works ahead of the person, how to do that, and the to-do rules last of all.
+    const std::string proactive = proactive_instructions(bot ? *bot : Json());
+    if (!proactive.empty()) {
+        if (!system.empty()) system += "\n\n";
+        system += proactive;
+    }
     if (!system.empty()) system += "\n\n";
     system += todo_instructions(todos);
     request.set("system", system);
@@ -260,8 +267,11 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
         pump->wake.notify_one();
     }).detach();
 
-    // What the person sees is the reply without its <todos> block, which becomes the list instead.
+    // What the person sees is the reply without its <todos> block, which becomes the list instead, and without its
+    // <next> block, which becomes the buttons under the reply. What the to-do filter lets through goes on to the
+    // next filter, so the two blocks can come in either order.
     TagFilter todo_filter = make_todo_filter();
+    TagFilter next_filter = make_next_filter();
     TodoList todos = turn.todos;
     bool todos_changed = false;
     size_t blocks_applied = 0;
@@ -303,7 +313,7 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
             }
         }
         for (const std::string& piece : batch) {
-            show(todo_filter.feed(piece));
+            show(next_filter.feed(todo_filter.feed(piece)));
             apply_blocks();
         }
         if (done) break;
@@ -314,15 +324,26 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
         }
     }
     // A block that was never closed counts only if the reply ended properly.
-    show(todo_filter.finish(!stopped && !error));
+    const bool whole = !stopped && !error;
+    std::string rest = next_filter.feed(todo_filter.finish(whole));
+    rest += next_filter.finish(whole);
+    show(rest);
     apply_blocks();
-    if (todos_changed) text = rtrim(text);
+    if (todos_changed || !next_filter.blocks().empty()) text = rtrim(text);
+
+    // The buttons: the last <next> block that offered any. A reply that was stopped or failed offers none.
+    NextList next;
+    for (const std::string& block : next_filter.blocks()) {
+        NextList found = parse_next_block(block);
+        if (!found.empty()) next = std::move(found);
+    }
 
     Json message = Json::object();
     message.set("id", turn.assistant_id);
     message.set("role", "assistant");
     message.set("text", text);
     message.set("ts", now_iso());
+    if (whole && !next.empty()) message.set("next", next_to_json(next));
     if (todos_changed) {
         message.set("todosChanged", true);
         message.set("todoBefore", todos_to_json(turn.todos));  // so Regenerate can put the list back
