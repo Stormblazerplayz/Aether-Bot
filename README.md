@@ -17,6 +17,17 @@ on your own PC. One small `.exe`, written in C++, with a roster of bots you can 
 - **The notch.** The pill at the top of the chat shows what is going on: thinking, writing, your
   to-do list, a download, an update, a missing key, an error. Press it for details and its buttons.
 - **To-do lists.** A chat can have a list that the bot keeps for you. See [To-do lists](#to-do-lists).
+- **Work time.** Under the send bar, pick how long a bot may work on your message: off, from one minute
+  to eight hours, or continuous. An ETA shows how far the job has got. See [Work time](#work-time).
+- **Bot tools.** Bots can keep notes, set reminders, work out sums, roll dice, read and write files in
+  their chat's folder, and run your tests. See [Bot tools](#bot-tools).
+- **Notices and sounds.** Notices from bots and reminders show in the app and, if you want, as balloons
+  from the taskbar. Sci-fi sounds mark the app's actions, with mute and volume. See
+  [Notices and sounds](#notices-and-sounds).
+- **The Console agent.** A bot can answer through an agent you made on the Claude Console. It is off
+  until you switch it on. See [The Console agent](#the-console-agent).
+- **An orb in each bot chat** shows what the bot is doing: idle, thinking, writing, working, done or a
+  problem.
 - **Local AI.** Chat with models on your own PC through Ollama. No key, nothing leaves the PC, and
   the list is sized for a 16 GB machine. See [Local AI](#local-ai).
 - **Chats.** Replies stream in, with Stop and Regenerate. Search, rename and delete.
@@ -46,19 +57,24 @@ the chat list, the empty page and every reply.
 | Code | Rocket | Idea | Science | Maths |
 | Music | Art | Games | World | Animals |
 
-- Every face is a small friendly robot in 2.5D: lit from the top left, standing on a thick wall of
-  shaded slices that runs back to the lower right, with a soft shadow on its tile. Each wears
-  something that fits its name (a bolt, a mortarboard, headphones, a beret, cat ears).
-- The faces are drawn in code, in `web/icons.js`, from a few shared tones (light, body, wall, dark,
-  glow, warm). `styles.css` turns the tones into shades of the bot's colour, so every face works in
-  every colour.
+- Every face is a friendly, rounded robot head in the Grok style: a bevelled front lit from the top
+  left, a glossy shine, a thick wall behind it that runs to the lower right, a soft shadow on its tile,
+  and expressive eyes and mouth. Each wears something that fits its name (a bolt, a mortarboard,
+  headphones, a beret, cat ears).
+- The faces are drawn in code, in `web/icons.js`, from nine shared tones (white, lit, body, wall, deep,
+  ink, glow, warm, shadow). `styles.css` turns most tones into shades of the bot's colour. Glow stays white
+  and warm stays gold, so every face works in every colour.
 - A new bot starts on the next face in turn, so a fresh roster is not all the same shape. Change it
   whenever you like (press a tile, or use the arrow keys, Home and End).
 - Lightning keeps the bolt and Claude the spark until you pick something else. A bot saved by an older
   version gets the robot.
+- A new bot introduces itself as soon as you make it: its own chat opens and it says hello, in its own
+  voice.
 - The left side is roomy on purpose: a 96 px rail with big round bots and a chat list 310 to 360 px
   wide. On a window 1100 px wide or less the rail slims down to 76 px and the chat list slides out
   from the header's list button.
+- The bots in the rail move on their own: each bobs, sways or breathes, blinks now and then, and
+  wobbles once when you pick it. All of this stops when Windows asks for less motion.
 
 ### Building on Lightning
 
@@ -136,6 +152,73 @@ that chat.
   anything for this: Aether adds the rules after the instructions of every bot, yours too.
 - **Regenerate** puts the list back the way it was before the reply it replaces.
 
+## Work time
+
+Under the send bar, a slider sets how long the bot may work on your message. **Off** is the default,
+and it gives one answer, as before. Drag it to a number of minutes, from 1 to 480 (eight hours), or to
+**Continuous**, which has no time limit. The slider says what it picked. It is saved on this PC, so every
+chat uses the same time.
+
+- A timed run works in passes. The bot reports how far along it is, and each pass shows as a small chip
+  in the thread.
+- The **ETA** strip under the send bar shows the progress and when the job should be finished.
+- A run ends when the bot says the job is finished, when the time is up, after 120 passes, or after three
+  passes in a row that moved nothing forward. **Stop** ends it at once. The thread says why it ended.
+- The bot is told how to use its time: plan first, build in small steps and check each one, do not repeat
+  itself, and say plainly what it could not check.
+- Without a time, a run that keeps asking for tools stops after six passes in a row.
+
+## Bot tools
+
+Bots can use tools when you switch them on in **Settings > Bot tools**. A tool is a small block the bot
+writes in its reply. Aether runs the blocks after the reply, and the bot reads the results in its next
+message. Each one shows as a chip in the thread.
+
+| Tool | What it does | Switch |
+|:--|:--|:--|
+| `notify` | Shows a notice with a title and text. A run can show five at most | Bots can use tools |
+| `remind` | Sets a reminder from 1 to 1440 minutes ahead, with up to 160 characters. Up to 20 can wait at once | Bots can use tools |
+| `clock` | Gives the date and time now | Bots can use tools |
+| `calc` | Works out a sum such as `2+2*3`, with brackets, `^` and `%`, up to 200 characters | Bots can use tools |
+| `dice` | Rolls dice such as `2d6+3`: up to 100 dice of up to 1000 sides | Bots can use tools |
+| `note` | Keeps a note for the bot: up to 30 notes of 200 characters, which the bot sees with every message | Bots can use tools |
+| `write_file`, `read_file`, `list_files` | Write, read and list files in the chat's folder | Let bots read and write files |
+| `run_tests` | Runs your test command on this PC and gives the bot the output | Let bots run your tests |
+
+- The **test command** and its time limit (5 to 600 seconds) are in the same tab. The command runs in the
+  Windows command prompt, in the chat's folder. The tab says it plainly: *Only type a command you trust.*
+- A bot reaches only its own chat's folder, `%LOCALAPPDATA%\Aether\workspaces\<chat>`. Paths may not be
+  absolute, may not go up with `..`, and may be at most four folders deep. A file holds up to 200 KB, a
+  folder up to 60 files and 5 MB, and `read_file` returns up to 20,000 characters.
+- A test run's output is kept to 6,000 characters: the first 1,500, then the end. A reply may use up to
+  eight tools; the rest are turned down.
+
+## Notices and sounds
+
+- A **notice** is a short message from a bot's `notify` tool, or a reminder that has come due. It shows as
+  a toast at the top right of the window. Up to three stay on screen. Each goes after six seconds, when
+  you close it, or when a fourth one comes (the oldest goes first).
+- With **Show desktop notices** on in Settings > Bot tools, each notice also shows as a balloon from the
+  taskbar.
+- The app's actions make sounds: 12 short sci-fi sounds that the app makes itself, with no sound files.
+  **Settings > Sound** turns them off and sets the volume. It starts at 50%, and the choice is kept on
+  this PC.
+
+## The Console agent
+
+A bot can answer through an agent you made on the Claude Console, instead of its usual model. It is off
+for every bot until you switch it on.
+
+1. Save your Claude key in **Settings** first. The Console uses the same key.
+2. Open the bot's editor, switch on **Build this bot on my Console agent**, and press **Find my agents**.
+3. Pick an agent and an environment, then save the bot.
+
+Under the switch is this note, which is repeated here: *Console agents are billed at list prices: model
+tokens, plus $0.08 an hour of session running time.*
+
+- Each chat keeps its own Console session, so the agent remembers that chat.
+- Aether talks to the Console at the same address as the Claude API, with your key.
+
 ## Local AI
 
 Local AI runs a model on your own PC through [Ollama](https://ollama.com/download/windows), which is
@@ -185,9 +268,13 @@ another Ollama model name; Aether then judges it by the size of its file.
 
 - Paste your key in **Settings**. It is encrypted with Windows DPAPI for your Windows account
   and is never shown again. Local AI does not need one.
-- Chats, bots, to-do lists, images and the key are kept in `%LOCALAPPDATA%\Aether`.
-- Aether's own code connects to the Claude API (when you use a Claude model), to GitHub (to look for
-  updates), to Ollama on this PC, and to its own server on `127.0.0.1`. Nothing else.
+- Chats, bots, to-do lists, images and the key are kept in `%LOCALAPPDATA%\Aether`. The files that bots
+  write are kept in a folder for each chat inside it.
+- Aether's own code connects to the Claude API (when you use a Claude model, or a bot on a Console agent),
+  to GitHub (to look for and download updates), and to this PC only: its own server and Ollama, on `127.0.0.1`.
+  When you press **Get** for a local model, Ollama downloads it from its library. Nothing else.
+- Bots run only the test command you type in Settings, on this PC, and only when you have switched on
+  running tests.
 - API use is billed to your Anthropic account. Local AI is free.
 
 ## Updates
@@ -312,6 +399,7 @@ You do not need these. The tests use them to point Aether at stand-ins.
 | `AETHER_OLLAMA_BASE` | Address to use instead of Ollama on `127.0.0.1:11434` |
 | `AETHER_OLLAMA_EXE` | Path of `ollama.exe`, when it is not in the usual place |
 | `AETHER_RAM_GB` | Pretend the PC has this much memory (to see the Local AI list for another size) |
+| `AETHER_MINUTE_MS` | How long a work minute lasts, in milliseconds (60000 by default). The tests make it short |
 | `AETHER_UPDATE_BASE` | Address to use instead of GitHub for updates (with `--serve`, this also turns updates on) |
 | `AETHER_UPDATE_AUTO=1` | With `--serve`, check for updates by itself |
 
@@ -319,12 +407,12 @@ You do not need these. The tests use them to point Aether at stand-ins.
 
 | Folder | What is in it |
 |:--|:--|
-| `src/` | The app: window, local server, Claude and Ollama clients, to-do lists, next-step buttons, updater, storage |
-| `web/` | The screen: `index.html`, `styles.css`, `app.js` (the screen's logic), `icons.js` (the 15 bot faces) and `lib.js` (Markdown and helpers), built into the exe |
+| `src/` | The app: window, local server, Claude and Ollama clients, to-do lists, next-step buttons, the work timer (`work`), bot tools (`tools`), notices and reminders (`notify`, `reminders`), the Console agent (`console`), updater, storage |
+| `web/` | The screen: `index.html`, `styles.css` and `effects.css` (the look and the rail motions), `app.js` (the screen's logic), `work.js` (the timer slider and ETA), `sounds.js` (the sounds), `orb.js` (the orb), `effects.js` (the rail motions), `icons.js` (the 15 bot faces) and `lib.js` (Markdown and helpers), built into the exe |
 | `presets/` | Lightning's instructions, which every bot builds on unless you switch that off |
 | `res/`, `tools/` | The app icon (`aether.ico`, drawn by `tools/make_icon.py` from the numbers in `tools/logo_svg.py`) and Windows resources |
 | `third_party/` | Microsoft's WebView2 loader and its licence |
-| `tests/` | Tests, the screen check, and stand-ins for Claude, Ollama and GitHub |
+| `tests/` | The C++ tests (`cpp/`), the API tests (`test_api.py`), the Node tests (`test_*.js`), the screen check (`ui_probe.js`), and stand-ins for Claude, Ollama and GitHub |
 | `docs/` | The pictures in this file |
 | `.github/` | The release workflow |
 
