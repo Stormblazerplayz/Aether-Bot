@@ -49,6 +49,11 @@ inline constexpr size_t kMaxTextChars = 60000;
 inline constexpr size_t kMaxJsonBytes = 12 * 1024 * 1024;
 inline constexpr size_t kMaxHistoryChars = 400000;
 
+// Limits for a bot's Console agent. The ids are checked when the person turns it on. Longer ids cannot be real ones:
+// valid_console_ids allows 100 characters after the prefix.
+inline constexpr size_t kConsoleIdChars = 120;
+inline constexpr size_t kAgentNameChars = 60;
+
 // A model that runs on this PC through Ollama is "local:" plus its Ollama name, like local:qwen3:4b.
 inline constexpr std::string_view kLocalPrefix = "local:";
 inline constexpr size_t kMaxLocalTagChars = 80;

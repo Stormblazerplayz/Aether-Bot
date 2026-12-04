@@ -29,10 +29,6 @@ constexpr const char* kCsp =
     "img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; "
     "base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 
-// Longer ids cannot be real ones (valid_console_ids allows 100 characters after the prefix).
-constexpr size_t kConsoleIdChars = 120;
-constexpr size_t kAgentNameChars = 60;
-
 void send_json(HttpResponse& res, int status, const Json& body) { res.send(status, kJson, body.dump()); }
 
 void send_error(HttpResponse& res, int status, const std::string& message, const std::string& code) {
@@ -129,20 +125,20 @@ std::string apply_console_agent(const Json& body, Json& agent) {
         agent.set("on", *v);
     }
     if (const Json* v = body.find("agentId")) {
-        if (!v->is_string() || utf8_count(v->str()) > kConsoleIdChars) {
+        if (!v->is_string() || utf8_count(v->str()) > config::kConsoleIdChars) {
             return "The agent id must be text, up to 120 characters.";
         }
         agent.set("agentId", trim(v->str()));
     }
     if (const Json* v = body.find("environmentId")) {
-        if (!v->is_string() || utf8_count(v->str()) > kConsoleIdChars) {
+        if (!v->is_string() || utf8_count(v->str()) > config::kConsoleIdChars) {
             return "The environment id must be text, up to 120 characters.";
         }
         agent.set("environmentId", trim(v->str()));
     }
     if (const Json* v = body.find("agentName")) {
         if (!v->is_string()) return "The agent name must be text.";
-        agent.set("agentName", clean_line(v->str(), kAgentNameChars));
+        agent.set("agentName", clean_line(v->str(), config::kAgentNameChars));
     }
     if (agent.at("on").boolean()) {
         std::string problem;
@@ -614,7 +610,7 @@ void App::find_console(HttpResponse& res) {
     } catch (const std::exception&) {
         return send_error(res, 500, "The saved key could not be read on this PC. Save it again.", "key_unreadable");
     }
-    if (!key) return send_error(res, 400, "Save your key first.", "no_key");
+    if (!key) return send_error(res, 400, "Add your API key in Settings first.", "no_key");
     ConsoleLookup found;
     std::string problem;
     if (!console_lookup(upstream_.endpoint(), *key, found, problem)) return send_error(res, 502, problem, "console");

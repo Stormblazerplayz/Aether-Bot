@@ -1018,6 +1018,13 @@ def finish_stream(conn, res):
 
 
 class TodoTests(ServerCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        # These tests check where the to-do rules sit in the system text, so the bot tools (on by default) are off here.
+        status, _ = cls.app.post("/api/tools", {"enabled": False})
+        assert status == 200, status
+
     def post_todos(self, chat, todos):
         return self.app.post("/api/chats/%s/todos" % chat, {"todos": todos})
 
@@ -1347,6 +1354,13 @@ NOT_PROACTIVE = "Say whether this bot is proactive (true or false)."
 
 
 class ProactiveTests(ServerCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        # These tests check the order of the rules in the system text, so the bot tools (on by default) are off here.
+        status, _ = cls.app.post("/api/tools", {"enabled": False})
+        assert status == 200, status
+
     def make_bot(self, **fields):
         status, bot = self.app.post("/api/bots", fields)
         self.assertEqual(status, 200, bot)
@@ -1756,6 +1770,33 @@ def fits(body):
     for row in body["models"]:
         out[row["fit"]].append(row["id"])
     return out
+
+
+class ToolOrderTests(ServerCase):
+    """The bot tools are on by default. Their rules come after the bot's words and the proactive rules, and before the
+    to-do rules, which stay last of all."""
+
+    def system_of(self, chat, text="hello"):
+        before = len(fake.calls)
+        self.assertEqual(self.app.ask(chat, text)[-1]["t"], "done")
+        return fake.calls[before]["system"]
+
+    def test_the_tools_go_before_the_to_do_rules(self):
+        system = self.system_of(self.app.new_chat())
+        self.assertTrue(system.startswith(lightning_text() + "\n\n" + PROACTIVE_RULES), system[:120])
+        tools = system.index("<tool>")
+        self.assertLess(system.index(PROACTIVE_WORDS), tools)
+        self.assertLess(tools, system.index(TODO_RULES))
+        self.assertEqual(system.count(TODO_RULES), 1)
+
+    def test_switching_the_tools_off_takes_their_rules_away(self):
+        status, _ = self.app.post("/api/tools", {"enabled": False})
+        self.assertEqual(status, 200)
+        self.addCleanup(self.app.post, "/api/tools", {"enabled": True})
+        system = self.system_of(self.app.new_chat())
+        self.assertNotIn("<tool>", system)
+        self.assertIn(PROACTIVE_WORDS, system)
+        self.assertEqual(system.count(TODO_RULES), 1)
 
 
 class LocalCase(unittest.TestCase):

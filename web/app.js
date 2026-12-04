@@ -62,6 +62,22 @@
   const MAX_NEXT = 4; // buttons under a reply; the server keeps the same limits (src/proactive.h)
   const MAX_NEXT_CHARS = 80;
   const MAX_TODO_CHARS = 160;
+  const WORK = window.AetherWork; // work time: the slider's values and the run's sums, from web/work.js
+  const WORK_KEY = 'aether.work.v1'; // the slider's position: 0 is Off, 1 to 480 minutes, 481 Continuous
+  const DRAFT_KEY = 'aether.draft.v1'; // unsent text by chat id, or by 'new:' and the bot id for a chat not made yet
+  const INTRO_KEY = 'aether.intro.v1'; // chats whose introduction waits for a key
+  const DRAFT_MS = 300; // a draft is saved this long after the last key press
+  const DRAFT_MAX_CHARS = 50000; // longer text stays in the composer for this visit only
+  const NOTICE_MS = 2000; // notices are asked for this often, while the page is visible
+  const TOAST_MS = 6000; // a notice stays this long unless it is clicked away
+  const TOAST_MAX = 3; // at most this many notices on screen; the oldest goes first
+  const MAX_TOAST_CHARS = 240;
+  const RUN_KINDS = ['timer', 'tools', 'final']; // the hidden requests of a run: they show as chips
+  // The chip words for a run's hidden requests, used only when the server sent no label.
+  const RUN_LABELS = { timer: 'Work timer', tools: 'Tool results', final: 'Final pass' };
+  const MAX_TOOL_CHIPS = 12; // a pass runs at most six tool blocks; this keeps a hand-edited chat in bounds
+  const MAX_DRAFTS = 50; // drafts kept on this PC; the oldest go first
+  const MAX_INTROS = 20; // chats whose introduction may wait for a key
 
   const state = {
     hasKey: false,
@@ -80,7 +96,8 @@
     controller: null,
     pending: [],
     thumbs: new Map(),
-    toastTimer: 0,
+    noticeAfter: -2, // -2 before the first look; then the newest notice seen (-1 while there is none)
+    noticeTimer: 0,
     editing: null, // the bot editor: {id, color, icon}; id null for a new bot
     update: null, // what /api/update last said
     updateTimer: 0,
@@ -96,6 +113,10 @@
     busyChatId: null,
     todoSeq: 0,
     todoEditing: false,
+    work: 0, // the work slider: 0 is Off, 1 to 480 minutes, 481 Continuous
+    run: null, // the timed run on screen: {chatId, at, snap}; null when no run is on
+    draftTimer: 0, // a draft waiting to be saved
+    draftFor: '', // the chat (or the new chat for a bot) that the waiting draft belongs to
   };
 
   const $ = (sel) => document.querySelector(sel);
@@ -156,12 +177,44 @@
   }
 
   // ---- small helpers
-  function toast(message) {
-    const node = $('#toast');
-    node.textContent = message;
-    node.hidden = false;
-    clearTimeout(state.toastTimer);
-    state.toastTimer = setTimeout(() => { node.hidden = true; }, 3200);
+  // Text tidied and cut to max characters, with "..." at the end. Anything the server or a person typed can pass here.
+  function shortText(text, max) {
+    const clean = String(text === undefined || text === null ? '' : text).replace(/\s+/g, ' ').trim();
+    return clean.length > max ? clean.slice(0, max - 3) + '...' : clean;
+  }
+
+  // Sounds come from web/sounds.js when that file is there. The page works the same without them.
+  function playSound(name) {
+    try {
+      if (window.AetherSounds) window.AetherSounds.play(name);
+    } catch (err) {
+      // no sound is not a problem the person can act on
+    }
+  }
+
+  // A toast is a short note at the top right: a notice from the server, or a word from the page. Up to TOAST_MAX stay
+  // on screen, and the oldest goes when another comes. Each goes after TOAST_MS, or when it is clicked.
+  function toast(message, kind) {
+    const box = $('#toast');
+    const text = shortText(message, MAX_TOAST_CHARS);
+    if (!box || !text) return;
+    const tone = kind === 'reminder' || kind === 'problem' ? kind : '';
+    const item = el('button', 'toast-item' + (tone ? ' ' + tone : ''), text);
+    item.type = 'button';
+    item.title = 'Click to dismiss';
+    item.addEventListener('click', () => dismissToast(item));
+    box.appendChild(item);
+    box.hidden = false;
+    while (box.children.length > TOAST_MAX) dismissToast(box.firstElementChild);
+    setTimeout(() => dismissToast(item), TOAST_MS);
+    playSound(kind === 'reminder' || kind === 'work' || kind === 'problem' ? kind : 'notice');
+  }
+
+  function dismissToast(item) {
+    if (!item || !item.parentNode) return;
+    const box = item.parentNode;
+    box.removeChild(item);
+    box.hidden = box.children.length === 0;
   }
 
   function setNote(sel, message, kind) {
@@ -336,7 +389,7 @@
       const working = state.busy && state.busyBotId === bot.id;
       const button = el('button', 'bot-btn' + (bot.id === active ? ' active' : '') + (working ? ' working' : ''));
       button.type = 'button';
-      button.dataset.id = bot.id;
+      button.dataset.botId = bot.id; // effects.js finds the rail rows by this attribute
       button.dataset.name = working ? bot.name + ' is answering' : bot.name;
       button.setAttribute('aria-label', bot.name + (working ? ' (answering)' : ''));
       button.setAttribute('aria-pressed', bot.id === active ? 'true' : 'false');
@@ -401,6 +454,20 @@
     renderChats();
   }
 
+  // The chat list says it is loading, and if the chats do not load it says so, with a button to try again.
+  async function loadChatsOrSay() {
+    $('#chat-list').replaceChildren(el('div', 'chat-empty', 'Loading chats...'));
+    try {
+      await loadChats();
+    } catch (err) {
+      const note = el('div', 'chat-empty', 'The chats did not load. ' + err.message);
+      const again = el('button', 'act', 'Try again');
+      again.type = 'button';
+      again.addEventListener('click', loadChatsOrSay);
+      $('#chat-list').replaceChildren(note, again);
+    }
+  }
+
   // Everything around the thread: header, empty state and sidebar highlight.
   function selectedModel() {
     return state.chat ? state.chat.model : state.draftModel || currentBot().model;
@@ -432,6 +499,7 @@
     renderChats();
     renderTodos();
     renderNotch();
+    renderIntroNote();
   }
 
   function renderSuggestions(bot) {
@@ -487,6 +555,7 @@
   // ---- the thread
   function footNode(message, isLast) {
     const foot = el('div', 'msg-foot');
+    if (message.pass) foot.appendChild(el('span', 'pass-tag', 'Pass ' + message.pass));
     if (message.stopped) foot.appendChild(el('span', 'tag stopped', 'Stopped'));
     if (message.usage && message.usage.output != null) {
       foot.appendChild(el('span', 'tag', message.usage.output + ' output tokens'));
@@ -521,7 +590,8 @@
     const who = state.chat && isLocalModel(state.chat.model) ? 'The model' : 'Claude';
     if (reason === 'max_tokens') return 'Cut off at the reply length limit. Send "continue" for the rest.';
     if (reason === 'refusal') return who + ' declined to answer this.';
-    if (!message.text && !message.error && !message.todosChanged && !nextSteps(message).length) {
+    const ran = Array.isArray(message.tools) && message.tools.length > 0;
+    if (!message.text && !message.error && !message.todosChanged && !ran && !nextSteps(message).length) {
       return message.stopped ? 'Stopped before any text arrived.' : who + ' sent no text.';
     }
     return '';
@@ -573,8 +643,78 @@
     return button;
   }
 
+  // Only the messages the person should see: every visible message, and the hidden requests of a run (they show as
+  // chips). The intro and anything else hidden never shows.
+  function isShown(message) {
+    return !message.hidden || RUN_KINDS.indexOf(message.kind) !== -1;
+  }
+
+  // A hidden request of a run (timer, tools or final pass) shows as one small chip, with the server's label.
+  function runChipNode(message) {
+    const row = el('div', 'run-row');
+    const kind = RUN_KINDS.indexOf(message.kind) !== -1 ? message.kind : 'timer';
+    row.appendChild(el('span', 'run-chip ' + kind, shortText(message.label, 120) || RUN_LABELS[kind]));
+    return row;
+  }
+
+  // One tool as a chip: green when it worked, red when it did not. A failed one says so in its words, so the colour is
+  // not the only sign. The summary is the tooltip. Null when there is no name to show.
+  function toolChip(tool) {
+    if (!tool || typeof tool !== 'object') return null;
+    const label = shortText(tool.label || tool.name, 120);
+    if (!label) return null;
+    const chip = el('span', 'tool-chip ' + (tool.ok ? 'ok' : 'fail'), label + (tool.ok ? '' : ' (failed)'));
+    const summary = shortText(tool.summary, 300);
+    if (summary) chip.title = summary;
+    return chip;
+  }
+
+  function newToolRow() {
+    const row = el('div', 'tool-row');
+    row.setAttribute('role', 'group');
+    row.setAttribute('aria-label', 'Tools used');
+    return row;
+  }
+
+  // The tools one pass ran, as one row of chips. Null when none of them has a name.
+  function toolRow(tools) {
+    const row = newToolRow();
+    for (const tool of tools.slice(0, MAX_TOOL_CHIPS)) {
+      const chip = toolChip(tool);
+      if (chip) row.appendChild(chip);
+    }
+    return row.childNodes.length ? row : null;
+  }
+
+  // How far a timed run has got, as the bot said it: a bar, and the bot's own words for where it is.
+  function progressNode(progress) {
+    const percent = Math.max(0, Math.min(100, Math.round(Number(progress.percent) || 0)));
+    const wrap = el('div');
+    const box = el('div', 'run-progress');
+    box.setAttribute('role', 'progressbar');
+    box.setAttribute('aria-valuemin', '0');
+    box.setAttribute('aria-valuemax', '100');
+    box.setAttribute('aria-valuenow', String(percent));
+    box.setAttribute('aria-label', 'How far along');
+    const bar = el('i');
+    bar.style.width = percent + '%';
+    box.appendChild(bar);
+    wrap.appendChild(box);
+    const status = shortText(progress.status, 200);
+    if (status) wrap.appendChild(el('div', 'reply-note', status));
+    return wrap;
+  }
+
+  // The line that closes a timed run: the server's words, or the page's own when the server sent none.
+  function endedLine(message) {
+    const ended = message.ended && typeof message.ended === 'object' ? message.ended : null;
+    if (!ended) return '';
+    return shortText(ended.text || WORK.endReasonText(ended.reason), 400);
+  }
+
   // isLast: the newest reply (it can be regenerated). isEnd: nothing comes after it, so its buttons are still on offer.
   function messageNode(message, isLast, bot, isEnd) {
+    if (message.hidden) return runChipNode(message);
     if (message.role === 'user') {
       const wrap = el('div', 'msg user');
       if (message.attachments && message.attachments.length) {
@@ -602,6 +742,11 @@
     if (message.error) body.appendChild(errorNode(message.errorKind, message.error));
     const note = replyNote(message);
     if (note) body.appendChild(el('div', 'reply-note', note));
+    const tools = Array.isArray(message.tools) ? toolRow(message.tools) : null;
+    if (tools) body.appendChild(tools);
+    if (message.progress && typeof message.progress === 'object') body.appendChild(progressNode(message.progress));
+    const ended = endedLine(message);
+    if (ended) body.appendChild(el('div', 'run-end', ended));
     if (message.todosChanged && !message.error) body.appendChild(todoLine(message));
     body.appendChild(footNode(message, isLast));
     // Only the end of the chat offers next steps, and only after a reply that was finished (the server keeps none
@@ -618,7 +763,8 @@
     const thread = $('#thread');
     const wasNear = thread.hidden || nearBottom();
     const top = thread.scrollTop;
-    const messages = state.chat ? state.chat.messages : [];
+    const all = state.chat && Array.isArray(state.chat.messages) ? state.chat.messages : [];
+    const messages = all.filter(isShown);
     const empty = messages.length === 0;
     $('#empty').hidden = !empty;
     thread.hidden = empty;
@@ -641,8 +787,29 @@
     return state.busy;
   }
 
+  // The thread says why it is empty: a chat that is loading, or one that did not open, with a button to try again.
+  function showThreadNote(text, retry) {
+    const thread = $('#thread');
+    $('#empty').hidden = true;
+    thread.hidden = false;
+    thread.textContent = '';
+    const inner = el('div', 'thread-inner');
+    if (retry) {
+      inner.appendChild(errorNode('open', text));
+      const again = el('button', 'act', 'Try again');
+      again.type = 'button';
+      again.addEventListener('click', retry);
+      inner.appendChild(again);
+    } else {
+      inner.appendChild(el('div', 'chat-empty', text));
+    }
+    thread.appendChild(inner);
+  }
+
   async function openChat(id) {
     if (refuseWhileBusy()) return;
+    flushDraft(); // the text typed in the chat being left stays with that chat
+    showThreadNote('Opening the chat...', null);
     try {
       const chat = await api('/api/chats/' + id);
       state.chat = chat;
@@ -652,15 +819,18 @@
       clearPending();
       setChrome();
       renderThread(false);
+      loadDraft();
       closeSidebarOnNarrow();
+      runIntro(id); // a hello that waits for a key goes now, if a key is saved
       $('#input').focus();
     } catch (err) {
-      toast(err.message);
+      showThreadNote('This chat did not open. ' + err.message, () => openChat(id));
       await loadChats().catch(() => {});
     }
   }
 
   function showEmpty(botId) {
+    flushDraft(); // the text typed for the chat being left stays with it
     state.chat = null;
     state.chatId = null;
     state.botId = botId;
@@ -668,6 +838,7 @@
     clearPending();
     setChrome();
     renderThread(false);
+    loadDraft();
   }
 
   async function selectBot(id) {
@@ -713,6 +884,8 @@
     if (!ok) return;
     try {
       await api('/api/chats/' + chat.id + '/delete', 'POST', {});
+      forgetDraft(chat.id);
+      forgetIntro(chat.id);
       if (state.chatId === chat.id) showEmpty(chatBotId(chat));
       await loadChats();
     } catch (err) {
@@ -761,13 +934,17 @@
     $('#thread').hidden = false;
     $('#empty').hidden = true;
     keepScrolled(true);
-    return { chatId: state.chat.id, botId: currentBot().id, wrap: node.wrap, body: node.body, md: null, text: '', frame: 0, done: false };
+    return {
+      chatId: state.chat.id, botId: currentBot().id, wrap: node.wrap, body: node.body, md: null, text: '', frame: 0,
+      done: false, started: false, toolRow: null, ended: null,
+    };
   }
 
   function renderLive(turn) {
     turn.frame = 0;
     if (!turn.md) {
-      turn.body.textContent = '';
+      const dots = turn.body.querySelector('.typing');
+      if (dots) dots.remove(); // the thinking dots give way to the words; any tool chips already in the pass stay
       turn.md = el('div', 'md streaming');
       turn.body.appendChild(turn.md);
     }
@@ -796,9 +973,120 @@
     keepScrolled(false);
   }
 
+  // ---- a run of passes: each pass is a reply, and the requests the app sends between passes show as chips
+  function threadInner() {
+    return document.querySelector('#thread .thread-inner');
+  }
+
+  // A later pass opens a new reply below the chip of the request that started it.
+  function startPassBody(turn) {
+    if (turn.md && turn.text) renderLive(turn);
+    if (turn.md) turn.md.classList.remove('streaming');
+    if (turn.frame) cancelAnimationFrame(turn.frame);
+    turn.frame = 0;
+    const node = pendingNode(currentBot());
+    const inner = threadInner();
+    if (inner) inner.appendChild(node.wrap);
+    turn.wrap = node.wrap;
+    turn.body = node.body;
+    turn.md = null;
+    turn.text = '';
+    turn.toolRow = null;
+    keepScrolled(false);
+  }
+
+  // The app sent the bot a request for the next pass: its chip goes below the pass that just ended. A pass with nothing
+  // in it is taken away, so no empty bubble is left between two chips.
+  function addRunChip(turn, event) {
+    const inner = threadInner();
+    if (!inner) return;
+    if (!turn.md && !turn.toolRow) turn.wrap.remove();
+    inner.appendChild(runChipNode({ kind: event.kind, label: event.label }));
+    keepScrolled(false);
+  }
+
+  // A tool that ran in this pass: its chip joins the row under the pass's words.
+  function addToolChip(turn, tool) {
+    const chip = toolChip(tool);
+    if (!chip) return;
+    const dots = turn.body.querySelector('.typing');
+    if (dots) dots.remove();
+    if (!turn.toolRow) {
+      turn.toolRow = newToolRow();
+      turn.body.appendChild(turn.toolRow);
+      playSound('tool');
+    }
+    if (turn.toolRow.childNodes.length < MAX_TOOL_CHIPS) turn.toolRow.appendChild(chip);
+    keepScrolled(false);
+  }
+
+  // The numbers the page keeps from a work snapshot. Only differences of the server's own clock are used, so a clock
+  // that is wrong by a few minutes does no harm.
+  function runSnapshot(work) {
+    const startedAt = Number(work.startedAt) || 0;
+    const now = Number(work.now) || startedAt;
+    const percent = typeof work.percent === 'number' && Number.isFinite(work.percent) ? work.percent : -1;
+    return {
+      continuous: work.continuous === true,
+      minutes: Math.max(0, Math.floor(Number(work.minutes) || 0)),
+      elapsed: Math.max(0, now - startedAt),
+      pass: Math.max(0, Math.floor(Number(work.pass) || 0)),
+      maxPasses: Math.max(0, Math.floor(Number(work.maxPasses) || 0)),
+      percent: Math.min(100, percent),
+      status: shortText(work.status, 200),
+      final: work.final === true,
+    };
+  }
+
+  // A work event: a snapshot while the run goes on, or its outcome once it has ended.
+  function onWork(turn, event) {
+    const work = event.work;
+    if (!work || typeof work !== 'object') return;
+    if (work.ended === true) {
+      state.run = null;
+      const text = [WORK.endReasonText(work.reason), shortText(work.summary, 300)].filter(Boolean).join(' ');
+      turn.ended = { reason: shortText(work.reason, 40), text };
+      if (text) {
+        const dots = turn.body.querySelector('.typing');
+        if (dots) dots.remove();
+        turn.body.appendChild(el('div', 'run-end', text));
+        keepScrolled(false);
+      }
+    } else if (work.on !== false) {
+      if (!state.run) playSound('work');
+      state.run = { chatId: turn.chatId, at: Date.now(), snap: runSnapshot(work) };
+    }
+    renderRun();
+    renderNotch();
+  }
+
+  function clockText(ms) {
+    return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+
+  // The ETA strip under the send bar. It is worked out from the last snapshot and the time since it came, so the
+  // page's own clock is the only one it needs.
+  function renderRun() {
+    const strip = $('#etaStrip');
+    const run = state.run;
+    strip.hidden = !run;
+    if (!run) return;
+    const snap = run.snap;
+    const elapsed = snap.elapsed + Math.max(0, Date.now() - run.at);
+    const budget = snap.continuous ? 0 : snap.minutes * 60000;
+    $('#etaClock').textContent = budget > 0 ? WORK.formatSpan(budget - elapsed) + ' left' : 'No time limit';
+    $('#etaPass').textContent = snap.final ? 'Final pass'
+      : 'Pass ' + Math.max(1, snap.pass) + (snap.maxPasses ? ' of ' + snap.maxPasses : '');
+    $('#etaPercent').textContent = snap.percent >= 0 ? Math.round(snap.percent) + '% done' : '';
+    const eta = WORK.etaAt(elapsed, 0, budget, snap.percent);
+    $('#etaTime').textContent = eta > elapsed ? 'Expected by ' + clockText(Date.now() + (eta - elapsed)) : '';
+  }
+
   function onEvent(turn, event) {
     if (turn.done) return;
     if (event.t === 'start') {
+      if (turn.started) startPassBody(turn); // the second and later passes of a run open a reply of their own
+      turn.started = true;
       turn.assistantId = event.assistantId;
     } else if (event.t === 'delta') {
       turn.text += event.text;
@@ -809,6 +1097,12 @@
         state.chat.todos = event.todos;
         renderTodos();
       }
+    } else if (event.t === 'tool') {
+      addToolChip(turn, event);
+    } else if (event.t === 'auto') {
+      addRunChip(turn, event);
+    } else if (event.t === 'work') {
+      onWork(turn, event);
     } else if (event.t === 'done' || event.t === 'stopped') {
       turn.done = true;
       turn.outcome = event;
@@ -829,14 +1123,16 @@
     button.title = busy ? 'Stop' : 'Send';
     $('#btn-attach').disabled = busy;
     clearInterval(state.notch.tick);
+    if (!busy) state.run = null; // the strip goes with the run
     if (busy) {
       dropAnswerFlash(); // "Done" for the last reply must not hang on while the next one is being written
       state.notch.startedAt = Date.now();
-      state.notch.tick = setInterval(renderNotch, 1000);
+      state.notch.tick = setInterval(() => { renderNotch(); renderRun(); }, 1000);
     }
     renderBots();
     renderTodos();
     renderNotch();
+    renderRun();
   }
 
   // What the notch says once a reply is over. These flashes belong to that reply: the next one starts afresh.
@@ -844,6 +1140,8 @@
     const out = turn.outcome;
     if (!out) return;
     const flash = (model, ms, open) => flashNotch(Object.assign(model, { answer: true }), ms, open);
+    if (out.t === 'error') playSound('problem');
+    else if (out.t === 'done') playSound(turn.ended ? 'done' : 'receive');
     if (out.t === 'error') {
       flash({
         mode: 'error', icon: 'chip', chip: 'bad', chipIcon: 'bang', text: 'That did not work',
@@ -875,6 +1173,7 @@
     state.turn = turn;
     state.controller = new AbortController();
     let started = false;
+    let refusal = null; // why the server did not take the message, when it did not
     try {
       const res = await fetch('/api/chats/' + turn.chatId + '/messages', {
         method: 'POST',
@@ -886,6 +1185,7 @@
         const data = await res.json().catch(() => ({}));
         const error = new Error(data.error || 'The message was not sent (' + res.status + ').');
         error.code = data.code;
+        error.status = res.status;
         throw error;
       }
       started = true;
@@ -905,6 +1205,7 @@
     } catch (err) {
       if (!started) {
         // Nothing was saved: give the message and the attachments back to the composer.
+        refusal = err;
         if (payload.restore) payload.restore();
         if (err.code === 'no_key') {
           openSettings('Add your API key to start chatting.', 'claude');
@@ -927,11 +1228,21 @@
       await refreshChat(turn.chatId);
       flashOutcome(turn);
     }
+    // started: the server took the message. status and code: why it did not (0 and '' when the request never arrived).
+    return {
+      started,
+      status: refusal && refusal.status ? refusal.status : 0,
+      code: refusal && refusal.code ? refusal.code : '',
+    };
   }
 
   // Claude needs the person's key; a model on this PC does not. Without one the settings open, and nothing is sent.
+  function needsKey(model) {
+    return !state.hasKey && !isLocalModel(model);
+  }
+
   function keyMissing() {
-    if (state.hasKey || isLocalModel(selectedModel())) return false;
+    if (!needsKey(selectedModel())) return false;
     openSettings('Add your API key to start chatting.', 'claude');
     return true;
   }
@@ -952,6 +1263,8 @@
       return;
     }
     const snapshot = state.pending.slice();
+    const draftBefore = draftKey(); // the chat, or the new chat for this bot, that the words were typed for
+    flushDraft(); // what is typed now is kept before the composer is emptied
     try {
       if (!state.chat) await createChat();
     } catch (err) {
@@ -972,7 +1285,9 @@
       state.pending = snapshot;
       renderChips();
     };
-    await runTurn(turn, { body: { text, attachments: sentAtts }, restore });
+    playSound('send');
+    const result = await runTurn(turn, { body: { text, attachments: sentAtts, work: workRequest() }, restore });
+    if (result.started) dropDraft(draftBefore, sentText); // the draft goes only once the server has the message
   }
 
   // A next-step button was pressed: its words go out as the next message. The composer is left exactly as it was,
@@ -984,7 +1299,8 @@
     state.chat.messages.push({ id: 'local', role: 'user', text, attachments: [] });
     const turn = startTurnUI(true);
     // Nothing to give back to the composer if the message never left: the chat is reloaded, and the buttons with it.
-    await runTurn(turn, { body: { text, attachments: [] }, restore: null });
+    playSound('send');
+    await runTurn(turn, { body: { text, attachments: [], work: workRequest() }, restore: null });
   }
 
   async function regenerate() {
@@ -994,7 +1310,7 @@
     if (keyMissing()) return;
     messages.pop();
     const turn = startTurnUI(false);
-    await runTurn(turn, { body: { regenerate: true }, restore: null });
+    await runTurn(turn, { body: { regenerate: true, work: workRequest() }, restore: null });
   }
 
   async function stopReply() {
@@ -1004,6 +1320,230 @@
     } catch (err) {
       toast(err.message);
     }
+  }
+
+  // ---- storage on this PC: the slider, drafts and waiting introductions. A store that is blocked only loses those.
+  function storeRead(key) {
+    try {
+      return window.localStorage.getItem(key);
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function storeWrite(key, value) {
+    try {
+      window.localStorage.setItem(key, value);
+    } catch (err) {
+      // not saved: the page still works for this visit
+    }
+  }
+
+  // ---- work time: how long a bot may keep working on one message (the slider under the send bar)
+  function loadWork() {
+    state.work = WORK.sliderValue(storeRead(WORK_KEY));
+    paintWork();
+  }
+
+  function paintWork() {
+    const slider = $('#workSlider');
+    const label = WORK.sliderLabel(state.work);
+    if (slider.value !== String(state.work)) slider.value = String(state.work);
+    slider.setAttribute('aria-valuetext', label);
+    slider.style.setProperty('--fill', (state.work / WORK.CONTINUOUS * 100).toFixed(2) + '%');
+    $('#workLabel').textContent = label;
+  }
+
+  function setWork(value) {
+    state.work = WORK.sliderValue(value);
+    storeWrite(WORK_KEY, String(state.work));
+    paintWork();
+  }
+
+  // The "work" field of a message: null when the slider is Off, else the run it asks for.
+  function workRequest() {
+    return WORK.requestFor(state.work);
+  }
+
+  // ---- drafts: what is typed and not sent is kept per chat (or per bot, for a chat not made yet) until it is sent
+  function draftKey() {
+    return state.chat ? state.chat.id : 'new:' + currentBot().id;
+  }
+
+  function readDrafts() {
+    try {
+      const map = JSON.parse(storeRead(DRAFT_KEY) || '{}');
+      return map && typeof map === 'object' && !Array.isArray(map) ? map : {};
+    } catch (err) {
+      return {};
+    }
+  }
+
+  function writeDrafts(map) {
+    const keys = Object.keys(map);
+    while (keys.length > MAX_DRAFTS) delete map[keys.shift()];
+    storeWrite(DRAFT_KEY, JSON.stringify(map));
+  }
+
+  function saveDraft(key, text) {
+    const map = readDrafts();
+    if (typeof text === 'string' && text.trim() && text.length <= DRAFT_MAX_CHARS) map[key] = text;
+    else delete map[key];
+    writeDrafts(map);
+  }
+
+  // A key press starts the wait. The text is saved when the wait ends, or at once when the chat changes or the page
+  // closes.
+  function scheduleDraft() {
+    clearTimeout(state.draftTimer);
+    state.draftFor = draftKey();
+    state.draftTimer = setTimeout(flushDraft, DRAFT_MS);
+  }
+
+  function flushDraft() {
+    if (!state.draftTimer) return;
+    clearTimeout(state.draftTimer);
+    state.draftTimer = 0;
+    saveDraft(state.draftFor, $('#input').value);
+  }
+
+  // Taken away once the server has the message, and only when the saved text is still the text that was sent.
+  function dropDraft(key, text) {
+    const map = readDrafts();
+    if (map[key] === text) {
+      delete map[key];
+      writeDrafts(map);
+    }
+  }
+
+  // A chat that is deleted takes its draft with it, including a draft that is still waiting to be saved.
+  function forgetDraft(key) {
+    if (state.draftTimer && state.draftFor === key) {
+      clearTimeout(state.draftTimer);
+      state.draftTimer = 0;
+    }
+    const map = readDrafts();
+    delete map[key];
+    writeDrafts(map);
+  }
+
+  // The composer shows the draft of the chat it now belongs to, and nothing else.
+  function loadDraft() {
+    const text = readDrafts()[draftKey()];
+    $('#input').value = typeof text === 'string' ? text : '';
+    autosize();
+  }
+
+  // ---- introductions: a bot made here says hello once, in its own chat; without a key the hello waits for one
+  function pendingIntros() {
+    let list = [];
+    try {
+      const raw = JSON.parse(storeRead(INTRO_KEY) || '[]');
+      if (Array.isArray(raw)) list = raw;
+    } catch (err) {
+      list = [];
+    }
+    return list.filter((id) => typeof id === 'string' && id.length > 0 && id.length <= 100).slice(-MAX_INTROS);
+  }
+
+  function setPendingIntros(list) {
+    storeWrite(INTRO_KEY, JSON.stringify(list.slice(-MAX_INTROS)));
+  }
+
+  function waitForIntro(chatId) {
+    setPendingIntros(pendingIntros().filter((id) => id !== chatId).concat([chatId]));
+  }
+
+  function forgetIntro(chatId) {
+    setPendingIntros(pendingIntros().filter((id) => id !== chatId));
+  }
+
+  // The note above the composer, for a chat whose hello waits for a key. Nothing is sent until a key is saved.
+  function renderIntroNote() {
+    const note = $('#intro-note');
+    const chat = state.chat;
+    note.hidden = !(!!chat && pendingIntros().indexOf(chat.id) !== -1 && needsKey(chat.model));
+  }
+
+  // A bot that was just made gets its chat now, so its hello is kept even when no key is saved yet.
+  async function startIntro(bot) {
+    let chat = null;
+    try {
+      chat = await api('/api/chats', 'POST', { botId: bot.id });
+    } catch (err) {
+      toast(err.message);
+      return;
+    }
+    waitForIntro(chat.id);
+    if (!state.busy && !state.chat && state.botId === bot.id) {
+      state.chat = chat;
+      state.chatId = chat.id;
+      state.draftModel = '';
+      await loadChats().catch(() => {});
+      setChrome();
+      renderThread(false);
+      await runIntro(chat.id);
+    } else {
+      await loadChats().catch(() => {});
+    }
+  }
+
+  // Asks for the hello in the chat it belongs to. A chat that has messages already, or that the server no longer has
+  // (409 or 404), drops it. Without a key it waits, and the note above the composer says what is missing.
+  async function runIntro(chatId) {
+    const chat = state.chat;
+    if (!chat || chat.id !== chatId || state.busy || pendingIntros().indexOf(chatId) === -1) return;
+    if (chat.messages && chat.messages.length) {
+      forgetIntro(chatId);
+      renderIntroNote();
+      return;
+    }
+    if (needsKey(chat.model)) {
+      renderIntroNote();
+      return;
+    }
+    playSound('intro');
+    const turn = startTurnUI(false);
+    const result = await runTurn(turn, { body: { text: '', intro: true, work: workRequest() }, restore: null });
+    if (result.started || result.status === 409 || result.status === 404) forgetIntro(chatId);
+    renderIntroNote();
+  }
+
+  // ---- notices: the balloon's words also come here as toasts, while the page is open and visible
+  let noticesBusy = false;
+
+  // A notice's words for a toast: its title, then its text. Both are cut to a sensible length.
+  function noticeLine(item) {
+    const title = shortText(item.title, 80);
+    const text = shortText(item.text, 200);
+    return title && text ? title + ': ' + text : title || text;
+  }
+
+  // The first look only learns the newest notice, so the old ones do not pop up. Later looks show what came since.
+  async function pollNotices() {
+    if (noticesBusy || document.hidden) return;
+    noticesBusy = true;
+    try {
+      const first = state.noticeAfter === -2;
+      const data = await api(first ? '/api/notices' : '/api/notices?after=' + state.noticeAfter);
+      const last = Number.isInteger(data.last) ? data.last : -1;
+      const items = Array.isArray(data.items) ? data.items.filter((item) => item && typeof item === 'object') : [];
+      if (!first) {
+        // A notice that came while nothing was known yet cannot be fetched by its id, so say that one came.
+        if (state.noticeAfter < 0 && last >= 0 && !items.length) toast('You have a new notice.');
+        for (const item of items.slice(-TOAST_MAX)) toast(noticeLine(item), item.kind);
+      }
+      if (first || last !== state.noticeAfter) state.noticeAfter = last;
+    } catch (err) {
+      // A look that failed is nothing to show: the next one asks again.
+    } finally {
+      noticesBusy = false;
+    }
+  }
+
+  function startNotices() {
+    pollNotices();
+    state.noticeTimer = setInterval(pollNotices, NOTICE_MS);
   }
 
   // ---- composer
@@ -1120,6 +1660,8 @@
       state.keyError = null;
       updateKeyStatus();
       setNote('#key-msg', 'Key saved on this PC.', 'ok');
+      renderIntroNote();
+      if (state.chat) runIntro(state.chat.id); // a hello that waited for a key goes now
     } catch (err) {
       setNote('#key-msg', err.message, 'err');
     }
@@ -1484,6 +2026,7 @@
         if (!state.busy) showEmpty(created.id);
         else renderBots();
         toast(created.name + ' is ready.');
+        startIntro(created); // the new bot says hello in its own chat, once a key allows it
       }
     } catch (err) {
       setNote('#bot-msg', err.message, 'err');
@@ -1632,6 +2175,21 @@
     const bot = currentBot();
     // A calm flash ("Done", "Stopped") has no details, so a notch opened by hand shows the real state instead.
     if (n.flash && !(n.open && !n.flashOpen && n.flash.mode === 'done')) return n.flash;
+    if (state.busy && state.run) {
+      // A timed run: the notch shows its pass, how far along it is and the time left, with the same Stop.
+      const snap = state.run.snap;
+      const elapsed = snap.elapsed + Math.max(0, Date.now() - state.run.at);
+      const pct = snap.percent >= 0 ? Math.min(99, Math.floor(snap.percent)) : -1;
+      const pass = snap.final ? 'final pass' : 'pass ' + Math.max(1, snap.pass);
+      const left = snap.continuous ? 'no time limit' : WORK.formatSpan(snap.minutes * 60000 - elapsed) + ' left';
+      return {
+        mode: 'working', icon: pct >= 0 ? 'ring' : 'waves', ring: pct, ringText: '',
+        text: 'Working', meta: pass + ' · ' + left,
+        detail: bot.name + ' is working on this, on its ' + pass + '. '
+          + (snap.status || 'Press Stop whenever you like.'),
+        action: { label: 'Stop', kind: 'danger', run: stopReply },
+      };
+    }
     if (state.busy) {
       const words = state.turn ? countWords(state.turn.text) : 0;
       const spent = clock(Date.now() - n.startedAt);
@@ -2247,6 +2805,9 @@
 
     const input = $('#input');
     input.addEventListener('input', autosize);
+    input.addEventListener('input', scheduleDraft);
+    $('#workSlider').addEventListener('input', (event) => setWork(event.target.value));
+    $('#intro-key').addEventListener('click', () => openSettings('Add your API key to start chatting.', 'claude'));
     input.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
@@ -2356,6 +2917,7 @@
 
   async function init() {
     bindEvents();
+    loadWork();
     try {
       const info = await api('/api/state');
       state.hasKey = info.hasKey;
@@ -2376,7 +2938,8 @@
       radioArrows($('#bot-icons'));
       updateKeyStatus();
       loadLocal(true); // not waited for: the models on this PC join the pickers when they arrive
-      await loadChats();
+      startNotices(); // notices become toasts; not waited for either
+      await loadChatsOrSay();
       if (state.chats.length) {
         await openChat(state.chats[0].id);
       } else {
@@ -2391,6 +2954,10 @@
 
   window.addEventListener('beforeunload', () => {
     if (state.controller) state.controller.abort();
+  });
+  window.addEventListener('pagehide', flushDraft); // a draft typed a moment ago is kept when the page closes
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) pollNotices();
   });
 
   // Ollama may have been installed or started outside Aether while this window was in the background.

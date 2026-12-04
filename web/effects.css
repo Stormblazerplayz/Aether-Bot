@@ -1,0 +1,78 @@
+/* The bot rail's little animations. web/effects.js gives every row its timing (the --ae-* values and data-ae-fx); this
+ * file says how each motion looks: an idle bob, sway or breathe of the face, a blink of the eyes, a wobble when a
+ * bot is picked, and a sparkle under the pointer. Every rule sits inside the no-preference query, so with reduced
+ * motion the rail stays still and no sparkle shows. The motion is transform and opacity only, and the sparkle is
+ * placed on the corner of the button without taking part in the layout, so nothing shifts when a bot moves.
+ */
+@media (prefers-reduced-motion: no-preference) {
+    .bot-btn[data-ae-fx="bob"] .avatar {
+        animation: ae-bob var(--ae-period, 2600ms) ease-in-out var(--ae-delay, 0ms) infinite;
+    }
+    .bot-btn[data-ae-fx="sway"] .avatar {
+        transform-origin: 50% 90%;
+        animation: ae-sway var(--ae-period, 3400ms) ease-in-out var(--ae-delay, 0ms) infinite;
+    }
+    .bot-btn[data-ae-fx="breathe"] .avatar {
+        animation: ae-breathe var(--ae-period, 3000ms) ease-in-out var(--ae-delay, 0ms) infinite;
+    }
+    .bot-btn[data-ae-fx] .avatar svg .eyes {
+        transform-box: fill-box;
+        transform-origin: 50% 50%;
+        animation: ae-blink var(--ae-blink, 3900ms) linear var(--ae-blink-delay, 0ms) infinite;
+    }
+    .bot-btn.ae-wave .avatar svg {
+        transform-origin: 50% 100%;
+        animation: ae-wave 900ms ease-in-out 1;
+    }
+    .bot-btn::after {
+        content: "";
+        position: absolute;
+        top: 0;
+        right: 0;
+        width: 14px;
+        height: 14px;
+        background: #fff;
+        clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%);
+        opacity: 0;
+        pointer-events: none;
+        transform: scale(0.3);
+        transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+    .bot-btn:hover::after {
+        opacity: 1;
+        transform: scale(1);
+        animation: ae-twinkle 1.1s ease-in-out infinite;
+    }
+}
+
+@keyframes ae-bob {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-2.5px); }
+}
+@keyframes ae-sway {
+    0%, 100% { transform: rotate(-2.5deg); }
+    50% { transform: rotate(2.5deg); }
+}
+@keyframes ae-breathe {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.035); }
+}
+/* The eyes close for a moment near the end of each cycle, and open again. */
+@keyframes ae-blink {
+    0%, 93%, 100% { transform: scaleY(1); }
+    95.5% { transform: scaleY(0.08); }
+    98% { transform: scaleY(1); }
+}
+/* The face of a picked bot tips from side to side, and settles. */
+@keyframes ae-wave {
+    0% { transform: rotate(0deg); }
+    15% { transform: rotate(-10deg); }
+    35% { transform: rotate(8deg); }
+    55% { transform: rotate(-6deg); }
+    75% { transform: rotate(3deg); }
+    100% { transform: rotate(0deg); }
+}
+@keyframes ae-twinkle {
+    0%, 100% { transform: scale(0.85) rotate(0deg); }
+    50% { transform: scale(1.1) rotate(45deg); }
+}

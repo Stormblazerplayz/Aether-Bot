@@ -109,6 +109,7 @@
           <h1 id="chat-title" class="chat-title" title="Double-click to rename">Aether</h1>
           <span id="head-sub" class="head-sub"></span>
         </div>
+        <span id="chatOrb" class="chat-orb" aria-hidden="true"></span>
       </div>
 
       <div class="notch-slot">
@@ -154,6 +155,10 @@
 
     <footer class="composer-wrap">
       <div id="composer" class="composer glass edge">
+        <div id="intro-note" class="intro-note" role="status" hidden>
+          <span>Add your Claude key and this bot introduces itself here. Nothing is lost while you wait.</span>
+          <button id="intro-key" class="act" type="button">Add my key</button>
+        </div>
         <div id="chips" class="chips" hidden></div>
         <div class="row">
           <button id="btn-attach" class="icon-btn" type="button" aria-label="Attach images" title="Attach images">
@@ -165,6 +170,17 @@
             <svg class="i-send" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
             <svg class="i-stop" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
           </button>
+        </div>
+        <div class="work-row">
+          <label class="work-label" for="workSlider">Work time</label>
+          <input id="workSlider" class="work-slider" type="range" min="0" max="481" step="1" value="0" aria-valuetext="Off">
+          <output id="workLabel" class="work-value" for="workSlider">Off</output>
+        </div>
+        <div id="etaStrip" class="eta-strip" role="group" aria-label="Work progress" hidden>
+          <span id="etaClock" class="eta-clock"></span>
+          <span id="etaPass" class="eta-pass"></span>
+          <span id="etaPercent" class="eta-percent"></span>
+          <span id="etaTime" class="eta-time"></span>
         </div>
         <div class="hint">
           <span>Enter sends, Shift+Enter starts a new line</span>
@@ -336,10 +352,15 @@
   </div>
 </div>
 
-<div id="toast" class="toast" role="status" hidden></div>
+<div id="toast" class="toasts" role="status" aria-live="polite" hidden></div>
 
 <script src="/static/lib.js"></script>
 <script src="/static/icons.js"></script>
+<script src="/static/sounds.js"></script>
+<script src="/static/orb.js"></script>
+<script src="/static/work.js"></script>
+<script src="/static/effects.js"></script>
+<link rel="stylesheet" href="/static/effects.css">
 <script src="/static/app.js"></script>
 </body>
 </html>

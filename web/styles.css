@@ -275,7 +275,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 /* The slot keeps room for the notch in the bar, so a long chat title ends in "..." instead of running
  * under it. --nw is the notch's resting width in each mode; the open notch floats over the bar. */
 .notch-slot { --nw: 190px; --w: var(--nw); position: relative; width: var(--w); height: 38px; justify-self: center; transition: width 0.45s var(--ease); }
-.notch-slot[data-mode="thinking"], .notch-slot[data-mode="writing"] { --nw: 250px; }
+.notch-slot[data-mode="thinking"], .notch-slot[data-mode="writing"], .notch-slot[data-mode="working"] { --nw: 250px; }
 .notch-slot[data-mode="todo"], .notch-slot[data-mode="update"], .notch-slot[data-mode="download"],
 .notch-slot[data-mode="nokey"], .notch-slot[data-mode="local"], .notch-slot[data-mode="off"] { --nw: 280px; }
 .notch-slot[data-mode="error"] { --nw: 320px; }
@@ -294,7 +294,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55), 0 0 18px -6px var(--glow), inset 0 1px 0 rgba(255, 255, 255, 0.12);
   transition: width 0.5s var(--spring), border-radius 0.45s var(--spring), box-shadow 0.4s;
 }
-.notch[data-mode="thinking"], .notch[data-mode="writing"] { animation: glow 2.4s ease-in-out infinite; }
+.notch[data-mode="thinking"], .notch[data-mode="writing"], .notch[data-mode="working"] { animation: glow 2.4s ease-in-out infinite; }
 .notch[data-mode="error"] { border-color: rgba(255, 111, 142, 0.5); }
 .notch[data-open="true"] { width: 410px; border-radius: 28px; box-shadow: 0 22px 60px rgba(0, 0, 0, 0.6), 0 0 40px -8px var(--glow), inset 0 1px 0 rgba(255, 255, 255, 0.12); animation: none; }
 .notch-bar {
@@ -468,6 +468,22 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
   border: 1px solid rgba(255, 111, 142, 0.38); background: rgba(255, 111, 142, 0.09); color: #ffd6df;
 }
 .error-box .err-kind { font-size: 12px; color: #ffb3c4; text-transform: uppercase; letter-spacing: 0.6px; }
+/* run chips: what a timed or continuous run did (timer, tools, final), and one chip per tool call under the reply */
+.run-row, .tool-row { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.run-chip, .tool-chip {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 10px; font-size: 12px; line-height: 1.35;
+  border-radius: 999px; border: 1px solid var(--line); color: var(--ink2); background: rgba(255, 255, 255, 0.04); overflow-wrap: anywhere;
+}
+.run-chip.timer { color: var(--a1); border-color: var(--edge); background: var(--tint); }
+.run-chip.final { color: var(--green); border-color: rgba(111, 240, 168, 0.35); }
+.tool-chip::before { content: ""; flex: 0 0 auto; width: 6px; height: 6px; border-radius: 50%; background: var(--a1); }
+.tool-chip.ok::before { background: var(--green); }
+.tool-chip.fail { color: #ffb3c4; border-color: rgba(255, 111, 142, 0.4); }
+.tool-chip.fail::before { background: var(--danger); }
+.pass-tag { padding: 2px 9px; border-radius: 999px; border: 1px solid var(--edge); color: var(--a1); font-variant-numeric: tabular-nums; }
+.run-progress { height: 4px; margin: 2px 0 0; border-radius: 999px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
+.run-progress i { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--grad); transition: width 0.4s var(--ease); }
+.run-end { font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
 .typing { display: inline-flex; gap: 5px; padding: 8px 2px; }
 .typing i { width: 7px; height: 7px; border-radius: 50%; background: var(--a1); animation: pulse 1.1s infinite ease-in-out; }
 .typing i:nth-child(2) { animation-delay: 0.15s; }
@@ -502,6 +518,38 @@ textarea#input::placeholder { color: var(--muted); }
 .send.stop .i-send { display: none; }
 .send.stop .i-stop { display: block; fill: var(--ink); stroke: none; }
 .send:disabled { opacity: 0.45; cursor: default; box-shadow: none; }
+/* the intro note: above the text box while a new bot waits for its Lightning key; the chat itself is not blocked */
+.intro-note {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 8px; padding: 9px 10px 9px 14px;
+  font-size: 13px; line-height: 1.4; color: var(--ink2); border-radius: 16px; background: var(--tint); border: 1px solid var(--edge);
+}
+.intro-note span { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.intro-note .act { flex: 0 0 auto; color: var(--ink); border-color: var(--line); }
+/* work time: a slider under the send bar, from Off to Continuous. --fill is the filled share of the track, set by app.js */
+.work-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; padding: 8px 8px 0; font-size: 12.5px; color: var(--muted); }
+.work-label { flex: 0 0 auto; font-weight: 650; color: var(--ink2); white-space: nowrap; }
+.work-slider {
+  -webkit-appearance: none; appearance: none; flex: 1 1 150px; min-width: 96px; height: 22px; margin: 0; padding: 0;
+  background: transparent; cursor: pointer; --fill: 0%;
+}
+.work-slider::-webkit-slider-runnable-track {
+  height: 6px; border-radius: 999px; background: linear-gradient(90deg, var(--a1) var(--fill), rgba(255, 255, 255, 0.14) var(--fill));
+}
+.work-slider::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; width: 16px; height: 16px; margin-top: -5px; border: 0; border-radius: 50%;
+  background: var(--ink); box-shadow: 0 0 0 3px #07060f, 0 0 12px var(--glow); transition: transform 0.15s var(--spring);
+}
+.work-slider:active::-webkit-slider-thumb { transform: scale(1.15); }
+.work-slider::-moz-range-track { height: 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.14); }
+.work-slider::-moz-range-progress { height: 6px; border-radius: 999px; background: var(--a1); }
+.work-slider::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 3px #07060f, 0 0 12px var(--glow); }
+.work-value { flex: 0 0 auto; min-width: 7.5em; text-align: right; font-weight: 650; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* the ETA strip: how far a timed run has got and when it should end. Shown only while such a run is on. */
+.eta-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-width: 0; padding: 6px 8px 0; font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.eta-strip span { min-width: 0; overflow-wrap: anywhere; }
+.eta-strip span:empty { display: none; }
+.eta-strip #etaPass, .eta-strip #etaPercent { color: var(--a1); font-weight: 650; }
+.eta-strip #etaTime { color: var(--muted); }
 .hint { display: flex; justify-content: space-between; gap: 12px; padding: 4px 6px 0; font-size: 12px; color: var(--muted); }
 
 /* the to-do drawer */
@@ -647,13 +695,23 @@ textarea#input::placeholder { color: var(--muted); }
 .note.err { color: #ffb3c4; }
 .modal-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; padding-top: 10px; }
 .modal-foot .note { margin: 0 auto 0 0; }
-/* At the top, so it never covers the newest words of a reply. */
-.toast {
-  position: fixed; left: 0; right: 0; top: 76px; z-index: 60; margin: 0 auto;
-  width: max-content; max-width: calc(100vw - 32px);
-  padding: 10px 18px; border-radius: 16px; background: rgba(8, 6, 18, 0.95); border: 1px solid var(--edge);
-  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.5), 0 0 24px -8px var(--glow); animation: rise 0.25s var(--ease);
+/* Top right, below the topbar, so it never covers the newest words of a reply. Up to three at once. The container
+   ignores the pointer except on the toasts themselves. */
+.toasts {
+  position: fixed; top: 76px; right: 16px; z-index: 60; display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+  width: min(360px, calc(100vw - 32px)); pointer-events: none;
 }
+.toast-item {
+  font: inherit; font-size: 13px; line-height: 1.4; text-align: left; color: var(--ink); cursor: pointer; pointer-events: auto;
+  max-width: 100%; padding: 10px 16px; border-radius: 16px; background: rgba(8, 6, 18, 0.95); border: 1px solid var(--edge);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.5), 0 0 24px -8px var(--glow); animation: rise 0.25s var(--ease);
+  overflow-wrap: anywhere;
+}
+.toast-item:hover, .toast-item:focus-visible { border-color: var(--a1); }
+.toast-item.reminder { border-color: rgba(255, 207, 112, 0.55); }
+.toast-item.problem { border-color: rgba(255, 111, 142, 0.6); color: #ffd0da; }
+.chat-orb { flex: 0 0 auto; display: block; width: 44px; height: 44px; border-radius: 50%; }
+.chat-orb:empty { display: none; }
 
 /* updates */
 .meter { height: 7px; margin: 12px 0 0; border-radius: 999px; background: rgba(255, 255, 255, 0.09); overflow: hidden; }
@@ -731,6 +789,8 @@ textarea#input::placeholder { color: var(--muted); }
   .head-sub { display: none; }
   .pick { max-width: 120px; }
   .todo-panel { top: 66px; bottom: 100px; }
+  .toasts { top: 66px; right: 10px; width: min(360px, calc(100vw - 20px)); }
+  .chat-orb { width: 34px; height: 34px; }
   .hero h2 { font-size: 29px; }
 }
 

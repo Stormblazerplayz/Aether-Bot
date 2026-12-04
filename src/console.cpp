@@ -627,7 +627,7 @@ bool console_lookup(const ApiEndpoint& endpoint, const std::string& api_key, Con
     out = ConsoleLookup{};
     problem.clear();
     if (api_key.empty()) {
-        problem = "Save your key first.";
+        problem = "Add your API key in Settings first.";
         return false;
     }
     const bool ok = list_items(endpoint, api_key, "/v1/agents", out.agents, problem) &&
@@ -640,7 +640,7 @@ ConsoleStreamer make_console_streamer(const ApiEndpoint& endpoint, ConsoleAgent 
     return [endpoint, agent = std::move(agent), save_session = std::move(save_session)](
                const std::string& key, const Json& request, const std::function<bool(const std::string&)>& on_text,
                const std::function<bool()>& cancelled, Usage& usage) mutable -> std::optional<UpstreamError> {
-        if (key.empty()) return UpstreamError{"auth", "Save your key first."};
+        if (key.empty()) return UpstreamError{"auth", "Add your API key in Settings first."};
         const std::string text = last_user_text(request);
         if (text.empty()) return UpstreamError{"bad_request", "There is no message to send."};
         return send_turn(endpoint, key, agent, text, save_session, on_text, cancelled, usage);

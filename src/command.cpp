@@ -104,17 +104,16 @@ public:
             data += take;
             size -= take;
         }
-        if (size >= kKeepTailBytes) {
-            std::memcpy(ring_.data(), data + size - kKeepTailBytes, kKeepTailBytes);
-            next_ = 0;
-            filled_ = kKeepTailBytes;
-        } else if (size > 0) {
-            const size_t first = std::min(size, kKeepTailBytes - next_);
-            std::memcpy(ring_.data() + next_, data, first);
-            std::memcpy(ring_.data(), data + first, size - first);  // what does not fit wraps round to the start
-            next_ = (next_ + size) % kKeepTailBytes;
-            filled_ = std::min(kKeepTailBytes, filled_ + size);
+        // Only the newest kKeepTailBytes of this piece can be kept, so anything before them is skipped.
+        if (size > kKeepTailBytes) {
+            data += size - kKeepTailBytes;
+            size = kKeepTailBytes;
         }
+        const size_t first = std::min(size, kKeepTailBytes - next_);
+        std::memcpy(ring_.data() + next_, data, first);
+        std::memcpy(ring_.data(), data + first, size - first);  // what does not fit wraps round to the start
+        next_ = (next_ + size) % kKeepTailBytes;
+        filled_ = std::min(kKeepTailBytes, filled_ + size);
     }
 
     // The kept output in order. Where the middle was left out, a note says how many bytes.

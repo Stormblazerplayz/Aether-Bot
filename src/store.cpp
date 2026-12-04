@@ -15,10 +15,6 @@ namespace fs = std::filesystem;
 
 static const char* const kExtensions[] = {"png", "jpg", "gif", "webp"};
 
-// Limits for a bot's Console agent (console.h). The ids are checked when the person turns it on (app.cpp).
-static constexpr size_t kConsoleIdChars = 120;
-static constexpr size_t kAgentNameChars = 60;
-
 static bool load_json(const fs::path& path, Json& out) {
     std::string text;
     return read_file(path, text) && Json::parse(text, out);
@@ -33,9 +29,9 @@ static std::string bot_of(const Json& chat) {
 static Json tidy_console(const Json& saved) {
     Json agent = Json::object();
     agent.set("on", saved.at("on").boolean());
-    agent.set("agentId", utf8_prefix(trim(saved.get_str("agentId")), kConsoleIdChars));
-    agent.set("environmentId", utf8_prefix(trim(saved.get_str("environmentId")), kConsoleIdChars));
-    agent.set("agentName", clean_line(saved.get_str("agentName"), kAgentNameChars));
+    agent.set("agentId", utf8_prefix(trim(saved.get_str("agentId")), config::kConsoleIdChars));
+    agent.set("environmentId", utf8_prefix(trim(saved.get_str("environmentId")), config::kConsoleIdChars));
+    agent.set("agentName", clean_line(saved.get_str("agentName"), config::kAgentNameChars));
     return agent;
 }
 

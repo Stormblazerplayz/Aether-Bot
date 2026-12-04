@@ -1,20 +1,36 @@
-// Runs one chat turn: checks the message, saves it, then streams the bot's passes. A pass is one streamed reply. Its
-// tool blocks run, and a timed run or a run with tools sends the bot its next message by itself until the bot is done,
-// the time is up, or Stop is pressed (see work.h and tools.h).
+// Runs one chat turn: checks the message, saves it, then streams the bot's replies pass by pass.
+// After each pass its tool blocks run. A timed run, or one with tools, goes on by itself until the
+// bot is done, the time is up, or Stop is pressed (see work.h).
 #include "turn.h"
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <deque>
+#include <exception>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "config.h"
+#include "console.h"
+#include "json.h"
 #include "messages.h"
+#include "notify.h"
 #include "proactive.h"
+#include "reminders.h"
+#include "store.h"
+#include "todos.h"
 #include "tools.h"
+#include "upstream.h"
 #include "util.h"
 #include "work.h"
 
@@ -59,12 +75,12 @@ size_t ActiveStreams::size() const {
 
 namespace {
 
-// Releases the chat unless the turn was handed over successfully.
+// Releases the chat unless the turn is handed over to run_turn.
 struct Claim {
     ActiveStreams& active;
     const std::string& chat_id;
     CancelFlag flag;
-    bool keep = false;
+    bool keep;
     ~Claim() {
         if (!keep) active.remove(chat_id, flag);
     }
@@ -78,13 +94,13 @@ struct Release {
     ~Release() { active.remove(chat_id, flag); }
 };
 
-// The hidden request an introduction sends: the bot says hello, what it can do, and asks what the job is. It never asks
-// for a name or invents a project.
+// The hidden request an introduction sends: the bot says hello, what it can do, and asks what the job is.
+// It never asks for a name and never invents a project.
 const char kIntroRequest[] =
     "Introduce yourself to me. Say hello, say briefly what you can do here, and ask what my job is. Do not guess my "
     "name, and do not invent a project.";
 
-// The newer events carry "type", and the older ones carry "t". A new event carries both, so the page can read either.
+// The newer events carry "type" as well as "t", so a page that reads either one finds them.
 Json event_of(const char* kind) {
     Json event = Json::object();
     event.set("t", kind);
@@ -93,43 +109,50 @@ Json event_of(const char* kind) {
 }
 
 Json usage_json(const Usage& usage) {
-    Json u = Json::object();
-    u.set("input", usage.input_tokens >= 0 ? Json(usage.input_tokens) : Json());
-    u.set("output", usage.output_tokens >= 0 ? Json(usage.output_tokens) : Json());
-    u.set("stopReason", usage.stop_reason.empty() ? Json() : Json(usage.stop_reason));
-    return u;
+    Json out = Json::object();
+    out.set("input", usage.input_tokens >= 0 ? Json(usage.input_tokens) : Json());
+    out.set("output", usage.output_tokens >= 0 ? Json(usage.output_tokens) : Json());
+    out.set("stopReason", usage.stop_reason.empty() ? Json() : Json(usage.stop_reason));
+    return out;
 }
 
 // Adds a part of the system text, with a blank line between the parts.
-void add_part(std::string& system, const std::string& part) {
+void add_part(std::string& text, const std::string& part) {
     if (part.empty()) return;
-    if (!system.empty()) system += "\n\n";
-    system += part;
+    if (!text.empty()) text += "\n\n";
+    text += part;
+}
+
+// The media type of an uploaded file, from its extension.
+std::string media_of(const std::filesystem::path& file) {
+    std::string ext = narrow(file.extension().wstring());
+    if (!ext.empty()) ext.erase(0, 1);
+    return media_type(ext);
 }
 
 ImageLoader image_loader(const Store& store) {
     return [&store](const std::string& id) -> std::optional<std::pair<std::string, std::string>> {
-        auto found = store.upload_file(id);
+        const std::optional<std::filesystem::path> file = store.upload_file(id);
         std::string bytes;
-        if (!found || !read_file(*found, bytes)) return std::nullopt;
-        return std::make_pair(media_type(narrow(found->extension().wstring()).substr(1)), base64_encode(bytes));
+        if (!file || !read_file(*file, bytes)) return std::nullopt;
+        return std::make_pair(media_of(*file), base64_encode(bytes));
     };
 }
 
 // The messages of a request, from the chat as it is saved. A local model reads text only and keeps less history.
 Json build_messages(const Store& store, const Json& chat, bool local) {
     const ImageLoader load = image_loader(store);
-    return local ? build_api_messages(chat.at("messages"), load, 0, config::kLocalHistoryChars)
-                 : build_api_messages(chat.at("messages"), load);
+    if (local) return build_api_messages(chat.at("messages"), load, 0, config::kLocalHistoryChars);
+    return build_api_messages(chat.at("messages"), load);
 }
 
-// Regenerate takes back a message only when it is a reply or a hidden round of a run. The introduction stays.
+// Regenerate takes back a reply, or a hidden round of a run. The introduction stays.
 bool take_back(const Json& message) {
     if (message.get_str("role") == "assistant") return true;
     return message.at("hidden").boolean() && message.get_str("kind") != "intro";
 }
 
-// Regenerate takes back the replies at the end of the chat, and the hidden rounds of their runs, down to the message
+// Regenerate takes back the replies at the end of the chat, and the hidden rounds between them, down to the message
 // they answered. The to-do list goes back to what it was before that run, unless the person has changed it since.
 void take_back_replies(Json& chat) {
     std::optional<Json> before;  // the list before the earliest reply taken back
@@ -156,7 +179,7 @@ void take_back_replies(Json& chat) {
     }
 }
 
-// What the person asked for, for the reminder each continuation message carries. Empty when there is no text.
+// What the person asked for, for the reminder each continuation message carries. Empty when there is none.
 std::string person_task(const Store& store, const std::string& chat_id) {
     try {
         const Json chat = store.get_chat(chat_id);
@@ -166,25 +189,32 @@ std::string person_task(const Store& store, const std::string& chat_id) {
                 return task_reminder(it->get_str("text"));
             }
         }
-    } catch (const NotFound&) {
-        // The chat is gone: there is nothing to remind the bot of.
+    } catch (const std::exception&) {
+        // The chat is gone or unreadable: the reminder is left out.
     }
     return {};
 }
 
-// The bot's rules end with its to-do list. When the list changed during a run, the next pass is given the new one.
+// The bot's rules end with its to-do list. When the list changed during the run, the next pass gets the new rules.
 void refresh_todos(Json& request, const TodoList& shown, const TodoList& now) {
     const std::string old_rules = todo_instructions(shown);
-    std::string system = request.at("system").str();
-    if (system.size() < old_rules.size()) return;
-    if (system.compare(system.size() - old_rules.size(), old_rules.size(), old_rules) != 0) return;
-    system.erase(system.size() - old_rules.size());
-    system += todo_instructions(now);
-    request.set("system", system);
+    const std::string new_rules = todo_instructions(now);
+    if (old_rules == new_rules) return;
+    std::string text = request.at("system").str();
+    if (!old_rules.empty()) {
+        if (text.size() < old_rules.size() ||
+            text.compare(text.size() - old_rules.size(), old_rules.size(), old_rules) != 0) {
+            return;
+        }
+        text.erase(text.size() - old_rules.size());
+        if (text.size() >= 2 && text.compare(text.size() - 2, 2, "\n\n") == 0) text.erase(text.size() - 2);
+    }
+    add_part(text, new_rules);
+    request.set("system", text);
 }
 
-// The filters a reply goes through, in order: the tool blocks, the progress and done blocks, the done marker, the to-do
-// list and the buttons. Each stage cuts its own blocks out of what the stage before it lets through.
+// The filters a reply goes through, in order: tool, progress, done, the done marker, to-do and next.
+// Each stage cuts its own blocks out of what the stage before it let through.
 class Chain {
 public:
     // The text the person may see now.
@@ -216,7 +246,7 @@ public:
     int markers() const { return marker_.seen(); }
 
 private:
-    // Feeds the piece through one stage and then ends that stage.
+    // Feeds the piece through one stage, then ends that stage.
     static std::string flush_tag(TagFilter& stage, std::string_view piece, bool whole) {
         std::string out = stage.feed(piece);
         out += stage.finish(whole);
@@ -231,8 +261,8 @@ private:
     TagFilter next_ = make_next_filter();
 };
 
-// The upstream request runs on its own thread, so Stop takes effect at once even while Claude is silent (thinking).
-// A stopped request finishes in the background and is dropped.
+// The upstream request runs on its own thread, so Stop takes effect at once even while the model is silent. A stopped
+// request finishes in the background and its words are dropped.
 struct Pump {
     std::mutex lock;
     std::condition_variable wake;
@@ -252,7 +282,7 @@ std::shared_ptr<Pump> start_pass(const Streamer& stream, const Turn& turn, const
         try {
             error = stream(
                 key, request,
-                [&](const std::string& piece) {
+                [&pump](const std::string& piece) {
                     {
                         std::lock_guard<std::mutex> guard(pump->lock);
                         pump->texts.push_back(piece);
@@ -260,7 +290,7 @@ std::shared_ptr<Pump> start_pass(const Streamer& stream, const Turn& turn, const
                     pump->wake.notify_one();
                     return !pump->cancel.load();
                 },
-                [&] { return pump->cancel.load(); }, usage);
+                [&pump] { return pump->cancel.load(); }, usage);
         } catch (...) {
             error = UpstreamError{local ? "local" : "other",
                                   local ? "Unexpected error while talking to the local model."
@@ -282,7 +312,7 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
                 const Json& body, const TurnOptions& options) {
     const Json* text_value = body.find("text");
     if (text_value && !text_value->is_string()) throw TurnError{400, "The message must be text.", "bad_request"};
-    std::string text = text_value ? trim(text_value->str()) : "";
+    const std::string text = text_value ? trim(text_value->str()) : std::string();
     if (utf8_count(text) > config::kMaxTextChars) throw TurnError{413, "That message is too long.", "too_large"};
     const bool regenerate = body.at("regenerate").truthy();
     const bool intro = body.at("intro").boolean();
@@ -293,21 +323,21 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
     }
 
     const Json& raw = body.at("attachments");
-    std::string limit = "Attach up to " + std::to_string(config::kMaxImagesPerMessage) + " images.";
+    const std::string limit = "Attach up to " + std::to_string(config::kMaxImagesPerMessage) + " images.";
     if (!raw.is_null() && raw.truthy() && !raw.is_array()) throw TurnError{400, limit, "bad_request"};
     if (raw.is_array() && raw.size() > config::kMaxImagesPerMessage) throw TurnError{400, limit, "bad_request"};
     Json attachments = Json::array();
     if (raw.is_array()) {
         for (const Json& item : raw.items()) {
-            std::string id = item.get_str("id");
-            auto found = store.upload_file(id);
+            const std::string id = item.get_str("id");
+            const std::optional<std::filesystem::path> found = store.upload_file(id);
             if (!found) {
                 throw TurnError{400, "An attached image is no longer available. Attach it again.", "bad_attachment"};
             }
             Json att = Json::object();
             att.set("id", id);
             att.set("name", clean_name(item.find("name")));
-            att.set("mediaType", media_type(narrow(found->extension().wstring()).substr(1)));
+            att.set("mediaType", media_of(*found));
             attachments.push(std::move(att));
         }
     }
@@ -332,10 +362,12 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
     if (bot) {
         const Json& on_console = bot->at("consoleAgent");
         console_on = on_console.at("on").boolean();
-        console_agent.agent_id = on_console.get_str("agentId");
-        console_agent.environment_id = on_console.get_str("environmentId");
+        if (console_on) {
+            console_agent.agent_id = on_console.get_str("agentId");
+            console_agent.environment_id = on_console.get_str("environmentId");
+            console_agent.session_id = first_look.get_str("consoleSession");
+        }
     }
-    if (console_on) console_agent.session_id = first_look.get_str("consoleSession");
     if (console_on && attachments.size() > 0) {
         throw TurnError{400, "A bot on the Console cannot see pictures yet. Remove the picture.", "bad_request"};
     }
@@ -348,7 +380,9 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
             throw TurnError{400, "Local models cannot see pictures yet. Pick a Claude model, or remove the picture.",
                             "bad_request"};
         }
-        if (auto problem = check_local(std::string(config::local_tag_of(model)))) throw *problem;
+        if (const std::optional<TurnError> problem = check_local(std::string(config::local_tag_of(model)))) {
+            throw *problem;
+        }
     } else {
         try {
             key = get_key();
@@ -358,14 +392,15 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
         if (!key) throw TurnError{412, "Add your API key in Settings first.", "no_key"};
     }
 
-    Claim claim{active, chat_id, active.add(chat_id)};
+    Claim claim{active, chat_id, active.add(chat_id), false};
     if (!claim.flag) {
-        claim.keep = true;  // it belongs to the running turn
-        throw TurnError{409, local ? "The model is still answering this chat." : "Claude is still answering this chat.",
-                        "busy"};
+        claim.keep = true;  // the running turn owns the claim
+        const char* busy_text =
+            local ? "The model is still answering this chat." : "Claude is still answering this chat.";
+        throw TurnError{409, busy_text, "busy"};
     }
 
-    Json chat = store.mutate_chat(chat_id, [&](Json& c) {
+    const Json chat = store.mutate_chat(chat_id, [&](Json& c) {
         if (regenerate) {
             take_back_replies(c);
             return;
@@ -386,7 +421,9 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
         }
         c.find("messages")->push(std::move(message));
         if (!intro && c.get_str("title") == kNewChatTitle) {
-            c.set("title", !text.empty() ? title_from(text) : "Image: " + attachments.items()[0].get_str("name"));
+            const std::string title =
+                !text.empty() ? title_from(text) : "Image: " + attachments.items()[0].get_str("name");
+            c.set("title", title);
         }
     });
 
@@ -395,21 +432,21 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
     if (messages.size() == 0) throw TurnError{400, "There is nothing to send yet.", "bad_request"};
     const std::vector<std::string> notes = bot ? bot_notes(*bot) : std::vector<std::string>();
 
-    // The bot is read now, so an edit to its instructions applies to its older chats too (and an edit to
-    // Lightning's reaches every bot built on it). The parts come in this order, and the to-do rules last of all.
-    std::optional<Json> lightning_bot = store.find_bot(config::kLightningBotId);
-    std::string system = bot ? compose_instructions(*bot, lightning_bot ? *lightning_bot : Json(), lightning)
-                             : std::string();
-    add_part(system, proactive_instructions(bot ? *bot : Json()));
-    if (plan.on) add_part(system, work_instructions(plan, local));
-    if (tools_on) add_part(system, tools_instructions(options.tools, local, notes));
-    add_part(system, todo_instructions(todos));
+    // The bot is read now, so an edit to its instructions applies to its older chats too (and an edit to Lightning's
+    // reaches every bot built on it). The parts come in this order, and the to-do rules last of all.
+    const std::optional<Json> lightning_bot = store.find_bot(config::kLightningBotId);
+    const Json lightning_entry = lightning_bot ? *lightning_bot : Json();
+    std::string system_text = bot ? compose_instructions(*bot, lightning_entry, lightning) : std::string();
+    add_part(system_text, proactive_instructions(bot ? *bot : Json()));
+    if (plan.on) add_part(system_text, work_instructions(plan, local));
+    if (tools_on) add_part(system_text, tools_instructions(options.tools, local, notes));
+    add_part(system_text, todo_instructions(todos));
 
     Json request = Json::object();
     request.set("model", local ? std::string(config::local_tag_of(model)) : model);
     request.set("max_tokens", config::kMaxOutputTokens);
     request.set("messages", std::move(messages));
-    request.set("system", system);
+    request.set("system", system_text);
 
     claim.keep = true;
     Turn turn;
@@ -425,7 +462,7 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
     turn.bot_name = bot ? bot->get_str("name") : std::string();
     turn.intro = intro;
     turn.console = console_on;
-    if (console_on) turn.console_agent = console_agent;
+    turn.console_agent = console_agent;
     turn.tools_on = tools_on;
     turn.work = plan;
     turn.workspace = workspace;
@@ -439,7 +476,7 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
     const auto send = [&](const Json& event) {
         if (!connected) return;
         if (!emit(event)) {
-            // The page went away: treat it like Stop, and keep what was written so far.
+            // The page has gone: treat it as Stop, and keep what was written so far.
             connected = false;
             turn.cancel->store(true);
         }
@@ -474,6 +511,8 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
     Usage usage;
     bool chat_gone = false;
 
+    // Only a timed run has a clock to show, so only it sends "work" events. Tool-only runs are followed by their
+    // "tool" and "auto" events, and every run starts with "start" as before.
     if (timed) {
         Json event = event_of("work");
         event.set("work", run.snapshot(now_of()));
@@ -484,7 +523,8 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
         const int pass = run.pass();
         const bool counted = run.active();  // the messages of a run say which pass they are
         last_id = pass_id;
-        Json start = event_of("start");
+        Json start = Json::object();
+        start.set("t", "start");
         start.set("assistantId", pass_id);
         start.set("model", turn.model);
         send(start);
@@ -552,6 +592,7 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
         const bool whole = !stopped && !error;
         show(chain.finish(whole));
         apply_blocks();
+        // A reply that had a to-do list or next-step buttons ends at its words, not at the blank lines the blocks left.
         if (todos_changed || !chain.button_blocks().empty()) visible = rtrim(visible);
 
         // What the reply's blocks say, read once the reply is over.
@@ -610,7 +651,7 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
         } catch (const NotFound&) {
             chat_gone = true;  // the chat was deleted while the reply was being written
         } catch (const std::exception&) {
-            if (!stopped) error = UpstreamError{"storage", "The reply could not be saved on this PC."};
+            if (!stopped) error = UpstreamError{"other", "The reply could not be saved on this PC."};
         }
         report.failed = error.has_value() && !stopped;
 
@@ -624,7 +665,8 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
                 std::string problem;
                 if (i >= static_cast<size_t>(kMaxToolsPerPass)) {
                     result.label = "tool";
-                    result.text = "Only " + std::to_string(kMaxToolsPerPass) + " tools run in one reply, so this one did not run.";
+                    result.text = "Only " + std::to_string(kMaxToolsPerPass) +
+                                  " tools run in one reply, so this one did not run.";
                     result.summary = result.text;
                 } else if (!parse_tool_block(calls[i], call, problem)) {
                     result.label = "tool";
@@ -648,51 +690,60 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
                 send(event);
             }
         }
-        if (!results.empty() && !chat_gone) {
-            Json used = Json::array();
-            for (const ToolResult& result : results) {
-                Json item = Json::object();
-                item.set("name", result.name);
-                item.set("label", result.label);
-                item.set("ok", result.ok);
-                item.set("summary", result.summary);
-                used.push(std::move(item));
-            }
+        Json used = Json::array();
+        for (const ToolResult& result : results) {
+            if (result.ok) ++report.tools_ok;
+            Json item = Json::object();
+            item.set("name", result.name);
+            item.set("label", result.label);
+            item.set("ok", result.ok);
+            item.set("summary", result.summary);
+            used.push(std::move(item));
+        }
+        report.tools_asked = static_cast<int>(calls.size());
+        if (chat_gone) break;
+
+        const Decision decision = run.end_pass(report, now_of());
+        const bool ends = decision.next == Next::Stop;
+        if (!results.empty() || (ends && run.active())) {
+            // The pass's message gets its tool chips. The last message of a run says why the run ended.
             try {
                 store.mutate_chat(turn.chat_id, [&](Json& c) {
                     for (Json& item : c.find("messages")->items()) {
-                        if (item.get_str("id") == pass_id) {
-                            item.set("tools", used);
-                            break;
+                        if (item.get_str("id") != pass_id) continue;
+                        if (!results.empty()) item.set("tools", used);
+                        if (ends && run.active()) {
+                            Json ended = Json::object();
+                            ended.set("reason", decision.reason);
+                            ended.set("text", end_reason_text(decision.reason));
+                            item.set("ended", std::move(ended));
                         }
+                        break;
                     }
                 });
             } catch (const NotFound&) {
                 chat_gone = true;
             } catch (const std::exception&) {
-                // The chips are a nicety: the bot is still given the results in its next message.
+                // The chips and the end note are a nicety: the bot still gets the results in its next message.
             }
-        }
-        report.tools_asked = static_cast<int>(calls.size());
-        for (const ToolResult& result : results) {
-            if (result.ok) ++report.tools_ok;
         }
         if (chat_gone) break;
 
-        const Decision decision = run.end_pass(report, now_of());
-        if (decision.next == Next::Stop) {
+        if (ends) {
             if (timed) {
                 Json event = event_of("work");
                 event.set("work", run.outcome(decision.reason, report.summary, now_of()));
                 send(event);
-                const bool ended_well = decision.reason == "finished" || decision.reason == "time";
-                if (ended_well && !turn.work.continuous && options.notifier) {
-                    const std::string name = turn.bot_name.empty() ? std::string("The bot") : turn.bot_name;
-                    const std::string title = name + (decision.reason == "time" ? " ran out of time" : " finished");
-                    const std::string text =
-                        report.summary.empty() ? end_reason_text(decision.reason) : report.summary;
-                    options.notifier->notify(title, text, "work");
-                }
+            }
+            // Only a timed run tells the person by a notice when it is finished or out of time.
+            const bool ended_well = decision.reason == "finished" || decision.reason == "time";
+            if (timed && ended_well && !turn.work.continuous && options.notifier) {
+                const std::string name = turn.bot_name.empty() ? std::string("The bot") : turn.bot_name;
+                const std::string title =
+                    name + (decision.reason == "time" ? " ran out of time" : " finished");
+                const std::string text =
+                    report.summary.empty() ? end_reason_text(decision.reason) : report.summary;
+                options.notifier->notify(title, text, "work");
             }
             break;
         }
@@ -710,12 +761,9 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
         info.idle = run.last_idle();
         info.task = task;
         info.results = results.empty() ? std::string() : render_results(results);
-        std::string kind;
-        std::string label;
-        if (final_pass) {
-            kind = "final";
-            label = "Final pass";
-        } else {
+        std::string kind = "final";
+        std::string label = "Final pass";
+        if (!final_pass) {
             kind = timed ? "timer" : "tools";
             const std::string what = timed ? "Work timer" : "Tool results";
             label = what + " \xC2\xB7 pass " + std::to_string(run.pass());
@@ -736,7 +784,7 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
             chat_gone = true;
             break;
         } catch (const std::exception&) {
-            error = UpstreamError{"storage", "The reply could not be saved on this PC."};
+            error = UpstreamError{"other", "The reply could not be saved on this PC."};
             break;
         }
         Json auto_event = event_of("auto");
@@ -757,7 +805,7 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
             chat_gone = true;
             break;
         } catch (const std::exception&) {
-            error = UpstreamError{"storage", "The chat could not be read on this PC."};
+            error = UpstreamError{"other", "The chat could not be read on this PC."};
             break;
         }
         refresh_todos(request, shown, todos);

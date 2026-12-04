@@ -80,10 +80,10 @@ void test_console() {
     const auto stopped = [] { return true; };
     Usage usage;
 
-    // no key: "Save your key first.", and nothing is sent
+    // no key: "Add your API key in Settings first.", and nothing is sent
     std::optional<UpstreamError> failed = streamer("", one_message("hi"), on_text, keep_going, usage);
     CHECK(failed && failed->kind == "auth");
-    CHECK(failed && failed->message == "Save your key first.");
+    CHECK(failed && failed->message == "Add your API key in Settings first.");
     CHECK(saved == 0 && texts == 0);
 
     // a request with no user text: refused, and nothing is sent
@@ -100,6 +100,6 @@ void test_console() {
     ConsoleLookup found;
     std::string lookup_problem;
     CHECK(!console_lookup(offline, "", found, lookup_problem));
-    CHECK(lookup_problem == "Save your key first.");
+    CHECK(lookup_problem == "Add your API key in Settings first.");
     CHECK(found.agents.empty() && found.environments.empty());
 }

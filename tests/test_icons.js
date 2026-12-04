@@ -11,10 +11,11 @@ const icons = require('../web/icons.js');
 const root = path.join(__dirname, '..');
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 
-// The tones a drawing may use (styles.css turns each into a shade of the bot's colour), plus the wall slices (wl)
-// and the soft shadow (sh).
+// The tones a drawing may use (styles.css turns each into a shade of the bot's colour), plus the wall slices (wl),
+// the soft shadow (sh) and the eyes group (eyes). The eyes group is new: every face keeps its eyes in one group so
+// the bot rail can blink them (effects.css), so it is a class the drawing may use, though it is not a tone.
 const TONES = ['w', 'a', 'b', 'c', 'd', 'k', 'g', 'y', 'x'];
-const CLASSES = new Set([...TONES, 'wl', 'sh']);
+const CLASSES = new Set([...TONES, 'wl', 'sh', 'eyes']);
 const SHAPES = new Set(['g', 'path', 'rect', 'circle', 'ellipse']);
 
 // Reads markup tag by tag. It fails on a tag that is not closed, a closing tag with no opener, an attribute without
@@ -95,7 +96,9 @@ test('everything a face points at is in the shared filters, which are well-forme
   parse(icons.DEFS);
   assert.doesNotMatch(icons.DEFS, /script|on\w+=|href/i);
   for (const name of icons.NAMES) {
-    for (const ref of icons.art(name).matchAll(/url\(#(\w+)\)/g)) assert.ok(ids.includes(ref[1]), name + ' -> ' + ref[1]);
+    for (const ref of icons.art(name).matchAll(/url\(#(\w+)\)/g)) {
+      assert.ok(ids.includes(ref[1]), name + ' -> ' + ref[1]);
+    }
   }
 });
 
@@ -180,7 +183,8 @@ test('svg() wraps the drawing and puts the shared filters in the page once', () 
 test('styles.css knows every tone the faces use', () => {
   const css = read('web/styles.css');
   for (const tone of TONES) {
-    assert.match(css, new RegExp('\\.avatar svg \\.' + tone + ' \\{ --t: var\\(--t' + tone + '\\); \\}'), 'rule for .' + tone);
+    const rule = new RegExp('\\.avatar svg \\.' + tone + ' \\{ --t: var\\(--t' + tone + '\\); \\}');
+    assert.match(css, rule, 'rule for .' + tone);
     assert.match(css, new RegExp('--t' + tone + ':'), 'colour --t' + tone);
   }
   const paint = /\.avatar svg :is\(([^)]*)\) \{ fill: var\(--t\); stroke: var\(--t\); \}/.exec(css);
