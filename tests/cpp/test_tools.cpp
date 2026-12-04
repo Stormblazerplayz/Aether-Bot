@@ -1,5 +1,8 @@
 // Unit tests for the bot tools: the calculator, dice, the clock text, safe paths in a chat's folder, reading a tool
 // block, and running each tool in a temporary folder.
+#include <windows.h>
+
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -351,6 +354,61 @@ static void test_tool_runs(const fs::path& dir) {
     CHECK(!r.ok && r.text == "Set a test command in Settings first.");
 }
 
+// Test runs go through the Windows command shell. A .cmd file runs, a quoted name with a space works in a folder with a
+// space in its name, a failing run reports its exit code, a run still going at the time limit is stopped, and a blank
+// command is refused. Without ComSpec, the cmd.exe in the system folder runs the command.
+static void test_test_runs(const fs::path& dir) {
+    const fs::path chat = dir / "test chat";
+    std::error_code ec;
+    fs::create_directories(chat, ec);
+    write_file_atomic(chat / "hello.cmd", "@echo off\r\necho marmalade\r\n");
+    write_file_atomic(chat / "run tests.cmd", "@echo off\r\necho pineapple\r\nexit /b 3\r\n");
+
+    ToolContext ctx;
+    ctx.workspace = chat;
+    ctx.settings.tests = true;
+
+    // A .cmd file in the chat's folder runs, and what it prints comes back.
+    ctx.settings.test_command = "hello.cmd";
+    ToolResult r = run_block("run_tests", ctx);
+    CHECK(r.ok && r.label == "run_tests" && r.summary == "Tests passed.");
+    CHECK(r.text.find("Exit code 0.\n") == 0 && r.text.find("marmalade") != std::string::npos);
+
+    // A quoted name with a space: the run fails with the exit code the file gives.
+    ctx.settings.test_command = "\"run tests.cmd\"";
+    r = run_block("run_tests", ctx);
+    CHECK(!r.ok && r.summary == "Tests failed (exit code 3).");
+    CHECK(r.text.find("Exit code 3.\n") == 0 && r.text.find("pineapple") != std::string::npos);
+
+    // ComSpec unset: the cmd.exe in the system folder runs the same command. The old value goes back afterwards.
+    const DWORD length = GetEnvironmentVariableW(L"ComSpec", nullptr, 0);  // the size with the end mark, 0 when unset
+    std::wstring comspec(length, L'\0');
+    if (length) GetEnvironmentVariableW(L"ComSpec", comspec.data(), length);
+    SetEnvironmentVariableW(L"ComSpec", nullptr);
+    ctx.settings.test_command = "hello.cmd";
+    r = run_block("run_tests", ctx);
+    CHECK(r.ok && r.text.find("marmalade") != std::string::npos);
+    if (length) SetEnvironmentVariableW(L"ComSpec", comspec.c_str());
+
+    // A run still going at the time limit is stopped there, and the result says so. Thirty pings take about thirty
+    // seconds. The limit is set on the context, so it can be one second here (Settings allows five at least).
+    ToolContext slow = ctx;
+    slow.settings.test_command = "ping -n 30 127.0.0.1";
+    slow.settings.test_seconds = 1;
+    const auto began = std::chrono::steady_clock::now();
+    r = run_block("run_tests", slow);
+    const auto took = std::chrono::steady_clock::now() - began;
+    CHECK(!r.ok && r.text.find("The tests timed out after 1 s and were stopped.\n") == 0);
+    CHECK(took < std::chrono::seconds(20));
+
+    // A blank command is never run: it is refused with the words Settings uses.
+    for (const char* blank : {"", "   "}) {
+        ctx.settings.test_command = blank;
+        r = run_block("run_tests", ctx);
+        CHECK(!r.ok && r.text == "Set a test command in Settings first.");
+    }
+}
+
 void test_tools() {
     const fs::path dir = fs::temp_directory_path() / ("aether-test-tools-" + new_id());
     test_calculator();
@@ -363,6 +421,7 @@ void test_tools() {
     test_bot_notes();
     test_workspace_files(dir);
     test_tool_runs(dir);
+    test_test_runs(dir);
     std::error_code ec;
     fs::remove_all(dir, ec);
 }

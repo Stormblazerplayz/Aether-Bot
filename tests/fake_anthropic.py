@@ -38,6 +38,16 @@ Markers in the last user message choose the behaviour:
   [next-midstream] a closed <next> block, then an error event
   [next-twice]  two <next> blocks with buttons, then a third with nothing in it (the last one that offers any wins)
   [next-open-error] a <next> block that is never closed, then an error event
+  [work-N]      a timed run: a progress block on every pass, and a done block on pass N (N a number, like work-2)
+  [work-idle]   a timed run whose progress never moves, so the idle limit ends it
+  [work-tool]   a timed run: pass 1 holds a calc tool block, pass 2 is done
+  [tool-notify] a notice on pass 1
+  [tool-remind] a reminder for one minute on pass 1
+  [tool-files]  writes notes.txt on pass 1, reads it back on pass 2
+  [tool-tests]  runs the test command on pass 1
+  [tool-note]   saves a note on pass 1
+  [tool-off]    a reminder block on pass 1, which must not run when tools are off
+The work and tool markers are read from the first message of a chat, not the last (see scripted_reply).
 "Plan a small app..." gets a sample build answer (the README picture). Anything else
 answers "You said: <text>." A key containing "reject" gets 401.
 
@@ -48,6 +58,7 @@ Console does (the echo, previews when the stream asks for them, the buffered mes
 sessions_made counts the sessions made.
 """
 import json
+import re
 import socket
 import threading
 import time
@@ -188,6 +199,56 @@ def _text_of(message):
     if isinstance(content, str):
         return content
     return " ".join(b.get("text", "") for b in content if b.get("type") == "text")
+
+
+# The markers a scripted chat starts with: timed runs (work-2 is done on pass 2) and the bot tools.
+SCRIPTED = re.compile(r"\[(work-\d+|work-idle|work-tool|tool-(?:notify|remind|files|tests|note|off))\]")
+
+
+def scripted_reply(messages):
+    """The reply for a chat whose first message has a work or tool marker, or None.
+
+    Pass N is the reply that follows N-1 replies already in the chat. Each scripted reply keeps some words in view:
+    build_api_messages drops a reply with no words from the history, and then the pass count would be wrong."""
+    found = SCRIPTED.search(_text_of(messages[0])) if messages else None
+    if not found:
+        return None
+    kind = found.group(1)
+    p = 1 + sum(1 for m in messages if m.get("role") == "assistant")
+    if kind == "work-idle":
+        return "Still working on it.\n<progress>30% Waiting for the next step</progress>"
+    if kind == "work-tool":
+        if p == 1:
+            return "Adding up the sum.\n<tool>\ncalc\n2+2*3\n</tool>"
+        return "The sum is done.\n<done>Added up the sum.</done>"
+    if kind.startswith("work-"):
+        percent = min(100, 20 * p)
+        text = "Pass %d of the work.\n<progress>%d%% Working on the job</progress>" % (p, percent)
+        if p == int(kind[5:]):
+            text += "\n<done>Finished the job.</done>"
+        return text
+    if kind == "tool-notify":
+        if p == 1:
+            return "Sending a notice.\n<tool>\nnotify\ntitle: Plan ready\n---\nThe plan is ready to read.\n</tool>"
+        return "Notice sent."
+    if kind == "tool-remind":
+        if p == 1:
+            return "Setting a reminder.\n<tool>\nremind\nminutes: 1\n---\nRead the plan again.\n</tool>"
+        return "Reminder set."
+    if kind == "tool-files":
+        if p == 1:
+            return "Writing the notes file.\n<tool>\nwrite_file\npath: notes.txt\n---\nHello from the bot.\n</tool>"
+        if p == 2:
+            return "Reading the notes file.\n<tool>\nname: read_file\npath: notes.txt\n</tool>"
+        return "The file says hello."
+    if kind == "tool-tests":
+        return "Running the tests.\n<tool>\nrun_tests\n</tool>" if p == 1 else "The tests have run."
+    if kind == "tool-note":
+        return "Saving a note.\n<tool>\nnote\nKeep the answers short.\n</tool>" if p == 1 else "Noted."
+    # tool-off: with tools off this block must not run, so the reply ends after pass 1
+    if p == 1:
+        return "Setting a reminder.\n<tool>\nremind\nminutes: 1\n---\nThis must not be set.\n</tool>"
+    return "The reminder is not set."
 
 
 class FakeAnthropic:
@@ -387,7 +448,10 @@ class FakeAnthropic:
             return
 
         stop_reason = "end_turn"
-        if "[long]" in newest:
+        scripted = scripted_reply(body.get("messages", []))
+        if scripted is not None:
+            pieces = [scripted[i : i + 5] for i in range(0, len(scripted), 5)]
+        elif "[long]" in newest:
             pieces = ["Part %02d of a long reply. " % i for i in range(80)]
         elif "[markdown]" in newest:
             pieces = [MARKDOWN[i : i + 17] for i in range(0, len(MARKDOWN), 17)]

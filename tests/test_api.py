@@ -89,8 +89,10 @@ class Server:
         self.data = Path(data or tempfile.mkdtemp(dir=temp_root))
         self.proc = None
         if attach is None:
-            # Updates are off unless a test asks for a stand-in, whatever the shell has set.
-            all_env = {k: v for k, v in os.environ.items() if not k.startswith("AETHER_UPDATE")}
+            # Updates are off unless a test asks for a stand-in, and the minute length is set by the test (env),
+            # so neither comes from the shell.
+            skip = ("AETHER_UPDATE", "AETHER_MINUTE_MS")
+            all_env = {k: v for k, v in os.environ.items() if not k.startswith(skip)}
             all_env["AETHER_API_BASE"] = api_base or fake.url
             all_env.update(env or {})
             run_file = self.data / "run.json"
@@ -200,12 +202,30 @@ def text_of(events):
     return "".join(e["text"] for e in events if e["t"] == "delta")
 
 
+def kinds_of(events):
+    return [e["t"] for e in events]
+
+
+def default_tools():
+    """The tool settings a new Aether starts with. The tests put these back when they change them."""
+    return {"enabled": True, "files": True, "tests": False, "testCommand": "", "testSeconds": 60,
+            "notifications": True}
+
+
+def system_after(app, chat, text="hello"):
+    """The system text of the first request of a chat's next run: the bot's own words and its tool rules."""
+    before = len(fake.calls)
+    assert kinds_of(app.ask(chat, text))[-1] == "done"
+    return fake.calls[before]["system"]
+
+
 class ServerCase(unittest.TestCase):
     key = True
+    env = None  # extra environment variables for this class's Aether
 
     @classmethod
     def setUpClass(cls):
-        cls.app = Server()
+        cls.app = Server(env=cls.env)
         if cls.key:
             cls.app.save_key()
 
@@ -1799,6 +1819,254 @@ class ToolOrderTests(ServerCase):
         self.assertEqual(system.count(TODO_RULES), 1)
 
 
+MINUTE_MS = 60000  # a minute on the clock (kMinuteMs): how long a reminder for one minute waits
+SCRIPT_TYPE = "application/javascript; charset=utf-8"  # kScript in src/app.cpp
+STYLE_TYPE = "text/css; charset=utf-8"  # kStyle in src/app.cpp
+
+
+class ToolSettingsRouteTests(ServerCase):
+    """GET and POST /api/tools: the defaults, the ends of the time limit, and the whole object the page gets back."""
+
+    key = False
+
+    def setUp(self):
+        self.addCleanup(self.app.post, "/api/tools", default_tools())
+
+    def test_the_defaults(self):
+        self.assertEqual(self.app.get("/api/tools"), (200, default_tools()))
+
+    def test_a_time_limit_outside_the_range_is_refused(self):
+        for bad in [4, 601]:  # one below the minimum of 5 and one above the maximum of 600
+            status, body = self.app.post("/api/tools", {"testSeconds": bad})
+            self.assertEqual((status, body["code"]), (400, "bad_request"), bad)
+        self.assertEqual(self.app.get("/api/tools")[1]["testSeconds"], 60)
+
+    def test_the_ends_of_the_time_limit_are_kept(self):
+        for seconds in [5, 600]:
+            status, body = self.app.post("/api/tools", {"testSeconds": seconds})
+            self.assertEqual((status, body["testSeconds"]), (200, seconds))
+
+    def test_a_change_comes_back_whole_and_is_kept(self):
+        change = {"enabled": True, "files": False, "tests": True, "testCommand": "cmd /c echo tests-ran",
+                  "testSeconds": 30, "notifications": False}
+        self.assertEqual(self.app.post("/api/tools", change), (200, change))
+        self.assertEqual(self.app.get("/api/tools"), (200, change))
+
+
+class NoticeRouteTests(ServerCase):
+    """GET /api/notices: the first poll (after=-1) gets no old notices, and each later poll gets only newer ones."""
+
+    def test_after_minus_one_gives_no_items_and_an_int_last(self):
+        status, body = self.app.get("/api/notices?after=-1")
+        self.assertEqual(status, 200)
+        self.assertEqual(body["items"], [])
+        self.assertIsInstance(body["last"], int)
+
+    def test_after_the_last_id_gives_only_the_newer_notices(self):
+        app = self.app
+        app.ask(app.new_chat(), "[tool-notify] Tell me the plan.")
+        cursor = app.get("/api/notices?after=-1")[1]["last"]
+        app.ask(app.new_chat(), "[tool-notify] Tell me the plan again.")
+        status, body = app.get("/api/notices?after=%d" % cursor)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(body["items"]), 1)
+        item = body["items"][0]
+        self.assertGreater(item["id"], cursor)
+        self.assertEqual((item["title"], item["text"], item["kind"]),
+                         ("Plan ready", "The plan is ready to read.", "info"))
+        self.assertEqual(body["last"], item["id"])
+        self.assertEqual(app.get("/api/notices?after=%d" % body["last"])[1]["items"], [])
+
+
+class ListRouteTests(ServerCase):
+    """The reminder list and a chat's file list are both plain lists."""
+
+    key = False
+
+    def test_reminders_and_a_new_chats_files_are_lists(self):
+        app = self.app
+        status, reminders = app.get("/api/reminders")
+        self.assertEqual((status, isinstance(reminders, list)), (200, True))
+        status, files = app.get("/api/chats/%s/files" % app.new_chat())
+        self.assertEqual((status, files), (200, []))
+
+
+class ConsoleKeyTests(ServerCase):
+    key = False
+
+    def test_the_console_lookup_needs_a_key(self):
+        status, body = self.app.get("/api/console/lookup")
+        self.assertEqual((status, body), (400, {"error": "Add your API key in Settings first.", "code": "no_key"}))
+
+
+class ForgetTests(ServerCase):
+    """POST /api/bots/<id>/forget clears the notes of that bot, and of no other bot."""
+
+    def test_forget_clears_only_that_bots_notes(self):
+        app = self.app
+        bot = app.post("/api/bots", {"name": "Note keeper"})[1]
+        for bot_id in [bot["id"], CLAUDE_ID]:
+            app.ask(app.new_chat(botId=bot_id), "[tool-note] Keep a note.")
+        self.assertIn("Keep the answers short.", system_after(app, app.new_chat(botId=bot["id"])))
+        self.assertIn("Keep the answers short.", system_after(app, app.new_chat(botId=CLAUDE_ID)))
+
+        self.assertEqual(app.post("/api/bots/%s/forget" % bot["id"]), (200, {"ok": True}))
+        self.assertNotIn("Keep the answers short.", system_after(app, app.new_chat(botId=bot["id"])))
+        self.assertIn("Keep the answers short.", system_after(app, app.new_chat(botId=CLAUDE_ID)))
+
+    def test_forget_on_an_unknown_bot_is_not_found(self):
+        self.assertEqual(self.app.post("/api/bots/%s/forget" % ("0" * 32))[0], 404)
+
+
+class ToolRunTests(ServerCase):
+    """The bot tools inside a run: what each one shows, what it leaves behind, and what the model is told back."""
+
+    def test_notify_shows_a_notice_and_the_reply_goes_on(self):
+        app = self.app
+        cursor = app.get("/api/notices?after=-1")[1]["last"]
+        events = app.ask(app.new_chat(), "[tool-notify] Tell me the plan.")
+        self.assertEqual(kinds_of(events), ["start", "tool", "auto", "start", "done"])
+        self.assertEqual((events[1]["name"], events[1]["ok"], events[1]["summary"]),
+                         ("notify", True, "Notice: The plan is ready to read."))
+        self.assertEqual((events[2]["kind"], events[2]["pass"]), ("tools", 2))
+        items = app.get("/api/notices?after=%d" % cursor)[1]["items"]
+        self.assertEqual([(i["title"], i["text"], i["kind"]) for i in items],
+                         [("Plan ready", "The plan is ready to read.", "info")])
+
+    def test_remind_sets_a_reminder_one_minute_on(self):
+        app = self.app
+        before = int(time.time() * 1000)
+        events = app.ask(app.new_chat(), "[tool-remind] Plan the reminder.")
+        after = int(time.time() * 1000)
+        self.assertEqual(kinds_of(events), ["start", "tool", "auto", "start", "done"])
+        self.assertEqual((events[1]["name"], events[1]["ok"], events[1]["summary"]),
+                         ("remind", True, "Reminder in 1 min: Read the plan again."))
+        due = [r["dueAt"] for r in app.get("/api/reminders")[1] if r["text"] == "Read the plan again."]
+        self.assertEqual(len(due), 1)
+        self.assertTrue(before + MINUTE_MS <= due[0] <= after + MINUTE_MS, (before, due, after))
+
+    def test_files_are_written_then_read_back_in_the_chats_folder(self):
+        app = self.app
+        chat = app.new_chat()
+        before = len(fake.calls)
+        events = app.ask(chat, "[tool-files] Keep a note in a file.")
+        self.assertEqual(kinds_of(events), ["start", "tool", "auto", "start", "tool", "auto", "start", "done"])
+        written, read = [e for e in events if e["t"] == "tool"]
+        self.assertEqual((written["name"], written["ok"]), ("write_file", True))
+        self.assertTrue(written["summary"].startswith("Wrote notes.txt ("), written["summary"])
+        self.assertEqual((read["name"], read["ok"]), ("read_file", True))
+        self.assertTrue(read["summary"].startswith("Read notes.txt ("), read["summary"])
+        self.assertIn("Hello from the bot.", fake.calls[before + 2]["text"])
+        self.assertIn("The file says hello.", text_of(events))
+        files = app.get("/api/chats/%s/files" % chat)[1]
+        self.assertEqual([f["path"] for f in files], ["notes.txt"])
+
+    def test_tools_off_refuses_and_sets_nothing(self):
+        app = self.app
+        self.assertEqual(app.post("/api/tools", {"enabled": False})[0], 200)
+        self.addCleanup(app.post, "/api/tools", default_tools())
+        events = app.ask(app.new_chat(), "[tool-off] Set a reminder.")
+        self.assertEqual(kinds_of(events), ["start", "tool", "done"])
+        self.assertEqual((events[1]["name"], events[1]["ok"], events[1]["summary"]),
+                         ("remind", False, "Tools are off here."))
+        self.assertIn("Setting a reminder.", text_of(events))
+        self.assertNotIn("<tool>", text_of(events))
+        reminders = app.get("/api/reminders")[1]
+        self.assertEqual([r for r in reminders if r["text"] == "This must not be set."], [])
+
+    def test_tests_are_refused_while_the_tests_are_off(self):
+        events = self.app.ask(self.app.new_chat(), "[tool-tests] Run my tests.")
+        self.assertEqual(kinds_of(events), ["start", "tool", "auto", "start", "done"])
+        self.assertEqual((events[1]["name"], events[1]["ok"], events[1]["summary"]),
+                         ("run_tests", False, "Running tests is off in Settings."))
+
+    def test_tests_on_run_the_command_and_the_model_gets_the_output(self):
+        app = self.app
+        self.assertEqual(app.post("/api/tools", {"tests": True, "testCommand": "cmd /c echo tests-ran"})[0], 200)
+        self.addCleanup(app.post, "/api/tools", default_tools())
+        before = len(fake.calls)
+        events = app.ask(app.new_chat(), "[tool-tests] Run my tests.")
+        self.assertEqual(kinds_of(events), ["start", "tool", "auto", "start", "done"])
+        self.assertEqual((events[1]["name"], events[1]["ok"], events[1]["summary"]),
+                         ("run_tests", True, "Tests passed."))
+        sent = " | ".join(c["textsAll"] for c in fake.calls[before:])
+        self.assertIn("Exit code 0.", sent)
+        self.assertIn("tests-ran", sent)
+        self.assertIn("The tests have run.", text_of(events))
+
+    def test_a_note_is_kept_for_the_bot(self):
+        app = self.app
+        events = app.ask(app.new_chat(botId=CLAUDE_ID), "[tool-note] Keep a note.")
+        self.assertEqual(kinds_of(events), ["start", "tool", "auto", "start", "done"])
+        self.assertEqual((events[1]["name"], events[1]["ok"], events[1]["summary"]),
+                         ("note", True, "Note: Keep the answers short."))
+        self.assertIn("Keep the answers short.", system_after(app, app.new_chat(botId=CLAUDE_ID)))
+
+
+class AssetTests(ServerCase):
+    """The page's scripts and styles come with their types, and the page lists them in the order they run."""
+
+    key = False
+
+    def test_each_script_and_style_is_served_with_its_type(self):
+        for name in ["app.js", "lib.js", "icons.js", "sounds.js", "orb.js", "work.js", "effects.js"]:
+            status, headers, data = self.app.request("GET", "/static/" + name, token=False)
+            self.assertEqual((status, headers["content-type"]), (200, SCRIPT_TYPE), name)
+            self.assertEqual(data, (ROOT / "web" / name).read_bytes(), name + " matches web/")
+        status, headers, data = self.app.request("GET", "/static/effects.css", token=False)
+        self.assertEqual((status, headers["content-type"]), (200, STYLE_TYPE))
+        self.assertEqual(data, (ROOT / "web" / "effects.css").read_bytes(), "effects.css matches web/")
+        self.assertEqual(self.app.request("GET", "/static/missing.js", token=False)[0], 404)
+
+    def test_the_page_has_the_token_and_its_files_in_order(self):
+        page = self.app.page[2].decode()
+        self.assertEqual(re.findall(r'name="aether-token" content="([^"]+)"', page), [self.app.token])
+        self.assertEqual(re.findall(r'<link rel="stylesheet" href="/static/([\w.]+)">', page)[:2],
+                         ["styles.css", "effects.css"])
+        self.assertEqual(re.findall(r'<script src="/static/([\w.]+)"></script>', page),
+                         ["lib.js", "icons.js", "sounds.js", "orb.js", "work.js", "effects.js", "app.js"])
+        self.assertLess(page.index("effects.css"), page.index("</head>"))
+
+
+class TimedRunTests(ServerCase):
+    """A timed run: the work events, a start for each pass, the timer's messages, and why the run ended. Here a
+    minute is 20 ms, so a timer of 480 minutes lasts 9.6 s, which is longer than the passes take."""
+
+    env = {"AETHER_MINUTE_MS": "20"}
+
+    def timed(self, text):
+        return self.app.ask(self.app.new_chat(), text, work={"minutes": 480})
+
+    def test_each_pass_is_reported_and_the_run_ends_when_the_bot_is_done(self):
+        events = self.timed("[work-2] Make a plan.")
+        self.assertEqual(kinds_of(events), ["work", "start", "auto", "work", "start", "work", "done"])
+        first, after_one, last = events[0]["work"], events[3]["work"], events[5]["work"]
+        self.assertEqual((first["on"], first["minutes"], first["pass"]), (True, 480, 1))
+        self.assertEqual((after_one["pass"], after_one["percent"]), (2, 20))
+        self.assertEqual(events[2]["kind"], "timer")
+        self.assertEqual((last["ended"], last["reason"], last["passes"]), (True, "finished", 2))
+        self.assertIn("Pass 2 of the work.", text_of(events))
+        self.assertNotIn("<progress>", text_of(events))
+        self.assertNotIn("<done>", text_of(events))
+
+    def test_a_run_that_makes_no_progress_stops_as_idle(self):
+        events = self.timed("[work-idle] Keep going.")
+        self.assertEqual(kinds_of(events), ["work"] + ["start", "auto", "work"] * 3 + ["start", "work", "done"])
+        self.assertEqual({e["kind"] for e in events if e["t"] == "auto"}, {"timer"})
+        self.assertEqual((events[-2]["work"]["reason"], events[-2]["work"]["passes"]), ("idle", 4))
+
+    def test_a_tool_round_in_a_timed_run_goes_on_with_the_timer(self):
+        events = self.timed("[work-tool] Add up the sum.")
+        self.assertEqual(kinds_of(events), ["work", "start", "tool", "auto", "work", "start", "work", "done"])
+        self.assertEqual((events[2]["name"], events[2]["ok"], events[2]["summary"]), ("calc", True, "2+2*3 = 8"))
+        self.assertEqual(events[3]["kind"], "timer")
+        self.assertEqual((events[-2]["work"]["reason"], events[-2]["work"]["passes"]), ("finished", 2))
+
+    def test_without_a_timer_the_run_is_one_pass(self):
+        events = self.app.ask(self.app.new_chat(), "[work-2] Make a plan.")
+        self.assertEqual(kinds_of(events), ["start", "done"])
+
+
 class LocalCase(unittest.TestCase):
     """Aether with a stand-in Ollama. No Claude key is saved: a local model must not need one."""
 
@@ -2410,6 +2678,10 @@ class LocalOffTests(unittest.TestCase):
 
 class OfflineTests(unittest.TestCase):
     def test_data_goes_to_the_user_folder_by_default(self):
+        # Wine finds the user folder in its registry, so LOCALAPPDATA cannot move it there. The Wine harness sets
+        # AETHER_UNDER_WINE=1; on Windows this check runs.
+        if os.environ.get("AETHER_UNDER_WINE") == "1":
+            self.skipTest("Wine ignores LOCALAPPDATA; this check runs on Windows")
         home = Path(tempfile.mkdtemp(dir=temp_root))
         env = dict(os.environ, AETHER_API_BASE=fake.url, LOCALAPPDATA=str(home))
         env.pop("AETHER_HOME", None)

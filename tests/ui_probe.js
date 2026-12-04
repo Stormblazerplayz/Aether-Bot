@@ -398,6 +398,10 @@ async function main() {
   const calls = async () => (await fetch(claude.url + '/__calls')).json();
   const get = (url) => page.eval('fetch(' + JSON.stringify(url) +
     ', {headers: {"X-Aether-Token": ' + $('meta[name=aether-token]') + '.content}}).then(r => r.json())');
+  // A POST the way the page sends one. The answer is JSON even when the server refuses (400 with its error text).
+  const post = (url, body) => page.eval('fetch(' + JSON.stringify(url) + ', {method: "POST", headers: {' +
+    '"Content-Type": "application/json", "X-Aether-Token": ' + $('meta[name=aether-token]') + '.content}, ' +
+    'body: ' + JSON.stringify(JSON.stringify(body)) + '}).then(r => r.json())');
   const env = (extra) => Object.assign({
     AETHER_API_BASE: claude.url, AETHER_OLLAMA_BASE: ollama.url, AETHER_UPDATE_BASE: older.url, AETHER_RAM_GB: '16',
   }, extra);
@@ -423,6 +427,11 @@ async function main() {
     check('the rail wears the Aether mark, not the old orb', await page.eval(
       '!!document.querySelector(".rail-logo svg.logo-mark") && !document.querySelector(".orb") && ' +
       'document.querySelector(".rail-logo svg").getAttribute("viewBox") === "0 0 1024 1024"'));
+    const railIds = await page.eval(
+      '[...document.querySelectorAll("#bot-list .bot-btn")].map((b) => b.dataset.botId)');
+    const botIds = (await get('/api/state')).bots.map((b) => b.id);
+    check('each rail button carries its bot id', railIds.length === 2 && railIds.join() === botIds.join(), railIds);
+    check('no orb before a chat is open', await page.eval('!document.querySelector("#chatOrb canvas")'));
     check('first run: empty state for Lightning', await page.eval(textOf('#hero-title') + ' === "What should we build?"'));
     check('no key yet', await page.eval(textOf('#key-status .txt') + ' === "No API key yet"'));
     check('the notch asks for the key', await page.eval(notch() + ' === "Add your Claude key"'));
@@ -430,6 +439,27 @@ async function main() {
       $('#notch-bar') + '.getAttribute("aria-expanded") === "false" && ' + $('#notch-body') + '.inert'));
     await page.layout('first run');
     await page.shot('01-first-run');
+
+    // ---- Lightning on the Claude Console (the bot's editor): the switch starts off, so Find and the choices do too
+    await page.click('#panel-edit');
+    await page.waitFor('!' + $('#bot-editor') + '.hidden');
+    check('the Console switch starts off, and the status says how to turn it on', await page.eval(
+      $('#botConsoleOn') + '.checked === false && ' + $('#botConsoleFind') + '.disabled && ' +
+      $('#botConsoleAgent') + '.disabled && ' + $('#botConsoleEnv') + '.disabled && ' +
+      textOf('#botConsoleStatus') + ' === "Turn the switch on to choose your agent."'));
+    await page.click('#botConsoleOn');
+    check('with the switch on, Find and both choices work', await page.eval(
+      '!' + $('#botConsoleFind') + '.disabled && !' + $('#botConsoleAgent') + '.disabled && !' +
+      $('#botConsoleEnv') + '.disabled'));
+    await page.click('#botConsoleFind');
+    await page.waitFor(textOf('#botConsoleStatus') + '.startsWith("Add your API key")', 8000).catch(() => {});
+    check('with no key, Find says to add one in Settings first', await page.eval(
+      textOf('#botConsoleStatus') + ' === "Add your API key in Settings first."'),
+      await page.eval(textOf('#botConsoleStatus')));
+    await page.layout('lightning editor');
+    await page.shot('lightning-editor');
+    await page.click('#bot-editor [data-close]');
+    await page.waitFor($('#bot-editor') + '.hidden');
 
     await page.click('#suggest .sug');
     const suggestion = await page.eval($('#input') + '.value');
@@ -473,6 +503,9 @@ async function main() {
     await page.eval($('#thread') + '.scrollTop = 0');
     await page.layout('demo chat');
     await page.shot('00-demo-chat');
+    check('the open bot chat has its orb: a canvas in the chat header', await page.eval(
+      '!!document.querySelector("#chatOrb canvas.orb-canvas")'));
+    await page.shot('chat-orb');
     await page.click('#new-chat');
     await page.waitFor($('#empty') + '.hidden === false');
 
@@ -518,6 +551,25 @@ async function main() {
       lastReply + '.textContent.includes("Part 00") && !' + lastReply + '.textContent.includes("Part 79")'));
     check('the notch closes itself when its button is pressed', await page.eval($('#notch') + '.dataset.open === "false"'));
     check('the working ring goes away', await page.eval('!' + $('.bot-btn.working')));
+
+    // ---- a timed run: the time left shows under the send bar while the run goes on
+    await page.eval('(() => { const s = ' + $('#workSlider') + '; s.value = "30";' +
+      ' s.dispatchEvent(new Event("input", {bubbles: true})); })()');
+    await page.type('#input', '[long] count slowly for a while');
+    await page.enter();
+    await page.waitFor('!' + $('#etaStrip') + '.hidden', 8000).catch(() => {});
+    check('a timed send shows the time left under the send bar', await page.eval(`(() => {
+      const strip = ${$('#etaStrip')};
+      const bar = ${$('#btn-send')}.closest('.row');
+      return !strip.hidden && /left$/.test(${$('#etaClock')}.textContent) &&
+        strip.getBoundingClientRect().top >= bar.getBoundingClientRect().bottom - 1;
+    })()`));
+    await page.layout('eta strip');
+    await page.shot('eta-strip');
+    await page.click('#btn-send'); // while the reply runs, the send button is Stop
+    await settle(page);
+    await page.eval('(() => { const s = ' + $('#workSlider') + '; s.value = "0";' +
+      ' s.dispatchEvent(new Event("input", {bubbles: true})); })()');
 
     // ---- failures and notes under a reply
     await ask(page, '[midstream] go');
@@ -1089,6 +1141,77 @@ async function main() {
     await page.layout('settings, updates');
     await page.shot('14-updates');
     await page.escape();
+
+    // ---- Bot tools in Settings: saved values load, the switches decide what can change, and a time limit of 4
+    // is caught on the page before anything is sent
+    await post('/api/tools', { enabled: true, files: true, tests: true, testCommand: 'npm test', testSeconds: 90,
+      notifications: false });
+    await page.click('#btn-settings');
+    await page.waitFor($('#toolsTestCommand') + '.value === "npm test"');
+    check('the saved tool settings load into the form', await page.eval(
+      $('#toolsOn') + '.checked && ' + $('#toolsFiles') + '.checked && ' + $('#toolsTests') + '.checked && !' +
+      $('#toolsNotify') + '.checked && ' + $('#toolsTestSeconds') + '.value === "90"'));
+    await page.click('#toolsOn');
+    check('with tools off, files, tests, command and time limit are off, notices stay on', await page.eval(
+      $('#toolsFiles') + '.disabled && ' + $('#toolsTests') + '.disabled && ' +
+      $('#toolsTestCommand') + '.disabled && ' + $('#toolsTestSeconds') + '.disabled && !' +
+      $('#toolsNotify') + '.disabled'));
+    await page.click('#toolsOn');
+    await page.eval('window.__toolPosts = 0');
+    await page.eval('(() => { const send = window.fetch; window.fetch = (url, init) => {' +
+      ' if (url === "/api/tools" && init && init.method === "POST") window.__toolPosts += 1;' +
+      ' return send(url, init); }; })()');
+    await page.type('#toolsTestSeconds', '4');
+    await page.click('#toolsSave');
+    check('a time limit of 4 is refused on the page, and nothing is sent', await page.eval(
+      textOf('#toolsStatus') + ' === "Type a whole number from 5 to 600." && window.__toolPosts === 0'),
+      await page.eval(textOf('#toolsStatus')));
+    const refused = await post('/api/tools', { testSeconds: 4 });
+    check('the server refuses 4 with its own text',
+      refused.error === 'The time limit must be from 5 to 600 seconds.', refused);
+    await page.type('#toolsTestSeconds', '90');
+    await page.click('#toolsSave');
+    await page.waitFor(textOf('#toolsStatus') + ' === "Saved."');
+    await page.layout('settings, tools');
+    await page.eval($('#toolsSettings') + '.scrollIntoView({block: "start"})');
+    await page.shot('settings-tools');
+
+    // ---- Sound in Settings: the volume shows as a percentage, and the switch is kept
+    await page.eval('(() => { const s = ' + $('#soundVolume') + '; s.value = "30";' +
+      ' s.dispatchEvent(new Event("input", {bubbles: true}));' +
+      ' s.dispatchEvent(new Event("change", {bubbles: true})); })()');
+    check('the volume label shows the percentage', await page.eval(textOf('#soundVolumeLabel') + ' === "30%"'));
+    await page.click('#soundOn');
+    check('switching sound off stores muted true', await page.eval(
+      'JSON.parse(localStorage.getItem("aether.sound")).muted === true'));
+    await page.click('#soundOn');
+    check('switching sound on again stores muted false', await page.eval(
+      'JSON.parse(localStorage.getItem("aether.sound")).muted === false'));
+    await page.eval('(() => { const s = ' + $('#soundVolume') + '; s.value = "50";' +
+      ' s.dispatchEvent(new Event("input", {bubbles: true})); })()');
+    await page.layout('settings, sound');
+    await page.eval($('#soundSettings') + '.scrollIntoView({block: "start"})');
+    await page.shot('settings-sound');
+
+    // Back to the defaults: tools on, files on, tests off, no command, 60 seconds, notices on
+    await post('/api/tools', { enabled: true, files: true, tests: false, testCommand: '', testSeconds: 60,
+      notifications: true });
+    await page.escape();
+
+    // ---- a notice from a bot shows as a toast (the [tool-notify] marker makes the fake Claude send one)
+    await page.click('#new-chat');
+    await page.waitFor($('#empty') + '.hidden === false');
+    const toastShown = '[...document.querySelectorAll("#toast .toast-item")].some((t) => {' +
+      ' const title = t.querySelector("strong.toast-title");' +
+      ' const text = t.querySelector(".toast-text");' +
+      ' return !!title && !!text && title.textContent === "Plan ready" &&' +
+      ' text.textContent === "The plan is ready to read."; })';
+    await page.type('#input', '[tool-notify] tell me when the plan is ready');
+    await page.enter();
+    await page.waitFor(toastShown, 20000).catch(() => {});
+    check('a notice from a bot shows as a toast with its title and text', await page.eval(toastShown));
+    await page.shot('toast');
+    await settle(page);
 
     // ---- local AI (the stand-in Ollama has qwen3:4b; the memory is pretended to be 16 GB)
     await page.click('#btn-settings');

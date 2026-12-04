@@ -6,6 +6,7 @@
 <meta name="aether-token" content="__TOKEN__">
 <title>Aether</title>
 <link rel="stylesheet" href="/static/styles.css">
+<link rel="stylesheet" href="/static/effects.css">
 </head>
 <body class="theme-aqua">
 <div class="bg" aria-hidden="true"><span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span><span class="grain"></span></div>
@@ -227,6 +228,8 @@
     <div class="tabs" role="tablist" aria-label="Settings sections">
       <button id="tab-claude" class="tab on" type="button" role="tab" aria-selected="true" aria-controls="pane-claude" data-tab="claude">Claude key</button>
       <button id="tab-local" class="tab" type="button" role="tab" aria-selected="false" aria-controls="pane-local" data-tab="local">Local AI</button>
+      <button id="tab-tools" class="tab" type="button" role="tab" aria-selected="false" aria-controls="toolsSettings" data-tab="tools">Bot tools</button>
+      <button id="tab-sound" class="tab" type="button" role="tab" aria-selected="false" aria-controls="soundSettings" data-tab="sound">Sound</button>
       <button id="tab-updates" class="tab" type="button" role="tab" aria-selected="false" aria-controls="pane-updates" data-tab="updates">Updates<span id="tab-dot" class="tab-dot" hidden></span></button>
     </div>
 
@@ -295,6 +298,60 @@
       <p id="update-notes" class="notes small" hidden></p>
     </section>
 
+    <section id="toolsSettings" class="pane" role="tabpanel" aria-labelledby="tab-tools" hidden>
+      <div class="sec-head">
+        <h3>Bot tools</h3>
+      </div>
+      <p class="muted">Changes apply to every chat from the next message on.</p>
+      <label class="tick" for="toolsOn">
+        <input id="toolsOn" type="checkbox">
+        <span>Bots can use tools</span>
+      </label>
+      <label class="tick" for="toolsFiles">
+        <input id="toolsFiles" type="checkbox">
+        <span>Let bots read and write files in each chat's folder</span>
+      </label>
+      <label class="tick" for="toolsTests">
+        <input id="toolsTests" type="checkbox">
+        <span>Let bots run your tests</span>
+      </label>
+      <label class="tick" for="toolsNotify">
+        <input id="toolsNotify" type="checkbox">
+        <span>Show desktop notices</span>
+      </label>
+      <label class="field" for="toolsTestCommand">
+        Test command
+        <input id="toolsTestCommand" type="text" maxlength="300" spellcheck="false" autocomplete="off"
+          placeholder="for example: npm test" aria-describedby="toolsTestWarn">
+      </label>
+      <p id="toolsTestWarn" class="muted small">
+        Bots run this command on this PC, in the chat's folder. Only type a command you trust.
+      </p>
+      <label class="field" for="toolsTestSeconds">
+        Time limit for a test run (seconds)
+        <input id="toolsTestSeconds" type="number" min="5" max="600" step="5">
+      </label>
+      <div class="field-row">
+        <button id="toolsSave" class="btn" type="button">Save tools</button>
+      </div>
+      <p id="toolsStatus" class="note status-line" role="status" aria-live="polite"></p>
+    </section>
+
+    <section id="soundSettings" class="pane" role="tabpanel" aria-labelledby="tab-sound" hidden>
+      <div class="sec-head">
+        <h3>Sound</h3>
+      </div>
+      <label class="tick" for="soundOn">
+        <input id="soundOn" type="checkbox" checked>
+        <span>Sci-fi sounds on</span>
+      </label>
+      <div class="work-row">
+        <label class="work-label" for="soundVolume">Volume</label>
+        <input id="soundVolume" class="work-slider" type="range" min="0" max="100" step="1" value="50">
+        <output id="soundVolumeLabel" class="work-value" for="soundVolume">50%</output>
+      </div>
+    </section>
+
     <footer class="modal-foot">
       <p id="about" class="note muted"></p>
       <button class="btn ghost" type="button" data-close>Done</button>
@@ -333,6 +390,38 @@
       <p id="bot-instructions-hint" class="muted small">What this bot is told before every chat. Empty means plain Claude.</p>
       <textarea id="bot-instructions" rows="10" maxlength="20000" placeholder="For example: You help me revise for tests. Ask me one question at a time."></textarea>
     </section>
+    <section class="modal-sec">
+      <div class="sec-head">
+        <h3>Notes</h3>
+        <button id="bot-forget" class="act" type="button" hidden>Forget notes</button>
+      </div>
+      <p class="muted small">Things this bot wrote down for itself. It reads them before every chat.</p>
+      <div id="bot-notes" class="bot-notes" aria-live="polite"></div>
+    </section>
+    <section id="consoleSettings" class="modal-sec">
+      <div class="sec-head">
+        <h3>Lightning on the Claude Console</h3>
+      </div>
+      <label class="tick" for="botConsoleOn">
+        <input id="botConsoleOn" type="checkbox" aria-describedby="botConsoleNote">
+        <span>Build this bot on my Console agent</span>
+      </label>
+      <div class="field-row">
+        <button id="botConsoleFind" class="btn ghost" type="button" disabled>Find my agents</button>
+      </div>
+      <label class="field" for="botConsoleAgent">
+        Agent
+        <select id="botConsoleAgent" disabled></select>
+      </label>
+      <label class="field" for="botConsoleEnv">
+        Environment
+        <select id="botConsoleEnv" disabled></select>
+      </label>
+      <p id="botConsoleStatus" class="note status-line" role="status" aria-live="polite"></p>
+      <p id="botConsoleNote" class="muted small">
+        Console agents are billed at list prices: model tokens, plus $0.08 an hour of session running time.
+      </p>
+    </section>
     <footer class="modal-foot">
       <button id="bot-delete" class="btn ghost danger" type="button">Delete bot</button>
       <p id="bot-msg" class="note" role="status"></p>
@@ -360,7 +449,6 @@
 <script src="/static/orb.js"></script>
 <script src="/static/work.js"></script>
 <script src="/static/effects.js"></script>
-<link rel="stylesheet" href="/static/effects.css">
 <script src="/static/app.js"></script>
 </body>
 </html>

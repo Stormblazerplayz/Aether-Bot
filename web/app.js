@@ -68,10 +68,17 @@
   const INTRO_KEY = 'aether.intro.v1'; // chats whose introduction waits for a key
   const DRAFT_MS = 300; // a draft is saved this long after the last key press
   const DRAFT_MAX_CHARS = 50000; // longer text stays in the composer for this visit only
-  const NOTICE_MS = 2000; // notices are asked for this often, while the page is visible
-  const TOAST_MS = 6000; // a notice stays this long unless it is clicked away
+  const NOTICE_MS = 5000; // notices are asked for this often, while the page is visible
+  const NOTICE_RETRY_MS = 30000; // after a look that failed, the next look waits this long
+  const TOAST_MS = 6000; // a notice stays this long unless it is closed or clicked away
   const TOAST_MAX = 3; // at most this many notices on screen; the oldest goes first
   const MAX_TOAST_CHARS = 240;
+  const MAX_TOAST_TITLE_CHARS = 80;
+  const ORB_DONE_MS = 2500; // the orb in a chat shows "done" this long, then goes back to idle
+  const ORB_WIDE = '(min-width: 640px)'; // the orb is 88 px at this width or wider, and 64 px below it
+  const TOOL_COMMAND_CHARS = 300; // the longest test command; the same limit as the server (kTestCommandChars)
+  const TOOL_SECONDS_MIN = 5; // a test run's time limit in whole seconds: the same limits as the server
+  const TOOL_SECONDS_MAX = 600;
   const RUN_KINDS = ['timer', 'tools', 'final']; // the hidden requests of a run: they show as chips
   // The chip words for a run's hidden requests, used only when the server sent no label.
   const RUN_LABELS = { timer: 'Work timer', tools: 'Tool results', final: 'Final pass' };
@@ -193,15 +200,24 @@
   }
 
   // A toast is a short note at the top right: a notice from the server, or a word from the page. Up to TOAST_MAX stay
-  // on screen, and the oldest goes when another comes. Each goes after TOAST_MS, or when it is clicked.
-  function toast(message, kind) {
+  // on screen, and the oldest goes when another comes. Each goes after TOAST_MS, when its close button is pressed, or
+  // when it is clicked. A title, when there is one, shows in bold above the words. The sound follows the kind.
+  function toast(message, kind, title) {
     const box = $('#toast');
     const text = shortText(message, MAX_TOAST_CHARS);
-    if (!box || !text) return;
+    const heading = shortText(title, MAX_TOAST_TITLE_CHARS);
+    if (!box || (!text && !heading)) return;
     const tone = kind === 'reminder' || kind === 'problem' ? kind : '';
-    const item = el('button', 'toast-item' + (tone ? ' ' + tone : ''), text);
-    item.type = 'button';
+    const item = el('div', 'toast-item' + (tone ? ' ' + tone : ''));
     item.title = 'Click to dismiss';
+    const words = el('div', 'toast-words');
+    if (heading) words.appendChild(el('strong', 'toast-title', heading));
+    if (text) words.appendChild(el('div', 'toast-text', text));
+    const close = el('button', 'toast-close', '×');
+    close.type = 'button';
+    close.setAttribute('aria-label', 'Close notice');
+    close.addEventListener('click', () => dismissToast(item));
+    item.append(words, close);
     item.addEventListener('click', () => dismissToast(item));
     box.appendChild(item);
     box.hidden = false;
@@ -217,10 +233,21 @@
     box.hidden = box.children.length === 0;
   }
 
+  // A line of words under a form or in a panel. A line that is not in the page is skipped. The line keeps its own
+  // class (note, or status-line) and gets the kind (ok or err) as an extra class.
   function setNote(sel, message, kind) {
     const node = $(sel);
+    if (!node) return;
     node.textContent = message || '';
-    node.className = 'note' + (kind ? ' ' + kind : '');
+    node.classList.remove('ok', 'err');
+    if (!node.classList.contains('note') && !node.classList.contains('status-line')) node.classList.add('note');
+    if (kind) node.classList.add(kind);
+  }
+
+  // Runs a handler when the element is in the page. A missing element is skipped, so the page works without it.
+  function listen(sel, type, handler) {
+    const node = $(sel);
+    if (node) node.addEventListener(type, handler);
   }
 
   const isLocalModel = (id) => String(id || '').indexOf('local:') === 0;
@@ -397,6 +424,8 @@
       button.addEventListener('click', () => selectBot(bot.id));
       list.appendChild(button);
     }
+    // The rail's motion (web/effects.js) follows the rows it finds. start() does nothing when it already runs.
+    if (window.AetherEffects) window.AetherEffects.start();
   }
 
   function showTip(target) {
@@ -500,6 +529,7 @@
     renderTodos();
     renderNotch();
     renderIntroNote();
+    syncOrb();
   }
 
   function renderSuggestions(bot) {
@@ -1084,6 +1114,13 @@
 
   function onEvent(turn, event) {
     if (turn.done) return;
+    const mood = orbForEvent(event);
+    if (event.t === 'done') {
+      setOrb('done', turn.chatId);
+      orbTimer = setTimeout(() => setOrb('idle', turn.chatId), ORB_DONE_MS);
+    } else if (mood) {
+      setOrb(mood, turn.chatId);
+    }
     if (event.t === 'start') {
       if (turn.started) startPassBody(turn); // the second and later passes of a run open a reply of their own
       turn.started = true;
@@ -1117,6 +1154,10 @@
     state.busy = busy;
     state.busyBotId = busy ? botId : null;
     state.busyChatId = busy ? chatId : null;
+    // A new run starts "thinking" and takes away any "done" left from the last one. A run that ends goes idle, but a
+    // "done" or a problem stays on the orb until the next run starts.
+    if (busy) setOrb('thinking', chatId);
+    else if (['thinking', 'writing', 'working'].indexOf(orbName) !== -1) setOrb('idle', orbChatId);
     const button = $('#btn-send');
     button.classList.toggle('stop', busy);
     button.setAttribute('aria-label', busy ? 'Stop' : 'Send message');
@@ -1168,6 +1209,76 @@
     n.flashOpen = false;
   }
 
+  // ---- the orb at the top of the open chat: it shows what the bot is doing (web/orb.js draws it)
+  const orbWide = window.matchMedia ? window.matchMedia(ORB_WIDE) : null;
+  let orb = null; // the handle AetherOrb.mount gave, or null while no chat is open
+  let orbSize = 0; // the size the orb was drawn at
+  let orbName = 'idle'; // the state of the last run
+  let orbChatId = null; // the chat that run is in
+  let orbTimer = 0; // the timer that takes "done" back to idle
+
+  // The orb state for a turn event, or '' when the event does not change the orb.
+  function orbForEvent(event) {
+    switch (event.t) {
+      case 'start': return 'thinking';
+      case 'delta': return 'writing';
+      case 'work': case 'tool': case 'auto': return 'working';
+      case 'error': return 'problem';
+      case 'stopped': return 'idle';
+      default: return '';
+    }
+  }
+
+  // Shows the run's state when the open chat is the run's chat. Any other chat shows an idle orb.
+  function drawOrb() {
+    if (!orb) return;
+    const here = !!state.chat && state.chat.id === orbChatId;
+    orb.setState(here ? orbName : 'idle');
+  }
+
+  // A new state for the run in chatId. A timer still waiting is cleared first, so a new state always replaces "done".
+  function setOrb(name, chatId) {
+    clearTimeout(orbTimer);
+    orbTimer = 0;
+    orbName = name;
+    orbChatId = chatId;
+    drawOrb();
+  }
+
+  // No chat is open: the orb goes, and so does its timer.
+  function destroyOrb() {
+    clearTimeout(orbTimer);
+    orbTimer = 0;
+    if (orb) orb.destroy();
+    orb = null;
+    orbSize = 0;
+  }
+
+  // The orb is mounted while a chat is open. It is drawn again at the new size when the window crosses 640 px, and it
+  // is taken away when no chat is open.
+  function syncOrb() {
+    const host = $('#chatOrb');
+    if (!host || !window.AetherOrb) return;
+    if (!state.chat) {
+      destroyOrb();
+      return;
+    }
+    const size = orbWide && !orbWide.matches ? 64 : 88;
+    if (orb && size === orbSize) {
+      drawOrb();
+      return;
+    }
+    if (orb) orb.destroy();
+    orbSize = size;
+    orb = window.AetherOrb.mount(host, { size: size, state: 'idle' });
+    drawOrb();
+  }
+  if (orbWide) {
+    const redraw = () => { if (state.chat) syncOrb(); };
+    if (orbWide.addEventListener) orbWide.addEventListener('change', redraw);
+    else if (orbWide.addListener) orbWide.addListener(redraw);
+  }
+
   async function runTurn(turn, payload) {
     setBusy(true, turn.botId, turn.chatId);
     state.turn = turn;
@@ -1212,8 +1323,8 @@
         } else if (err.code === 'local_off' || err.code === 'local_missing') {
           openSettings('', 'local');
           setNote('#local-msg', err.message, 'err');
-        } else {
-          toast(err.message);
+        } else if (!payload.inChat) {
+          toast(err.message); // inChat: the caller shows the refusal in the chat instead
         }
       } else if (!turn.done) {
         onEvent(turn, { t: 'error', kind: 'network', message: 'Lost the connection to Aether: ' + err.message });
@@ -1228,11 +1339,13 @@
       await refreshChat(turn.chatId);
       flashOutcome(turn);
     }
-    // started: the server took the message. status and code: why it did not (0 and '' when the request never arrived).
+    // started: the server took the message. Otherwise status, code and message say why: status is 0 when the request
+    // never reached the server, and all three are empty when the message was taken.
     return {
       started,
       status: refusal && refusal.status ? refusal.status : 0,
       code: refusal && refusal.code ? refusal.code : '',
+      message: refusal && refusal.message ? refusal.message : '',
     };
   }
 
@@ -1504,46 +1617,73 @@
     }
     playSound('intro');
     const turn = startTurnUI(false);
-    const result = await runTurn(turn, { body: { text: '', intro: true, work: workRequest() }, restore: null });
+    const result = await runTurn(turn, {
+      body: { text: '', intro: true, work: workRequest() }, restore: null, inChat: true,
+    });
     if (result.started || result.status === 409 || result.status === 404) forgetIntro(chatId);
+    // A hello the server refused (a chat that has messages already, for one) is said in the chat, not in a toast.
+    if (!result.started && result.message && state.chat && state.chat.id === chatId) {
+      // Status 0 means the request never reached Aether, so the words say what to check. A refusal shows its own words.
+      chatErrorLine(result.status ? result.message : 'Cannot reach Aether on this PC. Is it still running?');
+    }
     renderIntroNote();
   }
 
-  // ---- notices: the balloon's words also come here as toasts, while the page is open and visible
-  let noticesBusy = false;
-
-  // A notice's words for a toast: its title, then its text. Both are cut to a sensible length.
-  function noticeLine(item) {
-    const title = shortText(item.title, 80);
-    const text = shortText(item.text, 200);
-    return title && text ? title + ': ' + text : title || text;
+  // An error line at the end of the open chat, for a request the server refused.
+  function chatErrorLine(message) {
+    const thread = $('#thread');
+    let inner = threadInner();
+    if (!thread) return;
+    if (!inner) {
+      inner = el('div', 'thread-inner');
+      thread.textContent = '';
+      thread.appendChild(inner);
+    }
+    const empty = $('#empty');
+    if (empty) empty.hidden = true;
+    thread.hidden = false;
+    inner.appendChild(errorNode('bad_request', message));
+    keepScrolled(true);
   }
 
-  // The first look only learns the newest notice, so the old ones do not pop up. Later looks show what came since.
+  // ---- notices: the balloon's words also come here as toasts, while the page is open and visible
+  let noticeBusy = false; // a look is on its way; the look sets the next one when it ends
+
+  // Sets the next look. The looks are one chain of timers, so two never run at once.
+  function scheduleNotices(ms) {
+    clearTimeout(state.noticeTimer);
+    state.noticeTimer = setTimeout(pollNotices, ms);
+  }
+
+  // The first look asks for the newest notice only (after=-1), so the old ones do not pop up. Later looks show what
+  // came since the last one. A look that fails waits NOTICE_RETRY_MS before the next. A hidden page does not ask.
   async function pollNotices() {
-    if (noticesBusy || document.hidden) return;
-    noticesBusy = true;
+    state.noticeTimer = 0;
+    if (noticeBusy) return;
+    noticeBusy = true;
+    let wait = NOTICE_MS;
     try {
-      const first = state.noticeAfter === -2;
-      const data = await api(first ? '/api/notices' : '/api/notices?after=' + state.noticeAfter);
-      const last = Number.isInteger(data.last) ? data.last : -1;
-      const items = Array.isArray(data.items) ? data.items.filter((item) => item && typeof item === 'object') : [];
-      if (!first) {
-        // A notice that came while nothing was known yet cannot be fetched by its id, so say that one came.
-        if (state.noticeAfter < 0 && last >= 0 && !items.length) toast('You have a new notice.');
-        for (const item of items.slice(-TOAST_MAX)) toast(noticeLine(item), item.kind);
+      if (!document.hidden) {
+        const first = state.noticeAfter === -2;
+        const data = await api('/api/notices?after=' + (first ? -1 : state.noticeAfter));
+        const last = Number.isInteger(data.last) ? data.last : state.noticeAfter;
+        const items = Array.isArray(data.items) ? data.items : [];
+        if (!first) {
+          const fresh = items.filter((item) => item && typeof item === 'object' && item.id > state.noticeAfter);
+          for (const item of fresh.slice(-TOAST_MAX)) toast(item.text, item.kind, item.title);
+        }
+        state.noticeAfter = last;
       }
-      if (first || last !== state.noticeAfter) state.noticeAfter = last;
     } catch (err) {
-      // A look that failed is nothing to show: the next one asks again.
+      wait = NOTICE_RETRY_MS; // a look that failed shows nothing; the next one waits for the retry
     } finally {
-      noticesBusy = false;
+      noticeBusy = false;
+      scheduleNotices(wait);
     }
   }
 
   function startNotices() {
-    pollNotices();
-    state.noticeTimer = setInterval(pollNotices, NOTICE_MS);
+    scheduleNotices(0);
   }
 
   // ---- composer
@@ -1614,7 +1754,7 @@
       const on = tab.dataset.tab === name;
       tab.classList.toggle('on', on);
       tab.setAttribute('aria-selected', on ? 'true' : 'false');
-      $('#pane-' + tab.dataset.tab).hidden = !on;
+      $('#' + tab.getAttribute('aria-controls')).hidden = !on; // each tab names its own pane
     }
     if (name === 'local') loadLocal();
     if (name === 'updates') {
@@ -1634,6 +1774,8 @@
       setNote('#key-msg', state.hasKey ? 'A key is saved. Paste a new one to replace it.' : 'No key saved yet.');
     }
     showTab(tab || state.tab || 'claude');
+    loadTools(); // the bot tools and sound panes load on every open, so they show what is saved now
+    loadSound();
     setTimeout(() => {
       if (state.tab === 'claude' && !$('#settings').hidden) $('#key-input').focus();
     }, 30);
@@ -1689,6 +1831,146 @@
     } catch (err) {
       setNote('#key-msg', err.message, 'err');
     }
+  }
+
+  // ---- bot tools (Settings)
+  let toolsDirty = false; // the form has changes that are not saved yet, so a reload must not wipe them
+  let toolsEdits = 0; // counts the changes, so a save that ends after a change does not overwrite it
+
+  // The tools controls, or null when one of them is missing from the page.
+  function toolsFields() {
+    const fields = {
+      on: $('#toolsOn'),
+      files: $('#toolsFiles'),
+      tests: $('#toolsTests'),
+      notify: $('#toolsNotify'),
+      command: $('#toolsTestCommand'),
+      seconds: $('#toolsTestSeconds'),
+      save: $('#toolsSave'),
+    };
+    return Object.keys(fields).every((key) => fields[key]) ? fields : null;
+  }
+
+  // The switches decide what can change. The files and tests switches need tools on. The command and the time limit
+  // need tests on too. The notices switch stays on.
+  function syncToolsForm() {
+    const f = toolsFields();
+    if (!f) return;
+    f.files.disabled = !f.on.checked;
+    f.tests.disabled = !f.on.checked;
+    f.command.disabled = !f.on.checked || !f.tests.checked;
+    f.seconds.disabled = !f.on.checked || !f.tests.checked;
+  }
+
+  // Shows the server's tool settings in the form.
+  function fillTools(data) {
+    const f = toolsFields();
+    if (!f || !data || typeof data !== 'object') return;
+    f.on.checked = data.enabled === true;
+    f.files.checked = data.files === true;
+    f.tests.checked = data.tests === true;
+    f.notify.checked = data.notifications === true;
+    f.command.value = typeof data.testCommand === 'string' ? data.testCommand : '';
+    f.seconds.value = Number.isInteger(data.testSeconds) ? String(data.testSeconds) : '';
+    syncToolsForm();
+  }
+
+  // Loads the saved tool settings into the form. A form with changes that are not saved yet is left as it is.
+  async function loadTools() {
+    if (toolsDirty || !toolsFields()) return;
+    setNote('#toolsStatus', ''); // a message from the last visit does not carry over
+    try {
+      const data = await api('/api/tools');
+      if (!toolsDirty) fillTools(data);
+    } catch (err) {
+      setNote('#toolsStatus', err.message, 'err');
+    }
+  }
+
+  // A change to the form. It is not saved yet, and the message about the last save no longer applies.
+  function onToolsEdit() {
+    toolsDirty = true;
+    toolsEdits += 1;
+    syncToolsForm();
+    setNote('#toolsStatus', '');
+  }
+
+  // Saves all six tool settings. The time limit is checked here first, so the server gets only whole numbers in range.
+  async function saveTools() {
+    const f = toolsFields();
+    if (!f) return;
+    const typed = f.seconds.value.trim();
+    const seconds = Number(typed);
+    if (!/^\d+$/.test(typed) || seconds < TOOL_SECONDS_MIN || seconds > TOOL_SECONDS_MAX) {
+      setNote('#toolsStatus', 'Type a whole number from 5 to 600.', 'err');
+      f.seconds.focus();
+      return;
+    }
+    const sentAt = toolsEdits;
+    f.save.disabled = true;
+    setNote('#toolsStatus', 'Saving...');
+    try {
+      const saved = await api('/api/tools', 'POST', {
+        enabled: f.on.checked,
+        files: f.files.checked,
+        tests: f.tests.checked,
+        testCommand: f.command.value,
+        testSeconds: seconds,
+        notifications: f.notify.checked,
+      });
+      if (sentAt === toolsEdits) {
+        toolsDirty = false;
+        fillTools(saved);
+      }
+      setNote('#toolsStatus', 'Saved.', 'ok');
+    } catch (err) {
+      setNote('#toolsStatus', err.message, 'err');
+    } finally {
+      f.save.disabled = false;
+    }
+  }
+
+  // ---- sound (Settings)
+  function paintSoundVolume() {
+    const slider = $('#soundVolume');
+    const label = $('#soundVolumeLabel');
+    if (slider && label) label.textContent = slider.value + '%';
+  }
+
+  // Shows the saved sound settings. Without the sound file, the switch and the slider cannot be used.
+  function loadSound() {
+    const on = $('#soundOn');
+    const slider = $('#soundVolume');
+    if (!on || !slider) return;
+    const ready = !!window.AetherSounds;
+    on.disabled = !ready;
+    slider.disabled = !ready;
+    if (ready) {
+      on.checked = !window.AetherSounds.muted();
+      slider.value = String(Math.round(window.AetherSounds.volume() * 100));
+    }
+    paintSoundVolume();
+  }
+
+  // The switch. On plays a short toggle sound, so the person hears it work. Off keeps the page quiet.
+  function onSoundSwitch() {
+    const on = $('#soundOn');
+    if (!on || !window.AetherSounds) return;
+    window.AetherSounds.setMuted(!on.checked);
+    if (on.checked) playSound('toggle');
+  }
+
+  // The slider moves, and the volume follows it.
+  function onSoundVolume() {
+    const slider = $('#soundVolume');
+    if (!slider || !window.AetherSounds) return;
+    window.AetherSounds.setVolume(Number(slider.value) / 100);
+    paintSoundVolume();
+  }
+
+  // The slider is let go. A short preview plays, when the sound is on.
+  function onSoundVolumeDone() {
+    if (window.AetherSounds && !window.AetherSounds.muted()) playSound('notice');
   }
 
   // ---- updates
@@ -1975,6 +2257,8 @@
     updateLightningHint();
     $('#bot-proactive').checked = bot ? isProactive(bot) : true; // every bot, Lightning too, can be proactive
     setNote('#bot-msg', '');
+    loadConsoleControls(bot || null);
+    renderBotNotes(bot || null);
     updateEditorPreview();
     $('#bot-editor').hidden = false;
     $('#bot-editor .modal-card').scrollTop = 0;
@@ -1986,6 +2270,167 @@
     $('#bot-editor').hidden = true;
     state.editing = null;
     $('#input').focus();
+  }
+
+  // ---- Lightning on the Claude Console (in the bot editor)
+  const CONSOLE_OFF = 'Turn the switch on to choose your agent.';
+  let consoleLookup = null; // the agents from the last Find for this editor, or null before one
+  let consoleLooking = false; // a Find is on its way
+  let consoleSaved = { agentId: '', environmentId: '', agentName: '' }; // what the bot has saved
+
+  function consoleOption(value, label) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = label;
+    return option;
+  }
+
+  // Fills a select with the lookup's choices. Each id in must is always an option, with its id as the label when the
+  // lookup does not have it. The chosen id is selected. With none chosen, the placeholder (the empty choice) is.
+  function fillConsoleSelect(select, items, must, chosen, placeholder) {
+    const names = new Map();
+    for (const item of items) {
+      if (item && item.id) names.set(String(item.id), String(item.name || item.id));
+    }
+    for (const id of must.concat([chosen])) {
+      if (id && !names.has(id)) names.set(id, id);
+    }
+    select.textContent = '';
+    select.appendChild(consoleOption('', placeholder));
+    for (const [id, label] of names) select.appendChild(consoleOption(id, label));
+    select.value = chosen && names.has(chosen) ? chosen : '';
+  }
+
+  // The Console controls follow the switch. The choices and Find work only while it is on. The status line says why.
+  function syncConsoleControls() {
+    const on = $('#botConsoleOn');
+    const find = $('#botConsoleFind');
+    const agent = $('#botConsoleAgent');
+    const env = $('#botConsoleEnv');
+    if (!on || !find || !agent || !env) return;
+    const enabled = on.checked;
+    find.disabled = !enabled || consoleLooking;
+    agent.disabled = !enabled;
+    env.disabled = !enabled;
+    if (!enabled) {
+      setNote('#botConsoleStatus', CONSOLE_OFF);
+    } else {
+      const status = $('#botConsoleStatus');
+      if (status && status.textContent === CONSOLE_OFF) setNote('#botConsoleStatus', '');
+    }
+  }
+
+  // Sets the Console controls for the bot being edited. A new bot gets the defaults: off, with nothing chosen.
+  function loadConsoleControls(bot) {
+    const on = $('#botConsoleOn');
+    const agent = $('#botConsoleAgent');
+    const env = $('#botConsoleEnv');
+    if (!on || !agent || !env) return;
+    const saved = bot && bot.consoleAgent ? bot.consoleAgent : {};
+    consoleSaved = {
+      agentId: typeof saved.agentId === 'string' ? saved.agentId : '',
+      environmentId: typeof saved.environmentId === 'string' ? saved.environmentId : '',
+      agentName: typeof saved.agentName === 'string' ? saved.agentName : '',
+    };
+    consoleLookup = null; // a lookup is for the key that made it, so the next Find makes a new one
+    on.checked = saved.on === true;
+    // The saved choices are always offered, even before any Find.
+    fillConsoleSelect(agent, [], [consoleSaved.agentId], consoleSaved.agentId, 'Choose an agent');
+    fillConsoleSelect(env, [], [consoleSaved.environmentId], consoleSaved.environmentId, 'Choose an environment');
+    setNote('#botConsoleStatus', '');
+    syncConsoleControls();
+  }
+
+  // Asks the Console which agents and environments this key can use, and fills the two choices with them.
+  async function findConsole() {
+    const agent = $('#botConsoleAgent');
+    const env = $('#botConsoleEnv');
+    const find = $('#botConsoleFind');
+    if (!agent || !env || !find || consoleLooking) return;
+    consoleLooking = true;
+    find.disabled = true;
+    setNote('#botConsoleStatus', 'Looking for your agents...');
+    try {
+      const data = (await api('/api/console/lookup')) || {};
+      const agents = Array.isArray(data.agents) ? data.agents : [];
+      const envs = Array.isArray(data.environments) ? data.environments : [];
+      consoleLookup = { agents: agents, environments: envs };
+      fillConsoleSelect(agent, agents, [consoleSaved.agentId], agent.value, 'Choose an agent');
+      fillConsoleSelect(env, envs, [consoleSaved.environmentId], env.value, 'Choose an environment');
+      if (agents.length && envs.length) {
+        setNote('#botConsoleStatus', 'Pick an agent and an environment.', 'ok');
+      } else {
+        setNote('#botConsoleStatus',
+          'The Console has no agent or no environment yet. Make one there, then press Find again.', 'err');
+      }
+    } catch (err) {
+      setNote('#botConsoleStatus', err.message, 'err');
+    } finally {
+      consoleLooking = false;
+      syncConsoleControls();
+    }
+  }
+
+  // The Console settings to save with the bot, or null when the editor has no Console controls. The agent's name is
+  // the one from the last Find, or the saved name when the saved agent is still the one chosen.
+  function consoleBody() {
+    const on = $('#botConsoleOn');
+    const agent = $('#botConsoleAgent');
+    const env = $('#botConsoleEnv');
+    if (!on || !agent || !env) return null;
+    const agentId = agent.value;
+    let agentName = '';
+    if (agentId && agentId === consoleSaved.agentId) {
+      agentName = consoleSaved.agentName;
+    } else if (agentId && consoleLookup) {
+      const found = consoleLookup.agents.find((item) => item && item.id === agentId);
+      agentName = found && found.name ? String(found.name) : '';
+    }
+    return { on: on.checked, agentId: agentId, environmentId: env.value, agentName: agentName };
+  }
+
+  // ---- the notes a bot keeps (in the bot editor), and forgetting them
+  function renderBotNotes(bot) {
+    const box = $('#bot-notes');
+    const forget = $('#bot-forget');
+    const notes = bot && Array.isArray(bot.notes)
+      ? bot.notes.filter((note) => typeof note === 'string' && note.trim() !== '')
+      : [];
+    if (box) {
+      box.textContent = '';
+      if (notes.length) {
+        for (const note of notes) box.appendChild(el('p', 'bot-note', note));
+      } else {
+        box.appendChild(el('p', 'bot-notes-empty muted small', 'No notes yet.'));
+      }
+    }
+    if (forget) {
+      forget.hidden = !bot;
+      forget.disabled = notes.length === 0;
+    }
+  }
+
+  // Forgets what the bot has noted. The bot keeps its name and its chats. The person is asked first.
+  async function forgetNotes() {
+    const id = state.editing ? state.editing.id : null;
+    const bot = id ? state.bots.find((b) => b.id === id) : null;
+    if (!bot) return;
+    const ok = await confirmBox(
+      'Forget what this bot has noted? The bot keeps its name and its chats.', 'Forget notes');
+    if (!ok) return;
+    const forget = $('#bot-forget');
+    if (forget) forget.disabled = true;
+    try {
+      await api('/api/bots/' + bot.id + '/forget', 'POST', {});
+      state.bots = state.bots.map((b) => (b.id === bot.id ? Object.assign({}, b, { notes: [] }) : b));
+      if (state.editing && state.editing.id === bot.id) {
+        renderBotNotes(state.bots.find((b) => b.id === bot.id));
+        setNote('#bot-msg', 'The notes were forgotten.', 'ok');
+      }
+    } catch (err) {
+      if (forget) forget.disabled = false;
+      setNote('#bot-msg', err.status === 404 ? 'That bot no longer exists.' : err.message, 'err');
+    }
   }
 
   async function saveBot() {
@@ -2010,6 +2455,15 @@
       $('#bot-name').focus();
       return;
     }
+    // The Console settings go with every save, new bots too. With the switch on, both choices must be made first.
+    const consoleSent = consoleBody();
+    if (consoleSent) body.consoleAgent = consoleSent;
+    if (consoleSent && consoleSent.on && (!consoleSent.agentId || !consoleSent.environmentId)) {
+      setNote('#botConsoleStatus', 'Pick an agent and an environment first.', 'err');
+      const missing = consoleSent.agentId ? $('#botConsoleEnv') : $('#botConsoleAgent');
+      if (missing) missing.focus();
+      return;
+    }
     $('#bot-save').disabled = true;
     try {
       if (editing.id) {
@@ -2029,7 +2483,9 @@
         startIntro(created); // the new bot says hello in its own chat, once a key allows it
       }
     } catch (err) {
-      setNote('#bot-msg', err.message, 'err');
+      // A refused Console choice is shown where the Console choices are; anything else in the editor's message line.
+      if (consoleSent && consoleSent.on) setNote('#botConsoleStatus', err.message, 'err');
+      else setNote('#bot-msg', err.message, 'err');
     } finally {
       $('#bot-save').disabled = false;
     }
@@ -2888,6 +3344,25 @@
     $('#bot-save').addEventListener('click', saveBot);
     $('#bot-delete').addEventListener('click', deleteBot);
 
+    // Bot tools, sound, and the Console and notes controls. The tool limits match the server's, so the form cannot
+    // ask for more than the server allows.
+    const command = $('#toolsTestCommand');
+    if (command) command.maxLength = TOOL_COMMAND_CHARS;
+    const limit = $('#toolsTestSeconds');
+    if (limit) {
+      limit.min = String(TOOL_SECONDS_MIN);
+      limit.max = String(TOOL_SECONDS_MAX);
+    }
+    listen('#toolsSettings', 'input', onToolsEdit);
+    listen('#toolsSettings', 'change', onToolsEdit);
+    listen('#toolsSave', 'click', saveTools);
+    listen('#soundOn', 'change', onSoundSwitch);
+    listen('#soundVolume', 'input', onSoundVolume);
+    listen('#soundVolume', 'change', onSoundVolumeDone);
+    listen('#botConsoleOn', 'change', syncConsoleControls);
+    listen('#botConsoleFind', 'click', findConsole);
+    listen('#bot-forget', 'click', forgetNotes);
+
     // Escape closes the thing on top.
     document.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
@@ -2957,7 +3432,8 @@
   });
   window.addEventListener('pagehide', flushDraft); // a draft typed a moment ago is kept when the page closes
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) pollNotices();
+    // Back on screen: a look now. A look that is already on its way sets the next one when it ends.
+    if (!document.hidden && !noticeBusy) scheduleNotices(0);
   });
 
   // Ollama may have been installed or started outside Aether while this window was in the background.

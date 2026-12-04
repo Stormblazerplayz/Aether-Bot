@@ -872,13 +872,31 @@ void tool_list_files(ToolContext& ctx, ToolResult& r) {
     succeed(r, text, count + " in this chat's folder.");
 }
 
+// The shell that runs a test command: ComSpec (cmd.exe on every PC), or cmd.exe in the system folder when ComSpec is
+// not set.
+std::wstring command_shell() {
+    wchar_t path[MAX_PATH];
+    const DWORD length = GetEnvironmentVariableW(L"ComSpec", path, MAX_PATH);
+    if (length > 0 && length < MAX_PATH) return path;
+    const UINT folder = GetSystemDirectoryW(path, MAX_PATH);
+    return folder > 0 && folder < MAX_PATH ? std::wstring(path, folder) + L"\\cmd.exe" : std::wstring(L"cmd.exe");
+}
+
+// The command line for a test run. The command goes through the Windows command shell, since npm is npm.cmd and
+// .cmd and .bat files only run inside the shell. /d skips AutoRun commands. /s strips only the two quotes added here,
+// so quotes the person typed inside the command still work. Only the person sets the command, in Settings. A bot
+// never picks one.
+std::wstring test_command_line(const std::string& command) {
+    return L"\"" + command_shell() + L"\" /d /s /c \"" + widen(command) + L"\"";
+}
+
 void tool_run_tests(ToolContext& ctx, ToolResult& r) {
     r.label = "run_tests";
     if (!ctx.settings.tests) {
         refuse(r, "Running tests is off in Settings.");
         return;
     }
-    if (ctx.settings.test_command.empty()) {
+    if (trim(ctx.settings.test_command).empty()) {
         refuse(r, "Set a test command in Settings first.");
         return;
     }
@@ -891,7 +909,7 @@ void tool_run_tests(ToolContext& ctx, ToolResult& r) {
     std::string output;
     const int64_t limit_ms = static_cast<int64_t>(ctx.settings.test_seconds) * 1000;
     const CommandResult run =
-        run_command(widen(ctx.settings.test_command), ctx.workspace, limit_ms, ctx.cancel, output);
+        run_command(test_command_line(ctx.settings.test_command), ctx.workspace, limit_ms, ctx.cancel, output);
     if (!run.started) {
         refuse(r, "The tests could not be started. " + run.problem);
         return;
