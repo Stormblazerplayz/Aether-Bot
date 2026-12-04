@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <exception>
+#include <utility>
 
 #include "messages.h"
 #include "util.h"
@@ -14,7 +16,10 @@ int64_t epoch_ms_now() {
 }
 
 Reminders::Reminders(std::filesystem::path file, Notifier& notifier, int64_t minute_ms)
-    : file_(std::move(file)), notifier_(notifier), minute_ms_(minute_ms > 0 ? minute_ms : 60000) {}
+    : file_(std::move(file)), notifier_(notifier), minute_ms_(minute_ms > 0 ? minute_ms : 60000) {
+    // Read now, so a reminder added before start() is saved with the ones already waiting, not in place of them.
+    items_ = load();
+}
 
 Reminders::~Reminders() { stop(); }
 
@@ -60,8 +65,9 @@ void Reminders::start() {
     std::lock_guard<std::mutex> guard(lock_);
     if (running_) return;
     items_ = load();
-    running_ = true;
+    // The new thread waits for this lock, so it sees running_ set. If the thread cannot start, nothing is running.
     thread_ = std::thread([this] { loop(); });
+    running_ = true;
 }
 
 void Reminders::stop() {
@@ -86,15 +92,13 @@ void Reminders::loop() {
 }
 
 size_t Reminders::fire_due(int64_t now_ms) {
+    const auto is_due = [now_ms](const Reminder& r) { return r.due_ms <= now_ms; };
     std::vector<Reminder> due;
     {
         std::lock_guard<std::mutex> guard(lock_);
+        if (std::none_of(items_.begin(), items_.end(), is_due)) return 0;
         std::vector<Reminder> keep;
-        for (Reminder& r : items_) (r.due_ms <= now_ms ? due : keep).push_back(std::move(r));
-        if (due.empty()) {
-            items_ = std::move(keep);
-            return 0;
-        }
+        for (Reminder& r : items_) (is_due(r) ? due : keep).push_back(std::move(r));
         items_ = std::move(keep);
         save_locked();  // forgotten before it is shown, so it can never show twice
     }

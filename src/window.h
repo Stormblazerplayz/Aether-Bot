@@ -23,4 +23,8 @@ int run_window(HINSTANCE instance, const WindowOptions& options);
 // Closes the window the way its close button does. Safe to call from any thread.
 void request_close();
 
+// Shows a balloon from the tray icon, with the title and text cut to fit. Safe to call from any thread. Only the
+// latest balloon waits: one that comes before the window exists is shown once the window is up.
+void show_balloon(const std::string& title, const std::string& text);
+
 }  // namespace aether

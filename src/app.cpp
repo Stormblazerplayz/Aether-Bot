@@ -1,25 +1,37 @@
 #include "app.h"
 
 #include <algorithm>
+#include <charconv>
 #include <initializer_list>
+#include <string_view>
+#include <system_error>
 #include <thread>
 
 #include <windows.h>
 
 #include "config.h"
+#include "console.h"
 #include "messages.h"
 #include "todos.h"
+#include "tools.h"
 #include "util.h"
+#include "work.h"
 
 namespace aether {
 
 namespace {
 
 constexpr const char* kJson = "application/json; charset=utf-8";
+constexpr const char* kScript = "application/javascript; charset=utf-8";
+constexpr const char* kStyle = "text/css; charset=utf-8";
 constexpr const char* kCsp =
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
     "img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; "
     "base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
+
+// Longer ids cannot be real ones (valid_console_ids allows 100 characters after the prefix).
+constexpr size_t kConsoleIdChars = 120;
+constexpr size_t kAgentNameChars = 60;
 
 void send_json(HttpResponse& res, int status, const Json& body) { res.send(status, kJson, body.dump()); }
 
@@ -45,8 +57,8 @@ Json has_key_json(bool has) {
 }
 
 // <prefix><id> or <prefix><id>/<action>; action must be one of allowed.
-bool parse_item_route(const std::string& path, std::string_view prefix, std::initializer_list<std::string_view> allowed,
-                      std::string& id, std::string& action) {
+bool parse_item_route(const std::string& path, std::string_view prefix,
+                      std::initializer_list<std::string_view> allowed, std::string& id, std::string& action) {
     if (path.compare(0, prefix.size(), prefix) != 0) return false;
     std::string rest = path.substr(prefix.size());
     size_t slash = rest.find('/');
@@ -57,7 +69,8 @@ bool parse_item_route(const std::string& path, std::string_view prefix, std::ini
 }
 
 bool parse_chat_route(const std::string& path, std::string& id, std::string& action) {
-    return parse_item_route(path, "/api/chats/", {"update", "delete", "stop", "messages", "todos"}, id, action);
+    return parse_item_route(path, "/api/chats/", {"update", "delete", "stop", "messages", "todos", "files"}, id,
+                            action);
 }
 
 std::string with_unix_newlines(std::string_view text) {
@@ -67,6 +80,75 @@ std::string with_unix_newlines(std::string_view text) {
         if (c != '\r') out += c;
     }
     return out;
+}
+
+// The number after "after=" in a raw query string, such as "after=12". -1 when there is none or it is not a number,
+// which asks for the newest notice only.
+long long after_from_query(std::string_view query) {
+    size_t start = 0;
+    while (start <= query.size()) {
+        size_t end = query.find('&', start);
+        if (end == std::string_view::npos) end = query.size();
+        const std::string_view pair = query.substr(start, end - start);
+        if (pair.rfind("after=", 0) == 0) {
+            const std::string_view digits = pair.substr(6);
+            long long value = -1;
+            const std::from_chars_result parsed = std::from_chars(digits.data(), digits.data() + digits.size(), value);
+            if (parsed.ec != std::errc() || parsed.ptr != digits.data() + digits.size()) return -1;
+            return value;
+        }
+        start = end + 1;
+    }
+    return -1;
+}
+
+// A Console agent or environment as the page lists it.
+Json named_item(const ConsoleLookup::Item& item) {
+    Json row = Json::object();
+    row.set("id", item.id);
+    row.set("name", item.name);
+    return row;
+}
+
+// A bot's Console settings before anything is saved: off, with no agent.
+Json console_defaults() {
+    Json agent = Json::object();
+    agent.set("on", false);
+    agent.set("agentId", "");
+    agent.set("environmentId", "");
+    agent.set("agentName", "");
+    return agent;
+}
+
+// Copies the Console fields present in body onto agent, which holds what the bot has saved (or a new bot's defaults).
+// A field that is not sent keeps its value. With the switch on, the ids must be ones the Console can have.
+// Returns what is wrong, or "" if all is fine.
+std::string apply_console_agent(const Json& body, Json& agent) {
+    if (const Json* v = body.find("on")) {
+        if (!v->is_bool()) return "Say whether this bot answers through the Console (true or false).";
+        agent.set("on", *v);
+    }
+    if (const Json* v = body.find("agentId")) {
+        if (!v->is_string() || utf8_count(v->str()) > kConsoleIdChars) {
+            return "The agent id must be text, up to 120 characters.";
+        }
+        agent.set("agentId", trim(v->str()));
+    }
+    if (const Json* v = body.find("environmentId")) {
+        if (!v->is_string() || utf8_count(v->str()) > kConsoleIdChars) {
+            return "The environment id must be text, up to 120 characters.";
+        }
+        agent.set("environmentId", trim(v->str()));
+    }
+    if (const Json* v = body.find("agentName")) {
+        if (!v->is_string()) return "The agent name must be text.";
+        agent.set("agentName", clean_line(v->str(), kAgentNameChars));
+    }
+    if (agent.at("on").boolean()) {
+        std::string problem;
+        if (!valid_console_ids(agent.get_str("agentId"), agent.get_str("environmentId"), problem)) return problem;
+    }
+    return {};
 }
 
 // Copies the bot fields present in body onto bot. Returns what is wrong, or "" if all are fine.
@@ -105,20 +187,33 @@ std::string apply_bot_fields(const Json& body, Json& bot) {
             return "Instructions must be text, up to " + std::to_string(config::kMaxInstructionChars) + " characters.";
         }
     }
+    if (const Json* v = body.find("consoleAgent")) {
+        if (!v->is_object()) return "The Console settings must be an object.";
+        Json agent = bot.at("consoleAgent");
+        if (!agent.is_object()) agent = console_defaults();
+        std::string problem = apply_console_agent(*v, agent);
+        if (!problem.empty()) return problem;
+        bot.set("consoleAgent", std::move(agent));
+    }
     return {};
 }
 
 }  // namespace
 
 App::App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream, UpdaterConfig updates,
-         LocalConfig local)
+         LocalConfig local, int64_t minute_ms)
     : store_(data_dir),
       vault_(data_dir / "api-key.bin"),
       upstream_(std::move(upstream)),
       updater_(std::move(updates), data_dir),
       local_(std::move(local)),
+      settings_(data_dir / "settings.json"),
+      minute_ms_(minute_ms > 0 ? minute_ms : kMinuteMs),
+      reminders_(data_dir / "reminders.json", notifier_, minute_ms_),
       assets_(std::move(assets)),
-      token_(new_token()) {}
+      token_(new_token()) {
+    notifier_.set_desktop_enabled(settings_.tools().notifications);
+}
 
 bool App::start(std::string& error) {
     updater_.start();
@@ -132,12 +227,14 @@ bool App::start(std::string& error) {
     std::string port = std::to_string(server_.port());
     hosts_ = {"127.0.0.1:" + port, "localhost:" + port};
     origins_ = {"http://127.0.0.1:" + port, "http://localhost:" + port};
+    reminders_.start();  // a reminder that came due while the app was closed fires now
     return true;
 }
 
 void App::stop() {
     updater_.stop();
     local_.stop();
+    reminders_.stop();
     active_.cancel_all();
     server_.stop();
 }
@@ -182,10 +279,15 @@ void App::handle(const HttpRequest& req, HttpResponse& res) {
             } else if (path.rfind("/static/", 0) == 0) {
                 if (!allowed(req, res, false)) return;
                 std::string name = path.substr(8);
-                if (name == "styles.css") res.send(200, "text/css; charset=utf-8", assets_.styles_css);
-                else if (name == "app.js") res.send(200, "application/javascript; charset=utf-8", assets_.app_js);
-                else if (name == "lib.js") res.send(200, "application/javascript; charset=utf-8", assets_.lib_js);
-                else if (name == "icons.js") res.send(200, "application/javascript; charset=utf-8", assets_.icons_js);
+                if (name == "styles.css") res.send(200, kStyle, assets_.styles_css);
+                else if (name == "app.js") res.send(200, kScript, assets_.app_js);
+                else if (name == "lib.js") res.send(200, kScript, assets_.lib_js);
+                else if (name == "icons.js") res.send(200, kScript, assets_.icons_js);
+                else if (name == "sounds.js") res.send(200, kScript, assets_.sounds_js);
+                else if (name == "orb.js") res.send(200, kScript, assets_.orb_js);
+                else if (name == "work.js") res.send(200, kScript, assets_.work_js);
+                else if (name == "effects.js") res.send(200, kScript, assets_.effects_js);
+                else if (name == "effects.css") res.send(200, kStyle, assets_.effects_css);
                 else not_found(res);
             } else if (path.rfind("/api/", 0) == 0) {
                 if (!allowed(req, res, true)) return;
@@ -265,13 +367,23 @@ void App::api_get(const HttpRequest& req, HttpResponse& res) {
     if (path == "/api/state") return send_json(res, 200, state());
     if (path == "/api/update") return send_json(res, 200, updater_.status());
     if (path == "/api/local") return send_json(res, 200, local_.status());
+    if (path == "/api/tools") return send_json(res, 200, tool_settings_json(settings_.tools()));
+    if (path == "/api/notices") return send_json(res, 200, notifier_.since(after_from_query(req.query)));
+    if (path == "/api/reminders") return send_json(res, 200, reminders_.list());
+    if (path == "/api/console/lookup") return find_console(res);
     if (path == "/api/chats") {
         Json body = Json::object();
         body.set("chats", store_.list_chats());
         return send_json(res, 200, body);
     }
     std::string id, action;
-    if (parse_chat_route(path, id, action) && action.empty()) return send_json(res, 200, store_.get_chat(id));
+    if (parse_chat_route(path, id, action)) {
+        if (action.empty()) return send_json(res, 200, store_.get_chat(id));
+        if (action == "files") {
+            store_.get_chat(id);  // a chat that is gone has no files to list
+            return send_json(res, 200, workspace_listing(store_.chat_workspace(id)));
+        }
+    }
     if (path.rfind("/api/uploads/", 0) == 0) {
         auto found = store_.upload_file(path.substr(13));
         std::string bytes;
@@ -291,17 +403,21 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
         return send_json(res, 200, has_key_json(false));
     }
     if (path == "/api/key/test") return test_key(res, body);
+    if (path == "/api/tools") return save_tools(res, body);
     if (path == "/api/bots") return create_bot(res, body);
     if (path == "/api/chats") return create_chat(res, body);
     if (path == "/api/uploads") return upload(res, body);
     if (path == "/api/update/check") {
-        if (!updater_.check_now()) return send_error(res, 409, "Updates are switched off in this mode.", "updates_off");
+        if (!updater_.check_now()) {
+            return send_error(res, 409, "Updates are switched off in this mode.", "updates_off");
+        }
         return send_json(res, 200, updater_.status());
     }
     if (path == "/api/update/settings") {
         const Json* automatic = body.find("auto");
         if (!automatic || !automatic->is_bool()) {
-            return send_error(res, 400, "Say whether to check for updates automatically (true or false).", "bad_request");
+            return send_error(res, 400, "Say whether to check for updates automatically (true or false).",
+                              "bad_request");
         }
         updater_.set_auto(automatic->boolean());
         return send_json(res, 200, updater_.status());
@@ -310,7 +426,7 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
     if (path.rfind("/api/local/", 0) == 0) return local_action(res, path.substr(11), body);
     std::string id, action;
     if (parse_chat_route(path, id, action) && !action.empty()) return chat_action(res, id, action, body);
-    if (parse_item_route(path, "/api/bots/", {"update", "delete"}, id, action) && !action.empty()) {
+    if (parse_item_route(path, "/api/bots/", {"update", "delete", "forget"}, id, action) && !action.empty()) {
         return bot_action(res, id, action, body);
     }
     not_found(res);
@@ -326,19 +442,29 @@ void App::create_bot(HttpResponse& res, const Json& body) {
     bot.set("lightning", true);  // a new bot builds on Lightning unless it says otherwise
     bot.set("proactive", true);  // and works ahead of the person unless it says otherwise
     bot.set("instructions", "");
+    bot.set("consoleAgent", console_defaults());
     Json fields = body;
     if (!fields.find("name")) fields.set("name", Json());
     std::string problem = apply_bot_fields(fields, bot);
     if (!problem.empty()) return send_error(res, 400, problem, "bad_request");
-    send_json(res, 200, bot_view(store_.create_bot(bot.get_str("name"), bot.get_str("color"), bot.get_str("icon"),
-                                                   bot.get_str("model"), bot.at("lightning").boolean(),
-                                                   bot.at("proactive").boolean(), bot.at("instructions"))));
+    Json created = store_.create_bot(bot.get_str("name"), bot.get_str("color"), bot.get_str("icon"),
+                                     bot.get_str("model"), bot.at("lightning").boolean(),
+                                     bot.at("proactive").boolean(), bot.at("instructions"));
+    // The store makes the bot with the Console off; the settings the page sent are saved once the bot exists.
+    if (body.find("consoleAgent")) {
+        const Json agent = bot.at("consoleAgent");
+        created = store_.update_bot(created.get_str("id"), [&](Json& saved) { saved.set("consoleAgent", agent); });
+    }
+    send_json(res, 200, bot_view(created));
 }
 
 void App::bot_action(HttpResponse& res, const std::string& bot_id, const std::string& action, const Json& body) {
-    if (!store_.find_bot(bot_id)) throw NotFound();
+    std::optional<Json> current = store_.find_bot(bot_id);
+    if (!current) throw NotFound();
     if (action == "update") {
+        // The Console settings start from what the bot has saved, so a field the page leaves out keeps its value.
         Json checked = Json::object();
+        checked.set("consoleAgent", current->at("consoleAgent"));
         std::string problem = apply_bot_fields(body, checked);
         if (!problem.empty()) return send_error(res, 400, problem, "bad_request");
         const Json* builds_on = checked.find("lightning");
@@ -349,6 +475,10 @@ void App::bot_action(HttpResponse& res, const std::string& bot_id, const std::st
         return send_json(res, 200, bot_view(store_.update_bot(bot_id, [&](Json& bot) {
             for (const std::string& key : checked.keys()) bot.set(key, checked.at(key));
         })));
+    }
+    if (action == "forget") {
+        store_.update_bot(bot_id, [](Json& bot) { bot.set("notes", Json::array()); });
+        return send_json(res, 200, ok_json(true));
     }
     if (bot_id == config::kLightningBotId) {
         return send_error(res, 400, "Lightning can't be deleted.", "bad_request");
@@ -395,7 +525,8 @@ void App::install_update(HttpResponse& res) {
 std::optional<TurnError> App::check_local_model(const std::string& tag) {
     if (!local_.engine_running()) {
         if (!local_.engine_installed()) {
-            return TurnError{409, "Ollama is not installed on this PC. Open Settings, then Local AI, to get it.", "local_off"};
+            return TurnError{409, "Ollama is not installed on this PC. Open Settings, then Local AI, to get it.",
+                             "local_off"};
         }
         return TurnError{409, "Ollama is not running. Open Settings, then Local AI, to start it.", "local_off"};
     }
@@ -435,7 +566,8 @@ void App::save_key(HttpResponse& res, const Json& body) {
     std::string key = trim(body.get_str("key"));
     bool printable = std::all_of(key.begin(), key.end(), [](char c) { return c > 0x20 && c < 0x7F; });
     if (key.rfind("sk-ant-", 0) != 0 || key.size() < 20 || key.size() > 300 || !printable) {
-        return send_error(res, 400, "That does not look like an Anthropic API key. Keys start with sk-ant-.", "bad_key");
+        return send_error(res, 400, "That does not look like an Anthropic API key. Keys start with sk-ant-.",
+                          "bad_key");
     }
     try {
         std::lock_guard<std::mutex> guard(key_lock_);
@@ -466,6 +598,36 @@ void App::test_key(HttpResponse& res, const Json& body) {
     send_json(res, 200, ok);
 }
 
+void App::save_tools(HttpResponse& res, const Json& body) {
+    ToolSettings saved;
+    std::string problem;
+    if (!settings_.update_tools(body, saved, problem)) return send_error(res, 400, problem, "bad_request");
+    notifier_.set_desktop_enabled(saved.notifications);
+    send_json(res, 200, tool_settings_json(saved));
+}
+
+// The agents and environments this key can use, for the Lightning settings to choose from.
+void App::find_console(HttpResponse& res) {
+    std::optional<std::string> key;
+    try {
+        key = get_key();
+    } catch (const std::exception&) {
+        return send_error(res, 500, "The saved key could not be read on this PC. Save it again.", "key_unreadable");
+    }
+    if (!key) return send_error(res, 400, "Save your key first.", "no_key");
+    ConsoleLookup found;
+    std::string problem;
+    if (!console_lookup(upstream_.endpoint(), *key, found, problem)) return send_error(res, 502, problem, "console");
+    Json agents = Json::array();
+    for (const ConsoleLookup::Item& item : found.agents) agents.push(named_item(item));
+    Json environments = Json::array();
+    for (const ConsoleLookup::Item& item : found.environments) environments.push(named_item(item));
+    Json body = Json::object();
+    body.set("agents", std::move(agents));
+    body.set("environments", std::move(environments));
+    send_json(res, 200, body);
+}
+
 void App::upload(HttpResponse& res, const Json& body) {
     const Json* data = body.find("data");
     if (!data || !data->is_string()) return send_error(res, 400, "No image data was sent.", "bad_request");
@@ -485,26 +647,61 @@ void App::upload(HttpResponse& res, const Json& body) {
     send_json(res, 200, reply);
 }
 
+// What a reply may use, as it is when the reply begins: the work-time unit, the tool settings, and the notices and
+// reminders the tools write to.
+TurnOptions App::turn_options() {
+    TurnOptions options;
+    options.minute_ms = minute_ms_;
+    options.tools = settings_.tools();
+    options.notifier = &notifier_;
+    options.reminders = &reminders_;
+    return options;
+}
+
+// The streamer for one reply. A Lightning turn goes to the Console agent, which keeps its session in the chat.
+// Claude and a model on this PC are asked in the same way; only the place differs.
+Streamer App::streamer_for(const Turn& turn, const std::string& chat_id) {
+    if (turn.console) {
+        ConsoleSave save = [this, chat_id](const std::string& session_id) {
+            try {
+                store_.mutate_chat(chat_id, [&](Json& chat) { chat.set("consoleSession", session_id); });
+            } catch (const std::exception&) {
+                // The chat was deleted while the reply was being written, so there is no session to keep.
+            }
+        };
+        return make_console_streamer(upstream_.endpoint(), turn.console_agent, std::move(save));
+    }
+    return [this, local = turn.local](const std::string& key, const Json& request,
+                                      const std::function<bool(const std::string&)>& on_text,
+                                      const std::function<bool()>& cancelled, Usage& usage) {
+        if (local) return local_.chat(request, on_text, cancelled, usage);
+        return upstream_.stream(key, request, on_text, cancelled, usage);
+    };
+}
+
 void App::chat_action(HttpResponse& res, const std::string& chat_id, const std::string& action, const Json& body) {
     if (action == "messages") {
+        // The fields this route reads are checked here. start_turn checks the text, the chat's state and the key.
+        const Json* intro = body.find("intro");
+        if (intro && !intro->is_bool() && !intro->is_null()) {
+            return send_error(res, 400, "Say whether this is the introduction (true or false).", "bad_request");
+        }
+        WorkPlan plan;
+        std::string problem;
+        if (!parse_work_request(body, minute_ms_, plan, problem)) return send_error(res, 400, problem, "bad_request");
+        const TurnOptions options = turn_options();
         Turn turn;
         try {
             turn = start_turn(store_, active_, [this] { return get_key(); },
                               [this](const std::string& tag) { return check_local_model(tag); }, assets_.lightning,
-                              chat_id, body);
+                              chat_id, body, options);
         } catch (const TurnError& e) {
             return send_error(res, e.status, e.message, e.code);
         }
-        // Claude and a model on this PC are asked in the same way; only the place differs.
-        const Streamer streamer = [this, local = turn.local](const std::string& key, const Json& request,
-                                                            const std::function<bool(const std::string&)>& on_text,
-                                                            const std::function<bool()>& cancelled, Usage& usage) {
-            if (local) return local_.chat(request, on_text, cancelled, usage);
-            return upstream_.stream(key, request, on_text, cancelled, usage);
-        };
+        const Streamer streamer = streamer_for(turn, chat_id);
         // Run even if the page has already gone, so the turn is saved and the chat freed.
         res.start_stream("application/x-ndjson; charset=utf-8");
-        run_turn(store_, active_, streamer, turn,
+        run_turn(store_, active_, streamer, turn, options,
                  [&](const Json& event) { return res.write(event.dump() + "\n"); });
         return;
     }
@@ -540,7 +737,8 @@ void App::chat_action(HttpResponse& res, const std::string& chat_id, const std::
         store_.delete_chat(chat_id);
         return send_json(res, 200, ok_json(true));
     }
-    send_json(res, 200, ok_json(active_.cancel(chat_id)));  // stop
+    if (action == "stop") return send_json(res, 200, ok_json(active_.cancel(chat_id)));
+    not_found(res);
 }
 
 }  // namespace aether

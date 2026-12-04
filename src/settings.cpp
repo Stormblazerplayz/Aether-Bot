@@ -1,5 +1,8 @@
 #include "settings.h"
 
+#include <exception>
+#include <utility>
+
 #include "messages.h"
 #include "util.h"
 
@@ -51,19 +54,25 @@ ToolSettings tool_settings_from_json(const Json& value) {
 }
 
 bool apply_tool_settings(const Json& patch, ToolSettings& settings, std::string& problem) {
+    if (!patch.is_object()) {
+        problem = "The settings must be sent as an object.";
+        return false;
+    }
     ToolSettings next = settings;
-    for (const char* key : {"enabled", "files", "tests", "notifications"}) {
+    const std::pair<const char*, bool*> switches[] = {
+        {"enabled", &next.enabled},
+        {"files", &next.files},
+        {"tests", &next.tests},
+        {"notifications", &next.notifications},
+    };
+    for (const auto& [key, field] : switches) {
         const Json* v = patch.find(key);
         if (!v) continue;
         if (!v->is_bool()) {
             problem = std::string("The \"") + key + "\" setting must be on or off.";
             return false;
         }
-        const bool on = v->boolean();
-        if (std::string(key) == "enabled") next.enabled = on;
-        else if (std::string(key) == "files") next.files = on;
-        else if (std::string(key) == "tests") next.tests = on;
-        else next.notifications = on;
+        *field = v->boolean();
     }
     if (const Json* v = patch.find("testCommand")) {
         if (!v->is_string()) {
@@ -87,8 +96,12 @@ bool apply_tool_settings(const Json& patch, ToolSettings& settings, std::string&
         next.test_seconds = static_cast<int>(v->integer());
     }
     if (next.tests && next.test_command.empty()) {
-        problem = "Type the test command first, then switch the tests on.";
-        return false;
+        // Asked to switch the tests on with no command: refused. Clearing the command turns them off with it.
+        if (patch.at("tests").boolean()) {
+            problem = "Type the test command first, then switch the tests on.";
+            return false;
+        }
+        next.tests = false;
     }
     settings = next;
     return true;
@@ -110,7 +123,12 @@ bool Settings::update_tools(const Json& patch, ToolSettings& result, std::string
     ToolSettings settings = tool_settings_from_json(file.at("tools"));
     if (!apply_tool_settings(patch, settings, problem)) return false;
     file.set("tools", tool_settings_json(settings));
-    write_file_atomic(file_, file.dump());
+    try {
+        write_file_atomic(file_, file.dump());
+    } catch (const std::exception&) {
+        problem = "The settings could not be saved on this PC.";
+        return false;
+    }
     result = settings;
     return true;
 }

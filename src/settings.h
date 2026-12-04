@@ -27,8 +27,8 @@ struct ToolSettings {
 // For the page: {enabled, files, tests, testCommand, testSeconds, notifications}.
 Json tool_settings_json(const ToolSettings& settings);
 
-// Saved settings, tidied: wrong types fall back to the defaults, the command is cleaned, the time is kept in range, and
-// the tests stay off without a command.
+// Saved settings, tidied: wrong types fall back to the defaults, the command is cleaned, the time is kept in
+// range, and the tests stay off without a command.
 ToolSettings tool_settings_from_json(const Json& value);
 
 // Applies the fields the page sent (any of them may be missing) to settings. False, with the reason, when a field is

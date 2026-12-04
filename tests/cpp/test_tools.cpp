@@ -1,0 +1,368 @@
+// Unit tests for the bot tools: the calculator, dice, the clock text, safe paths in a chat's folder, reading a tool
+// block, and running each tool in a temporary folder.
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "check.h"
+#include "config.h"
+#include "notify.h"
+#include "reminders.h"
+#include "store.h"
+#include "tests.h"
+#include "tools.h"
+#include "util.h"
+
+using namespace aether;
+namespace fs = std::filesystem;
+
+// Dice for the tests: always the first face, or always the last one.
+static uint32_t first_face(uint32_t) { return 0; }
+static uint32_t last_face(uint32_t n) { return n - 1; }
+
+static ToolCall parsed(const std::string& block) {
+    ToolCall call;
+    std::string problem;
+    CHECK(parse_tool_block(block, call, problem));
+    return call;
+}
+
+static bool block_refused(const std::string& block) {
+    ToolCall call;
+    std::string problem;
+    return !parse_tool_block(block, call, problem) && !problem.empty();
+}
+
+static ToolResult run_block(const std::string& block, ToolContext& ctx) { return run_tool(parsed(block), ctx); }
+
+static void test_calculator() {
+    double v = 0;
+    std::string problem;
+    CHECK(calculate("2+2*3", v, problem) && v == 8);
+    CHECK(calculate("(1+2)^2", v, problem) && v == 9);
+    CHECK(calculate("2^3^2", v, problem) && v == 512);  // the powers are worked out right to left: 2^(3^2)
+    CHECK(calculate("-2^2", v, problem) && v == -4);    // the power binds before the minus
+    CHECK(calculate("2**3", v, problem) && v == 8);
+    CHECK(calculate("7 % 3", v, problem) && v == 1);
+    CHECK(calculate("10 / 4", v, problem) && v == 2.5);
+    CHECK(calculate("  2 + 2  ", v, problem) && v == 4);
+    CHECK(calculate("2 \xC3\x97 3 \xE2\x88\x92 1 \xC3\xB7 2", v, problem) && v == 5.5);  // times, minus, divide
+    CHECK(calculate("sqrt(16) + min(3, 1, 2) + max(1, 5)", v, problem) && v == 10);
+    CHECK(calculate("round(2.5) + floor(-1.5) + ceil(0.2)", v, problem) && v == 2);
+    CHECK(calculate("abs(-7) * 2", v, problem) && v == 14);
+    CHECK(calculate("pow(2, 10)", v, problem) && v == 1024);
+    CHECK(calculate("log(1000)", v, problem) && std::fabs(v - 3) < 1e-9);
+    CHECK(calculate("2 * pi", v, problem) && std::fabs(v - 6.283185307179586) < 1e-12);
+    CHECK(calculate(std::string(90, '(') + "1" + std::string(90, ')'), v, problem) && v == 1);
+    CHECK(!calculate(std::string(101, '(') + "1", v, problem) && problem == "There are too many brackets.");
+
+    CHECK(!calculate("1/0", v, problem) && problem == "Division by zero.");
+    CHECK(!calculate("2 + x", v, problem) && problem == "I do not know the name \"x\".");
+    CHECK(!calculate("2+", v, problem) && problem == "The sum ends too soon.");
+    CHECK(!calculate("(1+2", v, problem) && problem == "A bracket is missing its closing bracket.");
+    CHECK(!calculate("sqrt(-1)", v, problem));
+    CHECK(!calculate("10^400", v, problem));
+    CHECK(!calculate("2 $ 3", v, problem) && problem == "I do not understand the text at character 3.");
+    CHECK(!calculate("", v, problem));
+    CHECK(!calculate(std::string(201, '1'), v, problem));
+}
+
+static void test_format_number() {
+    CHECK(format_number(0.1 + 0.2) == "0.3");
+    CHECK(format_number(8) == "8");
+    CHECK(format_number(-4) == "-4");
+    CHECK(format_number(2.5) == "2.5");
+    CHECK(format_number(0) == "0");
+    CHECK(format_number(1.0 / 3.0) == "0.333333333333");
+    CHECK(format_number(1e20) == "100000000000000000000");
+}
+
+static void test_dice() {
+    std::string text;
+    std::string problem;
+    CHECK(roll_dice("2d6+3", first_face, text, problem) && text == "2d6+3: 1 + 1 + 3 = 5");
+    CHECK(roll_dice("2d6+3", last_face, text, problem) && text == "2d6+3: 6 + 6 + 3 = 15");
+    CHECK(roll_dice("d20", last_face, text, problem) && text == "1d20: 20 = 20");
+    CHECK(roll_dice("4d6-1", first_face, text, problem) && text == "4d6-1: 1 + 1 + 1 + 1 - 1 = 3");
+    CHECK(roll_dice(" 3 D 4 ", first_face, text, problem) && text == "3d4: 1 + 1 + 1 = 3");
+    CHECK(roll_dice("3d6", {}, text, problem) && text.compare(0, 5, "3d6: ") == 0);  // the system's dice
+    for (const char* bad : {"", "0d6", "101d6", "2d1", "2d1001", "2x6", "2d6+", "d", "2d6+100001"}) {
+        CHECK(!roll_dice(bad, first_face, text, problem) && !problem.empty());
+    }
+}
+
+static void test_clock() {
+    CHECK(format_clock(0, 0) == "Thursday 1 January 1970, 00:00:00 (UTC+00:00)");
+    CHECK(format_clock(0, -330) == "Wednesday 31 December 1969, 18:30:00 (UTC-05:30)");
+    CHECK(format_clock(0, 60) == "Thursday 1 January 1970, 01:00:00 (UTC+01:00)");
+    CHECK(format_clock(-1000, 0) == "Wednesday 31 December 1969, 23:59:59 (UTC+00:00)");
+    CHECK(format_clock(1709164800000LL, 0) == "Thursday 29 February 2024, 00:00:00 (UTC+00:00)");
+    CHECK(format_clock(1796393109000LL, 0) == "Friday 4 December 2026, 14:05:09 (UTC+00:00)");
+    CHECK(format_clock(1796393109000LL, 540) == "Friday 4 December 2026, 23:05:09 (UTC+09:00)");
+    const int offset = local_utc_offset_minutes();
+    CHECK(offset >= -840 && offset <= 840);
+}
+
+static void test_workspace_paths() {
+    std::string clean;
+    std::string problem;
+    const auto accepted = [&](const std::string& raw, const std::string& want) {
+        return clean_workspace_path(raw, clean, problem) && clean == want;
+    };
+    const auto refused = [&](const std::string& raw) {
+        return !clean_workspace_path(raw, clean, problem) && !problem.empty();
+    };
+    CHECK(accepted("hello.py", "hello.py"));
+    CHECK(accepted("  notes\\day one\\a.txt  ", "notes/day one/a.txt"));
+    CHECK(accepted("./x/./y.txt", "x/y.txt"));
+    CHECK(accepted("a/b/c/d/e.txt", "a/b/c/d/e.txt"));  // four folders deep is the most
+    CHECK(accepted(std::string(64, 'n'), std::string(64, 'n')));  // a name of 64 characters is the most
+
+    CHECK(refused(""));
+    CHECK(refused("../secret.txt"));
+    CHECK(refused("a/../../b.txt"));
+    CHECK(refused("C:\\Windows\\win.ini"));  // a drive letter
+    CHECK(refused("/etc/passwd"));
+    CHECK(refused("\\\\server\\share\\x.txt"));
+    CHECK(refused("CON.txt"));  // a name Windows keeps
+    CHECK(refused("sub/nul"));
+    CHECK(refused("com1.log"));
+    CHECK(refused("a/b/c/d/e/f.txt"));  // five folders deep
+    CHECK(refused(std::string(65, 'n')));
+    CHECK(refused("name?.txt"));
+    CHECK(refused("end."));
+    CHECK(refused("\xC3\xA9.txt"));  // not a plain ASCII letter
+}
+
+static void test_tool_blocks() {
+    ToolCall call = parsed("name: write_file\npath: hello.py\n---\nprint(\"hi\")");
+    CHECK(call.name == "write_file");
+    CHECK(call.arg("path") == "hello.py" && call.has("path") && !call.has("text"));
+    CHECK(call.body == "print(\"hi\")");
+
+    call = parsed("calc\n2+2*3");
+    CHECK(call.name == "calc" && call.body == "2+2*3" && call.args.empty());
+
+    call = parsed("{\"name\": \"dice\", \"body\": \"2d6+3\"}");
+    CHECK(call.name == "dice" && call.body == "2d6+3");
+
+    call = parsed("name: Note\n---\nLikes\n  short answers\n");
+    CHECK(call.name == "note" && call.body == "Likes\n  short answers");
+
+    call = parsed("NAME: remind\nminutes: \"10\"\ntext: stretch\n");
+    CHECK(call.name == "remind" && call.arg("minutes") == "10" && call.arg("text") == "stretch");
+
+    call = parsed("Write-File\npath: a.txt\r\n---\r\nline\r\n");  // dashes read as underscores, CRLF line ends
+    CHECK(call.name == "write_file" && call.arg("path") == "a.txt" && call.body == "line");
+
+    CHECK(block_refused(""));
+    CHECK(block_refused("{not json"));
+    CHECK(block_refused("bad!name\nx"));
+    CHECK(block_refused("path: x\n---\nbody"));  // no tool is named
+    CHECK(block_refused("{\"body\": \"2+2\"}"));
+    CHECK(block_refused("{\"name\": 5}"));
+}
+
+static void test_render_and_instructions() {
+    ToolResult notice;
+    notice.label = "notify";
+    notice.ok = true;
+    notice.text = "Notice shown.";
+    ToolResult failed_sum;
+    failed_sum.label = "calc 2+2*3";
+    failed_sum.text = "Division by zero.";
+    const std::vector<ToolResult> two{notice, failed_sum};
+    CHECK(render_results(two) ==
+          "Tool results:\n[1] notify: ok\nNotice shown.\n[2] calc 2+2*3: failed\nDivision by zero.");
+    CHECK(render_results({}).empty());
+
+    ToolSettings on;
+    ToolSettings off = on;
+    off.enabled = false;
+    CHECK(tools_instructions(off, false, {}).empty());
+    const std::string full = tools_instructions(on, false, {"Likes short answers"});
+    CHECK(full.find("<tool>") != std::string::npos);
+    CHECK(full.find("- write_file:") != std::string::npos);
+    CHECK(full.find("- run_tests:") == std::string::npos);  // the tests are off
+    CHECK(full.find("Likes short answers") != std::string::npos);
+    CHECK(tools_instructions(on, true, {}).find("<tool>") != std::string::npos);
+
+    ToolSettings no_files = on;
+    no_files.files = false;
+    CHECK(tools_instructions(no_files, true, {}).find("write_file") == std::string::npos);
+    ToolSettings testing = on;
+    testing.tests = true;
+    testing.test_command = "python -m unittest";
+    CHECK(tools_instructions(testing, true, {}).find("run_tests") != std::string::npos);
+}
+
+static void test_bot_notes() {
+    Json bot = Json::object();
+    Json saved = Json::array();
+    saved.push(Json("  first\n note  "));
+    saved.push(Json(7));
+    saved.push(Json("   "));
+    saved.push(Json(std::string(300, 'x')));
+    bot.set("notes", saved);
+    const std::vector<std::string> got = bot_notes(bot);
+    CHECK(got.size() == 2);
+    if (got.size() == 2) {
+        CHECK(got[0] == "first note");
+        CHECK(utf8_count(got[1]) == kNoteChars);
+    }
+    CHECK(bot_notes(Json::object()).empty());
+}
+
+static void test_workspace_files(const fs::path& dir) {
+    const fs::path ws = dir / "listing";
+    std::error_code ec;
+    fs::create_directories(ws / "sub", ec);
+    write_file_atomic(ws / "b.txt", "bb");
+    write_file_atomic(ws / "a.txt", "a");
+    write_file_atomic(ws / "sub" / "c.txt", "ccc");
+    CHECK(workspace_target(ws, "sub/c.txt") == ws / "sub" / "c.txt");
+    CHECK(workspace_target(ws, "../outside.txt").empty());
+    CHECK(workspace_target(fs::path(), "a.txt").empty());
+
+    const Json list = workspace_listing(ws);
+    CHECK(list.size() == 3);
+    if (list.size() == 3) {
+        CHECK(list.items()[0].get_str("path") == "a.txt" && list.items()[0].at("size").integer() == 1);
+        CHECK(list.items()[1].get_str("path") == "b.txt" && list.items()[1].at("size").integer() == 2);
+        CHECK(list.items()[2].get_str("path") == "sub/c.txt" && list.items()[2].at("size").integer() == 3);
+    }
+    CHECK(workspace_listing(dir / "missing").size() == 0);
+
+    // A link inside the folder is neither followed nor listed (where this PC lets the test make one).
+    const fs::path link = ws / "link";
+    fs::create_directory_symlink(ws / "sub", link, ec);
+    if (!ec) {
+        CHECK(workspace_target(ws, "link/c.txt").empty());
+        CHECK(workspace_listing(ws).size() == 3);
+        fs::remove(link, ec);
+    }
+}
+
+static void test_tool_runs(const fs::path& dir) {
+    Notifier notifier;
+    Reminders reminders(dir / "reminders.json", notifier, 60000);
+    Store store(dir / "store");
+    const Json bot =
+        store.create_bot("Helper", "aqua", config::kFallbackIcon, config::kDefaultModel, false, true, Json());
+
+    ToolContext ctx;
+    ctx.workspace = dir / "chat";
+    ctx.notifier = &notifier;
+    ctx.reminders = &reminders;
+    ctx.store = &store;
+    ctx.bot_id = bot.get_str("id");
+    ctx.bot_name = "Helper";
+    ctx.now_ms = [] { return static_cast<int64_t>(0); };
+    ctx.rng = first_face;
+
+    // Notify: the title defaults to the bot's name, and a reply gets five notices at most.
+    ToolResult r = run_block("notify\nBuild finished", ctx);
+    CHECK(r.ok && r.label == "notify" && r.text == "Notice shown.");
+    CHECK(r.summary == "Notice: Build finished");
+    const Json shown = notifier.since(0);
+    CHECK(shown.at("items").size() == 1 && shown.at("items").items()[0].get_str("title") == "Helper");
+    for (int i = 1; i < kNotifiesPerRun; ++i) CHECK(run_block("notify\nmore", ctx).ok);
+    CHECK(notifier.last() == kNotifiesPerRun);
+    r = run_block("notify\none too many", ctx);
+    CHECK(!r.ok && r.text == "A reply can show 5 notices at most.");
+
+    r = run_block("clock", ctx);
+    CHECK(r.ok && r.label == "clock" && r.text == format_clock(0, local_utc_offset_minutes()));
+
+    r = run_block("name: remind\nminutes: 10\n---\nStretch", ctx);
+    CHECK(r.ok && r.label == "remind 10 min" && r.text == "Reminder set for 10 min.");
+    CHECK(r.summary == "Reminder in 10 min: Stretch");
+    CHECK(reminders.pending() == 1);
+    const Json waiting = reminders.list();
+    CHECK(waiting.size() == 1 && waiting.items()[0].get_str("text") == "Stretch");
+    CHECK(!run_block("name: remind\nminutes: 0\n---\nx", ctx).ok);
+    CHECK(!run_block("name: remind\nminutes: 1441\n---\nx", ctx).ok);
+    CHECK(!run_block("name: remind\nminutes: soon\n---\nx", ctx).ok);
+    CHECK(reminders.pending() == 1);
+
+    r = run_block("name: write_file\npath: hello.py\n---\nprint(1)", ctx);
+    CHECK(r.ok && r.label == "write_file hello.py" && r.text == "Wrote hello.py (9 bytes).");
+    r = run_block("name: read_file\npath: hello.py", ctx);
+    CHECK(r.ok && r.label == "read_file hello.py" && r.text == "print(1)\n");
+    r = run_block("name: read_file\npath: missing.txt", ctx);
+    CHECK(!r.ok && r.text == "There is no file called missing.txt.");
+    r = run_block("list_files", ctx);
+    CHECK(r.ok && r.label == "list_files" && r.text == "hello.py (9 bytes)");
+    CHECK(r.summary == "1 file in this chat's folder.");
+    CHECK(!run_block("name: write_file\npath: ../escape.txt\n---\nx", ctx).ok);
+
+    ToolContext empty_ctx = ctx;
+    empty_ctx.workspace = dir / "empty";
+    r = run_block("list_files", empty_ctx);
+    CHECK(r.ok && r.text == "The folder is empty." && r.summary == "No files yet.");
+
+    ctx.settings.files = false;
+    r = run_block("name: write_file\npath: other.txt\n---\nx", ctx);
+    CHECK(!r.ok && r.text == "Files are off in Settings.");
+    ctx.settings.files = true;
+    ctx.settings.enabled = false;
+    r = run_block("clock", ctx);
+    CHECK(!r.ok && r.text == "Tools are off here.");
+    ctx.settings.enabled = true;
+
+    r = run_block("frobnicate", ctx);
+    CHECK(!r.ok && r.text.find("There is no tool called frobnicate.") == 0);
+
+    r = run_block("calc\n2+2*3", ctx);
+    CHECK(r.ok && r.label == "calc 2+2*3" && r.text == "2+2*3 = 8");
+    r = run_block("calc\n1/0", ctx);
+    CHECK(!r.ok && r.text == "Division by zero.");
+    r = run_block("dice\n2d6+3", ctx);
+    CHECK(r.ok && r.label == "dice 2d6+3" && r.text == "2d6+3: 1 + 1 + 3 = 5");
+
+    // Notes live on the bot, so the store must keep the notes field. Thirty at most; "action: forget" clears them.
+    r = run_block("name: note\n---\nLikes short answers", ctx);
+    CHECK(r.ok && r.label == "note" && r.text == "Note saved: 1 of 30 kept.");
+    CHECK(r.summary == "Note: Likes short answers");
+    const std::optional<Json> saved = store.find_bot(ctx.bot_id);
+    CHECK(saved && bot_notes(*saved).size() == 1);
+    for (int i = 2; i <= 30; ++i) CHECK(run_block("note\nnote " + std::to_string(i), ctx).ok);
+    r = run_block("note\nnote 31", ctx);
+    CHECK(!r.ok && r.text == "The notes are full (30 of 30), so this note was not kept.");
+    const std::optional<Json> full_bot = store.find_bot(ctx.bot_id);
+    CHECK(full_bot && bot_notes(*full_bot).size() == 30);
+    r = run_block("name: note\naction: forget", ctx);
+    CHECK(r.ok && r.text == "Notes cleared: 0 of 30 kept.");
+    const std::optional<Json> cleared = store.find_bot(ctx.bot_id);
+    CHECK(cleared && bot_notes(*cleared).empty());
+    ToolContext lost = ctx;
+    lost.bot_id = "f" + std::string(31, '0');
+    r = run_block("note\nlost", lost);
+    CHECK(!r.ok && r.text == "This bot could not be found, so the note was not kept.");
+
+    // Test runs need the person's switch on and a command; nothing is run in these checks.
+    r = run_block("run_tests", ctx);
+    CHECK(!r.ok && r.label == "run_tests" && r.text == "Running tests is off in Settings.");
+    ctx.settings.tests = true;
+    r = run_block("run_tests", ctx);
+    CHECK(!r.ok && r.text == "Set a test command in Settings first.");
+}
+
+void test_tools() {
+    const fs::path dir = fs::temp_directory_path() / ("aether-test-tools-" + new_id());
+    test_calculator();
+    test_format_number();
+    test_dice();
+    test_clock();
+    test_workspace_paths();
+    test_tool_blocks();
+    test_render_and_instructions();
+    test_bot_notes();
+    test_workspace_files(dir);
+    test_tool_runs(dir);
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}

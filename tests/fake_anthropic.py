@@ -40,12 +40,19 @@ Markers in the last user message choose the behaviour:
   [next-open-error] a <next> block that is never closed, then an error event
 "Plan a small app..." gets a sample build answer (the README picture). Anything else
 answers "You said: <text>." A key containing "reject" gets 401.
+
+Lightning's console agent uses the Managed Agents routes on the same address: GET /v1/agents and /v1/environments,
+POST /v1/sessions, POST /v1/sessions/{id}/events and GET /v1/sessions/{id}/events/stream. A turn streams the way the
+Console does (the echo, previews when the stream asks for them, the buffered message, the end), and its reply reads
+"You said: <text>." as on the Messages route. A stream has no replay. console_calls lists those calls, and
+sessions_made counts the sessions made.
 """
 import json
 import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
 
 MARKDOWN = """## Launch plan
 
@@ -167,6 +174,15 @@ ERRORS = {
 }
 
 
+CONSOLE_AGENTS = [
+    {"id": "agent_011CZxLightning", "name": "Lightning", "archived_at": None},
+    {"id": "agent_011CZxRetired", "name": "Old helper", "archived_at": "2026-02-01T09:00:00Z"},
+]
+CONSOLE_ENVIRONMENTS = [
+    {"id": "env_011CZxCloud", "name": "Cloud sandbox", "archived_at": None},
+]
+
+
 def _text_of(message):
     content = message.get("content")
     if isinstance(content, str):
@@ -180,6 +196,10 @@ class FakeAnthropic:
         self.calls = []
         self.flaky_seen = set()
         self.next_seen = set()
+        self.sessions = {}  # Managed Agents session id -> its event log, attached streams and turn state
+        self.sessions_made = 0
+        self.console_calls = []  # every Managed Agents call: method, path, key length and headers, never the key
+        self.console_cond = threading.Condition()
         self.hold = threading.Event()
         self.lock = threading.Lock()
         fake = self
@@ -193,6 +213,8 @@ class FakeAnthropic:
             def do_POST(self):
                 self.close_connection = True
                 body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                if self.path.startswith("/v1/sessions"):
+                    return fake._console(self, "POST", self.path, body)
                 if self.path != "/v1/messages":
                     return self._json(404, {"type": "error", "error": {"type": "not_found_error", "message": "path"}})
                 fake._answer(self, json.loads(body))
@@ -204,6 +226,8 @@ class FakeAnthropic:
                 if self.path == "/__release":
                     fake.release()
                     return self._json(200, {})
+                if self.path.startswith("/v1/"):
+                    return fake._console(self, "GET", self.path, b"")
                 self._json(404, {})
 
             def _json(self, status, obj, headers=None):
@@ -438,6 +462,184 @@ class FakeAnthropic:
                                 "usage": {"output_tokens": len(pieces) + 3}})
         event("message_stop", {"type": "message_stop"})
         handler.wfile.write(b"0\r\n\r\n")
+
+    # ------------------------------------------------------------ Managed Agents (Lightning's console agent)
+    def console_mark(self):
+        """How many Managed Agents calls have been made so far. Pass the number to console_since."""
+        with self.console_cond:
+            return len(self.console_calls)
+
+    def console_since(self, mark):
+        """The Managed Agents calls made after console_mark() gave mark."""
+        with self.console_cond:
+            return [dict(c) for c in self.console_calls[mark:]]
+
+    def _console(self, handler, method, raw_path, body):
+        """The Managed Agents routes. Each call goes into console_calls with the length of its key, never the key."""
+        url = urlsplit(raw_path)
+        parts = url.path.split("/")
+        key = handler.headers.get("x-api-key", "")
+        call = {"method": method, "path": url.path, "query": url.query, "keyLen": len(key),
+                "version": handler.headers.get("anthropic-version"), "beta": handler.headers.get("anthropic-beta")}
+        with self.console_cond:
+            self.console_calls.append(call)
+        if not key.startswith("sk-ant-") or "reject" in key:
+            return self._error(handler, "auth")
+        if call["version"] != "2026-10-21" or call["beta"] != "managed-agents-2026-04-01":
+            return self._plain_error(
+                handler, 400, "invalid_request_error", "anthropic-version or beta header is wrong")
+        if method == "GET" and url.path == "/v1/agents":
+            return handler._json(200, {"data": CONSOLE_AGENTS, "has_more": False, "next_page": None})
+        if method == "GET" and url.path == "/v1/environments":
+            return handler._json(200, {"data": CONSOLE_ENVIRONMENTS, "has_more": False, "next_page": None})
+        if method == "POST" and url.path == "/v1/sessions":
+            return self._console_create(handler, body, call)
+        if method == "POST" and len(parts) == 5 and parts[2] == "sessions" and parts[4] == "events":
+            return self._console_events(handler, parts[3], body, call)
+        if method == "GET" and len(parts) == 6 and parts[2] == "sessions" and parts[4:] == ["events", "stream"]:
+            return self._console_stream(handler, parts[3], url.query, call)
+        return self._plain_error(handler, 404, "not_found_error", "path")
+
+    def _plain_error(self, handler, status, kind, message):
+        handler._json(status, {"type": "error", "error": {"type": kind, "message": message}})
+
+    @staticmethod
+    def _console_body(body):
+        """The JSON object in a request body, or None."""
+        try:
+            request = json.loads(body or b"{}")
+        except ValueError:
+            return None
+        return request if isinstance(request, dict) else None
+
+    def _console_create(self, handler, body, call):
+        request = self._console_body(body)
+        if request is None:
+            return self._plain_error(handler, 400, "invalid_request_error", "the body is not a JSON object")
+        agent, environment = request.get("agent"), request.get("environment_id")
+        call.update(agent=agent, environment=environment)
+        if not any(a["id"] == agent and a["archived_at"] is None for a in CONSOLE_AGENTS):
+            return self._plain_error(handler, 404, "not_found_error", "agent: not found")
+        if not any(e["id"] == environment and e["archived_at"] is None for e in CONSOLE_ENVIRONMENTS):
+            return self._plain_error(handler, 404, "not_found_error", "environment: not found")
+        with self.console_cond:
+            self.sessions_made += 1
+            sid = "sesn_%012d" % self.sessions_made
+            self.sessions[sid] = {"log": [], "subscribers": 0, "interrupted": False, "ids": 0,
+                                  "turn_lock": threading.Lock()}
+        return handler._json(200, {"id": sid, "type": "session", "agent": agent, "environment_id": environment,
+                                   "status": "idle"})
+
+    def _console_events(self, handler, sid, body, call):
+        with self.console_cond:
+            sess = self.sessions.get(sid)
+        if sess is None:
+            return self._plain_error(handler, 404, "not_found_error", "session: not found")
+        request = self._console_body(body)
+        events = request.get("events") if request else None
+        if not isinstance(events, list) or not events or not all(isinstance(e, dict) for e in events):
+            return self._plain_error(handler, 400, "invalid_request_error", "events: at least one event is required")
+        texts = []
+        for event in events:
+            if event.get("type") == "user.interrupt":
+                with self.console_cond:
+                    sess["interrupted"] = True
+            elif event.get("type") == "user.message":
+                text = "".join(b.get("text", "") for b in event.get("content") or [] if b.get("type") == "text")
+                texts.append(text)
+                threading.Thread(target=self._console_turn, args=(sid, text), daemon=True).start()
+        call.update(session=sid, events=[e.get("type") for e in events], texts=texts)
+        return handler._json(200, {"events": events})
+
+    def _console_next(self, sid):
+        with self.console_cond:
+            sess = self.sessions[sid]
+            sess["ids"] += 1
+            return "sevt_%06d" % sess["ids"]
+
+    def _console_add(self, sid, event):
+        """Appends an event to the session's log and wakes the streams. Events other than previews get an id."""
+        with self.console_cond:
+            if event["type"] not in ("event_start", "event_delta") and "id" not in event:
+                event["id"] = self._console_next(sid)
+            self.sessions[sid]["log"].append(event)
+            self.console_cond.notify_all()
+
+    def _console_turn(self, sid, text):
+        """One turn: the echo of the message, then the reply in the order the Console sends it (previews, the buffered
+        message, the end). A stream has no replay, so the turn waits up to 5 s for a stream to be open first."""
+        sess = self.sessions[sid]
+        with sess["turn_lock"]:
+            with self.console_cond:
+                deadline = time.time() + 5
+                while sess["subscribers"] == 0 and time.time() < deadline:
+                    self.console_cond.wait(0.05)
+                sess["interrupted"] = False
+            self._console_add(sid, {"type": "user.message", "content": [{"type": "text", "text": text}]})
+            self._console_add(sid, {"type": "session.status_running"})
+            self._console_add(sid, {"type": "span.model_request_start"})
+            reply = "You said: %s." % text[:200]
+            message_id = self._console_next(sid)
+            self._console_add(sid, {"type": "event_start", "event": {"type": "agent.message", "id": message_id}})
+            sent = ""
+            for i in range(0, len(reply), 5):
+                if sess["interrupted"]:
+                    break
+                piece = reply[i : i + 5]
+                sent += piece
+                self._console_add(sid, {"type": "event_delta", "event_id": message_id,
+                                        "delta": {"type": "content_delta", "index": 0,
+                                                  "content": {"type": "text", "text": piece}}})
+                time.sleep(self.delay)
+            self._console_add(sid, {"type": "agent.message", "id": message_id,
+                                    "content": [{"type": "text", "text": sent}]})
+            self._console_add(sid, {"type": "span.model_request_end"})
+            self._console_add(sid, {"type": "session.status_idle", "stop_reason": {"type": "end_turn"}})
+
+    def _console_stream(self, handler, sid, query, call):
+        with self.console_cond:
+            sess = self.sessions.get(sid)
+            if sess is not None:
+                cursor = len(sess["log"])  # no replay: the stream gets what comes after it opens
+                sess["subscribers"] += 1
+                self.console_cond.notify_all()
+        if sess is None:
+            return self._plain_error(handler, 404, "not_found_error", "session: not found")
+        deltas = "agent.message" in parse_qs(query).get("event_deltas[]", [])
+        call.update(session=sid, deltas=deltas)
+        handler.send_response(200)
+        handler.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        handler.send_header("Transfer-Encoding", "chunked")
+        handler.send_header("Connection", "close")
+        handler.end_headers()
+        attached = True
+        try:
+            while True:
+                with self.console_cond:
+                    while cursor >= len(sess["log"]):
+                        self.console_cond.wait(1.0)
+                    batch = sess["log"][cursor:]
+                    cursor = len(sess["log"])
+                for event in batch:
+                    if event["type"] in ("event_start", "event_delta") and not deltas:
+                        continue  # previews go only to a connection that asked for them
+                    ended = event["type"] in ("session.status_idle", "session.status_terminated")
+                    if ended and attached:
+                        attached = False  # detach before the end is sent, so the next turn never meets this stream
+                        with self.console_cond:
+                            sess["subscribers"] -= 1
+                    text = "event: %s\ndata: %s\n\n" % (event["type"], json.dumps(event, ensure_ascii=False))
+                    chunk = text.encode("utf-8")
+                    handler.wfile.write(b"%X\r\n" % len(chunk) + chunk + b"\r\n")
+                    handler.wfile.flush()
+                    if ended:
+                        handler.wfile.write(b"0\r\n\r\n")
+                        handler.wfile.flush()
+                        return
+        finally:
+            if attached:
+                with self.console_cond:
+                    sess["subscribers"] -= 1
 
 
 if __name__ == "__main__":

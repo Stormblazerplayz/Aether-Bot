@@ -5,6 +5,15 @@
 
 namespace aether {
 
+namespace {
+
+// The kinds the page has an icon and a sound for. Anything else is an ordinary notice.
+bool known_kind(const std::string& kind) {
+    return kind == "info" || kind == "reminder" || kind == "work" || kind == "problem";
+}
+
+}  // namespace
+
 void Notifier::set_desktop(Desktop show) {
     std::lock_guard<std::mutex> guard(lock_);
     desktop_ = std::move(show);
@@ -24,6 +33,7 @@ long long Notifier::notify(const std::string& title, const std::string& text, co
     std::string clean_title = clean_line(title, kNoticeTitleChars);
     if (clean_title.empty()) clean_title = "Aether";
     const std::string clean_text = clean_line(text, kNoticeTextChars);
+    const std::string clean_kind = known_kind(kind) ? kind : "info";
     Desktop show;
     long long id = 0;
     {
@@ -33,7 +43,7 @@ long long Notifier::notify(const std::string& title, const std::string& text, co
         item.set("id", id);
         item.set("title", clean_title);
         item.set("text", clean_text);
-        item.set("kind", kind);
+        item.set("kind", clean_kind);
         item.set("ts", now_iso());
         items_.push_back(std::move(item));
         while (items_.size() > kMaxNotices) items_.pop_front();

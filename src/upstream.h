@@ -55,6 +55,9 @@ class Upstream {
 public:
     explicit Upstream(ApiEndpoint endpoint = {}) : endpoint_(std::move(endpoint)) {}
 
+    // Where the Messages API is (a stand-in on this PC in tests). The Console's agents are reached the same way.
+    const ApiEndpoint& endpoint() const { return endpoint_; }
+
     // Streams a reply. body is the request without "stream". on_text receives each piece and
     // returns false to stop. cancelled() is checked between reads and while waiting to retry.
     // Returns nothing on success (or when stopped).

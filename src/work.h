@@ -5,8 +5,9 @@
 // itself (the thread shows it as a small chip) until the bot says it is finished, the time is up, the passes run out,
 // or the person presses Stop. A bot with tools gets their results the same way, with or without a timer.
 //
-// The bot talks to the app in two plain-text blocks, like the to-do list does, so every model can use them, Claude or
-// a small one on this PC. Neither block reaches the page: the filters cut them out of the reply while it streams in.
+// The bot talks to the app in two plain-text blocks, like the to-do list does, so any model can use them,
+// a large one or a small one on this PC. Neither block reaches the page: the filters cut them out of the reply
+// while it streams in.
 //
 //   <progress>45% Writing the tests</progress>      how far along the whole job is (this gives the ETA)
 //   <done>One line about what is finished</done>    the whole job is complete and checked
@@ -17,6 +18,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "json.h"

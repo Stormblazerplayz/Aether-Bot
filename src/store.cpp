@@ -4,7 +4,9 @@
 #include <utility>
 
 #include "config.h"
+#include "messages.h"
 #include "todos.h"
+#include "tools.h"
 #include "util.h"
 
 namespace aether {
@@ -12,6 +14,10 @@ namespace aether {
 namespace fs = std::filesystem;
 
 static const char* const kExtensions[] = {"png", "jpg", "gif", "webp"};
+
+// Limits for a bot's Console agent (console.h). The ids are checked when the person turns it on (app.cpp).
+static constexpr size_t kConsoleIdChars = 120;
+static constexpr size_t kAgentNameChars = 60;
 
 static bool load_json(const fs::path& path, Json& out) {
     std::string text;
@@ -21,6 +27,16 @@ static bool load_json(const fs::path& path, Json& out) {
 static std::string bot_of(const Json& chat) {
     std::string id = chat.get_str("botId");
     return is_hex_id(id) ? id : config::kLightningBotId;
+}
+
+// A bot's Console agent, tidied (console.h). Off, with no agent, when nothing usable is saved.
+static Json tidy_console(const Json& saved) {
+    Json agent = Json::object();
+    agent.set("on", saved.at("on").boolean());
+    agent.set("agentId", utf8_prefix(trim(saved.get_str("agentId")), kConsoleIdChars));
+    agent.set("environmentId", utf8_prefix(trim(saved.get_str("environmentId")), kConsoleIdChars));
+    agent.set("agentName", clean_line(saved.get_str("agentName"), kAgentNameChars));
+    return agent;
 }
 
 static Json new_bot(const std::string& id, const std::string& name, const std::string& color,
@@ -36,6 +52,8 @@ static Json new_bot(const std::string& id, const std::string& name, const std::s
     bot.set("lightning", lightning);
     bot.set("proactive", proactive);
     bot.set("instructions", std::move(instructions));
+    bot.set("notes", Json::array());
+    bot.set("consoleAgent", tidy_console(Json()));  // off until the person turns it on
     bot.set("created", now_iso());
     return bot;
 }
@@ -57,7 +75,8 @@ static Json tidy_bot(const Json& saved) {
     // Does the bot build on Lightning's way of working? A bot saved before the switch existed does, except the
     // plain Claude bot; Lightning itself is the base and never builds on anything.
     const Json& switch_on = saved.at("lightning");
-    const bool lightning = builtin == "lightning" ? false : switch_on.is_bool() ? switch_on.boolean() : builtin.empty();
+    const bool lightning =
+        builtin == "lightning" ? false : switch_on.is_bool() ? switch_on.boolean() : builtin.empty();
     // Does the bot work ahead of the person? Every bot does, built-ins too, until it is told not to.
     const Json& ahead = saved.at("proactive");
     const bool proactive = ahead.is_bool() ? ahead.boolean() : true;
@@ -65,6 +84,10 @@ static Json tidy_bot(const Json& saved) {
     Json bot = new_bot(id, name.empty() ? "Bot" : name, config::is_bot_color(color) ? color : "aqua", icon,
                        config::is_any_model(model) ? model : config::kDefaultModel, builtin, lightning, proactive,
                        instructions.is_string() ? instructions : Json());
+    Json notes = Json::array();
+    for (const std::string& note : bot_notes(saved)) notes.push(note);
+    bot.set("notes", std::move(notes));
+    bot.set("consoleAgent", tidy_console(saved.at("consoleAgent")));
     bot.set("created", saved.get_str("created"));
     return bot;
 }
@@ -177,6 +200,11 @@ fs::path Store::chat_path(const std::string& id) const {
     return root_ / "chats" / (id + ".json");
 }
 
+fs::path Store::chat_workspace(const std::string& chat_id) const {
+    if (!is_hex_id(chat_id)) throw NotFound();
+    return root_ / "workspaces" / chat_id;
+}
+
 void Store::write_chat(Json& chat) {
     chat.set("updated", now_iso());
     write_file_atomic(chat_path(chat.get_str("id")), chat.dump());
@@ -194,6 +222,7 @@ Json Store::create_chat(const std::string& bot_id, const std::string& model) {
     chat.set("updated", stamp);
     chat.set("messages", Json::array());
     chat.set("todos", Json::array());
+    chat.set("consoleSession", "");  // made by the first Lightning turn that uses the Console
     write_chat(chat);
     return chat;
 }
@@ -206,6 +235,7 @@ Json Store::get_chat(const std::string& id) const {
     if (!messages || !messages->is_array()) chat.set("messages", Json::array());
     chat.set("botId", bot_of(chat));
     chat.set("todos", todos_to_json(todos_from_json(chat.at("todos"))));  // older chats have none
+    chat.set("consoleSession", chat.get_str("consoleSession"));           // and no Console session
     return chat;
 }
 
@@ -254,6 +284,9 @@ void Store::delete_chat(const std::string& id) {
     std::error_code ec;
     fs::remove(chat_path(id), ec);
     if (ec) throw std::runtime_error("cannot delete the chat file");
+    // The chat's files go with it. Errors are ignored: the chat itself is already gone.
+    std::error_code workspace_ec;
+    fs::remove_all(chat_workspace(id), workspace_ec);
     for (const std::string& u : uploads) delete_upload(u);
 }
 
