@@ -25,21 +25,14 @@
 #include "upstream.h"
 #include "util.h"
 #include "vault.h"
+#include "check.h"
+#include "tests.h"
 
 using namespace aether;
 namespace fs = std::filesystem;
 
-static int g_checks = 0;
-static int g_failed = 0;
-
-#define CHECK(cond)                                                         \
-    do {                                                                    \
-        ++g_checks;                                                         \
-        if (!(cond)) {                                                      \
-            ++g_failed;                                                     \
-            std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond);     \
-        }                                                                   \
-    } while (0)
+int g_checks = 0;
+int g_failed = 0;
 
 static Json parse(const std::string& text) {
     Json j;
@@ -1454,6 +1447,14 @@ int main() {
     test_local_rules();
     test_local_http_pieces();
     test_clean_line();
+    test_work();
+    test_notify();
+    test_reminders();
+    test_settings();
+    test_tools();
+    test_command();
+    test_console();
+    test_engine();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

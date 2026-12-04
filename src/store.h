@@ -47,6 +47,8 @@ public:
     Json mutate_chat(const std::string& id, const std::function<void(Json&)>& change);
     Json list_chats() const;  // newest first
     void delete_chat(const std::string& id);
+    // The folder a chat's files live in (workspaces/<chat id>). Not created here. Throws NotFound for a bad id.
+    std::filesystem::path chat_workspace(const std::string& chat_id) const;
 
     std::string save_upload(const std::string& bytes, const std::string& ext);
     std::optional<std::filesystem::path> upload_file(const std::string& id) const;

@@ -162,6 +162,29 @@ std::string collapse_spaces(std::string_view s) {
     return out;
 }
 
+static char lower_ascii(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
+
+size_t find_ci(std::string_view hay, std::string_view needle, size_t from) {
+    if (needle.empty() || hay.size() < needle.size()) return std::string_view::npos;
+    for (size_t i = from; i + needle.size() <= hay.size(); ++i) {
+        size_t k = 0;
+        while (k < needle.size() && lower_ascii(hay[i + k]) == lower_ascii(needle[k])) ++k;
+        if (k == needle.size()) return i;
+    }
+    return std::string_view::npos;
+}
+
+size_t partial_tag_suffix(std::string_view text, std::string_view tag) {
+    size_t most = std::min(tag.size() - 1, text.size());
+    for (size_t k = most; k > 0; --k) {
+        std::string_view tail = text.substr(text.size() - k);
+        size_t i = 0;
+        while (i < k && lower_ascii(tail[i]) == lower_ascii(tag[i])) ++i;
+        if (i == k) return k;
+    }
+    return 0;
+}
+
 bool is_hex_id(std::string_view s) {
     if (s.size() != 32) return false;
     for (char c : s) {

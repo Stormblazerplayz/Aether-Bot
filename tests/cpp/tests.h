@@ -1,0 +1,11 @@
+// The unit test groups. Each is defined in its own tests/cpp/test_<group>.cpp file, and main() in test_main.cpp runs them.
+#pragma once
+
+void test_work();
+void test_notify();
+void test_reminders();
+void test_settings();
+void test_tools();
+void test_command();
+void test_console();
+void test_engine();

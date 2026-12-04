@@ -58,6 +58,7 @@ std::string todo_instructions(const TodoList& current);
 //   finish(done)   the reply is over: returns text that was held back but is not part of a block.
 //                  done = the reply ended normally, so a block that was never closed still counts.
 //   blocks()       the inside of each block, in order
+//   ended_open()   after finish(): the reply stopped inside a block that was never closed
 // line_start_only: the open tag only counts at the start of a line (so "the <todos> tag" in a sentence
 // is left alone). trim_after_close: blank space right after a closing tag is dropped.
 class TagFilter {
@@ -67,6 +68,8 @@ public:
     std::string feed(std::string_view piece);
     std::string finish(bool done);
     const std::vector<std::string>& blocks() const { return blocks_; }
+    // After finish(): the reply ended inside a block that was never closed.
+    bool ended_open() const { return ended_open_; }
 
 private:
     std::string pump();
@@ -79,6 +82,7 @@ private:
     bool inside_ = false;
     bool line_blank_ = true;  // nothing but spaces so far on the line being written
     bool trimming_ = false;   // just after a closing tag
+    bool ended_open_ = false;
     std::string buf_;         // received, not yet decided
     std::string block_;       // the inside of the block being read
     std::vector<std::string> blocks_;

@@ -24,6 +24,12 @@ std::string trim(std::string_view s);
 std::string rtrim(std::string_view s);
 std::string collapse_spaces(std::string_view s);  // words joined by single spaces
 
+// ASCII case-insensitive search for needle in hay, starting at from. npos if it is not there.
+size_t find_ci(std::string_view hay, std::string_view needle, size_t from = 0);
+// The longest end of text that could be the start of tag (but is not all of it), ignoring ASCII case.
+// A filter holds that much back until the next piece shows whether the tag is coming.
+size_t partial_tag_suffix(std::string_view text, std::string_view tag);
+
 bool is_hex_id(std::string_view s);  // exactly 32 lowercase hex digits
 std::string random_bytes(size_t count);
 std::string new_id();     // 32 hex digits

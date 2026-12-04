@@ -12,29 +12,6 @@ namespace {
 
 char lower(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
 
-// ASCII case-insensitive search.
-size_t find_ci(std::string_view hay, std::string_view needle, size_t from) {
-    if (needle.empty() || hay.size() < needle.size()) return std::string_view::npos;
-    for (size_t i = from; i + needle.size() <= hay.size(); ++i) {
-        size_t k = 0;
-        while (k < needle.size() && lower(hay[i + k]) == lower(needle[k])) ++k;
-        if (k == needle.size()) return i;
-    }
-    return std::string_view::npos;
-}
-
-// The longest end of text that could be the start of tag (but is not all of it).
-size_t partial_tag_suffix(std::string_view text, std::string_view tag) {
-    size_t most = std::min(tag.size() - 1, text.size());
-    for (size_t k = most; k > 0; --k) {
-        std::string_view tail = text.substr(text.size() - k);
-        size_t i = 0;
-        while (i < k && lower(tail[i]) == lower(tag[i])) ++i;
-        if (i == k) return k;
-    }
-    return 0;
-}
-
 // Words the way tasks are compared: single spaces, ASCII lower case.
 std::string same_words(std::string_view text) {
     std::string out = collapse_spaces(text);
@@ -308,6 +285,7 @@ std::string TagFilter::feed(std::string_view piece) {
 
 std::string TagFilter::finish(bool done) {
     std::string out = pump();
+    ended_open_ = inside_;
     if (inside_) {
         // A block that was never closed: the reply ran out, or the bot forgot the end tag. What is
         // still held is only the start of a closing tag, so it is not part of the list.
