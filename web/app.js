@@ -29,7 +29,7 @@
       ['Teach me something', 'Teach me one surprising thing about space, then quiz me on it.', 'book'],
     ],
     other: [
-      ['Say hello', 'Hi! Tell me what you can help me with.', 'spark'],
+      ['Say hello', 'Hi there. Tell me what you can help me with.', 'spark'],
       ['Ask a question', 'Explain this to me like I am twelve: ', 'idea'],
       ['Give me a task', 'Give me a small challenge to work on, and check my answer.', 'build'],
     ],
@@ -1618,7 +1618,7 @@
     playSound('intro');
     const turn = startTurnUI(false);
     const result = await runTurn(turn, {
-      body: { text: '', intro: true, work: workRequest() }, restore: null, inChat: true,
+      body: { intro: true, work: workRequest() }, restore: null, inChat: true,
     });
     if (result.started || result.status === 409 || result.status === 404) forgetIntro(chatId);
     // A hello the server refused (a chat that has messages already, for one) is said in the chat, not in a toast.
@@ -1934,7 +1934,9 @@
   function paintSoundVolume() {
     const slider = $('#soundVolume');
     const label = $('#soundVolumeLabel');
-    if (slider && label) label.textContent = slider.value + '%';
+    if (!slider || !label) return;
+    label.textContent = slider.value + '%';
+    slider.style.setProperty('--fill', slider.value + '%'); // styles.css fills the track up to this share
   }
 
   // Shows the saved sound settings. Without the sound file, the switch and the slider cannot be used.
@@ -2693,7 +2695,7 @@
     if (todos.length) {
       const next = todos.find((t) => !t.done);
       const model = todoFlash(next ? next.text : 'All tasks done');
-      model.detail = next ? 'Next up: ' + next.text : 'Everything on the list is done. Nice work!';
+      model.detail = next ? 'Next up: ' + next.text : 'Everything on the list is done. Nice work.';
       return model;
     }
     const model = selectedModel();

@@ -224,9 +224,11 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
   background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line); border-radius: 16px;
 }
 .search:focus-within { border-color: var(--edge); }
+/* the search input hides its own outline, so the box carries the keyboard focus ring */
+.search:has(input:focus-visible) { box-shadow: 0 0 0 3px color-mix(in srgb, var(--a1) 60%, transparent); }
 .search input { flex: 1; min-width: 0; background: transparent; border: 0; outline: none; padding: 13px 0; font-size: 15.5px; color: var(--ink); }
 .search input::placeholder { color: var(--muted); }
-.chat-list { flex: 1; min-height: 60px; overflow-y: auto; display: flex; flex-direction: column; gap: 5px; padding: 2px 4px 2px 0; }
+.chat-list { flex: 1; min-height: 60px; overflow-y: auto; display: flex; flex-direction: column; gap: 5px; padding: 4px 6px 4px 4px; }
 .chat-item {
   position: relative; display: flex; align-items: center; gap: 6px; width: 100%; padding: 13px 10px 13px 18px; border-radius: 16px;
   background: transparent; border: 1px solid transparent; color: var(--ink2); font-size: 15.5px; text-align: left; transition: background 0.2s;
@@ -263,6 +265,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
   border: 1px solid var(--line); font-size: 13px; color: var(--ink); text-overflow: ellipsis;
 }
 .pick:hover { border-color: var(--edge); }
+.pick-wrap { display: flex; min-width: 0; max-width: 100%; }
 .pick option, .pick optgroup { background: #0d0b1f; color: var(--ink); }
 .badge {
   position: absolute; top: -6px; right: -6px; min-width: 19px; height: 19px; padding: 0 5px; display: grid; place-items: center;
@@ -301,6 +304,8 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
   display: flex; align-items: center; gap: 10px; width: 100%; height: 36px; padding: 0 14px 0 7px; text-align: left;
   background: none; border: 0; color: var(--ink);
 }
+/* the bar is inside the notch, which clips at its edge: its focus ring is drawn inside the notch */
+.notch-bar:focus-visible { outline-offset: -4px; border-radius: 16px; }
 .notch-icon { position: relative; width: 24px; height: 24px; flex-shrink: 0; display: grid; place-items: center; }
 .notch-icon .avatar { width: 24px; height: 24px; font-size: 11px; }
 .notch-icon .bars { display: flex; align-items: center; justify-content: center; gap: 3px; height: 18px; }
@@ -354,7 +359,8 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .notch-btn:disabled { opacity: 0.5; cursor: default; }
 
 /* empty state */
-.empty { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 30px; padding: 24px; overflow-y: auto; }
+/* "safe" centring: when the hero is taller than the space, it starts at the top and scrolls, instead of rising under the top bar */
+.empty { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; justify-content: safe center; gap: 30px; padding: 24px; overflow-y: auto; }
 .hero { display: grid; justify-items: center; gap: 8px; text-align: center; }
 .hero-avatar { position: relative; display: grid; margin-bottom: 14px; }
 .hero-avatar .avatar.big { border-radius: 30px; animation: breathe 5s ease-in-out infinite; }
@@ -492,7 +498,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 /* composer */
 .composer-wrap { display: flex; justify-content: center; padding: 6px 24px 16px; flex-shrink: 0; }
 .composer { width: min(820px, 100%); padding: 10px 12px 8px; border-radius: 28px; transition: box-shadow 0.3s; }
-.composer:focus-within { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 20px 56px rgba(0, 0, 0, 0.4), 0 0 38px -10px var(--glow); }
+.composer:has(:focus-visible) { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 20px 56px rgba(0, 0, 0, 0.4), 0 0 38px -10px var(--glow); }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 4px 8px; }
 .chip { display: flex; align-items: center; gap: 8px; max-width: 240px; padding: 4px 8px 4px 4px; font-size: 13px; border-radius: 12px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.06); }
 .chip img { width: 38px; height: 38px; border-radius: 9px; object-fit: cover; }
@@ -544,17 +550,22 @@ textarea#input::placeholder { color: var(--muted); }
 .work-slider::-moz-range-progress { height: 6px; border-radius: 999px; background: var(--a1); }
 .work-slider::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 3px #07060f, 0 0 12px var(--glow); }
 .work-value { flex: 0 0 auto; min-width: 7.5em; text-align: right; font-weight: 650; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* the Sound pane's volume row lines up with the checkbox above it, and its own slider keeps its width */
+#soundSettings .work-row { padding: 12px 0 0; font-size: 13px; color: var(--ink2); }
+#soundSettings .work-slider { flex: 1 1 120px; }
 /* the ETA strip: how far a timed run has got and when it should end. Shown only while such a run is on. */
 .eta-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-width: 0; padding: 6px 8px 0; font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums; }
 .eta-strip span { min-width: 0; overflow-wrap: anywhere; }
 .eta-strip span:empty { display: none; }
 .eta-strip #etaPass, .eta-strip #etaPercent { color: var(--a1); font-weight: 650; }
 .eta-strip #etaTime { color: var(--muted); }
+.eta-clock { color: var(--ink); font-weight: 650; }
+.eta-strip .eta-pass, .eta-strip .eta-percent { white-space: nowrap; }
 .hint { display: flex; justify-content: space-between; gap: 12px; padding: 4px 6px 0; font-size: 12px; color: var(--muted); }
 
 /* the to-do drawer */
 .todo-panel {
-  position: absolute; z-index: 25; right: 0; top: 76px; bottom: 112px; width: min(350px, 100%); display: flex; flex-direction: column; gap: 10px;
+  position: absolute; z-index: 25; right: 0; top: 86px; bottom: 112px; width: min(350px, 100%); display: flex; flex-direction: column; gap: 10px;
   padding: 16px; border-radius: 26px; background: rgba(13, 11, 28, 0.9);
   transform: translateX(calc(100% + 28px)); opacity: 0; visibility: hidden;
   transition: transform 0.5s var(--spring), opacity 0.25s, visibility 0s 0.5s;
@@ -588,7 +599,8 @@ textarea#input::placeholder { color: var(--muted); }
   flex: 1; min-width: 0; padding: 1px 0; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; background: transparent; border: 0; outline: none; color: var(--ink);
   border-radius: 6px; cursor: text;
 }
-.todo-text:focus { background: rgba(255, 255, 255, 0.06); box-shadow: 0 0 0 2px var(--edge); padding: 1px 5px; }
+.todo-text:focus { background: rgba(255, 255, 255, 0.06); }
+.todo-text:focus-visible { box-shadow: 0 0 0 2px color-mix(in srgb, var(--a1) 60%, transparent); padding: 1px 5px; }
 .todo-item.done .todo-text { color: var(--muted); text-decoration: line-through; text-decoration-color: rgba(255, 255, 255, 0.35); }
 .todo-del { width: 24px; height: 24px; padding: 0; display: grid; place-items: center; opacity: 0; background: transparent; border: 0; border-radius: 8px; color: var(--muted); }
 .todo-del svg { width: 15px; height: 15px; }
@@ -602,6 +614,7 @@ textarea#input::placeholder { color: var(--muted); }
   flex: 1; min-width: 0; padding: 9px 14px; border-radius: 14px; background: rgba(255, 255, 255, 0.06); border: 1px solid var(--line); color: var(--ink); outline: none;
 }
 .todo-form input:focus { border-color: var(--edge); }
+.todo-form input:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--a1) 60%, transparent); }
 .todo-form input:disabled, .todo-form .btn:disabled { opacity: 0.5; }
 .todo-foot { display: flex; justify-content: space-between; }
 .todo-panel.locked .todo-check, .todo-panel.locked .todo-del { pointer-events: none; opacity: 0.45; }
@@ -614,7 +627,8 @@ textarea#input::placeholder { color: var(--muted); }
 
 /* dialogs */
 .modal { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 20px; background: rgba(3, 2, 10, 0.6); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
-.modal-card { width: min(580px, 100%); max-height: 92vh; overflow-y: auto; padding: 18px 22px; border-radius: 28px; background: rgba(13, 11, 28, 0.97); animation: rise 0.28s var(--ease); }
+.modal-card { width: min(580px, 100%); max-height: 92vh; overflow-y: auto; padding: 18px 22px 0; border-radius: 28px; background: rgba(13, 11, 28, 0.97); animation: rise 0.28s var(--ease); }
+.modal-card > :last-child:not(.modal-foot) { margin-bottom: 18px; }
 .modal-card.wide { width: min(680px, 100%); }
 .modal-card.small { width: min(430px, 100%); }
 .modal-card.small p { margin: 0 0 14px; }
@@ -632,6 +646,11 @@ textarea#input::placeholder { color: var(--muted); }
 .tab.on { color: #07060f; background: var(--grad); box-shadow: 0 4px 14px var(--glow); }
 .tab-dot { position: absolute; top: 5px; right: 9px; width: 8px; height: 8px; border-radius: 50%; background: var(--a1); box-shadow: 0 0 8px var(--glow); }
 .tab.on .tab-dot { background: #07060f; box-shadow: none; }
+/* a window under 640 px: the five tabs wrap into rows of three rather than squeeze their words */
+@media (max-width: 640px) {
+  .tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .tab { white-space: nowrap; }
+}
 .pane { padding: 14px 0 10px; }
 .pane[hidden] { display: none; }
 .field-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 0; }
@@ -639,7 +658,8 @@ textarea#input::placeholder { color: var(--muted); }
   flex: 1; min-width: 200px; padding: 10px 14px; border-radius: 14px;
   background: rgba(255, 255, 255, 0.06); border: 1px solid var(--line); color: var(--ink);
 }
-.field-row input:focus { outline: none; border-color: var(--edge); box-shadow: 0 0 0 3px color-mix(in srgb, var(--a1) 18%, transparent); }
+.field-row input:focus { outline: none; border-color: var(--edge); }
+.field-row input:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--a1) 60%, transparent); }
 .btn {
   display: inline-flex; align-items: center; justify-content: center; padding: 9px 18px; border: 0; border-radius: 14px; background: var(--grad);
   color: #07060f; font-weight: 700; text-decoration: none; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
@@ -647,7 +667,7 @@ textarea#input::placeholder { color: var(--muted); }
 }
 .btn:hover { transform: translateY(-1px); box-shadow: 0 8px 20px var(--glow), inset 0 1px 0 rgba(255, 255, 255, 0.45); }
 .btn:active { transform: scale(0.97); }
-.btn:disabled { opacity: 0.5; cursor: default; transform: none; box-shadow: none; }
+.btn:disabled { opacity: 0.55; cursor: not-allowed; transform: none; box-shadow: none; }
 .btn.ghost { background: rgba(255, 255, 255, 0.07); color: var(--ink); border: 1px solid var(--line); box-shadow: none; }
 .btn.ghost:hover { background: rgba(255, 255, 255, 0.12); box-shadow: none; }
 .btn.danger { background: rgba(255, 111, 142, 0.16); color: #ffcad5; border: 1px solid rgba(255, 111, 142, 0.45); box-shadow: none; }
@@ -660,8 +680,10 @@ textarea#input::placeholder { color: var(--muted); }
   width: 100%; height: 44px; padding: 0 14px; border-radius: 14px; font-size: 15px;
   background: rgba(255, 255, 255, 0.06); border: 1px solid var(--line); color: var(--ink);
 }
-.field input:focus { outline: none; border-color: var(--edge); box-shadow: 0 0 0 3px color-mix(in srgb, var(--a1) 18%, transparent); }
-.field select { height: 44px; padding: 0 12px; border-radius: 14px; background: #100e24; border: 1px solid var(--line); color: var(--ink); max-width: 260px; }
+.field input:focus { outline: none; border-color: var(--edge); }
+.field input:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--a1) 60%, transparent); }
+.field select { height: 44px; padding: 0 12px; border-radius: 14px; background: #100e24; border: 1px solid var(--line); color: var(--ink); max-width: 260px; text-overflow: ellipsis; }
+.field select:disabled { opacity: 0.55; cursor: not-allowed; }
 .modal-sec h3.pick-title { margin: 16px 0 0; font-size: 12.5px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
 .swatches { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 10px; }
 .swatch { width: 30px; height: 30px; padding: 0; border-radius: 50%; border: 2px solid transparent; box-shadow: inset 0 -3px 5px rgba(0, 0, 0, 0.25), inset 0 2px 2px rgba(255, 255, 255, 0.45); transition: transform 0.2s var(--spring); }
@@ -681,36 +703,63 @@ textarea#input::placeholder { color: var(--muted); }
 .swatch:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 @media (max-width: 640px) { .icon-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 .sec-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+/* the notes a bot wrote for itself: one card each; a long word breaks rather than running past the edge */
+#bot-forget { color: #ffb3c4; }
+.bot-notes { display: grid; gap: 8px; min-width: 0; margin-top: 10px; }
+.bot-notes:empty { display: none; }
+.bot-note {
+  min-width: 0; margin: 0; padding: 8px 12px; font-size: 13.5px; line-height: 1.5; color: var(--ink2); white-space: pre-wrap;
+  overflow-wrap: anywhere; border-radius: 14px; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line);
+}
+.bot-notes-empty { margin: 8px 0 0; }
 /* the "Build on Lightning" switch sits right under the Instructions heading, its hint lined up with its label */
 #bot-editor .tick { margin: 8px 0 0; font-size: 13.5px; color: var(--ink); font-weight: 600; }
 #bot-editor .modal-sec .tick-hint { margin: 2px 0 8px 24px; }
 /* the line about the instructions box starts a new group, so it does not read as part of the switch above it */
 #bot-editor #bot-proactive-hint + #bot-instructions-hint { margin-top: 16px; }
+/* the Bot tools pane: each text field starts a new group under the switches, and its hint sits right under it */
+#toolsSettings > .field { margin-top: 16px; }
+#toolsTestWarn { margin: 6px 0 0; }
 .modal-sec textarea {
   width: 100%; margin-top: 8px; padding: 10px 14px; resize: vertical; border-radius: 14px;
   background: rgba(255, 255, 255, 0.06); border: 1px solid var(--line); color: var(--ink);
 }
-.note { min-height: 1.3em; margin: 8px 0 0; font-size: 13px; color: var(--ink2); }
-.note.ok { color: var(--green); }
-.note.err { color: #ffb3c4; }
-.modal-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; padding-top: 10px; }
+.note, .status-line { min-height: 1.3em; margin: 8px 0 0; font-size: 13px; color: var(--ink2); }
+.note.ok, .status-line.ok { color: var(--green); }
+.note.err, .status-line.err { color: #ffb3c4; }
+.note.muted { color: var(--muted); }
+/* the footer stays at the foot of the card while the body scrolls, so Done or Save is never cut off */
+.modal-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; position: sticky; bottom: 0; z-index: 2; margin: 14px -22px 0; padding: 10px 22px 14px; background: #0d0b1c; border-top: 1px solid var(--line); }
 .modal-foot .note { margin: 0 auto 0 0; }
 /* Top right, below the topbar, so it never covers the newest words of a reply. Up to three at once. The container
    ignores the pointer except on the toasts themselves. */
 .toasts {
-  position: fixed; top: 76px; right: 16px; z-index: 60; display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+  position: fixed; top: 86px; right: 16px; z-index: 60; display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
   width: min(360px, calc(100vw - 32px)); pointer-events: none;
 }
 .toast-item {
+  display: flex; align-items: flex-start; gap: 8px; width: 100%;
   font: inherit; font-size: 13px; line-height: 1.4; text-align: left; color: var(--ink); cursor: pointer; pointer-events: auto;
-  max-width: 100%; padding: 10px 16px; border-radius: 16px; background: rgba(8, 6, 18, 0.95); border: 1px solid var(--edge);
+  max-width: 100%; padding: 10px 8px 10px 16px; border-radius: 16px; background: rgba(8, 6, 18, 0.95); border: 1px solid var(--edge);
   box-shadow: 0 12px 34px rgba(0, 0, 0, 0.5), 0 0 24px -8px var(--glow); animation: rise 0.25s var(--ease);
   overflow-wrap: anywhere;
 }
 .toast-item:hover, .toast-item:focus-visible { border-color: var(--a1); }
 .toast-item.reminder { border-color: rgba(255, 207, 112, 0.55); }
 .toast-item.problem { border-color: rgba(255, 111, 142, 0.6); color: #ffd0da; }
-.chat-orb { flex: 0 0 auto; display: block; width: 44px; height: 44px; border-radius: 50%; }
+.toast-words { flex: 1 1 auto; min-width: 0; display: grid; gap: 2px; }
+.toast-title { font-size: 13.5px; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+.toast-text { color: var(--ink2); overflow-wrap: anywhere; }
+.toast-item.problem .toast-text { color: #ffd0da; }
+.toast-close {
+  flex: 0 0 auto; width: 26px; height: 26px; margin: -2px -4px 0 0; display: grid; place-items: center; padding: 0;
+  font-size: 18px; line-height: 1; color: var(--muted); background: transparent; border: 0; border-radius: 9px;
+}
+.toast-close:hover { color: var(--ink); background: rgba(255, 255, 255, 0.08); }
+/* The orb is drawn at 88 px, or 64 px under 640 px wide (ORB_WIDE in app.js). The box is the bar's 44 px row, so the
+   title keeps its room; the canvas is centred on the box and spills equally on every side. It takes no clicks. */
+.chat-orb { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; pointer-events: none; }
+.chat-orb .orb-canvas { flex: 0 0 auto; display: block; }
 .chat-orb:empty { display: none; }
 
 /* updates */
@@ -788,10 +837,23 @@ textarea#input::placeholder { color: var(--muted); }
   .notch[data-open="true"] .notch-bar { padding: 0 14px 0 7px; }
   .head-sub { display: none; }
   .pick { max-width: 120px; }
-  .todo-panel { top: 66px; bottom: 100px; }
-  .toasts { top: 66px; right: 10px; width: min(360px, calc(100vw - 20px)); }
-  .chat-orb { width: 34px; height: 34px; }
+  .todo-panel { top: 80px; bottom: 100px; }
+  .toasts { top: 80px; right: 10px; width: min(360px, calc(100vw - 20px)); }
   .hero h2 { font-size: 29px; }
+}
+/* a narrow bar: the controls step down a size and the gaps tighten, so the chat title keeps room beside the orb.
+   The bot avatar stays: it is the way into the bot editor. */
+@media (max-width: 640px) {
+  .top-left { gap: 8px; }
+  .head-bot .avatar { width: 30px; height: 30px; font-size: 13px; }
+  #btn-sidebar, #btn-todo { width: 34px; height: 34px; border-radius: 12px; }
+  .pick { max-width: 104px; }
+}
+/* the smallest bar: the orb is hidden, so the sidebar button, the avatar, the notch, the to-do button and the
+   picker all fit on one row without overlapping; the title takes no room */
+@media (max-width: 480px) {
+  .chat-orb { display: none; }
+  .head-text { flex: 0 0 0; width: 0; overflow: hidden; }
 }
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }

@@ -203,7 +203,8 @@ def text_of(events):
 
 
 def kinds_of(events):
-    return [e["t"] for e in events]
+    """The event types in order, without the text deltas: a reply streams its words, and these tests check its steps."""
+    return [e["t"] for e in events if e["t"] != "delta"]
 
 
 def default_tools():
