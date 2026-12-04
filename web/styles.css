@@ -162,7 +162,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .icon-btn:active { transform: scale(0.94); }
 
 /* avatars: a small 2.5D robot face on a tile, one colour per bot. icons.js draws the faces; every part of a
- * drawing names a tone (w a b c d k g x) and the tones here are shades of the bot's colour (--hue). The light
+ * drawing names a tone (w a b c d k g y x) and the tones here are shades of the bot's colour (--hue). The light
  * comes from the top left: fronts look lit, the wall behind them is shaded, a soft shadow falls down and right. */
 .avatar {
   --bevel: inset 0 1.5px 0 rgba(255, 255, 255, 0.5), inset 0 -2.5px 0 rgba(0, 0, 0, 0.16);
@@ -282,10 +282,11 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .notch-slot[data-mode="todo"], .notch-slot[data-mode="update"], .notch-slot[data-mode="download"],
 .notch-slot[data-mode="nokey"], .notch-slot[data-mode="local"], .notch-slot[data-mode="off"] { --nw: 280px; }
 .notch-slot[data-mode="error"] { --nw: 320px; }
-/* On a medium window the notch gives up width before it can cover a button: what the bar's other parts need is taken off first. */
+/* On a medium window the notch gives up width before it can cover a button or the title. The rest of the bar (the left
+ * group, the model and to-do buttons, and the gaps between them) is kept 430px wide first, so the notch shrinks below that. */
 @media (min-width: 1101px) {
   @supports (width: 1cqw) {
-    .notch-slot { --w: min(var(--nw), calc(100cqw - 350px)); }
+    .notch-slot { --w: min(var(--nw), calc(100cqw - 430px)); }
   }
 }
 @media (min-width: 1101px) and (max-width: 1320px) {
@@ -692,6 +693,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 }
 .field input:focus { outline: none; border-color: var(--edge); }
 .field input:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--a1) 60%, transparent); }
+.field input:disabled { opacity: 0.55; cursor: not-allowed; }
 .field select { height: 44px; padding: 0 12px; border-radius: 14px; background: #100e24; border: 1px solid var(--line); color: var(--ink); max-width: 260px; text-overflow: ellipsis; }
 .field select:disabled { opacity: 0.55; cursor: not-allowed; }
 .modal-sec h3.pick-title { margin: 16px 0 0; font-size: 12.5px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
@@ -779,6 +781,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 @keyframes slide { from { margin-left: 0; } to { margin-left: 62%; } }
 .tick { display: flex; align-items: center; gap: 8px; margin: 14px 0 0; font-size: 13px; color: var(--ink2); cursor: pointer; }
 .tick input { width: 16px; height: 16px; accent-color: var(--a1); }
+.tick:has(input:disabled) { opacity: 0.55; cursor: not-allowed; }
 .notes { max-height: 120px; overflow: auto; white-space: pre-wrap; margin: 14px 0 0; padding: 10px 14px; border-radius: 14px; color: var(--ink2); background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line); }
 
 /* local AI */

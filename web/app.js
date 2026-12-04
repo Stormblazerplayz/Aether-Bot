@@ -2758,8 +2758,15 @@
     $('#team-count').textContent = count + ' of ' + TEAMS.BOTS_MAX + ' bots';
   }
 
+  // A change to the teammates clears the last message: an old error must not sit over a form that is now right.
+  function onTeamMatesChange() {
+    setNote('#team-msg', '');
+    syncTeamMates();
+  }
+
   // A new lead comes out of the teammates, so no bot is in the team twice.
   function onTeamLeadChange() {
+    setNote('#team-msg', '');
     const lead = $('#team-lead').value;
     for (const input of $('#team-mates').querySelectorAll('input')) {
       if (input.value === lead) input.checked = false;
@@ -3671,8 +3678,9 @@
         saveTeam();
       }
     });
+    $('#team-name').addEventListener('input', () => setNote('#team-msg', ''));
     $('#team-lead').addEventListener('change', onTeamLeadChange);
-    $('#team-mates').addEventListener('change', syncTeamMates);
+    $('#team-mates').addEventListener('change', onTeamMatesChange);
     $('#team-save').addEventListener('click', saveTeam);
     $('#team-delete').addEventListener('click', deleteTeam);
 

@@ -148,8 +148,10 @@ class Page {
   }
 
   async type(selector, text) {
-    await this.eval('(() => { const e = ' + $(selector) + '; e.focus(); e.value = "";' +
-      ' e.dispatchEvent(new Event("input", {bubbles: true})); })()');
+    // A field that cannot take focus (hidden, disabled, or on another tab) would take the text nowhere: stop there
+    const focused = await this.eval('(() => { const e = ' + $(selector) + '; e.focus(); if (document.activeElement !== e) return false;' +
+      ' e.value = ""; e.dispatchEvent(new Event("input", {bubbles: true})); return true; })()');
+    if (!focused) throw new Error('cannot type into ' + selector + ': it is hidden, disabled or not on this tab');
     await this.send('Input.insertText', { text });
   }
 
@@ -338,6 +340,15 @@ async function ask(page, text) {
   await page.type('#input', text);
   await page.enter();
   await settle(page);
+}
+
+// A new bot says hello in its own chat: the chat shows in the list, then the hello turn ends. Until then the app is busy
+// and a message is refused, so the steps after a save wait here. A wait that times out is not reported here: the check
+// that follows it fails on its own.
+async function settleIntro(page) {
+  await page.waitFor('document.querySelectorAll("#chat-list .chat-item").length === 1 && ' +
+    '!document.querySelector("#btn-send").classList.contains("stop")', 20000).catch(() => {});
+  await sleep(250);
 }
 
 const lastReply = '[...document.querySelectorAll("#thread .msg.assistant")].pop()';
@@ -659,7 +670,7 @@ async function main() {
     await page.layout('to-do panel');
     await page.shot('08-todo-panel');
     // The notch must not sit on a button or the title at any window width (the to-do notch is one of the widest).
-    for (const width of [1920, 1500, 1340, 1300, 1240, 1180, 1102, 1101, 1100, 1000, 780, 440]) {
+    for (const width of [1920, 1500, 1340, 1300, 1240, 1180, 1170, 1150, 1102, 1101, 1100, 1000, 780, 440]) {
       await page.size(width, 800);
       await sleep(750);
       const spots = await page.eval(headerSpots);
@@ -789,10 +800,16 @@ async function main() {
     await page.shot('09-new-bot');
     await page.click('#bot-save');
     await page.waitFor(count('#bot-list .bot-btn') + ' === 3');
-    check('the new bot is selected with its own empty page and colour', await page.eval(
-      $('.bot-btn.active') + '.dataset.name === "Study buddy" && ' + textOf('#hero-title') + ' === "What should Study buddy help with?" && ' +
-      'document.body.className.includes("theme-rose")'));
-    check('its chat list is its own', await page.eval(textOf('#chat-list') + ' === "No chats with Study buddy yet."'));
+    await settleIntro(page); // the new bot's hello runs in its own chat; the steps below wait for it
+    const studyId = (await get('/api/state')).bots.find((b) => b.name === 'Study buddy').id;
+    check('the new bot is selected: its button is lit, and its title and colour are its own', await page.eval(
+      '(() => { const lit = document.querySelector("#bot-list .bot-btn.active");' +
+      ' return !!lit && lit.dataset.botId === ' + JSON.stringify(studyId) + ' && lit.getAttribute("aria-pressed") === "true" &&' +
+      ' document.querySelector("#hero-title").textContent === "What should Study buddy help with?" &&' +
+      ' document.body.className.includes("theme-rose"); })()'));
+    check('its chat list holds its own chat, and the hello is its only reply', await page.eval(
+      count('#chat-list .chat-item') + ' === 1 && ' + textOf('#chat-list .ci-title') + ' === "New chat" && ' +
+      count('#thread .msg.assistant') + ' === 1'));
     const marks = await page.eval('["#bot-list .bot-btn.active", "#head-bot", "#panel-avatar", "#hero-avatar"].map(s => document.querySelector(s + " svg").innerHTML)');
     check('the new bot wears its icon in the rail, the header, the chat list and on the empty page',
       marks.every((m) => m === marks[0]) && marks[0].length > 100, marks.map((m) => m.length));
@@ -823,7 +840,9 @@ async function main() {
     await page.shot('10-bot-chat');
 
     // ---- a proactive bot: buttons under its newest reply for what to do next
-    const buddy = (await get('/api/chats')).chats.find((c) => c.title === 'Quiz me on fractions').id;
+    const buddyChat = (await get('/api/chats')).chats.find((c) => c.title === 'Quiz me on fractions');
+    check('the chat takes its name from the first words typed', !!buddyChat);
+    const buddy = buddyChat ? buddyChat.id : '';
     const savedNext = async () => ((await get('/api/chats/' + buddy)).messages.filter((m) => m.role === 'assistant').pop() || {}).next;
     check('replies that wrote no <next> block have no buttons, and the saved chat has no lines for them',
       await page.eval(count('#thread .next-row') + ' === 0 && ' + count('#thread .next-btn') + ' === 0') &&
@@ -1038,9 +1057,12 @@ async function main() {
     check('switching it off is kept', (await get('/api/state')).bots[2].proactive === false);
     await ask(page, 'Quiz me again');
     const quiet = (await calls()).pop();
+    // The bot's own text comes right after Lightning's part; the to-do rules come last, and nothing proactive sits between
     check('a bot that is not proactive sends no proactive rules, and keeps the rest of its text',
-      quiet.system.startsWith(buddyText + '\n\nTo-do list:') && !quiet.system.includes('Be proactive:') && !quiet.system.includes('<next>'),
-      quiet.system.slice(0, 300));
+      quiet.system.startsWith(buddyText + '\n\n') && quiet.system.includes('\n\nTo-do list:') &&
+      !quiet.system.includes('Be proactive:') && !quiet.system.includes('<next>'),
+      quiet.system.startsWith(buddyText) ? 'after its text: ' + quiet.system.slice(buddyText.length, buddyText.length + 200)
+        : quiet.system.slice(0, 200));
     await page.click('#panel-edit');
     await page.waitFor('!' + $('#bot-editor') + '.hidden');
     check('and the editor shows it off the next time', await page.eval('!' + $('#bot-proactive') + '.checked'));
@@ -1147,6 +1169,8 @@ async function main() {
     await post('/api/tools', { enabled: true, files: true, tests: true, testCommand: 'npm test', testSeconds: 90,
       notifications: false });
     await page.click('#btn-settings');
+    await page.click('#tab-tools'); // Settings opens on the tab it showed last (Updates here), so ask for this pane
+    await page.waitFor('!' + $('#toolsSettings') + '.hidden');
     await page.waitFor($('#toolsTestCommand') + '.value === "npm test"');
     check('the saved tool settings load into the form', await page.eval(
       $('#toolsOn') + '.checked && ' + $('#toolsFiles') + '.checked && ' + $('#toolsTests') + '.checked && !' +
@@ -1321,6 +1345,128 @@ async function main() {
       check('window position is not saved off-screen', !fs.existsSync(path.join(data, 'window.json')));
       check('no window error log', !fs.existsSync(path.join(data, 'window-error.log')));
     }
+
+    // ---- teams: a lead hands a task to a teammate; the teammate's answer shows in the team chat, then the lead's last word.
+    // Ada is made here as the teammate, and Crew has Claude as its lead. The stand-in Claude answers by the team marker in
+    // the lead's first message ([team-ada]), so the hand-off, the answer and the final answer all come from it.
+    await page.click('#new-bot');
+    await page.waitFor('!' + $('#bot-editor') + '.hidden');
+    await page.type('#bot-name', 'Ada');
+    await page.click('#bot-save');
+    await page.waitFor(count('#bot-list .bot-btn') + ' === 3');
+    await settleIntro(page);
+    const bots = (await get('/api/state')).bots;
+    const adaId = bots.find((b) => b.name === 'Ada').id;
+    const claudeId = bots.find((b) => b.name === 'Claude').id;
+
+    await page.click('#new-team');
+    await page.waitFor('!' + $('#team-editor') + '.hidden');
+    check('New team opens an empty editor: its title and button, no Delete, a name of at most 40 characters', await page.eval(
+      textOf('#team-title') + ' === "New team" && ' + textOf('#team-save') + ' === "Create team" && ' +
+      $('#team-delete') + '.hidden && ' + $('#team-name') + '.value === "" && ' + $('#team-name') + '.maxLength === 40'));
+    check('the lead can be any bot, and no teammate is ticked yet', await page.eval(
+      $('#team-lead') + '.options.length === ' + bots.length +
+      ' && [...document.querySelectorAll("#team-mates input")].every((i) => !i.checked)'));
+    await page.click('#team-save');
+    check('a team with no name is refused, in the server\'s words', await page.eval(
+      textOf('#team-msg') + ' === "Give the team a name."'));
+    await page.type('#team-name', 'Crew');
+    await page.eval('(() => { const lead = ' + $('#team-lead') + '; lead.value = ' + JSON.stringify(claudeId) +
+      '; lead.dispatchEvent(new Event("change")); })()');
+    await page.click('#team-save');
+    check('a team with only its lead is refused: 2 to 5 bots, in the server\'s words', await page.eval(
+      textOf('#team-msg') + ' === "A team needs 2 to 5 bots: the lead and 1 to 4 teammates."'));
+    await page.click('#team-mates input[value="' + adaId + '"]');
+    check('ticking Ada counts her in as "2 of 5 bots", and the lead\'s own row is hidden', await page.eval(
+      textOf('#team-count') + ' === "2 of 5 bots" && ' + $('#team-mates input[value="' + adaId + '"]') + '.checked && ' +
+      '[...document.querySelectorAll("#team-mates .team-mate")].filter((r) => !r.hidden).length === ' + (bots.length - 1)));
+    check('the refused save\'s message goes once the form changes', await page.eval(textOf('#team-msg') + ' === ""'),
+      await page.eval(textOf('#team-msg')));
+    await page.layout('team editor');
+    await page.shot('team-editor');
+    await page.click('#team-save');
+    await page.waitFor($('#team-editor') + '.hidden', 8000);
+    const crew = (await get('/api/state')).teams.find((t) => t.name === 'Crew') || { id: '', bots: [] };
+    check('the server keeps Crew: Claude leads and Ada is the teammate', crew.bots.join() === [claudeId, adaId].join(), crew);
+    check('the rail shows Crew as a team button with a count of 2', await page.eval(
+      '[...document.querySelectorAll("#team-list .team-btn")].some((b) => b.dataset.teamId === ' + JSON.stringify(crew.id) +
+      ' && b.querySelector(".team-count").textContent === "2" && b.getAttribute("aria-label") === "Crew team")'));
+
+    const crewButton = '#team-list .team-btn[data-team-id="' + crew.id + '"]';
+    await page.click(crewButton);
+    await page.waitFor($(crewButton) + '.getAttribute("aria-pressed") === "true"');
+    await ask(page, '[team-ada] Please add 40 and 2.');
+    const chat = await page.eval('(() => {' +
+      ' const msgs = [...document.querySelectorAll("#thread .msg")];' +
+      ' const mate = msgs.find((m) => m.classList.contains("teammate")) || null;' +
+      ' const last = msgs[msgs.length - 1] || null;' +
+      ' const thread = document.querySelector("#thread").textContent;' +
+      ' return {' +
+      ' cards: msgs.filter((m) => m.classList.contains("teammate")).length,' +
+      ' name: mate ? mate.querySelector(".mate-name").textContent : "",' +
+      ' answer: mate ? mate.textContent : "",' +
+      ' final: last ? last.textContent : "",' +
+      ' cardFirst: !!mate && last !== mate && msgs.indexOf(mate) < msgs.indexOf(last),' +
+      ' chips: [...document.querySelectorAll("#thread .tool-chip")].map((c) => c.textContent),' +
+      ' leaked: thread.includes("<tool>") || thread.includes("</tool>") || thread.includes("name: hand_off")' +
+      ' };' +
+      '})()');
+    check('the lead hands one task to Ada, and her card shows her answer in the team chat', chat.cards === 1 &&
+      chat.name === 'Ada' && chat.answer.includes('The sum is 42, checked twice.'), chat);
+    check('the lead\'s final answer comes after Ada\'s card', chat.cardFirst && chat.final.includes('The team is done.'), chat);
+    check('the hand-off block is not shown as text', !chat.leaked, chat);
+    check('the hand-off shows as one chip, "hand_off Ada", in the lead\'s reply', chat.chips.includes('hand_off Ada'), chat.chips);
+    await page.layout('team chat');
+    await page.shot('team-chat');
+
+    await page.click('#panel-edit');
+    await page.waitFor('!' + $('#team-editor') + '.hidden');
+    check('the team chat opens Crew in its editor, with Save and Delete', await page.eval(
+      textOf('#team-title') + ' === "Edit Crew" && ' + textOf('#team-save') + ' === "Save" && !' + $('#team-delete') + '.hidden && ' +
+      $('#team-name') + '.value === "Crew"'));
+    await page.click('#team-delete');
+    await page.waitFor('!' + $('#confirm') + '.hidden');
+    check('Delete asks first, and says the team chat is removed too', await page.eval(
+      textOf('#confirm-text') + '.startsWith(\'Delete the team "Crew"?\') && ' +
+      textOf('#confirm-text') + '.includes(\'removed from this PC too\')'));
+    await page.click('#confirm-cancel');
+    await page.waitFor($('#confirm') + '.hidden');
+    check('Cancel keeps Crew and its chat', (await get('/api/state')).teams.some((t) => t.id === crew.id) &&
+      (await get('/api/chats')).chats.some((c) => c.team === crew.id));
+    await page.size(420, 760);
+    await sleep(400);
+    await page.layout('420 wide team editor');
+    await page.shot('team-editor-phone');
+    await page.click('#team-editor [data-close]');
+    await page.waitFor($('#team-editor') + '.hidden');
+    await page.layout('420 wide team chat');
+    await page.shot('team-chat-phone');
+    await page.size(1280, 820);
+    await sleep(400);
+
+    await page.click('#panel-edit');
+    await page.waitFor('!' + $('#team-editor') + '.hidden');
+    await page.click('#team-delete');
+    await page.waitFor('!' + $('#confirm') + '.hidden');
+    await page.click('#confirm-ok');
+    await page.waitFor($('#team-editor') + '.hidden');
+    const afterTeam = await get('/api/state');
+    const chatsLeft = (await get('/api/chats')).chats;
+    const railTeams = await page.eval(count('#team-list .team-btn'));
+    check('Delete removes Crew from the server, the rail and the chat list', !afterTeam.teams.some((t) => t.id === crew.id) &&
+      chatsLeft.every((c) => c.team !== crew.id) && railTeams === 0, { teams: afterTeam.teams.length, railTeams });
+
+    // Ada goes too, so the bots are the same again for the update screens.
+    await page.click('#bot-list .bot-btn[data-bot-id="' + adaId + '"]');
+    await page.waitFor($('.bot-btn.active') + '.dataset.botId === ' + JSON.stringify(adaId));
+    await page.click('#panel-edit');
+    await page.waitFor('!' + $('#bot-editor') + '.hidden');
+    await page.click('#bot-delete');
+    await page.waitFor('!' + $('#confirm') + '.hidden');
+    await page.click('#confirm-ok');
+    await page.waitFor(count('#bot-list .bot-btn') + ' === 2');
+    check('Ada is deleted, and the rail is back to two bots', (await get('/api/state')).bots.length === 2);
+    check('no errors in the team steps', page.errors.length === 0, page.errors);
 
     // ---- an update that works: the notch shows the download, then "ready"; the pill and Settings offer the restart
     if (NEW_EXE) {

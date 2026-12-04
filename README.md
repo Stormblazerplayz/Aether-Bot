@@ -26,6 +26,7 @@ on your own PC. One small `.exe`, written in C++, with a roster of bots you can 
   [Notices and sounds](#notices-and-sounds).
 - **The Console agent.** A bot can answer through an agent you made on the Claude Console. It is off
   until you switch it on. See [The Console agent](#the-console-agent).
+- **Teams.** A lead bot hands tasks to 1 to 4 teammates and writes the final answer. See [Teams](#teams).
 - **An orb in each bot chat** shows what the bot is doing: idle, thinking, writing, working, done or a
   problem.
 - **Local AI.** Chat with models on your own PC through Ollama. No key, nothing leaves the PC, and
@@ -219,6 +220,30 @@ tokens, plus $0.08 an hour of session running time.*
 - Each chat keeps its own Console session, so the agent remembers that chat.
 - Aether talks to the Console at the same address as the Claude API, with your key.
 
+## Teams
+
+A team is a lead bot and 1 to 4 teammates. You talk with the lead in the team's chat. The lead hands
+parts of the job to its teammates, then writes the final answer for you.
+
+1. In the bot rail, under **Teams**, press **+**.
+2. Give the team a name (up to 40 characters), pick the lead and pick 1 to 4 teammates. A team has 2 to 5 bots.
+3. Press **Create team** (it says **Save** when you change a team later), open the team in the rail and send it a message.
+
+![The team editor: Crew, led by Claude, with Ada as its teammate](docs/teams.jpg)
+
+The rules are these:
+
+- The lead hands a task to a teammate with a `hand_off` block that names the teammate. At most 3 tasks
+  in one message and 6 in one reply. A task is up to 2,000 characters.
+- A teammate answers once. It has no tools, no chat history and no work timer. Its answer shows as a card
+  in the team chat, and the lead gets it back in its next message. An answer over 4,000 characters is cut,
+  and ` [cut]` is added to the end.
+- A bot can be in more than one team. Two bots in one team cannot have names that differ only in the
+  capital letters A to Z, such as `Ada` and `ada`.
+- A bot that answers through the Console agent cannot join a team. Turn that off first.
+- A bot that is in a team cannot be deleted. Take it out of the team first.
+- **Delete team** removes the team and its chats.
+
 ## Local AI
 
 Local AI runs a model on your own PC through [Ollama](https://ollama.com/download/windows), which is
@@ -359,12 +384,17 @@ powershell -ExecutionPolicy Bypass -File build.ps1 -Test
 node tests/ui_probe.js
 ```
 
-The first runs the C++, Markdown, bot-face and API tests. It also builds a second copy numbered 99.0.0
-(`build-new\`), which the update tests install over a copy of the first one. The Markdown and face
-tests are plain Node tests (`node --test tests/test_markdown.js tests/test_icons.js`). The second command
-drives the real window off-screen against the stand-ins, checks every screen and state (first run,
-chats, Stop, errors, to-do lists, bots and their faces, next-step buttons, Local AI, updates, narrow
-windows and more) and saves pictures to `screenshots\`.
+The first builds Aether, then runs the C++ tests, the Node tests and the API tests. It also builds a second
+copy numbered 99.0.0 (`build-new\`), which the update tests install over a copy of the first one. To run
+only the Node tests, use this command (all eight files):
+
+```powershell
+node --test tests/test_markdown.js tests/test_icons.js tests/test_page.js tests/test_work.js tests/test_sounds.js tests/test_orb.js tests/test_effects.js tests/test_teams.js
+```
+
+The second command drives the real window off-screen against the stand-ins, checks every screen and state
+(first run, chats, Stop, errors, to-do lists, bots and their faces, next-step buttons, Local AI, updates,
+teams and their chats, narrow windows and more) and saves pictures to `screenshots\`.
 
 Add `--new-exe build-new\Release\Aether.exe` (the 99.0.0 copy that `build.ps1 -Test` makes) to also go
 through an update that works: the download in the notch, the "ready" notice and the restart question.
@@ -407,8 +437,8 @@ You do not need these. The tests use them to point Aether at stand-ins.
 
 | Folder | What is in it |
 |:--|:--|
-| `src/` | The app: window, local server, Claude and Ollama clients, to-do lists, next-step buttons, the work timer (`work`), bot tools (`tools`), notices and reminders (`notify`, `reminders`), the Console agent (`console`), updater, storage |
-| `web/` | The screen: `index.html`, `styles.css` and `effects.css` (the look and the rail motions), `app.js` (the screen's logic), `work.js` (the timer slider and ETA), `sounds.js` (the sounds), `orb.js` (the orb), `effects.js` (the rail motions), `icons.js` (the 15 bot faces) and `lib.js` (Markdown and helpers), built into the exe |
+| `src/` | The app: window, local server, Claude and Ollama clients, to-do lists, next-step buttons, the work timer (`work`), bot tools (`tools`), notices and reminders (`notify`, `reminders`), the Console agent (`console`), teams (`team`), updater, storage |
+| `web/` | The screen: `index.html`, `styles.css` and `effects.css` (the look and the rail motions), `app.js` (the screen's logic), `teams.js` and `teams.css` (the team list and editor), `work.js` (the timer slider and ETA), `sounds.js` (the sounds), `orb.js` (the orb), `effects.js` (the rail motions), `icons.js` (the 15 bot faces) and `lib.js` (Markdown and helpers), built into the exe |
 | `presets/` | Lightning's instructions, which every bot builds on unless you switch that off |
 | `res/`, `tools/` | The app icon (`aether.ico`, drawn by `tools/make_icon.py` from the numbers in `tools/logo_svg.py`) and Windows resources |
 | `third_party/` | Microsoft's WebView2 loader and its licence |
