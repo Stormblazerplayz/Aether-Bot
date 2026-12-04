@@ -16,7 +16,7 @@ if ($Test) {
     & (Join-Path $build 'Release\aether_tests.exe') | Out-Host
     if ($LASTEXITCODE) { throw 'C++ unit tests failed' }
     $nodeTests = @('test_markdown.js', 'test_icons.js', 'test_page.js', 'test_work.js', 'test_sounds.js',
-        'test_orb.js', 'test_effects.js')
+        'test_orb.js', 'test_effects.js', 'test_teams.js')
     $nodeFiles = $nodeTests | ForEach-Object { Join-Path $root (Join-Path 'tests' $_) }
     node --test $nodeFiles | Out-Host
     if ($LASTEXITCODE) { throw 'Node tests failed' }

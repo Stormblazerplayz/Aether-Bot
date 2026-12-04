@@ -1145,7 +1145,11 @@ ToolResult run_tool(const ToolCall& call, ToolContext& ctx) {
         else if (call.name == "read_file") tool_read_file(call, ctx, r);
         else if (call.name == "list_files") tool_list_files(ctx, r);
         else if (call.name == "run_tests") tool_run_tests(ctx, r);
-        else refuse(r, "There is no tool called " + call.name + ". The tools are: " + kToolNames + ".");
+        else {
+            // hand_off is listed only in a team chat, the one place it works.
+            const std::string listed = ctx.handoff ? std::string(kToolNames) + ", hand_off" : std::string(kToolNames);
+            refuse(r, "There is no tool called " + call.name + ". The tools are: " + listed + ".");
+        }
     } catch (const std::exception&) {
         // A tool never takes the reply down with it.
         refuse(r, "The tool could not finish.");

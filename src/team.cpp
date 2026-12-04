@@ -25,6 +25,16 @@ std::string first_line(std::string_view instructions) {
     return line.empty() ? std::string("no notes") : line;
 }
 
+// The name a team knows a bot by: trimmed, with ASCII capitals in lower case. hand_off matches names the same way, so
+// two bots whose names give the same key would be one name to the lead. Other letters keep their case.
+std::string team_name_key(std::string_view name) {
+    std::string key = trim(name);
+    for (char& c : key) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return key;
+}
+
 }  // namespace
 
 bool is_team_id(std::string_view id) {
@@ -55,7 +65,8 @@ std::string team_problem(std::string_view name, const Json& bots, const Json& ro
                std::to_string(config::kMaxTeamBots) + " bots: the lead and 1 to " +
                std::to_string(config::kMaxTeamBots - 1) + " teammates.";
     }
-    std::set<std::string> seen;  // a bot may appear once, so a second copy is refused
+    std::set<std::string> seen;   // a bot may appear once, so a second copy is refused
+    std::set<std::string> names;  // two bots with one name (in any ASCII letter case) cannot share a team
     for (const Json& id : bots.items()) {
         const Json* bot = nullptr;
         if (id.is_string()) {
@@ -72,6 +83,11 @@ std::string team_problem(std::string_view name, const Json& bots, const Json& ro
         if (bot->at("consoleAgent").at("on").boolean()) {
             return bot->get_str("name") +
                    " answers through a Console agent, which cannot join a team. Turn that off first.";
+        }
+        // The lead and the teammates are told apart by name, so a name may be used once in a team.
+        const std::string bot_name = bot->get_str("name");
+        if (!names.insert(team_name_key(bot_name)).second) {
+            return "Two bots in the team have the same name: " + bot_name + ". Rename one of them first.";
         }
     }
     return {};

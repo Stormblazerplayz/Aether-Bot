@@ -1,0 +1,131 @@
+/* Teams: the group under the bot buttons in the rail, the team buttons, the teammate's card in a team chat, and the
+ * team editor. Colours come from the variables in styles.css, so each bot colour theme works here too. A team does not
+ * bob or sway like a bot (effects.css only knows the bot rows), so its button stays still.
+ */
+
+.team-group {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 0;
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
+}
+
+.team-group-title {
+    font-size: 11px;
+    font-weight: 650;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.team-list {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    max-height: 34vh;
+    padding: 6px 0;
+    overflow-y: auto;
+    scrollbar-width: none;
+}
+
+.team-list::-webkit-scrollbar {
+    display: none;
+}
+
+/* A team wears its lead's icon inside a dashed ring. The ring turns solid when the team is open. */
+.team-btn::after {
+    content: "";
+    position: absolute;
+    inset: -5px;
+    border-radius: 50%;
+    border: 1.5px dashed rgba(255, 255, 255, 0.3);
+    pointer-events: none;
+    transition: border-color 0.25s, border-style 0.25s;
+}
+
+.team-btn.active::after {
+    border-style: solid;
+    border-color: var(--a1);
+}
+
+/* The number of bots in the team, in a small badge at the foot of the button. */
+.team-count {
+    position: absolute;
+    right: -4px;
+    bottom: -2px;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 5px;
+    display: grid;
+    place-items: center;
+    border-radius: 10px;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1;
+    color: #07060f;
+    background: var(--grad);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+    pointer-events: none;
+}
+
+.team-add {
+    width: 48px;
+    height: 48px;
+}
+
+.team-add svg {
+    width: 20px;
+    height: 20px;
+}
+
+/* A teammate's answer in a team chat: a dashed rule marks words that came by hand-off from another bot. */
+.msg.teammate .reply-body {
+    padding-left: 12px;
+    border-left: 2px dashed var(--line);
+}
+
+.mate-name {
+    font-size: 12.5px;
+    font-weight: 650;
+    color: var(--ink2);
+}
+
+/* The teammate list in the team editor: one row per bot, a row for a bot that cannot join has a hint under its name. */
+.team-mates {
+    display: grid;
+    gap: 2px;
+    margin-top: 8px;
+}
+
+.team-mates .team-mate {
+    margin: 0;
+    padding: 8px 10px;
+    flex-wrap: wrap;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.03);
+}
+
+.team-mate input:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.team-mate:has(input:disabled) {
+    cursor: not-allowed;
+    opacity: 0.7;
+}
+
+.mate-hint {
+    flex-basis: 100%;
+    margin: 0 0 0 24px;
+}
+
+#team-count {
+    white-space: nowrap;
+}

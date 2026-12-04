@@ -144,6 +144,23 @@ static void test_team_rules(Store& store) {
     CHECK(team_problem("Team", bot_list({ben, lightning}), with_console) == refused_words);
     set_console(store, ben, false);
     CHECK(team_problem("Team", bot_list({lightning, ben}), store.bots()).empty());
+
+    // Two bots with one name cannot share a team, in any ASCII letter case. The name in the words is the later bot's.
+    auto make = [&store](const char* name) {
+        return store.create_bot(name, "aqua", "robot", config::kDefaultModel, false, true, Json()).get_str("id");
+    };
+    const std::string ada_twin = make("ada");
+    const Json twins = store.bots();
+    const std::string same = "Two bots in the team have the same name: ";
+    CHECK(team_problem("Team", bot_list({ada, ada_twin}), twins) == same + "ada. Rename one of them first.");
+    CHECK(team_problem("Team", bot_list({ada_twin, ada}), twins) == same + "Ada. Rename one of them first.");
+    CHECK(team_problem("Team", bot_list({lightning, ada, ada_twin}), twins) == same + "ada. Rename one of them first.");
+    CHECK(team_problem("Team", bot_list({lightning, ada, ben}), twins).empty());
+
+    // Only ASCII capitals match, as hand_off matches them: an accented capital is another letter from its small form.
+    const std::string big_e = make("\xC3\x89" "mile");   // Emile with a capital E-acute
+    const std::string small_e = make("\xC3\xA9" "mile");  // emile with a small e-acute
+    CHECK(team_problem("Team", bot_list({big_e, small_e}), store.bots()).empty());
 }
 
 // A team id is "team_" and 12 lowercase hex digits. A new one is always such an id, and two are never the same.
@@ -333,6 +350,24 @@ static void test_hand_off_in_team() {
     CHECK(capped.jobs.empty());
 }
 
+// An unknown tool gets the tools its chat has. hand_off is among them only in a team chat, where it works.
+static void test_unknown_tool_names() {
+    ToolContext chat;
+    chat.settings.enabled = true;
+    const ToolResult plain = run_block("frobnicate", chat);
+    CHECK(!plain.ok);
+    CHECK(plain.text == "There is no tool called frobnicate. The tools are: notify, remind, clock, calc, dice, note, "
+                        "write_file, read_file, list_files, run_tests.");
+    HandoffRecord sent;
+    ToolContext team = team_chat_context(sent);
+    team.settings.enabled = true;
+    const ToolResult in_team = run_block("frobnicate", team);
+    CHECK(!in_team.ok);
+    CHECK(in_team.text == "There is no tool called frobnicate. The tools are: notify, remind, clock, calc, dice, note, "
+                          "write_file, read_file, list_files, run_tests, hand_off.");
+    CHECK(sent.jobs.empty());
+}
+
 void test_team() {
     const fs::path dir = fs::temp_directory_path() / ("aether-test-team-" + new_id());
     {
@@ -344,6 +379,7 @@ void test_team() {
     test_team_texts();
     test_clip_answer();
     test_hand_off_in_team();
+    test_unknown_tool_names();
     std::error_code ec;
     fs::remove_all(dir, ec);
 }

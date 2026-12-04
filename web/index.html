@@ -7,6 +7,7 @@
 <title>Aether</title>
 <link rel="stylesheet" href="/static/styles.css">
 <link rel="stylesheet" href="/static/effects.css">
+<link rel="stylesheet" href="/static/teams.css">
 </head>
 <body class="theme-aqua">
 <div class="bg" aria-hidden="true"><span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span><span class="grain"></span></div>
@@ -65,6 +66,13 @@
     <button id="new-bot" class="rail-add" type="button" aria-label="New bot" title="New bot">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
     </button>
+    <div id="team-group" class="team-group" role="group" aria-labelledby="team-group-title">
+      <span id="team-group-title" class="team-group-title">Teams</span>
+      <div id="team-list" class="team-list"></div>
+      <button id="new-team" class="rail-add team-add" type="button" aria-label="New team" title="New team">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+    </div>
     <div class="rail-foot">
       <button id="update-pill" class="rail-update" type="button" hidden aria-label="Update ready">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V6M6.5 11.5 12 6l5.5 5.5"/></svg>
@@ -431,6 +439,41 @@
   </div>
 </div>
 
+<div id="team-editor" class="modal" hidden>
+  <div class="modal-card glass" role="dialog" aria-modal="true" aria-labelledby="team-title">
+    <header class="modal-head">
+      <h2 id="team-title">New team</h2>
+      <button class="icon-btn" type="button" data-close aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
+    <section class="modal-sec">
+      <p class="muted small">
+        The lead talks with you. It hands parts of the job to its teammates, then writes the final answer.
+      </p>
+      <label class="field">Name <input id="team-name" type="text" maxlength="40" autocomplete="off"
+        placeholder="For example: Study crew"></label>
+      <label class="field">Lead <select id="team-lead"></select></label>
+      <p id="team-hint" class="muted small" hidden>
+        A bot with its Console agent on cannot join a team. Turn it off in that bot's editor first.
+      </p>
+    </section>
+    <section class="modal-sec">
+      <div class="sec-head">
+        <h3 id="team-mates-title">Teammates</h3>
+        <span id="team-count" class="muted small"></span>
+      </div>
+      <div id="team-mates" class="team-mates" role="group" aria-labelledby="team-mates-title"></div>
+    </section>
+    <footer class="modal-foot">
+      <button id="team-delete" class="btn ghost danger" type="button">Delete team</button>
+      <p id="team-msg" class="note" role="status"></p>
+      <button class="btn ghost" type="button" data-close>Cancel</button>
+      <button id="team-save" class="btn" type="button">Save</button>
+    </footer>
+  </div>
+</div>
+
 <div id="confirm" class="modal" hidden>
   <div class="modal-card small glass" role="alertdialog" aria-modal="true" aria-labelledby="confirm-text">
     <p id="confirm-text"></p>
@@ -449,6 +492,7 @@
 <script src="/static/orb.js"></script>
 <script src="/static/work.js"></script>
 <script src="/static/effects.js"></script>
+<script src="/static/teams.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

@@ -298,6 +298,8 @@ void App::handle(const HttpRequest& req, HttpResponse& res) {
                 else if (name == "work.js") res.send(200, kScript, assets_.work_js);
                 else if (name == "effects.js") res.send(200, kScript, assets_.effects_js);
                 else if (name == "effects.css") res.send(200, kStyle, assets_.effects_css);
+                else if (name == "teams.js") res.send(200, kScript, assets_.teams_js);
+                else if (name == "teams.css") res.send(200, kStyle, assets_.teams_css);
                 else not_found(res);
             } else if (path.rfind("/api/", 0) == 0) {
                 if (!allowed(req, res, true)) return;
@@ -497,6 +499,28 @@ void App::bot_action(HttpResponse& res, const std::string& bot_id, const std::st
         if (bot_id == config::kLightningBotId && builds_on && builds_on->boolean()) {
             return send_error(res, 400, "Lightning is the base the other bots build on. It can't build on itself.",
                               "bad_request");
+        }
+        // A new name must not clash with another bot's name in a team this bot is in: the lead and the teammates are
+        // told apart by name. The team rules run on the roster as it will be once the name is saved.
+        if (const Json* named = checked.find("name")) {
+            const std::string renamed = named->str();
+            const Json all = store_.bots();
+            Json roster = Json::array();
+            for (const Json& entry : all.items()) {
+                Json copy = entry;
+                if (copy.get_str("id") == bot_id) copy.set("name", renamed);
+                roster.push(copy);
+            }
+            const Json teams = store_.teams();
+            for (const Json& team : teams.items()) {
+                bool member = false;
+                for (const Json& id : team.at("bots").items()) {
+                    if (id.is_string() && id.str() == bot_id) member = true;
+                }
+                if (!member) continue;
+                const std::string clash = team_problem(team.get_str("name"), team.at("bots"), roster);
+                if (!clash.empty()) return send_error(res, 400, clash, "bad_request");
+            }
         }
         return send_json(res, 200, bot_view(store_.update_bot(bot_id, [&](Json& bot) {
             for (const std::string& key : checked.keys()) bot.set(key, checked.at(key));

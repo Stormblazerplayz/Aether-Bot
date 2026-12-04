@@ -13,10 +13,10 @@ const ROOT = path.join(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-// The ten files the page is made of. Each one is embedded in the app and listed in the build files.
+// The twelve files the page is made of. Each one is embedded in the app and listed in the build files.
 const WEB_FILES = [
-  'index.html', 'styles.css', 'effects.css', 'lib.js', 'icons.js',
-  'sounds.js', 'orb.js', 'work.js', 'effects.js', 'app.js',
+  'index.html', 'styles.css', 'effects.css', 'teams.css', 'lib.js', 'icons.js',
+  'sounds.js', 'orb.js', 'work.js', 'effects.js', 'teams.js', 'app.js',
 ];
 
 // The markup contract. Each id appears once in web/index.html, and web/app.js reads it.
@@ -27,8 +27,17 @@ const CONTRACT_IDS = [
   'botConsoleEnv', 'botConsoleStatus', 'botConsoleNote', 'chatOrb',
 ];
 
+// The team rail and the team editor. Each id appears once in web/index.html. The script reads each one except the
+// three that only a label reads (aria-labelledby).
+const TEAM_IDS = [
+  'team-group', 'team-group-title', 'team-list', 'new-team', 'team-editor', 'team-title', 'team-name', 'team-lead',
+  'team-hint', 'team-mates', 'team-mates-title', 'team-count', 'team-delete', 'team-msg', 'team-save',
+];
+const TEAM_LABEL_ONLY_IDS = ['team-group', 'team-group-title', 'team-mates-title'];
+
 // The scripts at the end of the body, in the order they must load.
-const SCRIPT_ORDER = ['lib', 'icons', 'sounds', 'orb', 'work', 'effects', 'app'].map((name) => `/static/${name}.js`);
+const SCRIPT_ORDER = ['lib', 'icons', 'sounds', 'orb', 'work', 'effects', 'teams', 'app']
+  .map((name) => `/static/${name}.js`);
 
 // Words no web file may contain. TODO and FIXME count only as whole words, so MAX_TODOS is allowed.
 const BANNED = [
@@ -269,6 +278,15 @@ function serverRoutes(cpp) {
   for (const action of actionsIn(getBody)) add('GET', `${chatPrefix}:id/${action}`);
   need(postBody.includes('chat_action(res, id, action, body)'), 'the chat item POST dispatch');
   for (const action of actionsIn(chatBody)) add('POST', `${chatPrefix}:id/${action}`);
+  // A team route is named by parse_team_route, which lists the actions it accepts. team_action runs each one.
+  need(postBody.includes('parse_team_route(path, id, action)'), 'the team item POST dispatch');
+  need(postBody.includes('team_action(res, id, action, body)'), 'the team action dispatch');
+  const teamText = need(/bool parse_team_route\([\s\S]*?\n\}/.exec(code), 'parse_team_route')[0];
+  const teamPrefix = need(
+    /const std::string_view prefix = "(\/api\/[^"]+\/)"/.exec(teamText),
+    'the team prefix in parse_team_route',
+  )[1];
+  for (const action of actionsIn(teamText)) add('POST', `${teamPrefix}:id/${action}`);
   const bot = need(
     /parse_item_route\(path,\s*"(\/api\/[^"]+\/)",\s*\{([^}]*)\}/.exec(postBody),
     'the bot item POST dispatch',
@@ -316,19 +334,62 @@ test('markup contract: web/app.js reads each id the script needs', () => {
   assert.ok(unread.length === 0, `web/app.js does not read these ids: ${unread.join(', ')}`);
 });
 
-test('scripts load in the contract order, and effects.css is linked in the head right after styles.css', () => {
-  const html = read('web/index.html');
+// The stylesheets linked in the head, in the order they are linked, as their hrefs.
+function headSheets(html) {
   const headStart = html.search(/<head[\s>]/);
   const head = html.slice(headStart, html.indexOf('</head>'));
-  const sheets = [...head.matchAll(/<link\b[^>]*>/g)]
+  return [...head.matchAll(/<link\b[^>]*>/g)]
     .map((x) => x[0])
     .filter((tag) => /rel="stylesheet"/.test(tag))
     .map((tag) => /href="([^"]+)"/.exec(tag)[1]);
+}
+
+test('scripts load in the contract order, and effects.css is linked in the head right after styles.css', () => {
+  const html = read('web/index.html');
+  const sheets = headSheets(html);
   const scripts = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)].map((x) => x[1]);
   assert.deepEqual(scripts, SCRIPT_ORDER, 'The scripts must load in this order at the end of the body');
   assert.ok(sheets.includes('/static/effects.css'), 'effects.css must be linked inside the head');
   assert.equal(sheets.indexOf('/static/effects.css'), sheets.indexOf('/static/styles.css') + 1,
     'effects.css must come right after styles.css in the head');
+});
+
+// teams.css comes last in the head, so its team rules can override the bot button rules it builds on.
+test('teams.css is linked in the head after effects.css', () => {
+  const sheets = headSheets(read('web/index.html'));
+  assert.ok(sheets.includes('/static/teams.css'), 'teams.css must be linked inside the head');
+  assert.ok(sheets.indexOf('/static/teams.css') > sheets.indexOf('/static/effects.css'),
+    'teams.css must come after effects.css in the head');
+});
+
+test('team ids: each appears exactly once in web/index.html, and web/app.js reads the ones it needs', () => {
+  const html = read('web/index.html');
+  const js = read('web/app.js');
+  const wrong = TEAM_IDS
+    .map((id) => [id, (html.match(new RegExp(`\\sid=["']${id}["']`, 'g')) || []).length])
+    .filter(([, count]) => count !== 1)
+    .map(([id, count]) => `${id} (${count} times)`);
+  assert.ok(wrong.length === 0, `These team ids must appear exactly once in web/index.html: ${wrong.join(', ')}`);
+  const unread = TEAM_IDS
+    .filter((id) => !TEAM_LABEL_ONLY_IDS.includes(id))
+    .filter((id) => !new RegExp(`['"\`]#?${id}['"\`]`).test(js));
+  assert.ok(unread.length === 0, `web/app.js does not read these team ids: ${unread.join(', ')}`);
+});
+
+test('team editor: the name field takes the limit that teams.js enforces, and the editor starts hidden', () => {
+  const html = read('web/index.html');
+  const tagOf = (id) => {
+    const found = new RegExp(`<[^>]*\\sid="${id}"[^>]*>`).exec(html);
+    assert.ok(found, `web/index.html has no element with id "${id}"`);
+    return found[0];
+  };
+  const limit = /const NAME_MAX = (\d+);/.exec(read('web/teams.js'));
+  assert.ok(limit, 'web/teams.js has no NAME_MAX, so the name field has no limit to match');
+  assert.match(tagOf('team-name'), new RegExp(`\\smaxlength="${limit[1]}"`),
+    'the team name field must take the limit in web/teams.js');
+  assert.match(tagOf('team-lead'), /^<select\b/, 'the lead is picked from a select');
+  assert.match(tagOf('team-msg'), /\srole="status"/, 'a problem with the team is read out from the status line');
+  assert.match(tagOf('team-editor'), /\shidden\b/, 'the team editor starts hidden');
 });
 
 test('every /api/ path in web/app.js matches a route in src/app.cpp', () => {
@@ -447,11 +508,14 @@ test('route table: src/app.cpp serves the routes the page uses, and not the ones
     'GET /api/state', 'GET /api/tools', 'POST /api/tools', 'GET /api/chats', 'GET /api/chats/:id',
     'GET /api/chats/:id/files', 'POST /api/chats/:id/messages', 'POST /api/chats/:id/delete',
     'POST /api/bots/:id/forget', 'POST /api/local/pull', 'POST /api/local/unload', 'GET /api/uploads/:file',
-    'POST /api/update/install',
+    'POST /api/update/install', 'GET /api/teams', 'POST /api/teams', 'POST /api/teams/:id/update',
+    'POST /api/teams/:id/delete', 'POST /api/teams/:id/chats',
   ]) {
     assert.ok(texts.includes(want), `src/app.cpp should serve ${want}`);
   }
   // chat_action has no files branch, so POST to files is refused. GET has no messages route.
   assert.ok(!texts.includes('POST /api/chats/:id/files'), 'POST /api/chats/:id/files is not served');
   assert.ok(!texts.includes('GET /api/chats/:id/messages'), 'GET /api/chats/:id/messages is not served');
+  // Team actions change data, so they are served for POST only.
+  assert.ok(!texts.includes('GET /api/teams/:id/chats'), 'GET /api/teams/:id/chats is not served');
 });

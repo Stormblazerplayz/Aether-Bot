@@ -40,6 +40,8 @@ struct Assets {
     std::string work_js;      // the work timer's sums, as the page does them
     std::string effects_js;   // the sidebar animations
     std::string effects_css;  // ... and their styles
+    std::string teams_js;     // the team editor and the team cards
+    std::string teams_css;    // ... and their styles
 };
 
 class App {

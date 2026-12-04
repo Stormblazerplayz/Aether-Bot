@@ -63,6 +63,7 @@
   const MAX_NEXT_CHARS = 80;
   const MAX_TODO_CHARS = 160;
   const WORK = window.AetherWork; // work time: the slider's values and the run's sums, from web/work.js
+  const TEAMS = window.AetherTeams; // the team rules the server also has: the limits and the form checks, web/teams.js
   const WORK_KEY = 'aether.work.v1'; // the slider's position: 0 is Off, 1 to 480 minutes, 481 Continuous
   const DRAFT_KEY = 'aether.draft.v1'; // unsent text by chat id, or by 'new:' and the bot id for a chat not made yet
   const INTRO_KEY = 'aether.intro.v1'; // chats whose introduction waits for a key
@@ -124,6 +125,10 @@
     run: null, // the timed run on screen: {chatId, at, snap}; null when no run is on
     draftTimer: 0, // a draft waiting to be saved
     draftFor: '', // the chat (or the new chat for a bot) that the waiting draft belongs to
+    teams: [], // the teams on this PC, as /api/state and the team routes give them
+    teamId: '', // the team on screen: the team of the open chat, or the team picked on a clean page; '' for a bot
+    busyTeamId: null, // the team whose reply is being written, or null
+    teamEditing: null, // the team editor: {id}, with id null for a new team
   };
 
   const $ = (sel) => document.querySelector(sel);
@@ -283,7 +288,25 @@
       { id: LIGHTNING_ID, name: 'Lightning', color: 'aqua', icon: 'bolt', model: '', builtin: 'lightning' };
   }
 
+  function teamById(id) {
+    return state.teams.find((t) => t.id === id) || null;
+  }
+
+  // The bot with this id, or undefined when it is gone. Unlike botById, it does not fall back to Lightning, so a lead
+  // that is gone is not named as Lightning.
+  function botOf(id) {
+    return state.bots.find((b) => b.id === id);
+  }
+
+  // The team on screen, or null for a bot's view.
+  function currentTeam() {
+    return teamById(state.teamId);
+  }
+
+  // The bot on screen. A team is led by its first bot, whether or not one of its chats is open.
   function currentBot() {
+    const team = currentTeam();
+    if (team) return botById(team.bots[0]);
     return botById(state.chat ? state.chat.botId : state.botId);
   }
 
@@ -409,11 +432,13 @@
   // ---- the rail: one round button per bot, and the list of that bot's chats
   function renderBots() {
     const list = $('#bot-list');
-    const active = currentBot().id;
+    // A team's view highlights the team, not its lead: the lead's button is not lit while the team is on screen.
+    const active = currentTeam() ? '' : currentBot().id;
     hideTip();
     list.textContent = '';
     for (const bot of state.bots) {
-      const working = state.busy && state.busyBotId === bot.id;
+      // A team's reply is the team's, so the lead's button does not show "answering" for it.
+      const working = state.busy && !state.busyTeamId && state.busyBotId === bot.id;
       const button = el('button', 'bot-btn' + (bot.id === active ? ' active' : '') + (working ? ' working' : ''));
       button.type = 'button';
       button.dataset.botId = bot.id; // effects.js finds the rail rows by this attribute
@@ -426,6 +451,29 @@
     }
     // The rail's motion (web/effects.js) follows the rows it finds. start() does nothing when it already runs.
     if (window.AetherEffects) window.AetherEffects.start();
+  }
+
+  // One round button per team, wearing its lead's icon in a dashed ring, with the number of bots as a badge. A team's
+  // button does not bob like a bot's, so the rail's motion (web/effects.js) does not look for it.
+  function renderTeams() {
+    const list = $('#team-list');
+    const active = state.teamId;
+    hideTip();
+    list.textContent = '';
+    for (const team of state.teams) {
+      const working = state.busy && state.busyTeamId === team.id;
+      const classes = 'bot-btn team-btn' + (team.id === active ? ' active' : '') + (working ? ' working' : '');
+      const button = el('button', classes);
+      button.type = 'button';
+      button.dataset.teamId = team.id;
+      button.dataset.name = working ? team.name + ' is answering' : team.name;
+      button.setAttribute('aria-label', team.name + ' team' + (working ? ' (answering)' : ''));
+      button.setAttribute('aria-pressed', team.id === active ? 'true' : 'false');
+      button.appendChild(avatar(botById(team.bots[0])));
+      button.appendChild(el('span', 'team-count', String(team.bots.length)));
+      button.addEventListener('click', () => selectTeam(team.id));
+      list.appendChild(button);
+    }
   }
 
   function showTip(target) {
@@ -445,11 +493,15 @@
     const list = $('#chat-list');
     const query = $('#search').value.trim().toLowerCase();
     const bot = currentBot();
-    const rows = state.chats.filter((c) => chatBotId(c) === bot.id &&
+    const team = currentTeam();
+    // A team's view lists the team's chats. A bot's view lists its own chats, and never a team's.
+    const inView = (c) => (team ? c.team === team.id : !c.team && chatBotId(c) === bot.id);
+    const rows = state.chats.filter((c) => inView(c) &&
       (!query || String(c.title || '').toLowerCase().indexOf(query) !== -1));
     list.textContent = '';
     if (!rows.length) {
-      list.appendChild(el('div', 'chat-empty', query ? 'No chats match.' : 'No chats with ' + bot.name + ' yet.'));
+      const who = team ? team.name : bot.name;
+      list.appendChild(el('div', 'chat-empty', query ? 'No chats match.' : 'No chats with ' + who + ' yet.'));
       return;
     }
     for (const chat of rows) {
@@ -505,26 +557,41 @@
   function setChrome() {
     const chat = state.chat;
     const bot = currentBot();
+    const team = currentTeam();
+    const name = team ? team.name : bot.name;
     document.body.className = 'theme-' + (bot.color || 'aqua');
-    $('#chat-title').textContent = chat ? chat.title : bot.name;
+    $('#chat-title').textContent = chat ? chat.title : name;
     $('#chat-title').title = chat ? 'Double-click to rename' : '';
-    $('#head-sub').textContent = (chat ? bot.name : 'New chat') + ' · ' + shortModel(selectedModel());
+    // A team shows its lead; a chat of the team shows the team's name first, so the team is always named.
+    let sub = chat ? bot.name : 'New chat';
+    if (team) sub = (chat ? team.name + ' · ' : '') + TEAMS.teamLabel(team, botOf);
+    $('#head-sub').textContent = sub + ' · ' + shortModel(selectedModel());
+    const editLabel = team ? 'Edit this team' : 'Edit this bot';
+    for (const sel of ['#head-bot', '#panel-edit']) {
+      $(sel).setAttribute('aria-label', editLabel);
+      $(sel).title = editLabel;
+    }
     $('#head-bot').replaceChildren(avatar(bot));
     $('#panel-avatar').replaceChildren(avatar(bot));
-    $('#panel-name').textContent = bot.name;
-    $('#panel-sub').textContent = shortModel(bot.model);
+    $('#panel-name').textContent = name;
+    $('#panel-sub').textContent = team ? TEAMS.teamLabel(team, botOf) : shortModel(bot.model);
     setSelectValue($('#model-select'), selectedModel());
-    $('#input').placeholder = 'Message ' + bot.name;
+    $('#input').placeholder = 'Message ' + name;
     $('#hero-avatar').replaceChildren(avatar(bot, 'big'));
     let title = 'What should ' + bot.name + ' help with?';
     if (bot.builtin === 'lightning') title = 'What should we build?';
     if (bot.builtin === 'claude') title = 'What can I help with?';
+    if (team) title = 'What should ' + team.name + ' work on?';
     $('#hero-title').textContent = title;
-    $('#hero-sub').textContent = isLocalModel(selectedModel())
-      ? 'Chatting on this PC with ' + plainModel(selectedModel()) + '. Nothing leaves it.'
-      : 'Chat with ' + bot.name + ' using your own Claude API key.';
+    let heroSub = 'Chat with ' + bot.name + ' using your own Claude API key.';
+    if (team) heroSub = 'The lead answers first, and can hand parts of the job to its teammates.';
+    if (isLocalModel(selectedModel())) {
+      heroSub = 'Chatting on this PC with ' + plainModel(selectedModel()) + '. Nothing leaves it.';
+    }
+    $('#hero-sub').textContent = heroSub;
     renderSuggestions(bot);
     renderBots();
+    renderTeams();
     renderChats();
     renderTodos();
     renderNotch();
@@ -742,6 +809,27 @@
     return shortText(ended.text || WORK.endReasonText(ended.reason), 400);
   }
 
+  // A teammate's answer in a team chat: the teammate's own icon and colour, its name above the words, and a Copy
+  // button. The teammate is looked up by the id saved with the message; a bot that is gone keeps the name it had.
+  function teammateNode(message) {
+    const mate = botOf(message.from);
+    const name = mate ? mate.name : (message.from_name || 'Teammate');
+    const wrap = el('div', 'msg assistant teammate');
+    const reply = el('div', 'reply');
+    reply.appendChild(avatar(mate || {}, 'mark'));
+    const body = el('div', 'reply-body');
+    body.appendChild(el('div', 'mate-name', name));
+    if (message.text) {
+      const md = el('div', 'md');
+      md.innerHTML = L.renderMarkdown(message.text);
+      body.appendChild(md);
+    }
+    body.appendChild(footNode(message, false));
+    reply.appendChild(body);
+    wrap.appendChild(reply);
+    return wrap;
+  }
+
   // isLast: the newest reply (it can be regenerated). isEnd: nothing comes after it, so its buttons are still on offer.
   function messageNode(message, isLast, bot, isEnd) {
     if (message.hidden) return runChipNode(message);
@@ -760,6 +848,7 @@
       if (message.text) wrap.appendChild(el('div', 'bubble', message.text));
       return wrap;
     }
+    if (message.from) return teammateNode(message); // a teammate's answer, saved with the id of the teammate
     const wrap = el('div', 'msg assistant');
     const reply = el('div', 'reply');
     reply.appendChild(avatar(bot, 'mark'));
@@ -846,6 +935,7 @@
       state.chatId = id;
       state.draftModel = '';
       state.botId = chatBotId(chat);
+      state.teamId = chat.team || ''; // a team's chat opens the team's view
       clearPending();
       setChrome();
       renderThread(false);
@@ -859,11 +949,13 @@
     }
   }
 
-  function showEmpty(botId) {
+  // A clean page for a bot, or for a team when teamId is given: botId is the team's lead then.
+  function showEmpty(botId, teamId) {
     flushDraft(); // the text typed for the chat being left stays with it
     state.chat = null;
     state.chatId = null;
     state.botId = botId;
+    state.teamId = teamId || '';
     state.draftModel = '';
     clearPending();
     setChrome();
@@ -872,12 +964,12 @@
   }
 
   async function selectBot(id) {
-    if (id === currentBot().id) {
+    if (!state.teamId && id === currentBot().id) {
       closeSidebarOnNarrow();
       return;
     }
     if (refuseWhileBusy()) return;
-    const newest = state.chats.find((c) => chatBotId(c) === id);
+    const newest = state.chats.find((c) => !c.team && chatBotId(c) === id);
     if (newest) {
       await openChat(newest.id);
     } else {
@@ -887,16 +979,37 @@
     }
   }
 
+  // A team's button: its newest chat, or a clean page led by its first bot when it has no chat yet.
+  async function selectTeam(id) {
+    const team = teamById(id);
+    if (!team) return;
+    if (state.teamId === id) {
+      closeSidebarOnNarrow();
+      return;
+    }
+    if (refuseWhileBusy()) return;
+    const newest = state.chats.find((c) => c.team === id);
+    if (newest) {
+      await openChat(newest.id);
+    } else {
+      showEmpty(team.bots[0], id);
+      closeSidebarOnNarrow();
+      $('#input').focus();
+    }
+  }
+
   // "New chat" is a clean page. The chat is saved with its first message, so empty
   // chats never pile up.
   function startNewChat() {
     if (refuseWhileBusy()) return;
-    if (state.chat) showEmpty(currentBot().id);
+    if (state.chat) showEmpty(currentBot().id, state.teamId);
     closeSidebarOnNarrow();
     $('#input').focus();
   }
 
   async function createChat() {
+    const team = currentTeam();
+    if (team) return createTeamChat(team);
     const bot = currentBot();
     const body = { botId: bot.id };
     if (state.draftModel) body.model = state.draftModel;
@@ -909,6 +1022,25 @@
     setChrome();
   }
 
+  // The server makes a team's chat, led by the team's first bot on that bot's model. A model picked on the clean page
+  // is set on the new chat afterwards, because the server does not take a model when it makes the chat.
+  async function createTeamChat(team) {
+    let chat = await api('/api/teams/' + team.id + '/chats', 'POST', {});
+    if (state.draftModel && state.draftModel !== chat.model) {
+      try {
+        chat = await api('/api/chats/' + chat.id + '/update', 'POST', { model: state.draftModel });
+      } catch (err) {
+        toast(err.message); // the chat is made anyway, on the lead's model
+      }
+    }
+    state.chat = chat;
+    state.chatId = chat.id;
+    state.botId = chat.botId;
+    state.draftModel = '';
+    await loadChats();
+    setChrome();
+  }
+
   async function deleteChat(chat) {
     const ok = await confirmBox('Delete "' + (chat.title || 'New chat') + '"? Its messages and images are removed from this PC.', 'Delete');
     if (!ok) return;
@@ -916,7 +1048,7 @@
       await api('/api/chats/' + chat.id + '/delete', 'POST', {});
       forgetDraft(chat.id);
       forgetIntro(chat.id);
-      if (state.chatId === chat.id) showEmpty(chatBotId(chat));
+      if (state.chatId === chat.id) showEmpty(chatBotId(chat), chat.team || '');
       await loadChats();
     } catch (err) {
       toast(err.message);
@@ -965,7 +1097,8 @@
     $('#empty').hidden = true;
     keepScrolled(true);
     return {
-      chatId: state.chat.id, botId: currentBot().id, wrap: node.wrap, body: node.body, md: null, text: '', frame: 0,
+      chatId: state.chat.id, botId: currentBot().id, teamId: state.chat.team || '', wrap: node.wrap, body: node.body,
+      md: null, text: '', frame: 0,
       done: false, started: false, toolRow: null, ended: null,
     };
   }
@@ -1112,6 +1245,18 @@
     $('#etaTime').textContent = eta > elapsed ? 'Expected by ' + clockText(Date.now() + (eta - elapsed)) : '';
   }
 
+  // A teammate's answer comes in the middle of the lead's reply. Its card goes above the lead's pass, the way the saved
+  // chat keeps it: the teammate's message is saved at the hand-off, and the lead's own message at the end of the pass.
+  function addHandoffCard(turn, event) {
+    const inner = threadInner();
+    // A card for a chat that is not on screen waits there: the saved chat shows it when the chat is opened.
+    if (!inner || state.chatId !== turn.chatId) return;
+    const card = teammateNode({ text: event.text, from: event.from, from_name: event.name });
+    if (turn.wrap && turn.wrap.parentNode === inner) inner.insertBefore(card, turn.wrap);
+    else inner.appendChild(card);
+    keepScrolled(false);
+  }
+
   function onEvent(turn, event) {
     if (turn.done) return;
     const mood = orbForEvent(event);
@@ -1134,6 +1279,8 @@
         state.chat.todos = event.todos;
         renderTodos();
       }
+    } else if (event.t === 'handoff') {
+      addHandoffCard(turn, event);
     } else if (event.t === 'tool') {
       addToolChip(turn, event);
     } else if (event.t === 'auto') {
@@ -1150,10 +1297,11 @@
     }
   }
 
-  function setBusy(busy, botId, chatId) {
+  function setBusy(busy, botId, chatId, teamId) {
     state.busy = busy;
     state.busyBotId = busy ? botId : null;
     state.busyChatId = busy ? chatId : null;
+    state.busyTeamId = busy && teamId ? teamId : null;
     // A new run starts "thinking" and takes away any "done" left from the last one. A run that ends goes idle, but a
     // "done" or a problem stays on the orb until the next run starts.
     if (busy) setOrb('thinking', chatId);
@@ -1171,6 +1319,7 @@
       state.notch.tick = setInterval(() => { renderNotch(); renderRun(); }, 1000);
     }
     renderBots();
+    renderTeams();
     renderTodos();
     renderNotch();
     renderRun();
@@ -1222,7 +1371,7 @@
     switch (event.t) {
       case 'start': return 'thinking';
       case 'delta': return 'writing';
-      case 'work': case 'tool': case 'auto': return 'working';
+      case 'work': case 'tool': case 'auto': case 'handoff': return 'working';
       case 'error': return 'problem';
       case 'stopped': return 'idle';
       default: return '';
@@ -1280,7 +1429,7 @@
   }
 
   async function runTurn(turn, payload) {
-    setBusy(true, turn.botId, turn.chatId);
+    setBusy(true, turn.botId, turn.chatId, turn.teamId);
     state.turn = turn;
     state.controller = new AbortController();
     let started = false;
@@ -1420,6 +1569,7 @@
     if (state.busy || !state.chat) return;
     const messages = state.chat.messages;
     if (!messages.length || messages[messages.length - 1].role !== 'assistant') return;
+    if (messages[messages.length - 1].from) return; // a teammate's answer is kept; only the lead's reply is redone
     if (keyMissing()) return;
     messages.pop();
     const turn = startTurnUI(false);
@@ -1480,7 +1630,7 @@
 
   // ---- drafts: what is typed and not sent is kept per chat (or per bot, for a chat not made yet) until it is sent
   function draftKey() {
-    return state.chat ? state.chat.id : 'new:' + currentBot().id;
+    return state.chat ? state.chat.id : 'new:' + (state.teamId || currentBot().id);
   }
 
   function readDrafts() {
@@ -1588,7 +1738,7 @@
       return;
     }
     waitForIntro(chat.id);
-    if (!state.busy && !state.chat && state.botId === bot.id) {
+    if (!state.busy && !state.chat && !state.teamId && state.botId === bot.id) {
       state.chat = chat;
       state.chatId = chat.id;
       state.draftModel = '';
@@ -2512,11 +2662,173 @@
     if (showing) showEmpty(LIGHTNING_ID);
     await loadChats().catch(() => {});
     if (showing) {
-      const newest = state.chats.find((c) => chatBotId(c) === LIGHTNING_ID);
+      const newest = state.chats.find((c) => !c.team && chatBotId(c) === LIGHTNING_ID);
       if (newest) await openChat(newest.id);
     }
     renderBots();
     toast('Deleted ' + bot.name + '.');
+  }
+
+  // ---- teams: the team editor, in the bot editor's style. web/teams.js checks a team the way the server does, before
+  // anything is sent; the server checks it again.
+  function editCurrent() {
+    const team = currentTeam();
+    if (team) openTeamEditor(team);
+    else openBotEditor(currentBot());
+  }
+
+  function openTeamEditor(team) {
+    state.teamEditing = { id: team ? team.id : null };
+    $('#team-title').textContent = team ? 'Edit ' + team.name : 'New team';
+    $('#team-name').value = team ? team.name : '';
+    $('#team-delete').hidden = !team;
+    $('#team-save').textContent = team ? 'Save' : 'Create team';
+    $('#team-hint').hidden = !state.bots.some((bot) => TEAMS.consoleBot(bot));
+    fillTeamLead(team);
+    fillTeamMates(team);
+    setNote('#team-msg', '');
+    $('#team-editor').hidden = false;
+    $('#team-editor .modal-card').scrollTop = 0;
+    closeSidebarOnNarrow();
+    setTimeout(() => $('#team-name').focus(), 30);
+  }
+
+  function closeTeamEditor() {
+    $('#team-editor').hidden = true;
+    state.teamEditing = null;
+    $('#input').focus();
+  }
+
+  // The lead is picked from every bot. A bot with its Console agent on is listed, but it cannot be picked.
+  function fillTeamLead(team) {
+    const select = $('#team-lead');
+    select.textContent = '';
+    for (const bot of state.bots) {
+      const onConsole = TEAMS.consoleBot(bot);
+      const option = el('option', '', bot.name + (onConsole ? ' (Console agent)' : ''));
+      option.value = bot.id;
+      option.disabled = onConsole;
+      select.appendChild(option);
+    }
+    const first = state.bots.find((bot) => !TEAMS.consoleBot(bot));
+    if (team) select.value = team.bots[0];
+    else if (first) select.value = first.id;
+  }
+
+  // One row per bot for the teammates. The lead's row is hidden, since the lead is not a teammate. A bot whose Console
+  // agent is on has its row off, with a hint under its name.
+  function fillTeamMates(team) {
+    const box = $('#team-mates');
+    const teammates = team ? team.bots.slice(1) : [];
+    box.textContent = '';
+    for (const bot of state.bots) {
+      const row = el('label', 'tick team-mate');
+      const input = el('input');
+      input.type = 'checkbox';
+      input.value = bot.id;
+      input.checked = teammates.indexOf(bot.id) !== -1;
+      row.append(input, el('span', '', bot.name));
+      if (TEAMS.consoleBot(bot)) {
+        row.appendChild(el('span', 'mate-hint muted small', 'Its Console agent is on. Turn that off to join.'));
+      }
+      box.appendChild(row);
+    }
+    syncTeamMates();
+  }
+
+  // The teammates ticked, without the lead.
+  function checkedMateIds() {
+    const lead = $('#team-lead').value;
+    return Array.from($('#team-mates').querySelectorAll('input:checked'))
+      .map((input) => input.value)
+      .filter((id) => id !== lead);
+  }
+
+  // Keeps the rows and the count in step: the lead's row is hidden, a Console bot cannot be ticked, and once the team
+  // has its most bots no other bot can be ticked.
+  function syncTeamMates() {
+    const lead = $('#team-lead').value;
+    const count = 1 + checkedMateIds().length;
+    const full = count >= TEAMS.BOTS_MAX;
+    for (const row of $('#team-mates').querySelectorAll('.team-mate')) {
+      const input = row.querySelector('input');
+      row.hidden = input.value === lead;
+      input.disabled = TEAMS.consoleBot(botById(input.value)) || (!input.checked && full);
+    }
+    $('#team-count').textContent = count + ' of ' + TEAMS.BOTS_MAX + ' bots';
+  }
+
+  // A new lead comes out of the teammates, so no bot is in the team twice.
+  function onTeamLeadChange() {
+    const lead = $('#team-lead').value;
+    for (const input of $('#team-mates').querySelectorAll('input')) {
+      if (input.value === lead) input.checked = false;
+    }
+    syncTeamMates();
+  }
+
+  async function saveTeam() {
+    const editing = state.teamEditing;
+    if (!editing) return;
+    const form = {
+      name: $('#team-name').value,
+      bots: [$('#team-lead').value].concat(checkedMateIds()),
+      bots_meta: state.bots,
+    };
+    const check = TEAMS.validateTeamForm(form);
+    if (!check.ok) {
+      setNote('#team-msg', check.message, 'err');
+      return;
+    }
+    const body = { name: TEAMS.trimText(form.name), bots: form.bots };
+    $('#team-save').disabled = true;
+    try {
+      const saved = editing.id
+        ? await api('/api/teams/' + editing.id + '/update', 'POST', body)
+        : await api('/api/teams', 'POST', body);
+      state.teams = editing.id
+        ? state.teams.map((t) => (t.id === saved.id ? saved : t))
+        : state.teams.concat([saved]);
+      closeTeamEditor();
+      if (!editing.id && !state.busy) showEmpty(saved.bots[0], saved.id);
+      else setChrome();
+      toast(editing.id ? 'Saved ' + saved.name + '.' : saved.name + ' is ready.');
+    } catch (err) {
+      setNote('#team-msg', err.status === 404 ? 'That team no longer exists.' : err.message, 'err');
+    } finally {
+      $('#team-save').disabled = false;
+    }
+  }
+
+  // Deleting a team takes its chats with it. The server refuses while a reply in one of them is still being written.
+  async function deleteTeam() {
+    const editing = state.teamEditing;
+    const team = editing && editing.id ? teamById(editing.id) : null;
+    if (!team) return;
+    const teamChats = state.chats.filter((c) => c.team === team.id);
+    const what = teamChats.length === 0 ? 'It has no chats.' :
+      'Its ' + (teamChats.length === 1 ? 'chat is' : teamChats.length + ' chats are') + ' removed from this PC too.';
+    const ok = await confirmBox('Delete the team "' + team.name + '"? ' + what, 'Delete team');
+    if (!ok) return;
+    const showing = state.teamId === team.id;
+    try {
+      await api('/api/teams/' + team.id + '/delete', 'POST', {});
+    } catch (err) {
+      setNote('#team-msg', err.status === 404 ? 'That team no longer exists.' : err.message, 'err');
+      return;
+    }
+    // The team's chats are gone, so their drafts and waiting introductions go with them.
+    for (const chat of teamChats) {
+      forgetDraft(chat.id);
+      forgetIntro(chat.id);
+    }
+    forgetDraft('new:' + team.id);
+    state.teams = state.teams.filter((t) => t.id !== team.id);
+    closeTeamEditor();
+    await loadChats().catch(() => {});
+    if (showing) showEmpty(team.bots[0]);
+    else setChrome();
+    toast('Deleted ' + team.name + '.');
   }
 
   // ---- title rename
@@ -3158,7 +3470,8 @@
     if (!wide.matches) $('#app').classList.remove('side-open');
   }
 
-  const anyModalOpen = () => !$('#settings').hidden || !$('#bot-editor').hidden || !$('#confirm').hidden;
+  const anyModalOpen = () => !$('#settings').hidden || !$('#bot-editor').hidden || !$('#team-editor').hidden ||
+    !$('#confirm').hidden;
 
   function hasFiles(event) {
     return Array.from((event.dataTransfer && event.dataTransfer.types) || []).indexOf('Files') !== -1;
@@ -3187,20 +3500,22 @@
   function bindEvents() {
     $('#new-chat').addEventListener('click', startNewChat);
     $('#new-bot').addEventListener('click', () => openBotEditor(null));
-    $('#head-bot').addEventListener('click', () => openBotEditor(currentBot()));
-    $('#panel-edit').addEventListener('click', () => openBotEditor(currentBot()));
+    $('#new-team').addEventListener('click', () => openTeamEditor(null));
+    $('#head-bot').addEventListener('click', editCurrent);
+    $('#panel-edit').addEventListener('click', editCurrent);
     $('#search').addEventListener('input', renderChats);
     $('#btn-sidebar').addEventListener('click', toggleSidebar);
     $('#btn-settings').addEventListener('click', () => openSettings());
 
-    // Names of the bots, shown next to the rail.
-    const rail = $('#bot-list');
+    // Names of the bots and the teams, shown next to the rail. Both kinds of button carry the bot-btn class.
     const tipTarget = (event) => event.target.closest && event.target.closest('.bot-btn');
-    rail.addEventListener('mouseover', (event) => { const t = tipTarget(event); if (t) showTip(t); });
-    rail.addEventListener('mouseout', (event) => { if (tipTarget(event)) hideTip(); });
-    rail.addEventListener('focusin', (event) => { const t = tipTarget(event); if (t) showTip(t); });
-    rail.addEventListener('focusout', hideTip);
-    rail.addEventListener('scroll', hideTip);
+    for (const rail of [$('#bot-list'), $('#team-list')]) {
+      rail.addEventListener('mouseover', (event) => { const t = tipTarget(event); if (t) showTip(t); });
+      rail.addEventListener('mouseout', (event) => { if (tipTarget(event)) hideTip(); });
+      rail.addEventListener('focusin', (event) => { const t = tipTarget(event); if (t) showTip(t); });
+      rail.addEventListener('focusout', hideTip);
+      rail.addEventListener('scroll', hideTip);
+    }
 
     for (const tab of document.querySelectorAll('.tab')) tab.addEventListener('click', () => showTab(tab.dataset.tab));
 
@@ -3346,6 +3661,21 @@
     $('#bot-save').addEventListener('click', saveBot);
     $('#bot-delete').addEventListener('click', deleteBot);
 
+    // The team editor closes only on its buttons too, and its controls are wired here.
+    $('#team-editor').addEventListener('click', (event) => {
+      if (event.target.closest('[data-close]')) closeTeamEditor();
+    });
+    $('#team-name').addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        saveTeam();
+      }
+    });
+    $('#team-lead').addEventListener('change', onTeamLeadChange);
+    $('#team-mates').addEventListener('change', syncTeamMates);
+    $('#team-save').addEventListener('click', saveTeam);
+    $('#team-delete').addEventListener('click', deleteTeam);
+
     // Bot tools, sound, and the Console and notes controls. The tool limits match the server's, so the form cannot
     // ask for more than the server allows.
     const command = $('#toolsTestCommand');
@@ -3372,6 +3702,8 @@
         $('#confirm-cancel').click();
       } else if (!$('#bot-editor').hidden) {
         closeBotEditor();
+      } else if (!$('#team-editor').hidden) {
+        closeTeamEditor();
       } else if (!$('#settings').hidden) {
         closeSettings();
       } else if (state.notch.open) {
@@ -3403,6 +3735,7 @@
       state.colors = info.colors;
       state.icons = info.icons;
       state.bots = info.bots;
+      state.teams = info.teams || [];
       $('#about').textContent = 'Aether ' + info.version;
       state.update = info.update;
       fillModels();

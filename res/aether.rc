@@ -14,6 +14,8 @@ IDR_ORBJS      RCDATA "../web/orb.js"
 IDR_WORKJS     RCDATA "../web/work.js"
 IDR_EFFECTSJS  RCDATA "../web/effects.js"
 IDR_EFFECTSCSS RCDATA "../web/effects.css"
+IDR_TEAMSJS    RCDATA "../web/teams.js"
+IDR_TEAMSCSS   RCDATA "../web/teams.css"
 IDR_LIGHTNING  RCDATA "../presets/lightning.txt"
 IDR_LOADER     RCDATA "../third_party/WebView2Loader.dll"
 

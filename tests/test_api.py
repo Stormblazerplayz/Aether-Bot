@@ -20,7 +20,7 @@ import time
 import unittest
 from pathlib import Path
 
-from tests.fake_anthropic import NEXT_INLINE, TODO_INLINE, UTF8_TEXT, FakeAnthropic
+from tests.fake_anthropic import NEXT_INLINE, TODO_INLINE, UTF8_TEXT, TEAM_ANSWER, TEAM_CUT, TEAM_FINAL, FakeAnthropic
 from tests.fake_github import FakeGitHub
 from tests.fake_ollama import FakeOllama
 
@@ -2021,22 +2021,23 @@ class AssetTests(ServerCase):
     key = False
 
     def test_each_script_and_style_is_served_with_its_type(self):
-        for name in ["app.js", "lib.js", "icons.js", "sounds.js", "orb.js", "work.js", "effects.js"]:
+        for name in ["app.js", "lib.js", "icons.js", "sounds.js", "orb.js", "work.js", "effects.js", "teams.js"]:
             status, headers, data = self.app.request("GET", "/static/" + name, token=False)
             self.assertEqual((status, headers["content-type"]), (200, SCRIPT_TYPE), name)
             self.assertEqual(data, (ROOT / "web" / name).read_bytes(), name + " matches web/")
-        status, headers, data = self.app.request("GET", "/static/effects.css", token=False)
-        self.assertEqual((status, headers["content-type"]), (200, STYLE_TYPE))
-        self.assertEqual(data, (ROOT / "web" / "effects.css").read_bytes(), "effects.css matches web/")
+        for name in ["effects.css", "teams.css"]:
+            status, headers, data = self.app.request("GET", "/static/" + name, token=False)
+            self.assertEqual((status, headers["content-type"]), (200, STYLE_TYPE), name)
+            self.assertEqual(data, (ROOT / "web" / name).read_bytes(), name + " matches web/")
         self.assertEqual(self.app.request("GET", "/static/missing.js", token=False)[0], 404)
 
     def test_the_page_has_the_token_and_its_files_in_order(self):
         page = self.app.page[2].decode()
         self.assertEqual(re.findall(r'name="aether-token" content="([^"]+)"', page), [self.app.token])
-        self.assertEqual(re.findall(r'<link rel="stylesheet" href="/static/([\w.]+)">', page)[:2],
-                         ["styles.css", "effects.css"])
+        self.assertEqual(re.findall(r'<link rel="stylesheet" href="/static/([\w.]+)">', page)[:3],
+                         ["styles.css", "effects.css", "teams.css"])
         self.assertEqual(re.findall(r'<script src="/static/([\w.]+)"></script>', page),
-                         ["lib.js", "icons.js", "sounds.js", "orb.js", "work.js", "effects.js", "app.js"])
+                         ["lib.js", "icons.js", "sounds.js", "orb.js", "work.js", "effects.js", "teams.js", "app.js"])
         self.assertLess(page.index("effects.css"), page.index("</head>"))
 
 
@@ -2755,6 +2756,303 @@ class OfflineTests(unittest.TestCase):
             self.assertEqual([m["text"] for m in saved["messages"]], ["remember me", "You said: remember me."])
         finally:
             again.close()
+
+
+CONSOLE_ON = {"on": True, "agentId": "agent_011CZxLightning", "environmentId": "env_011CZxCloud",
+              "agentName": "Lightning"}  # a bot that answers through the Console, which a team refuses
+CONSOLE_TEXT = "%s answers through a Console agent, which cannot join a team. Turn that off first."
+COUNT_TEXT = "A team needs 2 to 5 bots: the lead and 1 to 4 teammates."
+SAME_NAME_TEXT = "Two bots in the team have the same name: %s. Rename one of them first."
+
+
+def make_bot(app, name, **fields):
+    status, bot = app.post("/api/bots", dict({"name": name, "instructions": "Do the work."}, **fields))
+    assert status == 200, bot
+    return bot
+
+
+def make_team(app, name, bots):
+    status, team = app.post("/api/teams", {"name": name, "bots": [bot["id"] for bot in bots]})
+    assert status == 200, team
+    return team
+
+
+def team_row(rows, team_id):
+    return next(row for row in rows if row["id"] == team_id)
+
+
+def tool_results(events):
+    """(label, ok) of each tool block the reply ran, in order."""
+    return [(e["label"], e["ok"]) for e in events if e["t"] == "tool"]
+
+
+class TeamRouteTests(ServerCase):
+    """The team routes: what they keep, and the exact text when they refuse."""
+
+    def crew(self):
+        """Four bots for a team, the lead first."""
+        return [make_bot(self.app, name) for name in ["Nora", "Ada", "Cy", "Lena"]]
+
+    def test_create_list_and_state_show_the_team(self):
+        app = self.app
+        bots = self.crew()
+        team = make_team(app, "Crew", bots)
+        self.assertTrue(team["id"].startswith("team_"))
+        self.assertEqual((team["name"], team["bots"]), ("Crew", [bot["id"] for bot in bots]))
+        status, listed = app.get("/api/teams")
+        self.assertEqual(status, 200)
+        self.assertEqual(team_row(listed["teams"], team["id"])["bots"], team["bots"])
+        status, state = app.get("/api/state")
+        self.assertEqual(status, 200)
+        self.assertEqual(team_row(state["teams"], team["id"])["name"], "Crew")
+
+    def test_update_changes_the_name_and_the_bots(self):
+        app = self.app
+        nora, ada, cy, lena = self.crew()
+        team = make_team(app, "Crew", [nora, ada, cy])
+        status, body = app.post("/api/teams/%s/update" % team["id"],
+                                {"name": "Crew two", "bots": [nora["id"], lena["id"], cy["id"]]})
+        self.assertEqual(status, 200, body)
+        # The change is read back from the list, so the test does not depend on what the update answers with.
+        status, listed = app.get("/api/teams")
+        row = team_row(listed["teams"], team["id"])
+        self.assertEqual((row["name"], row["bots"]), ("Crew two", [nora["id"], lena["id"], cy["id"]]))
+        status, body = app.post("/api/teams/team_000000000000/update", {"name": "Nobody"})
+        self.assertEqual((status, body["code"], body["error"]), (404, "not_found", "That item no longer exists."))
+
+    def test_bad_names_and_bots_get_the_exact_text(self):
+        app = self.app
+        nora, ada, cy, lena = self.crew()
+        ids = [nora["id"], ada["id"], cy["id"], lena["id"]]
+        cases = [
+            ("", ids, "Give the team a name."),
+            ("   ", ids, "Give the team a name."),
+            ("x" * 41, ids, "The team name can be at most 40 characters. Shorten it."),
+            ("Bad\tname", ids, "The team name cannot contain control characters. Remove them."),
+            ("Crew", [nora["id"]], COUNT_TEXT),
+            ("Crew", ids + [ada["id"], cy["id"]], COUNT_TEXT),
+            ("Crew", [nora["id"], nora["id"]], "Each bot can be in the team only once. Pick each bot once."),
+            ("Crew", [nora["id"], "0" * 31 + "9"], "That bot no longer exists. Pick the bots again."),
+        ]
+        for name, bots, text in cases:
+            status, body = app.post("/api/teams", {"name": name, "bots": bots})
+            self.assertEqual((status, body.get("error")), (400, text), repr(name))
+        # The edges are accepted: a 40-character name, and five bots (the lead and four teammates).
+        status, body = app.post("/api/teams", {"name": "n" * 40, "bots": ids})
+        self.assertEqual(status, 200, body)
+        five = make_bot(app, "Max")
+        status, team = app.post("/api/teams", {"name": "Five", "bots": ids + [five["id"]]})
+        self.assertEqual(status, 200, team)
+        status, body = app.post("/api/teams/%s/update" % team["id"], {"bots": [nora["id"]]})
+        self.assertEqual((status, body["error"]), (400, COUNT_TEXT))
+
+    def test_a_console_bot_cannot_join_a_team(self):
+        app = self.app
+        nora, ada, cy, lena = self.crew()
+        pia = make_bot(app, "Pia", consoleAgent=CONSOLE_ON)
+        status, body = app.post("/api/teams", {"name": "Crew", "bots": [nora["id"], pia["id"]]})
+        self.assertEqual((status, body["error"]), (400, CONSOLE_TEXT % "Pia"))
+        # A bot already in a team cannot switch its Console on either.
+        make_team(app, "Crew", [nora, ada, cy])
+        status, body = app.post("/api/bots/%s/update" % cy["id"], {"consoleAgent": CONSOLE_ON})
+        self.assertEqual((status, body["error"]), (400, CONSOLE_TEXT % "Cy"))
+
+    def test_a_bot_in_a_team_cannot_be_deleted(self):
+        app = self.app
+        nora, ada, cy, lena = self.crew()
+        make_team(app, "Crew", [nora, ada, cy, lena])
+        status, body = app.post("/api/bots/%s/delete" % ada["id"])
+        self.assertEqual((status, body["code"], body["error"]),
+                         (409, "conflict", "Ada is in a team. Take it out of the team first."))
+        status, state = app.get("/api/state")
+        self.assertIn(ada["id"], [bot["id"] for bot in state["bots"]])
+
+    def test_delete_removes_the_team_and_its_chats(self):
+        app = self.app
+        nora, ada, cy, lena = self.crew()
+        team = make_team(app, "Crew", [nora, ada, cy, lena])
+        status, chat = app.post("/api/teams/%s/chats" % team["id"], {})
+        self.assertEqual(status, 200, chat)
+        status, body = app.post("/api/teams/%s/delete" % team["id"])
+        self.assertEqual((status, body), (200, {"ok": True, "deletedChats": 1}))
+        self.assertEqual(app.get("/api/chats/" + chat["id"])[0], 404)
+        status, body = app.post("/api/teams/%s/delete" % team["id"])
+        self.assertEqual((status, body["code"]), (404, "not_found"))
+
+    def test_a_team_chat_is_led_by_the_first_bot(self):
+        app = self.app
+        nora, ada, cy, lena = self.crew()
+        team = make_team(app, "Crew", [nora, ada, cy, lena])
+        status, chat = app.post("/api/teams/%s/chats" % team["id"], {})
+        self.assertEqual(status, 200, chat)
+        self.assertEqual((chat["team"], chat["botId"], chat["model"]), (team["id"], nora["id"], nora["model"]))
+        self.assertEqual(app.chat(app.new_chat())["team"], "")
+
+    def test_a_team_cannot_be_deleted_while_a_reply_runs(self):
+        app = self.app
+        nora, ada, cy, lena = self.crew()
+        team = make_team(app, "Crew", [nora, ada, cy, lena])
+        status, chat = app.post("/api/teams/%s/chats" % team["id"], {})
+        self.assertEqual(status, 200, chat)
+        fake.rearm()
+        conn, res = app.open_stream(chat["id"], {"text": "[hold] busy"})
+        try:
+            self.assertEqual(json.loads(res.readline())["t"], "start")
+            status, body = app.post("/api/teams/%s/delete" % team["id"])
+            self.assertEqual((status, body["code"], body["error"]),
+                             (409, "busy", "A reply is still running in this team. Stop it first."))
+        finally:
+            fake.release()  # so the held reply ends even when an assertion above failed
+            res.read()
+            conn.close()
+        status, body = app.post("/api/teams/%s/delete" % team["id"])
+        self.assertEqual((status, body["deletedChats"]), (200, 1))
+
+    def test_two_bots_with_one_name_cannot_share_a_team(self):
+        app = self.app
+        nora, ada, cy, lena = self.crew()
+        twin = make_bot(app, "ADA")
+        status, body = app.post("/api/teams", {"name": "Crew", "bots": [nora["id"], ada["id"], twin["id"]]})
+        self.assertEqual((status, body.get("error")), (400, SAME_NAME_TEXT % "ADA"))
+        # The rule is for the bots of one team: the twin may join another team with other bots.
+        status, body = app.post("/api/teams", {"name": "Crew", "bots": [nora["id"], ada["id"], cy["id"]]})
+        self.assertEqual(status, 200, body)
+        status, body = app.post("/api/teams", {"name": "Other", "bots": [twin["id"], lena["id"]]})
+        self.assertEqual(status, 200, body)
+
+    def test_a_rename_cannot_take_a_teammates_name(self):
+        app = self.app
+        nora, ada, cy, lena = self.crew()
+        team = make_team(app, "Crew", [nora, ada, cy])
+        # The name is cleaned first, so the spaces at its ends do not hide the clash, and neither does a capital.
+        status, body = app.post("/api/bots/%s/update" % cy["id"], {"name": "  Ada  "})
+        self.assertEqual((status, body.get("error")), (400, SAME_NAME_TEXT % "Ada"))
+        status, body = app.post("/api/bots/%s/update" % cy["id"], {"name": "ADA"})
+        self.assertEqual((status, body.get("error")), (400, SAME_NAME_TEXT % "ADA"))
+        status, state = app.get("/api/state")
+        self.assertEqual(status, 200)
+        names = {bot["id"]: bot["name"] for bot in state["bots"]}
+        self.assertEqual(names[cy["id"]], "Cy")  # a refused rename changes nothing
+        # A bot outside the team may take the name, and a team member may take a new one.
+        status, body = app.post("/api/bots/%s/update" % lena["id"], {"name": "Ada"})
+        self.assertEqual(status, 200, body)
+        status, body = app.post("/api/bots/%s/update" % cy["id"], {"name": "Cyrus"})
+        self.assertEqual((status, body.get("name")), (200, "Cyrus"))
+        status, listed = app.get("/api/teams")
+        self.assertEqual(team_row(listed["teams"], team["id"])["bots"], team["bots"])
+
+
+class TeamTurnTests(ServerCase):
+    """A team's reply. The fake Claude is the lead and the Claude teammates; Lena is local and Ollama is not there."""
+
+    @classmethod
+    def setUpClass(cls):
+        # Nothing listens on this port, so Lena's answer is the reason that Ollama is not running.
+        cls.env = {"AETHER_OLLAMA_BASE": "http://127.0.0.1:%d" % free_port()}
+        super().setUpClass()
+        app = cls.app
+        cls.nora = make_bot(app, "Nora", instructions="Lead the team.\nKeep the answer short.")
+        cls.ada = make_bot(app, "Ada", instructions="Adds numbers and checks them.\nShow the working.")
+        cls.cy = make_bot(app, "Cy", instructions="Checks the answers.")
+        cls.lena = make_bot(app, "Lena", model="local:qwen3:4b", instructions="Writes short notes.")
+        cls.team = make_team(app, "Crew", [cls.nora, cls.ada, cls.cy, cls.lena])
+
+    def reply(self, text):
+        """Says text in a new team chat. Returns the chat id, the events, and the requests the fake Claude got."""
+        status, chat = self.app.post("/api/teams/%s/chats" % self.team["id"], {})
+        assert status == 200, chat
+        before = len(fake.calls)
+        events = self.app.ask(chat["id"], text)
+        return chat["id"], events, fake.calls[before:]
+
+    def saved_mates(self, chat_id):
+        """The teammates' answers saved in a chat, as (from, from_name, role, text)."""
+        return [(m["from"], m["from_name"], m["role"], m["text"])
+                for m in self.app.chat(chat_id)["messages"] if m.get("from")]
+
+    def test_the_lead_hands_a_task_to_ada_and_writes_the_answer(self):
+        chat, events, calls = self.reply("[team-ada] Add 40 and 2.")
+        self.assertEqual(len(calls), 3)  # the lead, then Ada, then the lead's last pass
+        lead = calls[0]["system"]
+        self.assertIn('The team is "Crew". You lead it. Your teammates are:\n'
+                      '- Ada: Adds numbers and checks them.\n', lead)
+        self.assertIn("\nname: hand_off\nto: Ada\n---\n", lead)
+        self.assertIn("When the team's work is done, write the final answer", lead)
+        self.assertEqual(calls[1]["text"], "Nora hands you this task:\n\n[team-task] Add 40 and 2.")
+        self.assertIn("You answer for Nora in the team Crew. Give your part of the work only, in plain words.",
+                      calls[1]["system"])
+        self.assertIn("Tool results:\n[1] hand_off Ada: ok\nAda answered:\n" + TEAM_ANSWER, calls[2]["text"])
+        self.assertEqual(tool_results(events), [("hand_off Ada", True)])
+        handoffs = [e for e in events if e["t"] == "handoff"]
+        self.assertEqual([(e["from"], e["name"], e["text"]) for e in handoffs],
+                         [(self.ada["id"], "Ada", TEAM_ANSWER)])
+        self.assertEqual(self.saved_mates(chat), [(self.ada["id"], "Ada", "assistant", TEAM_ANSWER)])
+        # The lead's last pass is saved after Ada's answer, and it is the lead's own message (no "from").
+        last = self.app.chat(chat)["messages"][-1]
+        self.assertEqual((last["text"], last.get("from")), (TEAM_FINAL, None))
+        self.assertEqual(kinds_of(events)[-1], "done")
+
+    def test_a_teammate_name_matches_without_regard_to_case(self):
+        chat, events, _ = self.reply("[team-cy] Check the sum.")
+        self.assertEqual(tool_results(events), [("hand_off Cy", True)])
+        self.assertEqual([row[1:] for row in self.saved_mates(chat)], [("Cy", "assistant", TEAM_ANSWER)])
+
+    def test_a_fourth_hand_off_in_one_message_gets_the_exact_refusal(self):
+        chat, events, calls = self.reply("[team-four] Add 40 and 2, four times.")
+        self.assertEqual(tool_results(events), [("hand_off Ada", True)] * 3 + [("hand_off", False)])
+        self.assertEqual(len(self.saved_mates(chat)), 3)
+        self.assertIn("[4] hand_off: failed\nYou can hand off at most 3 tasks in one message. "
+                      "Do the rest in your next message.", calls[-1]["text"])
+
+    def test_an_unknown_teammate_gets_the_exact_text_and_nobody_answers(self):
+        chat, events, calls = self.reply("[team-zed] Ask Zed.")
+        self.assertEqual(len(calls), 2)  # the lead's two passes, and no teammate
+        self.assertEqual(tool_results(events), [("hand_off", False)])
+        self.assertIn("[1] hand_off: failed\nThere is no teammate called Zed. Teammates: Ada, Cy, Lena.",
+                      calls[-1]["text"])
+        self.assertEqual(self.saved_mates(chat), [])
+
+    def test_a_local_teammate_without_ollama_gives_the_reason_to_the_lead(self):
+        chat, events, calls = self.reply("[team-lena] Write a short note.")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(tool_results(events), [("hand_off Lena", False)])
+        self.assertIn("[1] hand_off Lena: failed\nLena could not answer: Ollama is not running. "
+                      "Open Settings, then Local AI, to start it.", calls[-1]["text"])
+        self.assertEqual(self.saved_mates(chat), [])
+
+    def test_a_task_of_2000_characters_is_handed_off_and_2001_is_refused(self):
+        _, events, calls = self.reply("[team-edge] A long task.")
+        self.assertEqual(len(calls[1]["text"].split("\n\n", 1)[1]), 2000)
+        self.assertEqual(tool_results(events), [("hand_off Ada", True)])
+        _, events, calls = self.reply("[team-over] A longer task.")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(tool_results(events), [("hand_off", False)])
+        self.assertIn("[1] hand_off: failed\nThe task is longer than 2000 characters. Make it shorter.",
+                      calls[-1]["text"])
+
+    def test_an_answer_over_4000_characters_is_cut_in_the_chat_and_for_the_lead(self):
+        chat, events, calls = self.reply("[team-cut] Write a long answer.")
+        cut = TEAM_CUT[:4000] + " [cut]"
+        self.assertIn("Ada answered:\n" + cut, calls[2]["text"])
+        self.assertEqual([row[3] for row in self.saved_mates(chat)], [cut])
+        self.assertEqual([e["text"] for e in events if e["t"] == "handoff"], [cut])
+
+    def test_a_reply_hands_off_at_most_six_tasks(self):
+        chat, events, calls = self.reply("[team-six] Split the work into six.")
+        self.assertEqual(len([c for c in calls if "You answer for Nora" in c["system"]]), 6)
+        self.assertEqual(len(self.saved_mates(chat)), 6)
+        self.assertEqual(tool_results(events)[-1], ("hand_off", False))
+        self.assertIn("[1] hand_off: failed\nYou can hand off at most 6 tasks in one reply.", calls[-1]["text"])
+
+    def test_hand_off_outside_a_team_chat_gets_the_exact_text(self):
+        app = self.app
+        chat = app.new_chat()
+        before = len(fake.calls)
+        events = app.ask(chat, "[team-ada] Add 40 and 2.")
+        calls = fake.calls[before:]
+        self.assertEqual(tool_results(events), [("hand_off", False)])
+        self.assertTrue(any("[1] hand_off: failed\nhand_off works only in a team chat." in c["text"] for c in calls))
+        self.assertEqual(kinds_of(events)[-1], "done")
 
 
 def wait_for_run(data, not_pid=None, timeout=40):

@@ -51,6 +51,19 @@ The work and tool markers are read from the first message of a chat, not the las
 "Plan a small app..." gets a sample build answer (the README picture). Anything else
 answers "You said: <text>." A key containing "reject" gets 401.
 
+Team chats: the lead's first message names a scenario with a team marker, and the lead's later replies follow it,
+pass by pass. A teammate is asked one task with [team-task] in it and answers TEAM_ANSWER, or TEAM_CUT when the task
+has [team-answer-cut] in it. The scenarios:
+  [team-ada]    the lead hands one task to Ada, then writes the final answer
+  [team-cy]     hands to "cy" in lower case (names match without regard to case)
+  [team-lena]   hands to Lena, a local teammate (Ollama is not running, so the reason is in the lead's result)
+  [team-four]   four tasks to Ada in one message: the fourth is refused
+  [team-six]    three, three, then one: the seventh hand-off in one reply is refused
+  [team-cut]    Ada's answer is longer than 4000 characters, so it is cut
+  [team-edge]   a task of exactly 2000 characters (accepted)
+  [team-over]   a task of 2001 characters (refused)
+  [team-zed]    hands to a name that is not in the team (refused)
+
 Lightning's console agent uses the Managed Agents routes on the same address: GET /v1/agents and /v1/environments,
 POST /v1/sessions, POST /v1/sessions/{id}/events and GET /v1/sessions/{id}/events/stream. A turn streams the way the
 Console does (the echo, previews when the stream asks for them, the buffered message, the end), and its reply reads
@@ -251,6 +264,73 @@ def scripted_reply(messages):
     return "The reminder is not set."
 
 
+# Team chats. The lead's first message names a scenario with a [team-...] marker. Each of the lead's replies
+# hands off the tasks of one pass. A teammate's request carries TEAM_TASK and gets one answer, with no tools.
+TEAM_TASK = "[team-task]"
+TEAM_ANSWER = "The sum is 42, checked twice."
+TEAM_FINAL = "The team is done. Ada's part is in."
+TEAM_CUT = "0123456789" * 500  # 5000 characters: the app keeps the first 4000 and adds " [cut]"
+TEAM_LEAD = re.compile(r"\[team-(ada|cy|lena|four|six|cut|edge|over|zed)\]")
+TEAM_JOB = TEAM_TASK + " Add 40 and 2."
+
+
+def _hand_off(to, task):
+    return "<tool>\nname: hand_off\nto: %s\n---\n%s\n</tool>" % (to, task)
+
+
+def _padded(length):
+    """A task of exactly `length` characters that still carries TEAM_TASK, so a teammate answers it."""
+    return TEAM_TASK + " " + "x" * (length - len(TEAM_TASK) - 1)
+
+
+# The hand-offs of each scenario, one list per pass. After the last pass the lead writes TEAM_FINAL.
+TEAM_PASSES = {
+    "ada": [[("Ada", TEAM_JOB)]],
+    "cy": [[("cy", TEAM_JOB)]],
+    "lena": [[("Lena", TEAM_JOB)]],
+    "four": [[("Ada", TEAM_JOB + " %d" % i) for i in range(1, 5)]],
+    "six": [
+        [("Ada", TEAM_JOB), ("Cy", TEAM_JOB), ("Ada", TEAM_JOB)],
+        [("Cy", TEAM_JOB), ("Ada", TEAM_JOB), ("Cy", TEAM_JOB)],
+        [("Ada", TEAM_JOB)],
+    ],
+    "cut": [[("Ada", TEAM_JOB + " [team-answer-cut]")]],
+    "edge": [[("Ada", _padded(2000))]],
+    "over": [[("Ada", _padded(2001))]],
+    "zed": [[("Zed", TEAM_JOB)]],
+}
+
+
+def _team_lead(kind, p):
+    """The lead's reply for pass p of a scenario: its hand-offs, or TEAM_FINAL when the passes are used up."""
+    passes = TEAM_PASSES[kind]
+    if p > len(passes):
+        return TEAM_FINAL
+    return "Working on it.\n" + "\n".join(_hand_off(to, task) for to, task in passes[p - 1])
+
+
+def team_reply(messages):
+    """The reply for a team request as (text, piece size), or None.
+
+    A teammate's request is one message that carries TEAM_TASK, and it gets TEAM_ANSWER, or TEAM_CUT when the task
+    has [team-answer-cut] in it. The lead's request is found by the scenario marker in its first message, and its
+    pass number counts the lead's replies so far, as in scripted_reply. Team replies stream in bigger pieces than the
+    other scripted kinds, because TEAM_CUT is 5000 characters."""
+    if not messages:
+        return None
+    first = _text_of(messages[0])
+    # The lead's later requests quote its own hand-offs, which carry TEAM_TASK too, so only a one-message request
+    # is a teammate's.
+    if len(messages) == 1 and TEAM_TASK in first:
+        answer = TEAM_CUT if "[team-answer-cut]" in first else TEAM_ANSWER
+        return answer, 500
+    found = TEAM_LEAD.search(first)
+    if not found:
+        return None
+    p = 1 + sum(1 for m in messages if m.get("role") == "assistant")
+    return _team_lead(found.group(1), p), 40
+
+
 class FakeAnthropic:
     def __init__(self, delay=0.01):
         self.delay = delay
@@ -448,8 +528,13 @@ class FakeAnthropic:
             return
 
         stop_reason = "end_turn"
-        scripted = scripted_reply(body.get("messages", []))
-        if scripted is not None:
+        messages = body.get("messages", [])
+        team = team_reply(messages)
+        scripted = scripted_reply(messages)
+        if team is not None:
+            reply, size = team
+            pieces = [reply[i : i + size] for i in range(0, len(reply), size)]
+        elif scripted is not None:
             pieces = [scripted[i : i + 5] for i in range(0, len(scripted), 5)]
         elif "[long]" in newest:
             pieces = ["Part %02d of a long reply. " % i for i in range(80)]
