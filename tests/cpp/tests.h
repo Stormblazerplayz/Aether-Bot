@@ -9,3 +9,4 @@ void test_tools();
 void test_command();
 void test_console();
 void test_engine();
+void test_team();

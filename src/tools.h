@@ -32,6 +32,7 @@
 #include "reminders.h"
 #include "settings.h"
 #include "store.h"
+#include "team.h"
 #include "todos.h"
 
 namespace aether {
@@ -78,6 +79,18 @@ struct ToolResult {
     std::string summary;  // one short line for the person
 };
 
+// What a hand_off got back: the teammate's answer, or why there is none. Stop and a failed answer both come back here,
+// so the lead's tool result can say which it was.
+struct HandoffOutcome {
+    bool answered = false;  // the teammate answered; answer holds its text, already cut to the limit
+    bool stopped = false;   // Stop was pressed before the teammate answered
+    std::string answer;
+    std::string problem;    // why the teammate did not answer, worded for the bot
+};
+
+// Gives a job to the teammate at index in the team (0 is the first teammate, after the lead). Set in a team chat only.
+using HandoffFn = std::function<HandoffOutcome(size_t teammate, const std::string& job)>;
+
 struct ToolContext {
     ToolSettings settings;
     std::filesystem::path workspace;  // this chat's folder; made when a tool first needs it
@@ -90,6 +103,12 @@ struct ToolContext {
     std::function<int64_t()> now_ms;                // epoch milliseconds (the system clock when empty)
     std::function<uint32_t(uint32_t)> rng;          // a number from 0 to n-1 (random when empty)
     int notifies_left = kNotifiesPerRun;
+    // A team chat only: the hand_off tool. handoff gives a job to a teammate, and the names are the teammates in
+    // team order. The two counts are the hand-offs this message and this reply may still make.
+    HandoffFn handoff;
+    std::vector<std::string> teammate_names;
+    int handoffs_pass_left = kHandoffsPerPass;
+    int handoffs_reply_left = kHandoffsPerTurn;
 };
 
 ToolResult run_tool(const ToolCall& call, ToolContext& ctx);

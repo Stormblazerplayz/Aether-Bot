@@ -75,6 +75,8 @@ private:
     void create_bot(HttpResponse& res, const Json& body);
     void bot_action(HttpResponse& res, const std::string& bot_id, const std::string& action, const Json& body);
     void create_chat(HttpResponse& res, const Json& body);
+    void create_team(HttpResponse& res, const Json& body);
+    void team_action(HttpResponse& res, const std::string& team_id, const std::string& action, const Json& body);
     void install_update(HttpResponse& res);
     void local_action(HttpResponse& res, const std::string& action, const Json& body);
     std::optional<TurnError> check_local_model(const std::string& tag);

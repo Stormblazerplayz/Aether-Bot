@@ -41,7 +41,20 @@ public:
     void delete_bot(const std::string& id);  // the bot, its chats and their images; throws NotFound
     std::vector<std::string> chats_of_bot(const std::string& id) const;
 
-    Json create_chat(const std::string& bot_id, const std::string& model);
+    // Teams, kept in teams.json as a list of {id, name, bots, created}. bots are bot ids, the lead first. A team that
+    // cannot be read right now is not replaced by a save (see store.cpp).
+    Json teams() const;
+    std::optional<Json> find_team(const std::string& id) const;
+    Json create_team(const std::string& name, const std::vector<std::string>& bot_ids);
+    // Changes the team with change(team). When the lead changes, the team's chats take the new lead's bot and model
+    // (without a new "updated" time). Throws NotFound.
+    Json update_team(const std::string& id, const std::function<void(Json&)>& change);
+    void delete_team(const std::string& id);  // the team, its team chats and their files; throws NotFound
+    std::vector<std::string> chats_of_team(const std::string& id) const;
+    std::optional<Json> team_of_bot(const std::string& bot_id) const;  // the team the bot is in, if any
+
+    // team is the team's id for a team chat, or "" for a normal one.
+    Json create_chat(const std::string& bot_id, const std::string& model, const std::string& team = "");
     Json get_chat(const std::string& id) const;  // throws NotFound
     // Loads the chat fresh, lets change(chat) edit it, and saves it. Throws NotFound.
     Json mutate_chat(const std::string& id, const std::function<void(Json&)>& change);
@@ -58,6 +71,8 @@ private:
     std::filesystem::path chat_path(const std::string& id) const;  // throws NotFound
     void write_chat(Json& chat);
     void write_bots(const Json& list);
+    Json load_teams(bool writing) const;  // teams.json as saved and tidied (store.cpp explains the damaged cases)
+    void write_teams(const Json& list);
 
     std::filesystem::path root_;
     mutable std::recursive_mutex lock_;

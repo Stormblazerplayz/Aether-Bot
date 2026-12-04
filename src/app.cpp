@@ -12,6 +12,7 @@
 #include "config.h"
 #include "console.h"
 #include "messages.h"
+#include "team.h"
 #include "todos.h"
 #include "tools.h"
 #include "util.h"
@@ -67,6 +68,19 @@ bool parse_item_route(const std::string& path, std::string_view prefix,
 bool parse_chat_route(const std::string& path, std::string& id, std::string& action) {
     return parse_item_route(path, "/api/chats/", {"update", "delete", "stop", "messages", "todos", "files"}, id,
                             action);
+}
+
+// /api/teams/<team id>/<action>, where the action is update, delete or chats.
+bool parse_team_route(const std::string& path, std::string& id, std::string& action) {
+    const std::string_view prefix = "/api/teams/";
+    if (path.compare(0, prefix.size(), prefix) != 0) return false;
+    const std::string rest = path.substr(prefix.size());
+    const size_t slash = rest.find('/');
+    if (slash == std::string::npos) return false;
+    id = rest.substr(0, slash);
+    action = rest.substr(slash + 1);
+    if (!is_team_id(id)) return false;
+    return action == "update" || action == "delete" || action == "chats";
 }
 
 std::string with_unix_newlines(std::string_view text) {
@@ -345,6 +359,7 @@ Json App::state() {
     body.set("keyError", std::move(key_error));
     body.set("models", std::move(models));
     body.set("bots", std::move(bots));
+    body.set("teams", store_.teams());
     body.set("colors", std::move(colors));
     body.set("icons", std::move(icons));
     body.set("update", updater_.status());
@@ -367,6 +382,11 @@ void App::api_get(const HttpRequest& req, HttpResponse& res) {
     if (path == "/api/notices") return send_json(res, 200, notifier_.since(after_from_query(req.query)));
     if (path == "/api/reminders") return send_json(res, 200, reminders_.list());
     if (path == "/api/console/lookup") return find_console(res);
+    if (path == "/api/teams") {
+        Json body = Json::object();
+        body.set("teams", store_.teams());
+        return send_json(res, 200, body);
+    }
     if (path == "/api/chats") {
         Json body = Json::object();
         body.set("chats", store_.list_chats());
@@ -402,6 +422,7 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
     if (path == "/api/tools") return save_tools(res, body);
     if (path == "/api/bots") return create_bot(res, body);
     if (path == "/api/chats") return create_chat(res, body);
+    if (path == "/api/teams") return create_team(res, body);
     if (path == "/api/uploads") return upload(res, body);
     if (path == "/api/update/check") {
         if (!updater_.check_now()) {
@@ -422,6 +443,7 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
     if (path.rfind("/api/local/", 0) == 0) return local_action(res, path.substr(11), body);
     std::string id, action;
     if (parse_chat_route(path, id, action) && !action.empty()) return chat_action(res, id, action, body);
+    if (parse_team_route(path, id, action)) return team_action(res, id, action, body);
     if (parse_item_route(path, "/api/bots/", {"update", "delete", "forget"}, id, action) && !action.empty()) {
         return bot_action(res, id, action, body);
     }
@@ -463,6 +485,14 @@ void App::bot_action(HttpResponse& res, const std::string& bot_id, const std::st
         checked.set("consoleAgent", current->at("consoleAgent"));
         std::string problem = apply_bot_fields(body, checked);
         if (!problem.empty()) return send_error(res, 400, problem, "bad_request");
+        // A Console bot gets no Aether tools, so it cannot hand work to a teammate or lead a team.
+        if (checked.at("consoleAgent").at("on").boolean() && store_.team_of_bot(bot_id)) {
+            const Json* named = checked.find("name");
+            const std::string name = named ? named->str() : current->get_str("name");
+            const std::string message =
+                name + " answers through a Console agent, which cannot join a team. Turn that off first.";
+            return send_error(res, 400, message, "bad_request");
+        }
         const Json* builds_on = checked.find("lightning");
         if (bot_id == config::kLightningBotId && builds_on && builds_on->boolean()) {
             return send_error(res, 400, "Lightning is the base the other bots build on. It can't build on itself.",
@@ -478,6 +508,11 @@ void App::bot_action(HttpResponse& res, const std::string& bot_id, const std::st
     }
     if (bot_id == config::kLightningBotId) {
         return send_error(res, 400, "Lightning can't be deleted.", "bad_request");
+    }
+    // A team member cannot be deleted under the team: the team keeps its place for the bot until it is taken out.
+    if (store_.team_of_bot(bot_id)) {
+        return send_error(res, 409, current->get_str("name") + " is in a team. Take it out of the team first.",
+                          "conflict");
     }
     const std::vector<std::string> chats = store_.chats_of_bot(bot_id);
     for (const std::string& chat : chats) active_.cancel(chat);
@@ -495,6 +530,57 @@ void App::create_chat(HttpResponse& res, const Json& body) {
     std::string m = model ? model->str() : bot->get_str("model");
     if (!config::is_any_model(m)) return send_error(res, 400, "Unknown model.", "bad_request");
     send_json(res, 200, store_.create_chat(bot->get_str("id"), m));
+}
+
+// A new team: its name and its bots, the lead first. team_problem holds the rules; the store writes the team.
+void App::create_team(HttpResponse& res, const Json& body) {
+    const Json* name_field = body.find("name");
+    const std::string name = name_field && name_field->is_string() ? trim(name_field->str()) : std::string();
+    const Json& bots = body.at("bots");
+    const std::string problem = team_problem(name, bots, store_.bots());
+    if (!problem.empty()) return send_error(res, 400, problem, "bad_request");
+    std::vector<std::string> ids;
+    for (const Json& id : bots.items()) ids.push_back(id.str());
+    send_json(res, 200, store_.create_team(name, ids));
+}
+
+// A team's own routes: update (its name and bots), delete (with its team chats), and chats (a new chat, led by the
+// team's first bot).
+void App::team_action(HttpResponse& res, const std::string& team_id, const std::string& action, const Json& body) {
+    std::optional<Json> current = store_.find_team(team_id);
+    if (!current) throw NotFound();
+    if (action == "update") {
+        std::string name = current->get_str("name");
+        if (const Json* field = body.find("name")) name = field->is_string() ? trim(field->str()) : std::string();
+        Json bots = current->at("bots");
+        if (const Json* field = body.find("bots")) bots = *field;
+        const std::string problem = team_problem(name, bots, store_.bots());
+        if (!problem.empty()) return send_error(res, 400, problem, "bad_request");
+        return send_json(res, 200, store_.update_team(team_id, [&](Json& team) {
+            team.set("name", name);
+            team.set("bots", bots);
+        }));
+    }
+    if (action == "delete") {
+        // A reply still being written in one of the team's chats would lose its chat, so the person stops it first.
+        const std::vector<std::string> chats = store_.chats_of_team(team_id);
+        for (const std::string& chat : chats) {
+            if (active_.contains(chat)) {
+                return send_error(res, 409, "A reply is still running in this team. Stop it first.", "busy");
+            }
+        }
+        store_.delete_team(team_id);
+        Json reply = ok_json(true);
+        reply.set("deletedChats", static_cast<long long>(chats.size()));
+        return send_json(res, 200, reply);
+    }
+    // action is chats: a new chat, led by the team's first bot and on that bot's model.
+    const std::string problem = team_problem(current->get_str("name"), current->at("bots"), store_.bots());
+    if (!problem.empty()) return send_error(res, 400, problem, "bad_request");
+    const std::string lead_id = current->at("bots").items().front().str();
+    const std::optional<Json> lead = store_.find_bot(lead_id);
+    if (!lead) throw NotFound();
+    send_json(res, 200, store_.create_chat(lead_id, lead->get_str("model"), team_id));
 }
 
 void App::install_update(HttpResponse& res) {
@@ -651,6 +737,18 @@ TurnOptions App::turn_options() {
     options.tools = settings_.tools();
     options.notifier = &notifier_;
     options.reminders = &reminders_;
+    // A teammate answers the same way the lead does: Claude with the saved key, or a model on this PC.
+    options.claude_stream = [this](const std::string& key, const Json& request,
+                                   const std::function<bool(const std::string&)>& on_text,
+                                   const std::function<bool()>& cancelled, Usage& usage) {
+        return upstream_.stream(key, request, on_text, cancelled, usage);
+    };
+    options.local_stream = [this](const std::string& /*key*/, const Json& request,
+                                  const std::function<bool(const std::string&)>& on_text,
+                                  const std::function<bool()>& cancelled, Usage& usage) {
+        return local_.chat(request, on_text, cancelled, usage);
+    };
+    options.get_key = [this] { return get_key(); };
     return options;
 }
 

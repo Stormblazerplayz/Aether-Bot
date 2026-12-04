@@ -51,6 +51,12 @@ private:
     std::map<std::string, CancelFlag> flags_;
 };
 
+// Sends the request and streams the reply text through on_text (false from it means stop).
+// Claude (Upstream), a model on this PC (LocalAi) and a Lightning agent (ConsoleStreamer) all fit this shape.
+using Streamer = std::function<std::optional<UpstreamError>(
+    const std::string& key, const Json& request, const std::function<bool(const std::string&)>& on_text,
+    const std::function<bool()>& cancelled, Usage& usage)>;
+
 // What the app gives a reply: the settings and services it may use. Taken from the app when the reply begins.
 struct TurnOptions {
     int64_t minute_ms = kMinuteMs;          // how long "a minute" of work time lasts (the tests make it short)
@@ -59,6 +65,20 @@ struct TurnOptions {
     Reminders* reminders = nullptr;         // the remind tool
     std::function<int64_t()> now_ms;        // epoch milliseconds; the system clock when empty
     std::function<uint32_t(uint32_t)> rng;  // a number from 0 to n-1 for dice; random when empty
+    // A teammate answers through the same kinds of stream as the lead: Claude with the saved key, or a model on this
+    // PC. The app fills these in, so the engine never reaches into the app.
+    Streamer claude_stream;                               // a teammate on Claude
+    Streamer local_stream;                                // a teammate on a model on this PC
+    std::function<std::optional<std::string>()> get_key;  // the saved key (nothing if none); throws if unreadable
+};
+
+// One teammate in a team chat: its bot, its model, and the instructions it answers with.
+struct Teammate {
+    std::string id;
+    std::string name;
+    std::string model;   // as the bot keeps it: a Claude model, or "local:" and an Ollama name
+    bool local = false;  // a model on this PC
+    std::string system;  // the teammate's own instructions, then the note that it answers for the lead
 };
 
 struct Turn {
@@ -80,13 +100,11 @@ struct Turn {
     WorkPlan work;               // the work timer (off unless the person chose one)
     std::filesystem::path workspace;  // this chat's folder for files (made when a tool first needs it)
     std::vector<std::string> notes;   // what the bot saved earlier, in order
+    // A team chat: the team's id and name, and its teammates in team order. The lead is the bot above.
+    std::string team_id;              // "" for a normal chat
+    std::string team_name;
+    std::vector<Teammate> teammates;
 };
-
-// Sends the request and streams the reply text through on_text (false from it means stop).
-// Claude (Upstream), a model on this PC (LocalAi) and a Lightning agent (ConsoleStreamer) all fit this shape.
-using Streamer = std::function<std::optional<UpstreamError>(
-    const std::string& key, const Json& request, const std::function<bool(const std::string&)>& on_text,
-    const std::function<bool()>& cancelled, Usage& usage)>;
 
 // For a local model: nothing if Ollama is running and has the model, else why not.
 using LocalCheck = std::function<std::optional<TurnError>(const std::string& tag)>;

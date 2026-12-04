@@ -934,6 +934,68 @@ void tool_run_tests(ToolContext& ctx, ToolResult& r) {
     }
 }
 
+// hand_off: gives part of the job to a teammate, who answers once. The answer is this block's result, and the turn
+// engine saves it to the team chat.
+void tool_hand_off(const ToolCall& call, ToolContext& ctx, ToolResult& r) {
+    if (!ctx.handoff) {
+        refuse(r, "hand_off works only in a team chat.");
+        return;
+    }
+    // The reply's limit is checked first: "do the rest in your next message" would not be true once the reply is spent.
+    if (ctx.handoffs_reply_left <= 0) {
+        refuse(r, "You can hand off at most " + std::to_string(kHandoffsPerTurn) + " tasks in one reply.");
+        return;
+    }
+    if (ctx.handoffs_pass_left <= 0) {
+        refuse(r, "You can hand off at most " + std::to_string(kHandoffsPerPass) +
+                      " tasks in one message. Do the rest in your next message.");
+        return;
+    }
+    const std::string to = trim(call.arg("to"));
+    if (to.empty()) {
+        refuse(r, "Name the teammate on a to: line.");
+        return;
+    }
+    // Names match without regard to case. The first teammate with the name is the one (ASCII letters only).
+    size_t index = ctx.teammate_names.size();
+    for (size_t i = 0; i < ctx.teammate_names.size(); ++i) {
+        if (lower_ascii(ctx.teammate_names[i]) == lower_ascii(to)) {
+            index = i;
+            break;
+        }
+    }
+    if (index == ctx.teammate_names.size()) {
+        std::string names;
+        for (const std::string& teammate : ctx.teammate_names) {
+            if (!names.empty()) names += ", ";
+            names += teammate;
+        }
+        refuse(r, "There is no teammate called " + to + ". Teammates: " + names + ".");
+        return;
+    }
+    const std::string job = trim(call.body);
+    if (job.empty()) {
+        refuse(r, "Write the task after the --- line.");
+        return;
+    }
+    if (utf8_count(job) > kHandoffTaskChars) {
+        refuse(r, "The task is longer than " + std::to_string(kHandoffTaskChars) + " characters. Make it shorter.");
+        return;
+    }
+    const std::string& name = ctx.teammate_names[index];
+    r.label = label_for("hand_off", name);
+    --ctx.handoffs_reply_left;
+    --ctx.handoffs_pass_left;
+    const HandoffOutcome outcome = ctx.handoff(index, job);
+    if (outcome.answered) {
+        succeed(r, name + " answered:\n" + outcome.answer, name + " answered.");
+    } else if (outcome.stopped) {
+        refuse(r, name + " was stopped before it answered.");
+    } else {
+        refuse(r, name + " could not answer: " + outcome.problem);
+    }
+}
+
 // The text of the bot's tool instructions. Each part is kept apart so the list can leave out what is off.
 const char kToolsHowTo[] =
     "Tools: to use one, write its block at the start of a line. The app runs your tools when your reply is over, and "
@@ -1066,12 +1128,14 @@ ToolResult run_tool(const ToolCall& call, ToolContext& ctx) {
     ToolResult r;
     r.name = call.name;
     r.label = call.name;
-    if (!ctx.settings.enabled) {
+    // hand_off is how a team works, not one of the Aether tools, so it runs even with the tools off in Settings.
+    if (!ctx.settings.enabled && call.name != "hand_off") {
         refuse(r, "Tools are off here.");
         return r;
     }
     try {
-        if (call.name == "notify") tool_notify(call, ctx, r);
+        if (call.name == "hand_off") tool_hand_off(call, ctx, r);
+        else if (call.name == "notify") tool_notify(call, ctx, r);
         else if (call.name == "remind") tool_remind(call, ctx, r);
         else if (call.name == "clock") tool_clock(ctx, r);
         else if (call.name == "calc") tool_calc(call, r);

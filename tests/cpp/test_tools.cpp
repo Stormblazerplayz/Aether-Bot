@@ -1,5 +1,5 @@
 // Unit tests for the bot tools: the calculator, dice, the clock text, safe paths in a chat's folder, reading a tool
-// block, and running each tool in a temporary folder.
+// block (hand_off's to: field included), running each tool in a temporary folder, and hand_off outside a team chat.
 #include <windows.h>
 
 #include <chrono>
@@ -167,6 +167,32 @@ static void test_tool_blocks() {
     CHECK(block_refused("path: x\n---\nbody"));  // no tool is named
     CHECK(block_refused("{\"body\": \"2+2\"}"));
     CHECK(block_refused("{\"name\": 5}"));
+}
+
+// hand_off passes a task to a teammate. Its to: field names the teammate, and the body after --- is the task. The
+// parser keeps both as they are written; whether the name is a teammate is checked when the task runs.
+static void test_hand_off_blocks() {
+    ToolCall call = parsed("name: hand_off\nto: Ada\n---\nCheck the sums\n\nand the dates");
+    CHECK(call.name == "hand_off" && call.arg("to") == "Ada");
+    CHECK(call.body == "Check the sums\n\nand the dates");  // a blank line inside the task is kept
+
+    call = parsed("hand_off\nto: Ada Lovelace\n---\nCheck the sums");  // a name with a space needs no quotes
+    CHECK(call.name == "hand_off" && call.arg("to") == "Ada Lovelace" && call.body == "Check the sums");
+
+    call = parsed("hand_off\nto: \"Ben\"\n---\nCheck");  // one pair of quotes around the name comes off
+    CHECK(call.arg("to") == "Ben");
+
+    call = parsed("Hand-Off\nTO: Ben\n---\nCheck");  // the tool name and the field name ignore case
+    CHECK(call.name == "hand_off" && call.arg("to") == "Ben");
+
+    call = parsed("{\"name\": \"hand_off\", \"to\": \"Ada\", \"body\": \"Check the sums\"}");  // the JSON form too
+    CHECK(call.name == "hand_off" && call.arg("to") == "Ada" && call.body == "Check the sums");
+
+    // A missing to: is kept as missing, so the hand-off can report it. An empty to: is kept as empty.
+    call = parsed("name: hand_off\n---\nCheck the sums");
+    CHECK(call.name == "hand_off" && !call.has("to") && call.body == "Check the sums");
+    call = parsed("name: hand_off\nto:\n---\nCheck the sums");
+    CHECK(call.has("to") && call.arg("to").empty());
 }
 
 static void test_render_and_instructions() {
@@ -409,6 +435,14 @@ static void test_test_runs(const fs::path& dir) {
     }
 }
 
+// A hand_off in a normal chat has no team behind it, so there is no teammate to pass the task to. The bot is told so.
+static void test_hand_off_outside_team() {
+    ToolContext ctx;  // a normal chat: no hand-off is wired up
+    const ToolResult r = run_block("name: hand_off\nto: Ada\n---\nCheck the sums", ctx);
+    CHECK(r.name == "hand_off");
+    CHECK(!r.ok && r.text == "hand_off works only in a team chat.");
+}
+
 void test_tools() {
     const fs::path dir = fs::temp_directory_path() / ("aether-test-tools-" + new_id());
     test_calculator();
@@ -417,11 +451,13 @@ void test_tools() {
     test_clock();
     test_workspace_paths();
     test_tool_blocks();
+    test_hand_off_blocks();
     test_render_and_instructions();
     test_bot_notes();
     test_workspace_files(dir);
     test_tool_runs(dir);
     test_test_runs(dir);
+    test_hand_off_outside_team();
     std::error_code ec;
     fs::remove_all(dir, ec);
 }

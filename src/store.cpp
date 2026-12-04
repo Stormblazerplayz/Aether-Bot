@@ -5,6 +5,7 @@
 
 #include "config.h"
 #include "messages.h"
+#include "team.h"
 #include "todos.h"
 #include "tools.h"
 #include "util.h"
@@ -86,6 +87,35 @@ static Json tidy_bot(const Json& saved) {
     bot.set("consoleAgent", tidy_console(saved.at("consoleAgent")));
     bot.set("created", saved.get_str("created"));
     return bot;
+}
+
+// A saved team with every field present and valid, or nothing when it has no usable id. Bot ids that are not ids are
+// dropped; the routes check the team when it is saved, so this only keeps a hand-edited file from breaking the list.
+static Json tidy_team(const Json& saved) {
+    const std::string id = saved.get_str("id");
+    if (!is_team_id(id)) return Json();
+    Json bots = Json::array();
+    for (const Json& item : saved.at("bots").items()) {
+        if (item.is_string() && is_hex_id(item.str())) bots.push(item.str());
+    }
+    Json team = Json::object();
+    team.set("id", id);
+    team.set("name", trim(saved.get_str("name")));
+    team.set("bots", std::move(bots));
+    team.set("created", saved.get_str("created"));
+    return team;
+}
+
+// The bot a team is led by: its first bot, or "" for a team with none.
+static std::string lead_of(const Json& team) {
+    const std::vector<Json>& bots = team.at("bots").items();
+    return bots.empty() ? std::string() : bots.front().str();
+}
+
+// A chat's team, or "" for a normal chat (and for a chat saved before teams).
+static std::string team_of(const Json& chat) {
+    const std::string id = chat.get_str("team");
+    return is_team_id(id) ? id : std::string();
 }
 
 Store::Store(fs::path root) : root_(std::move(root)) {
@@ -191,6 +221,120 @@ std::vector<std::string> Store::chats_of_bot(const std::string& id) const {
     return out;
 }
 
+// The teams as the file holds them, tidied. A file that is there but cannot be read right now stops a save (which
+// would replace it) and reads as no teams. A file that cannot be parsed is set aside under another name before a
+// save, the way bots.json is, so the next save cannot lose it.
+Json Store::load_teams(bool writing) const {
+    const fs::path path = root_ / "teams.json";
+    std::error_code ec;
+    if (!fs::exists(path, ec)) return Json::array();
+    std::string text;
+    if (!read_file(path, text)) {
+        if (writing) throw std::runtime_error("cannot read the teams file");
+        return Json::array();
+    }
+    Json saved;
+    if (!Json::parse(text, saved) || !saved.is_array()) {
+        if (writing) fs::rename(path, root_ / ("teams.json.damaged-" + new_id().substr(0, 8)), ec);
+        return Json::array();
+    }
+    Json list = Json::array();
+    for (const Json& item : saved.items()) {
+        Json team = tidy_team(item);
+        if (!team.is_null()) list.push(std::move(team));
+    }
+    return list;
+}
+
+void Store::write_teams(const Json& list) { write_file_atomic(root_ / "teams.json", list.dump()); }
+
+Json Store::teams() const {
+    std::lock_guard<std::recursive_mutex> guard(lock_);
+    return load_teams(false);
+}
+
+std::optional<Json> Store::find_team(const std::string& id) const {
+    const Json list = teams();
+    for (const Json& team : list.items()) {
+        if (team.get_str("id") == id) return team;
+    }
+    return std::nullopt;
+}
+
+Json Store::create_team(const std::string& name, const std::vector<std::string>& bot_ids) {
+    std::lock_guard<std::recursive_mutex> guard(lock_);
+    Json list = load_teams(true);
+    Json bots = Json::array();
+    for (const std::string& id : bot_ids) bots.push(id);
+    Json team = Json::object();
+    team.set("id", new_team_id());
+    team.set("name", name);
+    team.set("bots", std::move(bots));
+    team.set("created", now_iso());
+    list.push(team);
+    write_teams(list);
+    return team;
+}
+
+Json Store::update_team(const std::string& id, const std::function<void(Json&)>& change) {
+    std::lock_guard<std::recursive_mutex> guard(lock_);
+    Json list = load_teams(true);
+    for (Json& team : list.items()) {
+        if (team.get_str("id") != id) continue;
+        const std::string old_lead = lead_of(team);
+        change(team);
+        Json updated = team;
+        write_teams(list);
+        const std::string new_lead = lead_of(updated);
+        if (!new_lead.empty() && new_lead != old_lead) {
+            // The team's chats now belong to the new lead: their bot and model follow it. They are written straight
+            // away, without a new "updated" time, because nothing the person wrote has changed.
+            const std::optional<Json> lead = find_bot(new_lead);
+            for (const std::string& chat_id : chats_of_team(id)) {
+                Json chat;
+                if (!load_json(chat_path(chat_id), chat) || !chat.is_object()) continue;
+                chat.set("botId", new_lead);
+                if (lead) chat.set("model", lead->get_str("model"));
+                write_file_atomic(chat_path(chat_id), chat.dump());
+            }
+        }
+        return updated;
+    }
+    throw NotFound();
+}
+
+void Store::delete_team(const std::string& id) {
+    std::lock_guard<std::recursive_mutex> guard(lock_);
+    Json list = load_teams(true);
+    auto& items = list.items();
+    auto it = std::find_if(items.begin(), items.end(), [&](const Json& t) { return t.get_str("id") == id; });
+    if (it == items.end()) throw NotFound();
+    for (const std::string& chat : chats_of_team(id)) delete_chat(chat);
+    items.erase(it);
+    write_teams(list);
+}
+
+std::vector<std::string> Store::chats_of_team(const std::string& id) const {
+    std::lock_guard<std::recursive_mutex> guard(lock_);
+    std::vector<std::string> out;
+    if (!is_team_id(id)) return out;  // a normal chat's "" must never match
+    const Json rows = list_chats();
+    for (const Json& row : rows.items()) {
+        if (row.get_str("team") == id) out.push_back(row.get_str("id"));
+    }
+    return out;
+}
+
+std::optional<Json> Store::team_of_bot(const std::string& bot_id) const {
+    const Json list = teams();
+    for (const Json& team : list.items()) {
+        for (const Json& member : team.at("bots").items()) {
+            if (member.is_string() && member.str() == bot_id) return team;
+        }
+    }
+    return std::nullopt;
+}
+
 fs::path Store::chat_path(const std::string& id) const {
     if (!is_hex_id(id)) throw NotFound();
     return root_ / "chats" / (id + ".json");
@@ -206,12 +350,13 @@ void Store::write_chat(Json& chat) {
     write_file_atomic(chat_path(chat.get_str("id")), chat.dump());
 }
 
-Json Store::create_chat(const std::string& bot_id, const std::string& model) {
+Json Store::create_chat(const std::string& bot_id, const std::string& model, const std::string& team) {
     std::lock_guard<std::recursive_mutex> guard(lock_);
     std::string stamp = now_iso();
     Json chat = Json::object();
     chat.set("id", new_id());
     chat.set("botId", bot_id);
+    chat.set("team", is_team_id(team) ? team : std::string());
     chat.set("title", kNewChatTitle);
     chat.set("model", model);
     chat.set("created", stamp);
@@ -230,6 +375,7 @@ Json Store::get_chat(const std::string& id) const {
     const Json* messages = chat.find("messages");
     if (!messages || !messages->is_array()) chat.set("messages", Json::array());
     chat.set("botId", bot_of(chat));
+    chat.set("team", team_of(chat));                                      // chats before teams have none
     chat.set("todos", todos_to_json(todos_from_json(chat.at("todos"))));  // older chats have none
     chat.set("consoleSession", chat.get_str("consoleSession"));           // and no Console session
     return chat;
@@ -258,6 +404,7 @@ Json Store::list_chats() const {
         Json row = Json::object();
         row.set("id", chat.get_str("id"));
         row.set("botId", bot_of(chat));
+        row.set("team", team_of(chat));
         row.set("title", chat.get_str("title", kNewChatTitle));
         row.set("model", chat.at("model"));
         row.set("updated", chat.get_str("updated"));

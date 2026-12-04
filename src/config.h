@@ -39,6 +39,10 @@ inline constexpr const char* kClaudeIcon = "spark";
 inline constexpr const char* kFallbackIcon = "robot";  // a saved bot from before icons existed
 inline constexpr size_t kMaxBots = 100;
 inline constexpr size_t kMaxBotNameChars = 40;
+// A team is a lead bot and 1 to 4 teammates, so 2 to 5 bots in all. Its name is shown in the rail and the team view.
+inline constexpr size_t kMinTeamBots = 2;
+inline constexpr size_t kMaxTeamBots = 5;
+inline constexpr size_t kMaxTeamNameChars = 40;
 inline constexpr size_t kMaxInstructionChars = 20000;
 
 inline constexpr int kMaxOutputTokens = 16000;

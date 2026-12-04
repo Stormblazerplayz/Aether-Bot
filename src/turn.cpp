@@ -28,6 +28,7 @@
 #include "proactive.h"
 #include "reminders.h"
 #include "store.h"
+#include "team.h"
 #include "todos.h"
 #include "tools.h"
 #include "upstream.h"
@@ -139,11 +140,22 @@ ImageLoader image_loader(const Store& store) {
     };
 }
 
+// The lead's messages from the chat as it is saved: the teammates' answers are left out. Each answer reaches the lead
+// in its next message, as a tool result, so the lead does not also read it as one of its own replies.
+Json lead_history(const Json& chat) {
+    Json messages = Json::array();
+    for (const Json& message : chat.at("messages").items()) {
+        if (message.get_str("from").empty()) messages.push(message);
+    }
+    return messages;
+}
+
 // The messages of a request, from the chat as it is saved. A local model reads text only and keeps less history.
 Json build_messages(const Store& store, const Json& chat, bool local) {
     const ImageLoader load = image_loader(store);
-    if (local) return build_api_messages(chat.at("messages"), load, 0, config::kLocalHistoryChars);
-    return build_api_messages(chat.at("messages"), load);
+    const Json messages = lead_history(chat);
+    if (local) return build_api_messages(messages, load, 0, config::kLocalHistoryChars);
+    return build_api_messages(messages, load);
 }
 
 // Regenerate takes back a reply, or a hidden round of a run. The introduction stays.
@@ -274,9 +286,9 @@ struct Pump {
 };
 
 // Starts one pass's request on its own thread. The pump collects what the thread reports.
-std::shared_ptr<Pump> start_pass(const Streamer& stream, const Turn& turn, const Json& request) {
+std::shared_ptr<Pump> start_pass(const Streamer& stream, const std::string& key, bool local, const Json& request) {
     auto pump = std::make_shared<Pump>();
-    std::thread([pump, stream, key = turn.key, request, local = turn.local] {
+    std::thread([pump, stream, key, request, local] {
         Usage usage;
         std::optional<UpstreamError> error;
         try {
@@ -303,6 +315,63 @@ std::shared_ptr<Pump> start_pass(const Streamer& stream, const Turn& turn, const
         pump->wake.notify_one();
     }).detach();
     return pump;
+}
+
+// The content of one text message: a single text block, as the Messages API takes it.
+Json text_content(const std::string& text) {
+    Json block = Json::object();
+    block.set("type", "text");
+    block.set("text", text);
+    Json content = Json::array();
+    content.push(std::move(block));
+    return content;
+}
+
+// The request a teammate answers: its own model and instructions, and the lead's task as the one message. It gets no
+// history, no tools and no timer, so it answers once.
+Json teammate_request(const Teammate& mate, const std::string& lead_name, const std::string& task) {
+    Json message = Json::object();
+    message.set("role", "user");
+    message.set("content", text_content(handoff_message(lead_name, task)));
+    Json messages = Json::array();
+    messages.push(std::move(message));
+    Json request = Json::object();
+    request.set("model", mate.local ? std::string(config::local_tag_of(mate.model)) : mate.model);
+    request.set("max_tokens", config::kMaxOutputTokens);
+    request.set("messages", std::move(messages));
+    request.set("system", mate.system);
+    return request;
+}
+
+// What a teammate's pass said, once it is over.
+struct Words {
+    std::string text;
+    bool stopped = false;
+    std::optional<UpstreamError> error;
+};
+
+// Collects a teammate's whole answer. Stop is seen at once, as it is in the lead's loop, and the rest is dropped.
+Words wait_for_words(const std::shared_ptr<Pump>& pump, const std::atomic<bool>& cancel) {
+    Words words;
+    while (true) {
+        std::deque<std::string> batch;
+        bool done = false;
+        {
+            std::unique_lock<std::mutex> guard(pump->lock);
+            pump->wake.wait_for(guard, std::chrono::milliseconds(50),
+                                [&] { return !pump->texts.empty() || pump->done; });
+            batch.swap(pump->texts);
+            done = pump->done;
+            if (done) words.error = pump->error;
+        }
+        for (const std::string& piece : batch) words.text += piece;
+        if (done) return words;
+        if (cancel.load()) {
+            pump->cancel.store(true);
+            words.stopped = true;
+            return words;
+        }
+    }
 }
 
 }  // namespace
@@ -352,6 +421,28 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
     const Json first_look = store.get_chat(chat_id);  // throws NotFound
     std::optional<Json> bot = store.find_bot(first_look.get_str("botId"));
     if (!bot) bot = store.find_bot(config::kLightningBotId);
+
+    // A team chat is led by its team's first bot, read now: the team may have changed since the chat was last used.
+    // Checked here, before the claim, so a team that cannot run refuses the message and holds nothing.
+    const std::string team_id = first_look.get_str("team");
+    std::optional<Json> team;
+    std::vector<Json> members;  // the team's bots, the lead first
+    if (!team_id.empty()) {
+        team = store.find_team(team_id);
+        if (!team) throw TurnError{400, "That team no longer exists.", "bad_request"};
+        const Json roster = store.bots();
+        const std::string problem = team_problem(team->get_str("name"), team->at("bots"), roster);
+        if (!problem.empty()) throw TurnError{400, problem, "bad_request"};
+        for (const Json& id : team->at("bots").items()) {
+            for (const Json& entry : roster.items()) {
+                if (entry.get_str("id") == id.str()) {
+                    members.push_back(entry);
+                    break;
+                }
+            }
+        }
+        bot = members.front();
+    }
     std::string model = first_look.get_str("model");
     if (!config::is_any_model(model)) model = bot ? bot->get_str("model") : config::kDefaultModel;
     const std::filesystem::path workspace = store.chat_workspace(chat_id);  // throws NotFound
@@ -372,7 +463,8 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
         throw TurnError{400, "A bot on the Console cannot see pictures yet. Remove the picture.", "bad_request"};
     }
     const bool local = config::is_local_model(model) && !console_on;
-    const bool tools_on = !console_on && options.tools.enabled;
+    // A team's lead always has tools on, so its hand_off blocks run. Other tools still follow Settings.
+    const bool tools_on = !console_on && (options.tools.enabled || !team_id.empty());
 
     std::optional<std::string> key;
     if (local) {
@@ -440,6 +532,26 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
     add_part(system_text, proactive_instructions(bot ? *bot : Json()));
     if (plan.on) add_part(system_text, work_instructions(plan, local));
     if (tools_on) add_part(system_text, tools_instructions(options.tools, local, notes));
+    // The teammates keep their own model and instructions, and each answers for the lead. The lead's team block lists
+    // them, so it knows whom it can hand a task to and how. The to-do rules stay last.
+    std::vector<Teammate> teammates;
+    std::vector<TeamMember> listed;
+    const std::string lead_name = bot ? bot->get_str("name") : std::string();
+    const std::string team_name = team ? team->get_str("name") : std::string();
+    for (size_t i = 1; i < members.size(); ++i) {
+        const Json& mate = members[i];
+        Teammate entry;
+        entry.id = mate.get_str("id");
+        entry.name = mate.get_str("name");
+        const std::string own_model = mate.get_str("model");
+        entry.model = config::is_any_model(own_model) ? own_model : std::string(config::kDefaultModel);
+        entry.local = config::is_local_model(entry.model);
+        entry.system = compose_instructions(mate, lightning_entry, lightning);
+        add_part(entry.system, teammate_line(lead_name, team_name));
+        listed.push_back(TeamMember{entry.name, bot_instructions(mate, lightning)});
+        teammates.push_back(entry);
+    }
+    if (team) add_part(system_text, team_block(team_name, listed));
     add_part(system_text, todo_instructions(todos));
 
     Json request = Json::object();
@@ -467,6 +579,9 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
     turn.work = plan;
     turn.workspace = workspace;
     turn.notes = notes;
+    turn.team_id = team_id;
+    turn.team_name = team_name;
+    turn.teammates = std::move(teammates);
     return turn;
 }
 
@@ -499,6 +614,7 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
     ctx.cancel = turn.cancel.get();
     ctx.now_ms = options.now_ms;
     ctx.rng = options.rng;
+    for (const Teammate& mate : turn.teammates) ctx.teammate_names.push_back(mate.name);
 
     const std::string task = person_task(store, turn.chat_id);
     Json request = turn.request;
@@ -511,6 +627,83 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
     Usage usage;
     bool chat_gone = false;
 
+    // A hand_off: the teammate answers once, on this thread, and the answer is saved to the team chat at once. Stop,
+    // or a chat that is gone, ends the reply as a whole: the flag stops the run after this pass's tool blocks.
+    bool handed_off_stopped = false;
+    const HandoffFn hand_off = [&](size_t index, const std::string& job) -> HandoffOutcome {
+        HandoffOutcome outcome;
+        if (turn.cancel->load() || chat_gone) {
+            outcome.stopped = true;
+            handed_off_stopped = true;
+            return outcome;
+        }
+        const Teammate& mate = turn.teammates[index];
+        // A Claude teammate needs the saved key: the lead's copy when the lead is on Claude, else read it now.
+        std::string key = turn.key;
+        if (!mate.local && key.empty()) {
+            std::optional<std::string> saved;
+            try {
+                if (options.get_key) saved = options.get_key();
+            } catch (const std::exception&) {
+                outcome.problem = "The saved key could not be read on this PC. Save it again.";
+                return outcome;
+            }
+            if (!saved) {
+                outcome.problem = "Add your API key in Settings first.";
+                return outcome;
+            }
+            key = *saved;
+        }
+        const Streamer& mate_stream = mate.local ? options.local_stream : options.claude_stream;
+        if (!mate_stream) {
+            outcome.problem = "This PC cannot reach the model right now.";
+            return outcome;
+        }
+        const Json mate_request = teammate_request(mate, turn.bot_name, job);
+        const std::shared_ptr<Pump> pump = start_pass(mate_stream, key, mate.local, mate_request);
+        const Words words = wait_for_words(pump, *turn.cancel);
+        if (words.stopped) {
+            outcome.stopped = true;
+            handed_off_stopped = true;
+            return outcome;
+        }
+        if (words.error) {
+            outcome.problem = words.error->message;
+            return outcome;
+        }
+        std::string answer = clip_answer(trim(words.text));
+        if (answer.empty()) answer = "It sent no answer.";
+        Json saved_message = Json::object();
+        saved_message.set("id", new_id());
+        saved_message.set("role", "assistant");
+        saved_message.set("text", answer);
+        saved_message.set("from", mate.id);
+        saved_message.set("from_name", mate.name);
+        saved_message.set("created", now_iso());
+        try {
+            store.mutate_chat(turn.chat_id, [&](Json& c) { c.find("messages")->push(saved_message); });
+        } catch (const NotFound&) {
+            chat_gone = true;  // the chat was deleted while the teammate was answering
+            outcome.stopped = true;
+            handed_off_stopped = true;
+            return outcome;
+        } catch (const std::exception&) {
+            outcome.problem = "The answer could not be saved on this PC.";
+            return outcome;
+        }
+        Json event = event_of("handoff");
+        event.set("from", mate.id);
+        event.set("name", mate.name);
+        event.set("text", answer);
+        send(event);
+        outcome.answered = true;
+        outcome.answer = answer;
+        return outcome;
+    };
+    // Only a team chat has teammates to hand a task to. A normal chat keeps handoff empty, so hand_off
+    // answers that it works only in a team chat.
+    if (!turn.teammates.empty()) ctx.handoff = hand_off;
+
     // Only a timed run has a clock to show, so only it sends "work" events. Tool-only runs are followed by their
     // "tool" and "auto" events, and every run starts with "start" as before.
     if (timed) {
@@ -522,6 +715,7 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
     while (true) {
         const int pass = run.pass();
         const bool counted = run.active();  // the messages of a run say which pass they are
+        ctx.handoffs_pass_left = kHandoffsPerPass;  // each message of the reply may hand off this many tasks
         last_id = pass_id;
         Json start = Json::object();
         start.set("t", "start");
@@ -529,7 +723,7 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
         start.set("model", turn.model);
         send(start);
 
-        const std::shared_ptr<Pump> pump = start_pass(stream, turn, request);
+        const std::shared_ptr<Pump> pump = start_pass(stream, turn.key, turn.local, request);
         const TodoList before = todos;
         Chain chain;
         bool todos_changed = false;
@@ -699,6 +893,11 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
             item.set("ok", result.ok);
             item.set("summary", result.summary);
             used.push(std::move(item));
+        }
+        // Stop pressed while a teammate was answering ends the reply, as a Stop does at any other time.
+        if (handed_off_stopped) {
+            stopped = true;
+            report.stopped = true;
         }
         report.tools_asked = static_cast<int>(calls.size());
         if (chat_gone) break;

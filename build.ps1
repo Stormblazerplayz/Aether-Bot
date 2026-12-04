@@ -15,7 +15,10 @@ if ($LASTEXITCODE) { throw 'build failed' }
 if ($Test) {
     & (Join-Path $build 'Release\aether_tests.exe') | Out-Host
     if ($LASTEXITCODE) { throw 'C++ unit tests failed' }
-    node --test (Join-Path $root 'tests\test_markdown.js') (Join-Path $root 'tests\test_icons.js') | Out-Host
+    $nodeTests = @('test_markdown.js', 'test_icons.js', 'test_page.js', 'test_work.js', 'test_sounds.js',
+        'test_orb.js', 'test_effects.js')
+    $nodeFiles = $nodeTests | ForEach-Object { Join-Path $root (Join-Path 'tests' $_) }
+    node --test $nodeFiles | Out-Host
     if ($LASTEXITCODE) { throw 'Node tests failed' }
     # The update tests install a newer Aether, so build the same source once more, numbered 99.0.0.
     $buildNew = Join-Path $root 'build-new'
