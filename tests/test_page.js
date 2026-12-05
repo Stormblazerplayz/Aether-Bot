@@ -287,6 +287,15 @@ function serverRoutes(cpp) {
   need(getBody.includes('parse_chat_route(path, id, action)'), 'the chat item GET dispatch');
   add('GET', `${chatPrefix}:id`);
   for (const action of actionsIn(getBody)) add('GET', `${chatPrefix}:id/${action}`);
+  // A file in a chat's folder: /api/chats/<id>/file/<a path of one or more parts>. parse_file_route names both words.
+  need(getBody.includes('parse_file_route(path, id, file)'), 'the chat file GET dispatch');
+  const fileText = need(/bool parse_file_route\([\s\S]*?\n\}/.exec(code), 'parse_file_route')[0];
+  const filePrefix = need(
+    /const std::string_view prefix = "(\/api\/[^"]+\/)"/.exec(fileText),
+    'the prefix in parse_file_route',
+  )[1];
+  const fileWord = need(/const std::string_view word = "(\w+)\/"/.exec(fileText), 'the word in parse_file_route')[1];
+  add('GET', `${filePrefix}:id/${fileWord}/:path`);
   need(postBody.includes('chat_action(res, id, action, body)'), 'the chat item POST dispatch');
   for (const action of actionsIn(chatBody)) add('POST', `${chatPrefix}:id/${action}`);
   // A team route is named by parse_team_route, which lists the actions it accepts. team_action runs each one.
@@ -308,7 +317,8 @@ function serverRoutes(cpp) {
 }
 
 // One segment of a page path against one segment of a route. A piece the page builds at run time fits any segment.
-// A :id segment takes a hex id, as parse_item_route requires. A :file segment takes any name.
+// A :id segment takes a hex id, as parse_item_route requires. A :file segment takes any name. A :path segment, which is
+// only ever the last one, takes the rest of the path: one part or more, none of them empty.
 function segmentFits(seg, want) {
   if (seg === DYNAMIC || seg === want) return true;
   if (want === ':id') return HEX_ID.test(seg);
@@ -318,8 +328,11 @@ function segmentFits(seg, want) {
 
 // A request matches a route when the method is the same, the segment count is the same, and each segment fits.
 function routeFits(call, route) {
-  if (call.method !== route.method || call.segments.length !== route.segments.length) return false;
-  return call.segments.every((seg, i) => segmentFits(seg, route.segments[i]));
+  if (call.method !== route.method) return false;
+  const rest = route.segments[route.segments.length - 1] === ':path';
+  const fixed = rest ? route.segments.length - 1 : route.segments.length;
+  if (rest ? call.segments.length <= fixed : call.segments.length !== fixed) return false;
+  return call.segments.every((seg, i) => (i < fixed ? segmentFits(seg, route.segments[i]) : seg.length > 0));
 }
 
 // ---- the checks
@@ -526,6 +539,21 @@ test('route matcher: :id takes a hex id only, GET never takes POST, and a page p
   assert.ok(!routeFits(call('GET', '/api/uploads/'), routeOf('GET', '/api/uploads/:file')), 'an empty name');
 });
 
+test('route matcher: :path takes one part or more, never none, and only on its own route', () => {
+  const file = routeOf('GET', '/api/chats/:id/file/:path');
+  assert.ok(routeFits(call('GET', '/api/chats/3f9c2a/file/index.html'), file), 'one part');
+  assert.ok(routeFits(call('GET', '/api/chats/3f9c2a/file/notes/a.txt'), file), 'two parts');
+  assert.ok(routeFits(call('GET', '/api/chats/3f9c2a/file/a/b/c/d.txt'), file), 'four parts');
+  assert.ok(routeFits(call('GET', `/api/chats/${DYNAMIC}/file/${DYNAMIC}`), file), 'a page that builds both pieces');
+  assert.ok(!routeFits(call('GET', '/api/chats/3f9c2a/file'), file), 'no path at all');
+  assert.ok(!routeFits(call('GET', '/api/chats/3f9c2a/file/'), file), 'an empty path');
+  assert.ok(!routeFits(call('GET', '/api/chats/3f9c2a/file/a//b.txt'), file), 'an empty part in the middle');
+  assert.ok(!routeFits(call('GET', '/api/chats/nothex/file/a.txt'), file), 'the chat id is hex');
+  assert.ok(!routeFits(call('GET', '/api/chats/3f9c2a/files/a.txt'), file), 'files is not file');
+  assert.ok(!routeFits(call('POST', '/api/chats/3f9c2a/file/a.txt'), file), 'a GET route does not take POST');
+  assert.ok(!routeFits(call('GET', '/api/chats/3f9c2a/file/a.txt'), routeOf('GET', '/api/chats/:id/files')), 'files lists');
+});
+
 test('request reader: plain strings, templates, joins, query strings and methods', () => {
   const sample = [
     "api('/api/chats');",
@@ -564,7 +592,7 @@ test('route table: src/app.cpp serves the routes the page uses, and not the ones
   const texts = serverRoutes(read('src/app.cpp')).map((route) => route.text);
   for (const want of [
     'GET /api/state', 'GET /api/tools', 'POST /api/tools', 'GET /api/chats', 'GET /api/chats/:id',
-    'GET /api/chats/:id/files', 'POST /api/chats/:id/messages', 'POST /api/chats/:id/delete',
+    'GET /api/chats/:id/files', 'GET /api/chats/:id/file/:path', 'POST /api/chats/:id/messages', 'POST /api/chats/:id/delete',
     'POST /api/bots/:id/forget', 'POST /api/local/pull', 'POST /api/local/unload', 'GET /api/uploads/:file',
     'POST /api/update/install', 'GET /api/teams', 'POST /api/teams', 'POST /api/teams/:id/update',
     'POST /api/teams/:id/delete', 'POST /api/teams/:id/chats',
@@ -573,6 +601,7 @@ test('route table: src/app.cpp serves the routes the page uses, and not the ones
   }
   // chat_action has no files branch, so POST to files is refused. GET has no messages route.
   assert.ok(!texts.includes('POST /api/chats/:id/files'), 'POST /api/chats/:id/files is not served');
+  assert.ok(!texts.includes('POST /api/chats/:id/file/:path'), 'a file is read with GET only');
   assert.ok(!texts.includes('GET /api/chats/:id/messages'), 'GET /api/chats/:id/messages is not served');
   // Team actions change data, so they are served for POST only.
   assert.ok(!texts.includes('GET /api/teams/:id/chats'), 'GET /api/teams/:id/chats is not served');

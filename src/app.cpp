@@ -78,6 +78,21 @@ bool parse_chat_route(const std::string& path, std::string& id, std::string& act
                             action);
 }
 
+// /api/chats/<chat id>/file/<path in the chat's folder>. file is the path as the page sent it (not yet cleaned).
+bool parse_file_route(const std::string& path, std::string& id, std::string& file) {
+    const std::string_view prefix = "/api/chats/";
+    if (path.compare(0, prefix.size(), prefix) != 0) return false;
+    const std::string rest = path.substr(prefix.size());
+    const size_t slash = rest.find('/');
+    if (slash == std::string::npos) return false;
+    id = rest.substr(0, slash);
+    if (!is_hex_id(id)) return false;
+    const std::string_view word = "file/";
+    if (rest.compare(slash + 1, word.size(), word) != 0) return false;
+    file = rest.substr(slash + 1 + word.size());
+    return true;
+}
+
 // /api/teams/<team id>/<action>, where the action is update, delete or chats.
 bool parse_team_route(const std::string& path, std::string& id, std::string& action) {
     const std::string_view prefix = "/api/teams/";
@@ -413,8 +428,28 @@ void App::api_get(const HttpRequest& req, HttpResponse& res) {
         return send_json(res, 200, body);
     }
     std::string id, action;
+    std::string file;
+    if (parse_file_route(path, id, file)) {
+        store_.get_chat(id);  // a chat that is gone has no files to show
+        std::string text, problem;
+        const int status = read_workspace_text(store_.chat_workspace(id), file, text, problem);
+        if (status != 200) {
+            const char* code = status == 404   ? "not_found"
+                               : status == 413 ? "too_large"
+                               : status == 415 ? "bad_type"
+                                               : "bad_request";
+            return send_error(res, status, problem, code);
+        }
+        return res.send(200, "text/plain; charset=utf-8", text);
+    }
     if (parse_chat_route(path, id, action)) {
-        if (action.empty()) return send_json(res, 200, store_.get_chat(id));
+        if (action.empty()) {
+            Json chat = store_.get_chat(id);
+            // A task that says "working" while no run is going was cut off (the app closed, or the page left): the
+            // page is told it stopped. The saved chat is settled the next time a run starts.
+            if (!active_.contains(id)) settle_tasks(chat);
+            return send_json(res, 200, chat);
+        }
         if (action == "files") {
             store_.get_chat(id);  // a chat that is gone has no files to list
             return send_json(res, 200, workspace_listing(store_.chat_workspace(id)));

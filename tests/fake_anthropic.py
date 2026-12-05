@@ -77,6 +77,17 @@ has [team-answer-cut] in it. The scenarios:
   [team-edge]   a task of exactly 2000 characters (accepted)
   [team-over]   a task of 2001 characters (refused)
   [team-zed]    hands to a name that is not in the team (refused)
+Teams that build a project (the team's tools and files are on, which is how Aether starts): a teammate's task names
+what it does with a [mate-...] marker, and it may be asked up to four times, because the results of its tools come back
+as its next message. A task with no [mate-...] marker is answered in one message, as above.
+  [team-site]   hands Ada a task with [mate-write]: she writes index.html, then says what she made
+  [team-two]    [mate-two]: she writes index.html and style.css in one message, then answers
+  [team-pair]   Ada ([mate-write]), then Cy ([mate-read]: lists the folder, reads index.html, writes review.md)
+  [team-loop]   [mate-loop]: she asks for a tool in every message, so the fourth message (tools off) is her answer
+  [team-bad]    [mate-bad]: a file path that leaves the folder, a tool she may not use, and hand_off (all refused)
+  [team-quiet]  [mate-quiet]: she writes a file without a word, then sends an empty message
+  [team-hold]   [mate-write] and [hold]: Ada's first message waits until release() (for Stop in the middle of a task)
+  [team-fail]   [mate-write] and [error-bad]: Ada's request is refused, so she cannot answer
 
 Lightning's console agent uses the Managed Agents routes on the same address: GET /v1/agents and /v1/environments,
 POST /v1/sessions, POST /v1/sessions/{id}/events and GET /v1/sessions/{id}/events/stream. A turn streams the way the
@@ -306,13 +317,60 @@ def scripted_reply(messages):
 
 
 # Team chats. The lead's first message names a scenario with a [team-...] marker. Each of the lead's replies
-# hands off the tasks of one pass. A teammate's request carries TEAM_TASK and gets one answer, with no tools.
+# hands off the tasks of one pass. A teammate's request carries TEAM_TASK and gets one answer, unless the task has a
+# [mate-...] marker (see below), which makes it use the file tools.
 TEAM_TASK = "[team-task]"
 TEAM_ANSWER = "The sum is 42, checked twice."
 TEAM_FINAL = "The team is done. Ada's part is in."
 TEAM_CUT = "0123456789" * 500  # 5000 characters: the app keeps the first 4000 and adds " [cut]"
-TEAM_LEAD = re.compile(r"\[team-(ada|cy|lena|four|six|cut|edge|over|zed)\]")
+TEAM_LEAD = re.compile(r"\[team-(ada|cy|lena|four|six|cut|edge|over|zed|site|two|pair|loop|bad|quiet|hold|fail)\]")
+# A task handed to a teammate reads "<Lead> hands you this task:" and then the task. A teammate with the file tools is
+# asked again after each of its tool blocks, so its request can hold several messages.
+HANDED = re.compile(r"^[^\n]{1,40} hands you this task:\n\n")
+MATE = re.compile(r"\[mate-(write|two|read|loop|bad|quiet)\]")
+MATE_PAGE = "<h1>Hello from Ada</h1>"
+MATE_STYLE = "h1 { color: teal; }"
+MATE_REVIEW = "The page says hello."
+MATE_DONE = "I made index.html, a page that says hello."
+MATE_TWO_DONE = "I made index.html and style.css."
+MATE_REVIEWED = "I read index.html and wrote review.md."
+MATE_BAD_DONE = "None of that worked."
 TEAM_JOB = TEAM_TASK + " Add 40 and 2."
+
+
+def _write(path, body):
+    return "<tool>\nname: write_file\npath: %s\n---\n%s\n</tool>" % (path, body)
+
+
+def _read(path):
+    return "<tool>\nname: read_file\npath: %s\n</tool>" % path
+
+
+def _mate(kind, p):
+    """What a teammate with the file tools writes in its message number p (1, 2, ...) for a task with this marker."""
+    if kind == "write":
+        if p == 1:
+            return "Writing the page.\n" + _write("index.html", MATE_PAGE)
+        return MATE_DONE
+    if kind == "two":
+        if p == 1:
+            return "Writing two files.\n" + _write("index.html", MATE_PAGE) + "\n" + _write("style.css", MATE_STYLE)
+        return MATE_TWO_DONE
+    if kind == "read":
+        steps = ["Looking at the folder first.\n<tool>\nlist_files\n</tool>",
+                 "Reading the page.\n" + _read("index.html"),
+                 "Writing my notes.\n" + _write("review.md", MATE_REVIEW),
+                 MATE_REVIEWED]
+        return steps[min(p, len(steps)) - 1]
+    if kind == "loop":
+        return "Still working.\n" + _write("part%d.txt" % p, "Part %d." % p)
+    if kind == "bad":
+        if p == 1:
+            return ("Trying some things.\n" + _write("../escape.txt", "no") + "\n<tool>\nnote\nA note.\n</tool>\n"
+                    + "<tool>\nname: hand_off\nto: Cy\n---\nHello.\n</tool>")
+        return MATE_BAD_DONE
+    # quiet: a file and no words, then an empty message
+    return _write("quiet.txt", "Done.") if p == 1 else ""
 
 
 def _hand_off(to, task):
@@ -339,6 +397,14 @@ TEAM_PASSES = {
     "edge": [[("Ada", _padded(2000))]],
     "over": [[("Ada", _padded(2001))]],
     "zed": [[("Zed", TEAM_JOB)]],
+    "site": [[("Ada", TEAM_TASK + " [mate-write] Make the page.")]],
+    "two": [[("Ada", TEAM_TASK + " [mate-two] Make the page and its style.")]],
+    "pair": [[("Ada", TEAM_TASK + " [mate-write] Make the page.")], [("Cy", TEAM_TASK + " [mate-read] Check the page.")]],
+    "loop": [[("Ada", TEAM_TASK + " [mate-loop] Keep going.")]],
+    "bad": [[("Ada", TEAM_TASK + " [mate-bad] Try some things.")]],
+    "quiet": [[("Ada", TEAM_TASK + " [mate-quiet] Write one file.")]],
+    "hold": [[("Ada", TEAM_TASK + " [mate-write] [hold] Make the page.")]],
+    "fail": [[("Ada", TEAM_TASK + " [mate-write] [error-bad] Make the page.")]],
 }
 
 
@@ -353,16 +419,19 @@ def _team_lead(kind, p):
 def team_reply(messages):
     """The reply for a team request as (text, piece size), or None.
 
-    A teammate's request is one message that carries TEAM_TASK, and it gets TEAM_ANSWER, or TEAM_CUT when the task
-    has [team-answer-cut] in it. The lead's request is found by the scenario marker in its first message, and its
+    A teammate's request starts with a handed task that carries TEAM_TASK, and it gets TEAM_ANSWER, or TEAM_CUT when
+    the task has [team-answer-cut] in it, or the script of its [mate-...] marker. The lead's request is found by the scenario marker in its first message, and its
     pass number counts the lead's replies so far, as in scripted_reply. Team replies stream in bigger pieces than the
     other scripted kinds, because TEAM_CUT is 5000 characters."""
     if not messages:
         return None
     first = _text_of(messages[0])
-    # The lead's later requests quote its own hand-offs, which carry TEAM_TASK too, so only a one-message request
-    # is a teammate's.
-    if len(messages) == 1 and TEAM_TASK in first:
+    # The lead's later requests quote its own hand-offs, which carry TEAM_TASK too, so only a request that starts with
+    # a handed task is a teammate's. With a [mate-...] marker it follows that script, message by message.
+    if HANDED.match(first) and TEAM_TASK in first:
+        found_mate = MATE.search(first)
+        if found_mate:
+            return _mate(found_mate.group(1), (len(messages) + 1) // 2), 40
         answer = TEAM_CUT if "[team-answer-cut]" in first else TEAM_ANSWER
         return answer, 500
     found = TEAM_LEAD.search(first)

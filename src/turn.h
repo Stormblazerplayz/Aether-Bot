@@ -106,6 +106,9 @@ struct Turn {
     std::string team_id;              // "" for a normal chat
     std::string team_name;
     std::vector<Teammate> teammates;
+    // The teammates may write, read and list files in the team's folder (Settings let bots use files). Then each works
+    // on its task with those tools, and the lead is told how to run a project. Otherwise a teammate answers once.
+    bool teammate_files = false;
 };
 
 // For a local model: nothing if Ollama is running and has the model, else why not.

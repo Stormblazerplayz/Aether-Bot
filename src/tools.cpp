@@ -793,6 +793,7 @@ void tool_write_file(const ToolCall& call, ToolContext& ctx, ToolResult& r) {
         return;
     }
     const std::string text = "Wrote " + clean + " (" + std::to_string(content.size()) + " bytes).";
+    r.path = clean;
     succeed(r, text, text);
 }
 
@@ -988,12 +989,19 @@ void tool_hand_off(const ToolCall& call, ToolContext& ctx, ToolResult& r) {
     --ctx.handoffs_reply_left;
     --ctx.handoffs_pass_left;
     const HandoffOutcome outcome = ctx.handoff(index, job);
+    // The files the teammate wrote are told to the lead in every case, even when the teammate did not finish.
+    std::string wrote;
+    for (const std::string& file : outcome.files) {
+        if (!wrote.empty()) wrote += ", ";
+        wrote += file;
+    }
+    const std::string files_line = wrote.empty() ? std::string() : "\nFiles " + name + " wrote: " + wrote + ".";
     if (outcome.answered) {
-        succeed(r, name + " answered:\n" + outcome.answer, name + " answered.");
+        succeed(r, name + " answered:\n" + outcome.answer + files_line, name + " answered.");
     } else if (outcome.stopped) {
-        refuse(r, name + " was stopped before it answered.");
+        refuse(r, name + " was stopped before it answered." + files_line);
     } else {
-        refuse(r, name + " could not answer: " + outcome.problem);
+        refuse(r, name + " could not answer: " + outcome.problem + files_line);
     }
 }
 
@@ -1129,6 +1137,11 @@ ToolResult run_tool(const ToolCall& call, ToolContext& ctx) {
     ToolResult r;
     r.name = call.name;
     r.label = call.name;
+    // A teammate at work has the three file tools and nothing else: it cannot hand off, notify, remind or keep notes.
+    if (ctx.teammate && call.name != "write_file" && call.name != "read_file" && call.name != "list_files") {
+        refuse(r, "You can use write_file, read_file and list_files here.");
+        return r;
+    }
     // hand_off is how a team works, not one of the Aether tools, so it runs even with the tools off in Settings.
     if (!ctx.settings.enabled && call.name != "hand_off") {
         refuse(r, "Tools are off here.");
@@ -1204,6 +1217,41 @@ std::string tools_instructions(const ToolSettings& settings, bool compact, const
     }
     out += "\n";
     return out + notes_full_text(kept);
+}
+
+std::string teammate_tools_instructions(bool compact) {
+    const std::string passes = std::to_string(kTeammatePasses);
+    if (compact) {
+        return std::string("Tools: to use one, write its block at the start of a line, like this:\n<tool>\nname: "
+                           "write_file\npath: notes.txt\n---\nthe whole file\n</tool>\n") +
+               "Tools in the team's folder: write_file (path, then --- and the whole file), read_file (path), "
+               "list_files. Results come back in your next message; do not guess them. You have " +
+               passes + " messages for this task, and the last one has no tools.";
+    }
+    std::string out =
+        "Tools: to use one, write its block at the start of a line. The app runs your tools when your message is "
+        "over, and their results come back in your next message, so do not guess what a tool returned.\n"
+        "The fields come first, one per line as field: value. Then a line of ---, and the body:\n"
+        "<tool>\n"
+        "name: write_file\n"
+        "path: index.html\n"
+        "---\n"
+        "The whole file.\n"
+        "</tool>\n"
+        "A tool with no arguments is just its name:\n"
+        "<tool>\n"
+        "list_files\n"
+        "</tool>\n";
+    out += "The tools, all in the team's folder:\n";
+    out += "- write_file: write a file. Field: path. Body: the whole file. A file with the same name is replaced.\n";
+    out += "- read_file: read a file. Field: path.\n";
+    out += "- list_files: list the files. No arguments.\n";
+    out += "File paths use forward slashes and plain names (letters, digits, spaces, dots, dashes and underscores), " +
+           std::to_string(kMaxPathDepth) + " folders at most, and never go up with \"..\".\n";
+    out += "You have " + passes +
+           " messages for this task. Your last message has no tools, so make your files before it, then say what you "
+           "made.";
+    return out;
 }
 
 std::vector<std::string> bot_notes(const Json& bot) {
@@ -1535,6 +1583,46 @@ Json workspace_listing(const fs::path& workspace) {
         out.push(std::move(item));
     }
     return out;
+}
+
+int read_workspace_text(const fs::path& workspace, std::string_view raw_path, std::string& text,
+                        std::string& problem) {
+    std::string clean;
+    if (!clean_workspace_path(raw_path, clean, problem)) return 400;
+    const fs::path target = workspace_target(workspace, clean);
+    if (target.empty()) {
+        problem = workspace.empty() ? "This chat has no folder here." : "That path leaves the chat's folder.";
+        return 400;
+    }
+    std::error_code ec;
+    if (fs::is_directory(target, ec)) {
+        problem = clean + " is a folder, not a file.";
+        return 400;
+    }
+    if (!fs::is_regular_file(target, ec)) {
+        problem = "There is no file called " + clean + ".";
+        return 404;
+    }
+    const uintmax_t size = fs::file_size(target, ec);
+    if (ec) {
+        problem = "The file could not be read.";
+        return 404;
+    }
+    if (size > kMaxFileBytes) {
+        problem = clean + " is bigger than " + std::to_string(kMaxFileBytes) + " bytes, so it is not shown here.";
+        return 413;
+    }
+    std::string data;
+    if (!read_head(target, static_cast<size_t>(size), data)) {
+        problem = "The file could not be read.";
+        return 404;
+    }
+    if (!utf8_valid(data)) {
+        problem = clean + " is not plain text, so it cannot be shown here.";
+        return 415;
+    }
+    text = std::move(data);
+    return 200;
 }
 
 }  // namespace aether

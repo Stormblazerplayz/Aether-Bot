@@ -77,6 +77,7 @@ struct ToolResult {
     bool ok = false;
     std::string text;     // what the bot is told
     std::string summary;  // one short line for the person
+    std::string path;     // write_file, when the file was written: its cleaned path in the folder
 };
 
 // What a hand_off got back: the teammate's answer, or why there is none. Stop and a failed answer both come back here,
@@ -86,6 +87,7 @@ struct HandoffOutcome {
     bool stopped = false;   // Stop was pressed before the teammate answered
     std::string answer;
     std::string problem;    // why the teammate did not answer, worded for the bot
+    std::vector<std::string> files;  // the files the teammate wrote while it worked, in order, each once
 };
 
 // Gives a job to the teammate at index in the team (0 is the first teammate, after the lead). Set in a team chat only.
@@ -109,6 +111,9 @@ struct ToolContext {
     std::vector<std::string> teammate_names;
     int handoffs_pass_left = kHandoffsPerPass;
     int handoffs_reply_left = kHandoffsPerTurn;
+    // A teammate's own context while it works on a task: it may write, read and list files in the team's folder, and
+    // every other tool is turned down.
+    bool teammate = false;
 };
 
 ToolResult run_tool(const ToolCall& call, ToolContext& ctx);
@@ -119,6 +124,10 @@ std::string render_results(const std::vector<ToolResult>& results);
 // What a bot is told about its tools. Empty when tools are off. notes are what it saved earlier (shown to it in every
 // chat). compact is the short form for a small model on this PC.
 std::string tools_instructions(const ToolSettings& settings, bool compact, const std::vector<std::string>& notes);
+
+// What a teammate is told about its tools while it works on a task: write_file, read_file and list_files in the team's
+// folder, and how many messages it has. compact is the short form for a small model on this PC.
+std::string teammate_tools_instructions(bool compact);
 
 // The notes saved on a bot (tidied).
 std::vector<std::string> bot_notes(const Json& bot);
@@ -176,6 +185,12 @@ std::filesystem::path workspace_target(const std::filesystem::path& workspace, c
 
 // The folder's files for the page: [{path, size}], at most kMaxListed, sorted.
 Json workspace_listing(const std::filesystem::path& workspace);
+
+// One file of the folder, whole, for the page to show. The answer is the status the page gets: 200 (text is the file),
+// 400 (the path is not allowed, or it is a folder), 404 (there is no such file), 413 (bigger than kMaxFileBytes) or 415
+// (not plain text). Unless it is 200, problem says what is wrong, worded for the person.
+int read_workspace_text(const std::filesystem::path& workspace, std::string_view raw_path, std::string& text,
+                        std::string& problem);
 
 struct CommandResult {
     bool started = false;     // false: the command could not be started (problem says why)

@@ -1,7 +1,8 @@
 'use strict';
 /* Team rules for the page: the limits and the messages of src/team.cpp, so the team editor refuses a team the way
- * the server does, before anything is sent. The functions are pure: app.js calls them, and tests/test_teams.js runs
- * them in Node. Plain browser JavaScript, loaded before app.js.
+ * the server does, before anything is sent, and the small rules of a team's project (its task records and its files)
+ * that the project board uses. The functions are pure: app.js calls them, and tests/test_teams.js runs them in Node.
+ * Plain browser JavaScript, loaded before app.js.
  */
 (function (root) {
     'use strict';
@@ -101,7 +102,160 @@
         return 'Lead: ' + (lead && lead.name ? lead.name : 'unknown bot');
     }
 
+    // ---- the project of a team chat: the task records a team keeps and the files its bots wrote (src/team.h)
+
+    const TASKS_MAX = 60; // kMaxTasks: a chat keeps its newest 60 task records
+    const STATUSES = ['working', 'done', 'failed', 'stopped'];
+    const STATUS_TEXT = { working: 'Working', done: 'Done', failed: 'Failed', stopped: 'Stopped' };
+    const MIDDLE_DOT = '·';
+
+    function textOf(value) {
+        return typeof value === 'string' ? value : '';
+    }
+
+    // One task record as the page uses it: always the same fields, whatever the saved chat holds. Null for a record that
+    // is not an object or has no id, which the server skips too. A status the page does not know reads as "stopped".
+    function normalizeTask(raw) {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+        const id = textOf(raw.id);
+        if (!id) return null;
+        const tools = [];
+        if (Array.isArray(raw.tools)) {
+            for (const tool of raw.tools) {
+                if (!tool || typeof tool !== 'object') continue;
+                const name = textOf(tool.name);
+                const label = textOf(tool.label) || name;
+                if (label) tools.push({ name: name, label: label, ok: tool.ok === true, summary: textOf(tool.summary) });
+            }
+        }
+        const files = [];
+        if (Array.isArray(raw.files)) {
+            for (const file of raw.files) {
+                if (typeof file === 'string' && file !== '' && files.indexOf(file) === -1) files.push(file);
+            }
+        }
+        return {
+            id: id,
+            to: textOf(raw.to),
+            name: textOf(raw.name),
+            text: textOf(raw.text),
+            status: STATUSES.indexOf(raw.status) !== -1 ? raw.status : 'stopped',
+            tools: tools,
+            files: files,
+            note: textOf(raw.note),
+            created: textOf(raw.created),
+            finished: textOf(raw.finished),
+        };
+    }
+
+    // The task records of a chat, oldest first, each cleaned by normalizeTask. Records that will not do and repeats of
+    // an id are left out; the newest TASKS_MAX stay.
+    function taskList(value) {
+        const out = [];
+        const seen = new Set();
+        if (!Array.isArray(value)) return out;
+        for (const raw of value) {
+            const task = normalizeTask(raw);
+            if (!task || seen.has(task.id)) continue;
+            seen.add(task.id);
+            out.push(task);
+        }
+        return out.slice(-TASKS_MAX);
+    }
+
+    // The list with a task put in, the way the server keeps it: a record with the same id is replaced, else the task goes
+    // at the end, and the newest TASKS_MAX stay. A task that will not do leaves the list as it was.
+    function withTask(list, raw) {
+        const base = taskList(list);
+        const task = normalizeTask(raw);
+        if (!task) return base;
+        const at = base.findIndex((item) => item.id === task.id);
+        if (at === -1) base.push(task);
+        else base[at] = task;
+        return base.slice(-TASKS_MAX);
+    }
+
+    function statusText(status) {
+        return STATUS_TEXT[status] || STATUS_TEXT.stopped;
+    }
+
+    // How many tasks are in each state, and how many there are.
+    function taskCounts(list) {
+        const counts = { working: 0, done: 0, failed: 0, stopped: 0, total: 0 };
+        for (const task of taskList(list)) {
+            counts[task.status] += 1;
+            counts.total += 1;
+        }
+        return counts;
+    }
+
+    function plural(count, one, many) {
+        return count + ' ' + (count === 1 ? one : many);
+    }
+
+    // The line under the board's heading: "3 tasks . 1 working . 2 files", or "Nothing here yet".
+    function projectSummary(list, fileCount) {
+        const counts = taskCounts(list);
+        const parts = [];
+        if (counts.total) parts.push(plural(counts.total, 'task', 'tasks'));
+        if (counts.working) parts.push(counts.working + ' working');
+        if (counts.failed) parts.push(counts.failed + ' failed');
+        const files = Number.isFinite(fileCount) && fileCount > 0 ? Math.floor(fileCount) : 0;
+        if (files) parts.push(plural(files, 'file', 'files'));
+        return parts.length ? parts.join(' ' + MIDDLE_DOT + ' ') : 'Nothing here yet';
+    }
+
+    // A file's size the way the page says it: "1 byte", "24 bytes", "1.5 KB", "12 KB", "1.2 MB". A thousand bytes make a
+    // KB, the same count the server uses for the biggest file it shows (200000 bytes).
+    function sizeText(bytes) {
+        const n = Number.isFinite(bytes) && bytes > 0 ? Math.floor(bytes) : 0;
+        if (n === 1) return '1 byte';
+        if (n < 1000) return n + ' bytes';
+        // One decimal below 10, none from 10 on ("9.9 KB", then "10 KB", never "10.0 KB").
+        const round = (value) => (value < 9.95 ? Math.round(value * 10) / 10 : Math.round(value));
+        const kb = round(n / 1000);
+        if (kb < 1000) return kb + ' KB';
+        return round(n / 1000000) + ' MB';
+    }
+
+    // A path in a chat's folder as it goes into an address (/api/chats/<id>/file/<this>). Each part is encoded on its own,
+    // so a "/" stays a "/" and a space, "#", "?" or "%" cannot change what the address means.
+    function encodePath(path) {
+        return textOf(path).split('/').map((part) => encodeURIComponent(part)).join('/');
+    }
+
+    // The last part of a path: the file's own name, which is also the name a download is saved under.
+    function fileName(path) {
+        const parts = textOf(path).split('/');
+        return parts[parts.length - 1];
+    }
+
+    // The folder listing the server sends ([{path, size}]) as a clean list in the same order. An entry that is not a
+    // file with a path is left out, and a size that is not a number reads as 0.
+    function fileList(value) {
+        const out = [];
+        if (!Array.isArray(value)) return out;
+        for (const item of value) {
+            if (!item || typeof item !== 'object' || typeof item.path !== 'string' || item.path === '') continue;
+            const size = Number.isFinite(item.size) && item.size > 0 ? Math.floor(item.size) : 0;
+            out.push({ path: item.path, size: size });
+        }
+        return out;
+    }
+
     const api = {
+        TASKS_MAX: TASKS_MAX,
+        STATUSES: STATUSES,
+        normalizeTask: normalizeTask,
+        taskList: taskList,
+        withTask: withTask,
+        statusText: statusText,
+        taskCounts: taskCounts,
+        projectSummary: projectSummary,
+        sizeText: sizeText,
+        encodePath: encodePath,
+        fileName: fileName,
+        fileList: fileList,
         NAME_MAX: NAME_MAX,
         BOTS_MIN: BOTS_MIN,
         BOTS_MAX: BOTS_MAX,

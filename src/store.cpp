@@ -368,7 +368,8 @@ Json Store::create_chat(const std::string& bot_id, const std::string& model, con
     chat.set("updated", stamp);
     chat.set("messages", Json::array());
     chat.set("todos", Json::array());
-    chat.set("consoleSession", "");  // made by the first Lightning turn that uses the Console
+    chat.set("tasks", Json::array());  // a team chat keeps a record of each task handed to a teammate
+    chat.set("consoleSession", "");    // made by the first Lightning turn that uses the Console
     write_chat(chat);
     return chat;
 }
@@ -383,6 +384,8 @@ Json Store::get_chat(const std::string& id) const {
     chat.set("team", team_of(chat));                                      // chats before teams have none
     chat.set("todos", todos_to_json(todos_from_json(chat.at("todos"))));  // older chats have none
     chat.set("consoleSession", chat.get_str("consoleSession"));           // and no Console session
+    const Json* tasks = chat.find("tasks");
+    if (!tasks || !tasks->is_array()) chat.set("tasks", Json::array());   // and no task records (a team's hand-offs)
     return chat;
 }
 

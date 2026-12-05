@@ -93,6 +93,7 @@
   // The chip words for a run's hidden requests, used only when the server sent no label.
   const RUN_LABELS = { timer: 'Work timer', tools: 'Tool results', final: 'Final pass' };
   const MAX_TOOL_CHIPS = 12; // a pass runs at most six tool blocks; this keeps a hand-edited chat in bounds
+  const MAX_FILE_CHIPS = 24; // the files one task shows as buttons; the board's list holds them all
   const MAX_DRAFTS = 50; // drafts kept on this PC; the oldest go first
   const MAX_INTROS = 20; // chats whose introduction may wait for a key
 
@@ -141,6 +142,12 @@
     teamId: '', // the team on screen: the team of the open chat, or the team picked on a clean page; '' for a bot
     busyTeamId: null, // the team whose reply is being written, or null
     teamEditing: null, // the team editor: {id}, with id null for a new team
+    projectOpen: false, // the project drawer of a team chat is open
+    projectChatId: '', // the chat the drawer has been drawn for ('' for none)
+    projectFiles: [], // the files in that chat's folder: [{path, size}], as /api/chats/<id>/files gave them
+    projectFilesOn: true, // whether Settings let bots use files (without them the teammates write nothing)
+    projectFilesTimer: 0, // a reload of the files that waits for a burst of task events to end
+    projectView: null, // the file being read in the drawer: {chatId, path, text, size, error, loading}; null for the lists
   };
 
   const $ = (sel) => document.querySelector(sel);
@@ -597,7 +604,7 @@
     if (team) title = 'What should ' + team.name + ' work on?';
     $('#hero-title').textContent = title;
     let heroSub = 'Chat with ' + bot.name + ' using your own Claude API key.';
-    if (team) heroSub = 'The lead answers first, and can hand parts of the job to its teammates.';
+    if (team) heroSub = 'The lead plans the job and hands the parts to its teammates. What they make shows under Project.';
     if (isLocalModel(selectedModel())) {
       heroSub = 'Chatting on this PC with ' + plainModel(selectedModel()) + '. Nothing leaves it.';
     }
@@ -607,6 +614,7 @@
     renderTeams();
     renderChats();
     renderTodos();
+    renderProject();
     renderNotch();
     renderIntroNote();
     paintResearch();
@@ -921,8 +929,38 @@
     return shortText(ended.text || WORK.endReasonText(ended.reason), 400);
   }
 
-  // A teammate's answer in a team chat: the teammate's own icon and colour, its name above the words, and a Copy
-  // button. The teammate is looked up by the id saved with the message; a bot that is gone keeps the name it had.
+  // The files a teammate's message is about: the ones its task record lists. A message made from the hand-off event
+  // carries its files itself.
+  function mateFiles(message) {
+    if (Array.isArray(message.files)) return message.files.filter((path) => typeof path === 'string' && path !== '');
+    const tasks = state.chat ? TEAMS.taskList(state.chat.tasks) : [];
+    const task = tasks.find((item) => item.id === message.task);
+    return task ? task.files : [];
+  }
+
+  // One file as a button that opens it in the project drawer.
+  function fileChip(path) {
+    const chip = el('button', 'file-chip', path);
+    chip.type = 'button';
+    chip.title = 'Open ' + path;
+    chip.addEventListener('click', () => openProjectFile(path));
+    return chip;
+  }
+
+  // The files a task wrote, one button each. Null when there are none.
+  function fileChips(files) {
+    if (!files.length) return null;
+    const row = el('div', 'file-row');
+    row.setAttribute('role', 'group');
+    row.setAttribute('aria-label', 'Files written');
+    row.appendChild(el('span', 'row-label', 'Wrote'));
+    for (const path of files.slice(0, MAX_FILE_CHIPS)) row.appendChild(fileChip(path));
+    return row;
+  }
+
+  // A teammate's answer in a team chat: the teammate's own icon and colour, its name above the words, the tools it
+  // used and the files it wrote (each file opens in the project drawer), and a Copy button. The teammate is looked up by
+  // the id saved with the message; a bot that is gone keeps the name it had.
   function teammateNode(message) {
     const mate = botOf(message.from);
     const name = mate ? mate.name : (message.from_name || 'Teammate');
@@ -936,6 +974,10 @@
       md.innerHTML = L.renderMarkdown(message.text);
       body.appendChild(md);
     }
+    const tools = Array.isArray(message.tools) ? toolRow(message.tools) : null;
+    if (tools) body.appendChild(tools);
+    const files = fileChips(mateFiles(message));
+    if (files) body.appendChild(files);
     body.appendChild(footNode(message, false));
     reply.appendChild(body);
     wrap.appendChild(reply);
@@ -1186,6 +1228,7 @@
         state.chat = fresh;
         setChrome();
         renderThread(true);
+        if (fresh.team) loadProjectFiles(); // a reply may have written files
       }
     } catch (err) {
       // Keep what is on screen; the next action reloads it.
@@ -1224,6 +1267,7 @@
       chatId: state.chat.id, botId: currentBot().id, teamId: state.chat.team || '', wrap: node.wrap, body: node.body,
       md: null, text: '', frame: 0,
       done: false, started: false, toolRow: null, ended: null,
+      mateCards: new Map(), // task id -> the live card of a teammate at work
       asked: { think: false, search: false }, // the switches the message carried (runTurn fills it in)
       ...freshParts(),
     };
@@ -1408,9 +1452,63 @@
     const inner = threadInner();
     // A card for a chat that is not on screen waits there: the saved chat shows it when the chat is opened.
     if (!inner || state.chatId !== turn.chatId) return;
-    const card = teammateNode({ text: event.text, from: event.from, from_name: event.name });
-    if (turn.wrap && turn.wrap.parentNode === inner) inner.insertBefore(card, turn.wrap);
+    const card = teammateNode({
+      text: event.text, from: event.from, from_name: event.name, tools: event.tools, files: event.files, task: event.taskId,
+    });
+    const live = turn.mateCards.get(event.taskId);
+    turn.mateCards.delete(event.taskId);
+    if (live && live.parentNode === inner) live.replaceWith(card); // the card of the teammate at work gives way to the answer
+    else if (turn.wrap && turn.wrap.parentNode === inner) inner.insertBefore(card, turn.wrap);
     else inner.appendChild(card);
+    keepScrolled(false);
+  }
+
+  // What a teammate's live card says about its task: what it works on, or how it ended.
+  function mateLine(task) {
+    if (task.status === 'working') return 'Working on: ' + shortText(task.text, 120);
+    if (task.status === 'done') return 'Finished.';
+    if (task.status === 'failed') return task.note ? 'Could not finish: ' + shortText(task.note, 160) : 'Could not finish.';
+    return 'Stopped.';
+  }
+
+  // The card of a teammate who is still at work: its name, what it works on, the tools it has used so far and the files it
+  // has written so far. The answer replaces it when the teammate is done (addHandoffCard). One that failed or was stopped
+  // has no answer, so its card stays until the chat is drawn again at the end of the reply; the board keeps the task.
+  function liveMateNode(task) {
+    const mate = botOf(task.to);
+    const wrap = el('div', 'msg assistant teammate live');
+    wrap.dataset.status = task.status;
+    wrap.dataset.task = task.id;
+    const reply = el('div', 'reply');
+    reply.appendChild(avatar(mate || {}, 'mark'));
+    const body = el('div', 'reply-body');
+    body.appendChild(el('div', 'mate-name', mate ? mate.name : (task.name || 'Teammate')));
+    body.appendChild(el('div', 'mate-state ' + task.status, mateLine(task)));
+    const tools = toolRow(task.tools);
+    if (tools) body.appendChild(tools);
+    const files = fileChips(task.files);
+    if (files) body.appendChild(files);
+    reply.appendChild(body);
+    wrap.appendChild(reply);
+    return wrap;
+  }
+
+  // A task record came from the server: the chat on screen keeps it (the board and the badge follow), and the teammate's
+  // live card is drawn again with it.
+  function onTaskEvent(turn, event) {
+    const task = TEAMS.normalizeTask(event.task);
+    if (!task || !state.chat || state.chat.id !== turn.chatId) return;
+    state.chat.tasks = TEAMS.withTask(state.chat.tasks, task);
+    renderProject();
+    if (task.files.length || task.status !== 'working') scheduleProjectFiles();
+    const inner = threadInner();
+    if (!inner || state.chatId !== turn.chatId) return;
+    const card = liveMateNode(task);
+    const before = turn.mateCards.get(task.id);
+    if (before && before.parentNode === inner) before.replaceWith(card);
+    else if (turn.wrap && turn.wrap.parentNode === inner) inner.insertBefore(card, turn.wrap);
+    else inner.appendChild(card);
+    turn.mateCards.set(task.id, card);
     keepScrolled(false);
   }
 
@@ -1525,6 +1623,8 @@
         state.chat.todos = event.todos;
         renderTodos();
       }
+    } else if (event.t === 'task') {
+      onTaskEvent(turn, event);
     } else if (event.t === 'handoff') {
       addHandoffCard(turn, event);
     } else if (event.t === 'tool') {
@@ -3769,6 +3869,213 @@
     toast('Deleted ' + team.name + '.');
   }
 
+  // ---- the project of a team chat: the board of tasks, the files the teammates wrote, and a reader for each file.
+  // A team chat has one folder. The drawer lists the tasks (the chat's task records, which the server sends as the work
+  // goes on) and the files in the folder, and shows one file's words with Copy and Download. What a file or a task says
+  // is only ever set as text, never as markup.
+
+  // The open chat when it is a team's, else null: only a team chat has a project.
+  function projectChat() {
+    return state.chat && state.chat.team ? state.chat : null;
+  }
+
+  function setProjectOpen(open) {
+    if (open && !projectChat()) open = false;
+    state.projectOpen = open;
+    if (open && state.todoOpen) setTodoOpen(false);
+    const panel = $('#project-panel');
+    panel.classList.toggle('open', open);
+    panel.setAttribute('aria-hidden', open ? 'false' : 'true');
+    panel.inert = !open;
+    $('.main').classList.toggle('project-open', open); // on a wide window the chat steps aside for the drawer
+    $('#btn-project').classList.toggle('on', open);
+    $('#btn-project').setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (!open) return;
+    closeNotch();
+    loadProjectTools();
+    loadProjectFiles();
+    renderProject();
+  }
+
+  // Whether Settings let bots use files: without that the teammates answer in words only, and the drawer says so.
+  async function loadProjectTools() {
+    try {
+      const data = await api('/api/tools');
+      state.projectFilesOn = data.enabled === true && data.files === true;
+    } catch (err) {
+      return; // the note stays as it was
+    }
+    if (state.projectOpen) renderProject();
+  }
+
+  // The files in the open chat's folder. A list that comes back after another chat was opened is dropped.
+  async function loadProjectFiles() {
+    const chat = projectChat();
+    if (!chat) return;
+    const id = chat.id;
+    try {
+      const list = await api('/api/chats/' + id + '/files');
+      if (!state.chat || state.chat.id !== id) return;
+      state.projectFiles = TEAMS.fileList(list);
+    } catch (err) {
+      return; // the list on screen stays; the next reply loads it again
+    }
+    renderProject();
+  }
+
+  // Task events come in bursts (one for the start, one after each tool), so the files are asked for once the burst ends.
+  function scheduleProjectFiles() {
+    clearTimeout(state.projectFilesTimer);
+    state.projectFilesTimer = setTimeout(loadProjectFiles, 250);
+  }
+
+  // One task as a card on the board: who has it, how it stands, what it is, what was said at the end, and what it used.
+  function taskRow(task) {
+    const mate = botOf(task.to);
+    const row = el('li', 'project-task');
+    row.dataset.status = task.status;
+    row.dataset.id = task.id;
+    const head = el('div', 'task-head');
+    head.appendChild(avatar(mate || {}, 'mark'));
+    head.appendChild(el('span', 'task-name', mate ? mate.name : (task.name || 'Teammate')));
+    head.appendChild(el('span', 'task-status ' + task.status, TEAMS.statusText(task.status)));
+    row.appendChild(head);
+    const text = el('p', 'task-text', shortText(task.text, 400));
+    text.title = shortText(task.text, 2000);
+    row.appendChild(text);
+    if (task.note && (task.status === 'done' || task.status === 'failed')) {
+      row.appendChild(el('p', 'task-note' + (task.status === 'failed' ? ' err' : ''), shortText(task.note, 200)));
+    }
+    const tools = toolRow(task.tools);
+    if (tools) row.appendChild(tools);
+    const files = fileChips(task.files);
+    if (files) row.appendChild(files);
+    return row;
+  }
+
+  function fileRow(file) {
+    const item = el('li');
+    const button = el('button', 'project-file');
+    button.type = 'button';
+    button.title = 'Open ' + file.path;
+    button.appendChild(el('span', 'file-path', file.path));
+    button.appendChild(el('span', 'file-size', TEAMS.sizeText(file.size)));
+    button.addEventListener('click', () => openProjectFile(file.path));
+    item.appendChild(button);
+    return item;
+  }
+
+  // The button in the bar, and (while the drawer is open) its lists. A chat that is not a team's has no project.
+  function renderProject() {
+    const chat = projectChat();
+    const id = chat ? chat.id : '';
+    if (state.projectChatId !== id) { // another chat: nothing of the last one is kept
+      state.projectChatId = id;
+      state.projectView = null;
+      state.projectFiles = [];
+      clearTimeout(state.projectFilesTimer);
+      if (chat) loadProjectFiles();
+    }
+    const button = $('#btn-project');
+    button.hidden = !chat;
+    if (!chat) {
+      if (state.projectOpen) setProjectOpen(false);
+      return;
+    }
+    const tasks = TEAMS.taskList(chat.tasks);
+    const counts = TEAMS.taskCounts(tasks);
+    const summary = TEAMS.projectSummary(tasks, state.projectFiles.length);
+    const badge = $('#project-badge');
+    badge.hidden = counts.total === 0;
+    badge.textContent = String(counts.total);
+    button.classList.toggle('live', counts.working > 0);
+    const label = counts.total || state.projectFiles.length ? 'Project: ' + summary : 'Project';
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    if (!state.projectOpen) return;
+    $('#project-count').textContent = summary;
+    $('#project-off').hidden = state.projectFilesOn;
+    const list = $('#project-tasks');
+    list.textContent = '';
+    for (const task of tasks.slice().reverse()) list.appendChild(taskRow(task)); // the newest task first
+    $('#project-tasks-empty').hidden = tasks.length > 0;
+    const files = $('#project-files');
+    files.textContent = '';
+    for (const file of state.projectFiles) files.appendChild(fileRow(file));
+    $('#project-files-empty').hidden = state.projectFiles.length > 0;
+    renderProjectView();
+  }
+
+  // The reader: one file's words under its name, or a line that says it is loading, empty, or could not be shown.
+  function renderProjectView() {
+    const view = state.projectView;
+    $('#project-main').hidden = !!view;
+    $('#project-view').hidden = !view;
+    if (!view) return;
+    const empty = !view.loading && !view.error && view.text === '';
+    const shown = !view.loading && !view.error && !empty;
+    $('#project-view-name').textContent = view.path;
+    $('#project-view-text').textContent = shown ? view.text : '';
+    $('#project-view-text').hidden = !shown;
+    const note = $('#project-view-note');
+    note.hidden = shown;
+    note.classList.toggle('err', !!view.error);
+    note.textContent = view.error || (view.loading ? 'Opening the file...' : 'This file is empty.');
+    $('#project-view-size').textContent = shown || empty ? TEAMS.sizeText(view.size) : '';
+    $('#project-copy').disabled = !shown;
+    $('#project-download').disabled = !shown && !empty;
+  }
+
+  // Opens a file of the chat's folder in the drawer (and the drawer first, when it is shut).
+  async function openProjectFile(path) {
+    const chat = projectChat();
+    if (!chat) return;
+    if (!state.projectOpen) setProjectOpen(true);
+    const view = { chatId: chat.id, path: path, text: '', size: 0, error: '', loading: true };
+    state.projectView = view;
+    renderProjectView();
+    try {
+      let res;
+      try {
+        res = await fetch('/api/chats/' + chat.id + '/file/' + TEAMS.encodePath(path), { headers: { 'X-Aether-Token': TOKEN } });
+      } catch (err) {
+        throw new Error('Cannot reach Aether on this PC. Is it still running?');
+      }
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || 'The file could not be opened (' + res.status + ').');
+      }
+      const text = await res.text();
+      if (state.projectView !== view) return; // another file, or the lists, were chosen meanwhile
+      view.text = text;
+      view.size = new TextEncoder().encode(text).length;
+    } catch (err) {
+      if (state.projectView !== view) return;
+      view.error = err.message;
+    }
+    view.loading = false;
+    renderProjectView();
+  }
+
+  function closeProjectFile() {
+    state.projectView = null;
+    renderProjectView();
+  }
+
+  // Saves the open file under its own name: the browser's download of the words that are on screen.
+  function downloadProjectFile() {
+    const view = state.projectView;
+    if (!view || view.loading || view.error) return;
+    const url = URL.createObjectURL(new Blob([view.text], { type: 'text/plain;charset=utf-8' }));
+    const link = el('a');
+    link.href = url;
+    link.download = TEAMS.fileName(view.path) || 'file.txt';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+
   // ---- title rename
   function renameTitle() {
     const title = $('#chat-title');
@@ -4093,6 +4400,7 @@
   }
 
   function setTodoOpen(open) {
+    if (open && state.projectOpen) setProjectOpen(false); // the two drawers share one place
     state.todoOpen = open;
     const panel = $('#todo-panel');
     panel.classList.toggle('open', open);
@@ -4494,6 +4802,16 @@
 
     // The to-do list.
     $('#btn-todo').addEventListener('click', () => setTodoOpen(!state.todoOpen));
+    $('#btn-project').addEventListener('click', () => setProjectOpen(!state.projectOpen));
+    $('#project-close').addEventListener('click', () => setProjectOpen(false));
+    $('#project-back').addEventListener('click', closeProjectFile);
+    $('#project-copy').addEventListener('click', () => {
+      if (state.projectView && !state.projectView.error && !state.projectView.loading) {
+        copyText(state.projectView.text, $('#project-copy'));
+      }
+    });
+    $('#project-download').addEventListener('click', downloadProjectFile);
+    $('#project-settings').addEventListener('click', () => openSettings('', 'tools'));
     $('#todo-close').addEventListener('click', () => setTodoOpen(false));
     $('#todo-form').addEventListener('submit', (event) => {
       event.preventDefault();
@@ -4680,6 +4998,9 @@
         closeSettings();
       } else if (state.notch.open) {
         closeNotch();
+      } else if (state.projectOpen) {
+        if (state.projectView) closeProjectFile();
+        else setProjectOpen(false);
       } else if (state.todoOpen) {
         setTodoOpen(false);
       } else {

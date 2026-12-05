@@ -147,6 +147,10 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6l1.2 1.2L7 5.2M4 12l1.2 1.2L7 11.2M4 18l1.2 1.2L7 17.2"/></svg>
           <span id="todo-badge" class="badge" hidden>0</span>
         </button>
+        <button id="btn-project" class="icon-btn todo-btn project-btn" type="button" aria-label="Project" title="Project" aria-expanded="false" aria-controls="project-panel" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          <span id="project-badge" class="badge" hidden>0</span>
+        </button>
         <label class="pick-wrap"><span class="sr">Model</span><select id="model-select" class="pick"></select></label>
       </div>
     </header>
@@ -230,6 +234,47 @@
         <button id="todo-clear-done" class="act" type="button">Clear done</button>
         <button id="todo-clear-all" class="act" type="button">Clear all</button>
       </footer>
+    </aside>
+
+    <aside id="project-panel" class="todo-panel project-panel glass" aria-label="Project" aria-hidden="true" inert>
+      <header class="todo-head">
+        <div>
+          <h2>Project</h2>
+          <span id="project-count" class="muted small">Nothing here yet</span>
+        </div>
+        <button id="project-close" class="icon-btn" type="button" aria-label="Close the project">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </header>
+      <p id="project-off" class="project-off" hidden>
+        <span>Files are off, so the teammates answer in words and write nothing here.</span>
+        <button id="project-settings" class="act" type="button">Open settings</button>
+      </p>
+      <div id="project-main" class="project-main">
+        <section class="project-part" aria-labelledby="project-files-title">
+          <h3 id="project-files-title">Files</h3>
+          <ul id="project-files" class="project-files"></ul>
+          <p id="project-files-empty" class="todo-empty">No files yet. What the teammates write shows up here.</p>
+        </section>
+        <section class="project-part" aria-labelledby="project-tasks-title">
+          <h3 id="project-tasks-title">Tasks</h3>
+          <ul id="project-tasks" class="project-tasks"></ul>
+          <p id="project-tasks-empty" class="todo-empty">No tasks yet. Ask the lead to build something, and it hands the parts to its teammates.</p>
+        </section>
+      </div>
+      <section id="project-view" class="project-view" aria-label="File" hidden>
+        <header class="project-view-head">
+          <button id="project-back" class="act" type="button">Back</button>
+          <strong id="project-view-name" class="project-view-name"></strong>
+        </header>
+        <pre id="project-view-text" class="project-view-text" tabindex="0" hidden></pre>
+        <p id="project-view-note" class="project-view-note" hidden></p>
+        <footer class="project-view-foot">
+          <span id="project-view-size" class="muted small"></span>
+          <button id="project-copy" class="act" type="button">Copy</button>
+          <button id="project-download" class="act" type="button">Download</button>
+        </footer>
+      </section>
     </aside>
   </main>
 </div>

@@ -1,11 +1,14 @@
 #include "team.h"
 
+#include <limits>
 #include <set>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "config.h"
+#include "messages.h"
+#include "tools.h"
 #include "util.h"
 
 namespace aether {
@@ -98,7 +101,7 @@ std::string clip_answer(std::string_view answer) {
     return utf8_prefix(answer, kHandoffAnswerChars) + " [cut]";
 }
 
-std::string team_block(std::string_view team_name, const std::vector<TeamMember>& teammates) {
+std::string team_block(std::string_view team_name, const std::vector<TeamMember>& teammates, bool project) {
     std::string out = "The team is \"" + std::string(team_name) + "\". You lead it. Your teammates are:\n";
     for (const TeamMember& mate : teammates) {
         out += "- " + mate.name + ": " + first_line(mate.instructions) + "\n";
@@ -117,9 +120,16 @@ std::string team_block(std::string_view team_name, const std::vector<TeamMember>
     out += "- At most " + std::to_string(kHandoffsPerPass) + " tasks in one message, and at most " +
            std::to_string(kHandoffsPerTurn) + " in one reply.\n";
     out += "- A task is at most " + std::to_string(kHandoffTaskChars) + " characters.\n";
-    out += "- A teammate answers once, with no tools. Its answer is kept in the team chat and comes back to you in "
-           "your next message. An answer over " +
-           std::to_string(kHandoffAnswerChars) + " characters is cut.\n";
+    if (project) {
+        out += "- A teammate works on its task by itself and may write, read and list files in the project folder. Its "
+               "answer is kept in the team chat and comes back to you in your next message, with the names of the "
+               "files it wrote. An answer over " +
+               std::to_string(kHandoffAnswerChars) + " characters is cut.\n";
+    } else {
+        out += "- A teammate answers once, with no tools. Its answer is kept in the team chat and comes back to you in "
+               "your next message. An answer over " +
+               std::to_string(kHandoffAnswerChars) + " characters is cut.\n";
+    }
     out += "- Write a teammate's name exactly as it is listed above.\n\n";
     out += "When the team's work is done, write the final answer for the person in your own words.";
     return out;
@@ -132,6 +142,183 @@ std::string teammate_line(std::string_view lead_name, std::string_view team_name
 
 std::string handoff_message(std::string_view lead_name, std::string_view task) {
     return std::string(lead_name) + " hands you this task:\n\n" + std::string(task);
+}
+
+// ---- the project
+
+std::string short_line(std::string_view text, size_t max_chars) {
+    const std::string whole = clean_line(text, std::numeric_limits<size_t>::max());
+    if (utf8_count(whole) <= max_chars) return whole;
+    if (max_chars <= 3) return utf8_prefix(whole, max_chars);  // no room for the dots
+    return rtrim(utf8_prefix(whole, max_chars - 3)) + "...";
+}
+
+std::string quiet_answer(const std::vector<std::string>& files) {
+    if (files.empty()) return "It sent no answer.";
+    constexpr size_t kListed = 4;
+    std::string out = "It wrote ";
+    for (size_t i = 0; i < files.size() && i < kListed; ++i) {
+        if (i > 0) out += ", ";
+        out += files[i];
+    }
+    if (files.size() > kListed) out += " and " + std::to_string(files.size() - kListed) + " more";
+    return out + ". It sent no other words.";
+}
+
+std::vector<ProjectTask> project_tasks(const Json& chat) {
+    std::vector<ProjectTask> out;
+    const Json& list = chat.at("tasks");
+    if (!list.is_array()) return out;
+    for (const Json& item : list.items()) {
+        if (!item.is_object() || item.get_str("id").empty()) continue;
+        ProjectTask task;
+        task.id = item.get_str("id");
+        task.name = item.get_str("name");
+        task.text = item.get_str("text");
+        task.status = item.get_str("status");
+        const Json& files = item.at("files");
+        if (files.is_array()) {
+            for (const Json& file : files.items()) {
+                if (file.is_string()) task.files.push_back(file.str());
+            }
+        }
+        out.push_back(std::move(task));
+    }
+    return out;
+}
+
+Json new_task(const std::string& id, const std::string& teammate_id, const std::string& teammate_name,
+              const std::string& text, const std::string& created) {
+    Json task = Json::object();
+    task.set("id", id);
+    task.set("to", teammate_id);
+    task.set("name", teammate_name);
+    task.set("text", text);
+    task.set("status", "working");
+    task.set("tools", Json::array());
+    task.set("files", Json::array());
+    task.set("note", "");
+    task.set("created", created);
+    return task;
+}
+
+void upsert_task(Json& chat, const Json& task) {
+    Json* list = chat.find("tasks");
+    if (!list || !list->is_array()) {
+        chat.set("tasks", Json::array());
+        list = chat.find("tasks");
+    }
+    bool replaced = false;
+    for (Json& item : list->items()) {
+        if (item.get_str("id") != task.get_str("id")) continue;
+        item = task;
+        replaced = true;
+        break;
+    }
+    if (!replaced) list->push(task);
+    std::vector<Json>& records = list->items();
+    if (records.size() > kMaxTasks) records.erase(records.begin(), records.end() - static_cast<std::ptrdiff_t>(kMaxTasks));
+}
+
+void remove_tasks(Json& chat, const std::vector<std::string>& ids) {
+    Json* list = chat.find("tasks");
+    if (!list || !list->is_array() || ids.empty()) return;
+    std::vector<Json>& records = list->items();
+    std::vector<Json> kept;
+    for (Json& record : records) {
+        bool gone = false;
+        for (const std::string& id : ids) {
+            if (record.get_str("id") == id) gone = true;
+        }
+        if (!gone) kept.push_back(std::move(record));
+    }
+    records = std::move(kept);
+}
+
+bool settle_tasks(Json& chat) {
+    Json* list = chat.find("tasks");
+    if (!list || !list->is_array()) return false;
+    bool changed = false;
+    for (Json& task : list->items()) {
+        if (task.get_str("status") != "working") continue;
+        task.set("status", "stopped");
+        changed = true;
+    }
+    return changed;
+}
+
+std::string lead_project_block() {
+    return "The project folder: this chat has one folder, and the whole team shares it. Your teammates write their "
+           "files there with write_file and read each other's files with read_file. You can read them too.\n"
+           "How to run a project:\n"
+           "- Break the job into small steps, and give each step to the teammate it suits.\n"
+           "- A step that builds on a teammate's file goes in a later message, after that file exists. Name the files "
+           "to make and the files to read in the task.\n"
+           "- A teammate's answer comes back with the names of the files it wrote. Before your final answer, read the "
+           "important files with read_file and check that they fit together.\n"
+           "- In the final answer, tell the person what was made, the file names, and how to use it.";
+}
+
+namespace {
+
+// How a task's status reads in the digest.
+std::string status_words(const std::string& status) {
+    if (status == "done") return "done";
+    if (status == "failed") return "could not finish";
+    if (status == "stopped") return "stopped";
+    return "working";
+}
+
+std::string join(const std::vector<std::string>& items, std::string_view between) {
+    std::string out;
+    for (const std::string& item : items) {
+        if (!out.empty()) out += between;
+        out += item;
+    }
+    return out;
+}
+
+}  // namespace
+
+std::string teammate_project_block(std::string_view lead_name, std::string_view goal,
+                                   const std::vector<ProjectTask>& tasks, const std::vector<ProjectFile>& files) {
+    std::string out = "The project. " + std::string(lead_name) +
+                      " leads this team, and the team shares one folder. Everything you make goes in that folder, so "
+                      "your teammates can use it and the person can open it.\n";
+    const std::string ask = short_line(goal, kProjectGoalChars);
+    if (!ask.empty()) out += "The person asked: " + ask + "\n";
+    out += "\nHow to work in the folder:\n";
+    out += "- Make each file with write_file: the path field, then --- and the whole file. Give the finished file, not "
+           "a sketch, and do not paste the file into your answer.\n";
+    out += "- Read what your teammates wrote with read_file before you build on it, and keep their file names and the "
+           "things they promised.\n";
+    out += "- Use plain file names such as index.html or story.txt. A file can be " + std::to_string(kMaxFileBytes) +
+           " bytes, and the folder holds " + std::to_string(kMaxWorkspaceFiles) + " files.\n";
+    out += "- When your task is done, answer in a few lines: what you made, the file names, and what the next "
+           "teammate needs to know.\n";
+
+    if (!tasks.empty()) {
+        out += "\nDone so far:\n";
+        const size_t from = tasks.size() > kDigestTasks ? tasks.size() - kDigestTasks : 0;
+        for (size_t i = from; i < tasks.size(); ++i) {
+            const ProjectTask& task = tasks[i];
+            out += "- " + task.name + " (" + status_words(task.status) + "): " + short_line(task.text, kDigestTaskChars);
+            if (!task.files.empty()) out += " Files: " + join(task.files, ", ") + ".";
+            out += "\n";
+        }
+    }
+    if (files.empty()) {
+        out += "\nThe folder is empty so far.";
+    } else {
+        out += "\nFiles in the folder now:\n";
+        const size_t shown = files.size() > kDigestFiles ? kDigestFiles : files.size();
+        for (size_t i = 0; i < shown; ++i) {
+            out += "- " + files[i].path + " (" + std::to_string(files[i].size) + " bytes)\n";
+        }
+        if (files.size() > shown) out += "- and " + std::to_string(files.size() - shown) + " more\n";
+        out.pop_back();
+    }
+    return out;
 }
 
 }  // namespace aether

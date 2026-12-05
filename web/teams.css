@@ -1,6 +1,7 @@
-/* Teams: the group under the bot buttons in the rail, the team buttons, the teammate's card in a team chat, and the
- * team editor. Colours come from the variables in styles.css, so each bot colour theme works here too. A team does not
- * bob or sway like a bot (effects.css only knows the bot rows), so its button stays still.
+/* Teams: the group under the bot buttons in the rail, the team buttons, the teammate's card in a team chat, the
+ * team editor, and the project drawer (the tasks the teammates were given, the files they wrote, a reader for a file).
+ * Colours come from the variables in styles.css, so each bot colour theme works here too. A team does not bob or sway
+ * like a bot (effects.css only knows the bot rows), so its button stays still.
  */
 
 .team-group {
@@ -128,4 +129,380 @@
 
 #team-count {
     white-space: nowrap;
+}
+
+/* The project drawer is the to-do drawer's frame (.todo-panel in styles.css) with its own parts. Only one of the two
+ * is open at a time. On a wide window the chat steps aside for it, so it never covers a message. */
+.project-panel {
+    width: min(400px, 100%);
+}
+
+@media (min-width: 1340px) {
+    .main.project-open .thread {
+        margin-right: 416px;
+    }
+}
+
+/* The folder button in the bar: it pulses while a teammate is at work, and shrinks with the other bar buttons. */
+.project-btn.live {
+    color: var(--a1);
+    border-color: var(--edge);
+    animation: breathe 1.8s infinite ease-in-out;
+}
+
+@media (max-width: 640px) {
+    #btn-project {
+        width: 34px;
+        height: 34px;
+        border-radius: 12px;
+    }
+}
+
+.project-off {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 10px;
+    margin: 0;
+    padding: 8px 12px;
+    font-size: 12.5px;
+    line-height: 1.4;
+    color: var(--amber);
+    background: rgba(255, 207, 112, 0.1);
+    border-radius: 12px;
+}
+
+.project-main {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    padding-right: 2px;
+    overflow-y: auto;
+}
+
+.project-part h3 {
+    margin: 0 0 8px;
+    font-size: 11.5px;
+    font-weight: 650;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.project-tasks,
+.project-files {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.project-files li {
+    min-width: 0;
+}
+
+/* One task: who has it, how it stands, what it is, what was said at the end, and what the teammate used. */
+.project-task {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    min-width: 0;
+    padding: 10px 12px 11px;
+    border-radius: 16px;
+    border: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.04);
+}
+
+.project-task[data-status="working"] {
+    border-color: var(--edge);
+    background: var(--tint);
+}
+
+.project-task[data-status="failed"] {
+    border-color: rgba(255, 111, 142, 0.4);
+    background: rgba(255, 111, 142, 0.07);
+}
+
+.task-head {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+}
+
+.task-head .avatar.mark {
+    margin-top: 0;
+}
+
+.task-name {
+    flex: 1;
+    min-width: 0;
+    font-size: 13.5px;
+    font-weight: 650;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.task-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 0 auto;
+    padding: 2px 9px;
+    font-size: 11.5px;
+    font-weight: 650;
+    line-height: 1.4;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    color: var(--ink2);
+}
+
+.task-status::before,
+.mate-state::before {
+    content: "";
+    flex: 0 0 auto;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+}
+
+.task-status.working,
+.mate-state.working {
+    color: var(--a1);
+}
+
+.task-status.working {
+    border-color: var(--edge);
+    background: var(--tint);
+}
+
+.task-status.working::before,
+.mate-state.working::before {
+    animation: live 1.4s infinite ease-in-out;
+}
+
+.task-status.done,
+.mate-state.done {
+    color: var(--green);
+}
+
+.task-status.done {
+    border-color: rgba(111, 240, 168, 0.35);
+}
+
+.task-status.failed,
+.mate-state.failed {
+    color: #ffb3c4;
+}
+
+.task-status.failed {
+    border-color: rgba(255, 111, 142, 0.4);
+}
+
+.task-status.stopped,
+.mate-state.stopped {
+    color: var(--amber);
+}
+
+.task-status.stopped {
+    border-color: rgba(255, 207, 112, 0.35);
+}
+
+/* The task's words are cut at three lines (the tooltip has more); the reader of the chat has them whole. */
+.task-text {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--ink2);
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
+
+.task-note {
+    margin: 0;
+    font-size: 12.5px;
+    line-height: 1.4;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+}
+
+.task-note.err {
+    color: #ffb3c4;
+}
+
+/* The files a task wrote, one button each, on the board and under a teammate's answer. */
+.file-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    margin-top: 2px;
+}
+
+.file-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: min(100%, 260px);
+    min-width: 0;
+    padding: 3px 10px 3px 8px;
+    font: 12px/1.35 ui-monospace, "Cascadia Mono", Consolas, monospace;
+    color: var(--ink2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.04);
+    cursor: pointer;
+}
+
+.file-chip::before {
+    content: "";
+    flex: 0 0 auto;
+    width: 7px;
+    height: 9px;
+    border-radius: 2px;
+    border: 1.5px solid var(--a1);
+}
+
+.file-chip:hover,
+.file-chip:focus-visible {
+    color: var(--ink);
+    border-color: var(--edge);
+    background: var(--tint);
+}
+
+/* The list of files in the folder. */
+.project-file {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    min-width: 0;
+    padding: 8px 12px;
+    text-align: left;
+    color: var(--ink);
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.04);
+    cursor: pointer;
+}
+
+.project-file:hover,
+.project-file:focus-visible {
+    border-color: var(--edge);
+    background: var(--tint);
+}
+
+.file-path {
+    flex: 1;
+    min-width: 0;
+    font: 12.5px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.file-size {
+    flex: 0 0 auto;
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+
+/* The reader: one file's words under its name, with Copy and Download. It takes the place of the two lists. */
+.project-view {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.project-view-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+.project-view-name {
+    flex: 1;
+    min-width: 0;
+    font: 650 13px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.project-view-text {
+    flex: 1;
+    min-height: 90px;
+    margin: 0;
+    padding: 12px 14px;
+    font: 12.5px/1.55 ui-monospace, "Cascadia Mono", Consolas, monospace;
+    tab-size: 4;
+    color: var(--ink);
+    white-space: pre-wrap;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    border-radius: 14px;
+    border: 1px solid var(--line);
+    background: rgba(5, 4, 12, 0.6);
+}
+
+.project-view-note {
+    margin: 0;
+    padding: 18px 8px;
+    text-align: center;
+    font-size: 13.5px;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+}
+
+.project-view-note.err {
+    color: #ffb3c4;
+}
+
+.project-view-foot {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.project-view-foot .muted {
+    flex: 1;
+    min-width: 0;
+}
+
+/* A teammate at work in the thread: its card shows what it works on, and gives way to its answer. */
+.msg.teammate.live .reply-body {
+    border-left-style: solid;
+    border-left-color: var(--edge);
+}
+
+.msg.teammate.live[data-status="failed"] .reply-body {
+    border-left-color: rgba(255, 111, 142, 0.5);
+}
+
+.mate-state {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
 }

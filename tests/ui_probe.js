@@ -1126,7 +1126,7 @@ async function main() {
     await page.waitFor($('#bot-editor') + '.hidden');
 
     // ---- a new bot
-    await page.waitFor($('#toast') + '.hidden', 6000);  // a clean picture
+    await page.waitFor($('#toast') + '.hidden', 12000);  // a clean picture: a notice stays 6 seconds, so wait longer than that
     await page.click('#new-bot');
     await page.waitFor('!' + $('#bot-editor') + '.hidden');
     check('the server offers fifteen icons, in the order of the picker', (await get('/api/state')).icons.join() === ICON_IDS.join());
@@ -1603,7 +1603,7 @@ async function main() {
       const roster = async () => (await get('/api/state')).bots;
 
       // ---- the editor of a new bot
-      await page.waitFor($('#toast') + '.hidden', 6000);
+      await page.waitFor($('#toast') + '.hidden', 12000);  // a notice stays 6 seconds, so wait longer than that
       await page.click('#new-bot');
       await page.waitFor('!' + $('#bot-editor') + '.hidden');
       await sleep(450); // the card finishes sliding in
@@ -1916,7 +1916,7 @@ async function main() {
       const askConfirm = () => page.waitFor('!' + $('#confirm') + '.hidden');
 
       // ---- a new bot has no notes to show yet
-      await page.waitFor($('#toast') + '.hidden', 6000);
+      await page.waitFor($('#toast') + '.hidden', 12000);  // a notice stays 6 seconds, so wait longer than that
       await page.click('#new-bot');
       await page.waitFor('!' + $('#bot-editor') + '.hidden');
       await sleep(450);
@@ -2992,6 +2992,350 @@ async function main() {
     check('the hand-off shows as one chip, "hand_off Ada", in the lead\'s reply', chat.chips.includes('hand_off Ada'), chat.chips);
     await page.layout('team chat');
     await page.shot('team-chat');
+
+    // ---- the project of a team chat: a button in the bar (a team chat only), a drawer with the files the teammates wrote and
+    // the board of their tasks, and a reader for one file with Copy and Download. The stand-in Claude makes Ada write real
+    // files ([team-two]: index.html and style.css), so what the drawer shows is what the server holds in the chat's folder.
+    // A wait that times out is not reported on its own: the check after it fails with what the page showed.
+    const PAGE_FILE = '<h1>Hello from Ada</h1>\n'; // the stand-in's page, with the newline write_file adds (24 bytes)
+    const STYLE_FILE = 'h1 { color: teal; }\n'; // and its style sheet (20 bytes)
+    const DOT = '·';
+    const BTN = $('#btn-project');
+    const PANEL = $('#project-panel');
+    const drawerOpen = PANEL + '.classList.contains("open") && ' + PANEL + '.getAttribute("aria-hidden") === "false" && !' + PANEL + '.inert';
+    const drawerShut = '!' + PANEL + '.classList.contains("open") && ' + PANEL + '.getAttribute("aria-hidden") === "true" && ' +
+      PANEL + '.inert === true';
+    const boardRows = '[...document.querySelectorAll("#project-tasks .project-task")].map((r) => ({' +
+      ' status: r.dataset.status, who: r.querySelector(".task-name").textContent, state: r.querySelector(".task-status").textContent,' +
+      ' text: r.querySelector(".task-text").textContent, note: (r.querySelector(".task-note") || { textContent: "" }).textContent,' +
+      ' tools: [...r.querySelectorAll(".tool-chip")].map((c) => c.textContent).join("|"),' +
+      ' files: [...r.querySelectorAll(".file-chip")].map((c) => c.textContent).join("|") }))';
+    const fileList = '[...document.querySelectorAll("#project-files .project-file")].map((b) => ' +
+      'b.querySelector(".file-path").textContent + " " + b.querySelector(".file-size").textContent)';
+    const buttonSays = () => page.eval(BTN + '.getAttribute("aria-label")');
+    const openDrawer = async () => {
+      await page.click('#btn-project');
+      await page.waitFor(drawerOpen).catch(() => {});
+    };
+    const closeDrawer = async () => {
+      await page.click('#project-close');
+      await page.waitFor(drawerShut).catch(() => {});
+    };
+    const newTeamChat = async () => {
+      await page.click('#new-chat');
+      await page.waitFor($('#empty') + '.hidden === false');
+    };
+    const teamChatIds = async () => (await get('/api/chats')).chats.filter((c) => c.team === crew.id).map((c) => c.id);
+    const firstId = (await teamChatIds())[0];
+    const knownChats = new Set([firstId]);
+    // The id of the team chat made since the last call (each reply below makes one).
+    const freshChat = async () => {
+      const fresh = (await teamChatIds()).filter((id) => !knownChats.has(id));
+      fresh.forEach((id) => knownChats.add(id));
+      return fresh.length === 1 ? fresh[0] : '';
+    };
+
+    check('a team chat has a Project button in the bar, with the number of tasks on it, and the drawer is shut', await page.eval(
+      '!' + BTN + '.hidden && !' + $('#project-badge') + '.hidden && ' + textOf('#project-badge') + ' === "1" && ' +
+      BTN + '.getAttribute("aria-label") === "Project: 1 task" && ' + BTN + '.getAttribute("aria-expanded") === "false" && ' +
+      BTN + '.getAttribute("aria-controls") === "project-panel" && ' + drawerShut), await buttonSays());
+    await openDrawer();
+    await page.waitFor(textOf('#project-count') + ' === "1 task"').catch(() => {});
+    check('the button opens the drawer, and the button shows that it is pressed', await page.eval(
+      drawerOpen + ' && ' + BTN + '.classList.contains("on") && ' + BTN + '.getAttribute("aria-expanded") === "true" && ' +
+      $('.main') + '.classList.contains("project-open") && ' + textOf('#project-count') + ' === "1 task"'), await page.eval(textOf('#project-count')));
+    const board1 = await page.eval(boardRows);
+    check('the board has one card: Ada, Done, the task as the lead wrote it, and her closing words', board1.length === 1 &&
+      board1[0].status === 'done' && board1[0].who === 'Ada' && board1[0].state === 'Done' &&
+      board1[0].text === '[team-task] Add 40 and 2.' && board1[0].note === 'The sum is 42, checked twice.' &&
+      board1[0].tools === '' && board1[0].files === '', board1);
+    check('with no files, the Files part says so, the Tasks part has no empty note, and the "files are off" line is not shown',
+      await page.eval(count('#project-files .project-file') + ' === 0 && !' + $('#project-files-empty') + '.hidden && ' +
+        $('#project-tasks-empty') + '.hidden && ' + $('#project-off') + '.hidden && !' + $('#project-main') + '.hidden && ' +
+        $('#project-view') + '.hidden'));
+    check('Files comes before Tasks, and each part has its own heading', await page.eval(`(() => {
+      const heads = [...document.querySelectorAll('#project-main h3')].map((h) => h.textContent);
+      return heads.join() === 'Files,Tasks' && ${$('#project-files-title')}.getBoundingClientRect().top <
+        ${$('#project-tasks-title')}.getBoundingClientRect().top;
+    })()`));
+    await page.size(1400, 820);
+    await sleep(900); // the chat steps aside over 0.45 s
+    check('on a window 1340 wide or more, the chat steps aside for the open drawer instead of going under it', await page.eval(`(() => {
+      const panel = ${PANEL}.getBoundingClientRect();
+      const thread = ${$('#thread')}.getBoundingClientRect();
+      return thread.right <= panel.left + 1 && panel.right <= innerWidth + 1;
+    })()`), await page.eval(`(() => {
+      const panel = ${PANEL}.getBoundingClientRect();
+      const thread = ${$('#thread')}.getBoundingClientRect();
+      return { panel: [Math.round(panel.left), Math.round(panel.right)], thread: [Math.round(thread.left), Math.round(thread.right)], width: innerWidth };
+    })()`));
+    await page.size(1280, 820);
+    await sleep(400);
+
+    // A second chat, where Ada writes two files: the card, the button, the board and the folder all show them.
+    await closeDrawer();
+    await newTeamChat();
+    check('on the clean page of a team there is no chat yet, so there is no Project button', await page.eval(BTN + '.hidden'));
+    await ask(page, '[team-two] Please make a small web page.');
+    const secondId = await freshChat();
+    await page.waitFor(BTN + '.getAttribute("aria-label") === "Project: 1 task ' + DOT + ' 2 files"', 10000).catch(() => {});
+    const adaCard = await page.eval(`(() => {
+      const card = [...document.querySelectorAll('#thread .msg.teammate')].pop();
+      if (!card) return null;
+      const words = card.querySelector('.md');
+      const label = card.querySelector('.file-row .row-label');
+      return { live: card.classList.contains('live'), name: card.querySelector('.mate-name').textContent,
+        words: words ? words.textContent : '', label: label ? label.textContent : '',
+        files: [...card.querySelectorAll('.file-row .file-chip')].map((c) => c.textContent).join('|'),
+        tools: [...card.querySelectorAll('.tool-row .tool-chip')].map((c) => c.textContent).join('|') };
+    })()`);
+    check('Ada\'s card names the files she wrote, one button each, after the tools she used', !!adaCard && !adaCard.live &&
+      adaCard.name === 'Ada' && adaCard.words.includes('I made index.html and style.css.') && adaCard.label === 'Wrote' &&
+      adaCard.files === 'index.html|style.css' && adaCard.tools === 'write_file index.html|write_file style.css', adaCard);
+    check('the button counts the task and the two files', (await buttonSays()) === 'Project: 1 task ' + DOT + ' 2 files' &&
+      await page.eval(textOf('#project-badge') + ' === "1"'), await buttonSays());
+    await openDrawer();
+    await page.waitFor(textOf('#project-count') + ' === "1 task ' + DOT + ' 2 files"').catch(() => {});
+    check('the drawer lists the two files with their sizes, in order', JSON.stringify(await page.eval(fileList)) ===
+      JSON.stringify(['index.html 24 bytes', 'style.css 20 bytes']), await page.eval(fileList));
+    const board2 = await page.eval(boardRows);
+    check('the card of the task shows the tools Ada used, the files she wrote and what she said at the end', board2.length === 1 &&
+      board2[0].status === 'done' && board2[0].tools === 'write_file index.html|write_file style.css' &&
+      board2[0].files === 'index.html|style.css' && board2[0].note === 'I made index.html and style.css.', board2);
+    const folderTwo = await get('/api/chats/' + secondId + '/files');
+    const folderOne = await get('/api/chats/' + firstId + '/files');
+    check('the server holds the same two files for this chat, and the first chat\'s folder is still empty',
+      Array.isArray(folderTwo) && folderTwo.map((f) => f.path + ' ' + f.size).join() === 'index.html 24,style.css 20' &&
+      Array.isArray(folderOne) && folderOne.length === 0, { folderTwo, folderOne });
+    await sleep(800); // the drawer slides in for half a second
+    await page.layout('project drawer, two files');
+    await page.shot('project-drawer');
+
+    // The reader: the words exactly as saved, as text and never as markup, with Copy and Download.
+    await page.click('#project-files li:nth-child(1) .project-file');
+    await page.waitFor('!' + $('#project-view') + '.hidden && ' + $('#project-view-text') + '.textContent !== ""').catch(() => {});
+    const view1 = await page.eval(`(() => ({
+      name: ${textOf('#project-view-name')}, text: ${textOf('#project-view-text')}, size: ${textOf('#project-view-size')},
+      kids: ${$('#project-view-text')}.children.length, listsHidden: ${$('#project-main')}.hidden, noteHidden: ${$('#project-view-note')}.hidden,
+      copy: !${$('#project-copy')}.disabled, download: !${$('#project-download')}.disabled }))()`);
+    check('a file opens in the reader: its name, its words exactly as saved, its size, and the lists step aside',
+      view1.name === 'index.html' && view1.text === PAGE_FILE && view1.size === '24 bytes' && view1.listsHidden && view1.noteHidden &&
+      view1.copy && view1.download, view1);
+    check('the words are text, not markup: a page of HTML shows its tags and makes no elements', view1.kids === 0 &&
+      view1.text.startsWith('<h1>'), view1);
+    await page.layout('project drawer, a file open');
+    await page.shot('project-viewer');
+    await page.eval('navigator.clipboard.writeText = (t) => { window.__copied = t; return Promise.resolve(); }');
+    await page.click('#project-copy');
+    await page.waitFor(textOf('#project-copy') + ' === "Copied"').catch(() => {});
+    check('Copy puts the file\'s words on the clipboard and says "Copied"', await page.eval('window.__copied') === PAGE_FILE &&
+      await page.eval(textOf('#project-copy')) === 'Copied', await page.eval('window.__copied'));
+    // The page may not fetch a blob address (its security policy allows only its own server), so the stand-in keeps the
+    // Blob that was made for the link and reads that.
+    await page.eval('(() => { window.__downloads = []; window.__realAnchorClick = HTMLAnchorElement.prototype.click;' +
+      ' window.__blobs = new Map(); window.__realCreate = URL.createObjectURL;' +
+      ' URL.createObjectURL = function (blob) { const url = window.__realCreate.call(URL, blob); window.__blobs.set(url, blob); return url; };' +
+      ' HTMLAnchorElement.prototype.click = function () { if (this.download) { const item = { name: this.download, href: this.href, text: null };' +
+      ' window.__downloads.push(item); const blob = window.__blobs.get(this.href); if (blob) blob.text().then((t) => { item.text = t; }); return; }' +
+      ' return window.__realAnchorClick.call(this); }; })()');
+    await page.click('#project-download');
+    await page.waitFor('window.__downloads.length === 1 && window.__downloads[0].text !== null', 4000).catch(() => {});
+    const saved = await page.eval('window.__downloads[0] || null');
+    await page.eval('HTMLAnchorElement.prototype.click = window.__realAnchorClick; URL.createObjectURL = window.__realCreate');
+    check('Download saves the file under its own name, and what is saved is the file\'s words', !!saved && saved.name === 'index.html' &&
+      saved.href.startsWith('blob:') && saved.text === PAGE_FILE, saved);
+    await page.click('#project-back');
+    check('Back returns to the two lists', await page.eval($('#project-view') + '.hidden && !' + $('#project-main') + '.hidden && ' +
+      count('#project-files .project-file') + ' === 2'));
+    await page.eval('[...document.querySelectorAll("#thread .msg.teammate .file-chip")].find((c) => c.textContent === "style.css").click()');
+    await page.waitFor(textOf('#project-view-name') + ' === "style.css" && ' + textOf('#project-view-text') + ' !== ""').catch(() => {});
+    check('a file button in Ada\'s card opens that file in the reader', await page.eval(textOf('#project-view-text')) === STYLE_FILE &&
+      await page.eval(textOf('#project-view-size')) === '20 bytes', await page.eval(textOf('#project-view-text')));
+    await page.escape();
+    check('Escape closes the file first and leaves the drawer open', await page.eval($('#project-view') + '.hidden && ' + drawerOpen));
+    await page.escape();
+    check('a second Escape closes the drawer, and the button is not pressed any more', await page.eval(
+      drawerShut + ' && !' + BTN + '.classList.contains("on") && ' + BTN + '.getAttribute("aria-expanded") === "false"'));
+    await page.eval('[...document.querySelectorAll("#thread .msg.teammate .file-chip")].find((c) => c.textContent === "index.html").click()');
+    await page.waitFor(drawerOpen + ' && ' + textOf('#project-view-text') + ' === ' + JSON.stringify(PAGE_FILE)).catch(() => {});
+    check('a file button with the drawer shut opens the drawer on that file', await page.eval(
+      drawerOpen + ' && ' + textOf('#project-view-name') + ' === "index.html" && ' + textOf('#project-view-text') + ' === ' +
+      JSON.stringify(PAGE_FILE)), await page.eval(textOf('#project-view-name')));
+    await page.escape();
+    await page.escape();
+
+    // A page loaded again still has the task and the files: they are kept by the server, not by the page.
+    await reload(page);
+    await page.waitFor(count('#team-list .team-btn') + ' >= 1', 10000).catch(() => {});
+    if (await page.eval($(crewButton) + '.getAttribute("aria-pressed") !== "true"')) await page.click(crewButton);
+    await page.waitFor($(crewButton) + '.getAttribute("aria-pressed") === "true"').catch(() => {});
+    await page.click('#chat-list .chat-item[data-id="' + secondId + '"]');
+    await page.waitFor(BTN + '.getAttribute("aria-label") === "Project: 1 task ' + DOT + ' 2 files"', 10000).catch(() => {});
+    check('after the page is loaded again the chat still has its task and its two files', (await buttonSays()) ===
+      'Project: 1 task ' + DOT + ' 2 files' && await page.eval(textOf('#project-badge') + ' === "1"'), await buttonSays());
+    await openDrawer();
+    await page.waitFor(count('#project-files .project-file') + ' === 2').catch(() => {});
+    check('and the drawer lists them again', JSON.stringify(await page.eval(fileList)) ===
+      JSON.stringify(['index.html 24 bytes', 'style.css 20 bytes']) && (await page.eval(boardRows)).length === 1, await page.eval(fileList));
+    await closeDrawer();
+
+    // Many tasks: three hand-offs make three cards, the newest on top; the fourth hand-off is refused and makes none.
+    await newTeamChat();
+    await ask(page, '[team-four] Please add 40 and 2, four times.');
+    await freshChat();
+    await page.waitFor(textOf('#project-badge') + ' === "3"', 10000).catch(() => {});
+    await openDrawer();
+    await page.waitFor(textOf('#project-count') + ' === "3 tasks"').catch(() => {});
+    const board4 = await page.eval(boardRows);
+    check('three tasks make three cards, the newest first, and the refused fourth makes none', board4.length === 3 &&
+      board4.map((r) => r.text).join('|') === '[team-task] Add 40 and 2. 3|[team-task] Add 40 and 2. 2|[team-task] Add 40 and 2. 1' &&
+      board4.every((r) => r.status === 'done' && r.who === 'Ada'), board4);
+    check('the button and the drawer both say "3 tasks"', await page.eval(
+      textOf('#project-badge') + ' === "3" && ' + textOf('#project-count') + ' === "3 tasks" && ' +
+      BTN + '.getAttribute("aria-label") === "Project: 3 tasks"'), await buttonSays());
+    await closeDrawer();
+
+    // A teammate at work: a live card in the chat, a lit button and a "Working" card on the board; when she is done the live
+    // card gives way to her answer, and the file she wrote joins the list without the page being asked to look again.
+    await rearm();
+    await newTeamChat();
+    await page.type('#input', '[team-hold] Please make a page, slowly.');
+    await page.enter();
+    await page.waitFor('!!document.querySelector("#thread .msg.teammate.live[data-status=working]")', 20000).catch(() => {});
+    await freshChat();
+    const liveCard = await page.eval(`(() => {
+      const card = document.querySelector('#thread .msg.teammate.live');
+      return card ? { name: card.querySelector('.mate-name').textContent, state: card.querySelector('.mate-state').textContent,
+        kind: card.querySelector('.mate-state').className, status: card.dataset.status } : null;
+    })()`);
+    check('while Ada works, her card says what she works on', !!liveCard && liveCard.name === 'Ada' && liveCard.status === 'working' &&
+      liveCard.state === 'Working on: [team-task] [mate-write] [hold] Make the page.' && liveCard.kind === 'mate-state working', liveCard);
+    check('the Project button is lit while a teammate is at work', await page.eval(
+      BTN + '.classList.contains("live") && ' + BTN + '.getAttribute("aria-label") === "Project: 1 task ' + DOT + ' 1 working"'), await buttonSays());
+    await openDrawer();
+    await page.waitFor(textOf('#project-count') + ' === "1 task ' + DOT + ' 1 working"').catch(() => {});
+    const boardLive = await page.eval(boardRows);
+    check('the board shows her card as Working, with no closing words yet', boardLive.length === 1 && boardLive[0].status === 'working' &&
+      boardLive[0].who === 'Ada' && boardLive[0].state === 'Working' && boardLive[0].note === '', boardLive);
+    await sleep(800); // the drawer slides in for half a second
+    await page.layout('project drawer, a teammate at work');
+    await page.shot('project-live');
+    await release();
+    await settle(page);
+    await rearm();
+    await page.waitFor(count('#project-files .project-file') + ' === 1', 10000).catch(() => {});
+    const boardDone = await page.eval(boardRows);
+    check('when she is done the live card is gone, and her answer and the file are in', await page.eval(
+      '!document.querySelector("#thread .msg.teammate.live") && ' + count('#thread .msg.teammate') + ' === 1 && ' +
+      textOf('#thread .msg.teammate .md') + '.includes("I made index.html, a page that says hello.")'), await page.eval(count('#thread .msg.teammate.live')));
+    check('the board shows the task Done with the file, the files list has index.html, and the button is not lit', boardDone.length === 1 &&
+      boardDone[0].status === 'done' && boardDone[0].files === 'index.html' && boardDone[0].tools === 'write_file index.html' &&
+      JSON.stringify(await page.eval(fileList)) === JSON.stringify(['index.html 24 bytes']) &&
+      await page.eval('!' + BTN + '.classList.contains("live")'), boardDone);
+    await closeDrawer();
+
+    // Stop while a teammate is at work: her task is kept as Stopped on the board, and no live card is left in the chat.
+    await newTeamChat();
+    await page.type('#input', '[team-hold] Please make a page, then stop.');
+    await page.enter();
+    await page.waitFor('!!document.querySelector("#thread .msg.teammate.live[data-status=working]")', 20000).catch(() => {});
+    await freshChat();
+    await page.click('#btn-send'); // the send button is Stop while the reply runs
+    await page.waitFor('!' + $('#btn-send') + '.classList.contains("stop")', 15000).catch(() => {});
+    await release();
+    await rearm();
+    await sleep(300);
+    await openDrawer();
+    await page.waitFor(count('#project-tasks .project-task[data-status="stopped"]') + ' === 1', 10000).catch(() => {});
+    const boardStop = await page.eval(boardRows);
+    check('after Stop the task stays on the board as Stopped, with no files', boardStop.length === 1 && boardStop[0].status === 'stopped' &&
+      boardStop[0].state === 'Stopped' && boardStop[0].files === '' && await page.eval(count('#project-files .project-file') + ' === 0'), boardStop);
+    check('and no card of a teammate at work is left in the chat, and the button is not lit', await page.eval(
+      count('#thread .msg.teammate.live') + ' === 0 && !' + BTN + '.classList.contains("live")'), await page.eval(count('#thread .msg.teammate.live')));
+    await closeDrawer();
+
+    // With files off in Settings the teammates only answer in words: the drawer says so, and offers the Tools settings.
+    await post('/api/tools', { enabled: true, files: false, tests: false, testCommand: '', testSeconds: 60, notifications: true });
+    await openDrawer();
+    await page.waitFor('!' + $('#project-off') + '.hidden').catch(() => {});
+    check('with files off in Settings, the drawer says the teammates write nothing here and offers Settings', await page.eval(
+      '!' + $('#project-off') + '.hidden && ' + textOf('#project-off span') + ' === "Files are off, so the teammates answer in words and write nothing here." && ' +
+      textOf('#project-settings') + ' === "Open settings"'), await page.eval(textOf('#project-off')));
+    await page.click('#project-settings');
+    await page.waitFor('!' + $('#toolsSettings') + '.hidden').catch(() => {});
+    check('Open settings shows the Tools part of Settings', await page.eval(
+      '!' + $('#settings') + '.hidden && !' + $('#toolsSettings') + '.hidden && ' + $('#tab-tools') + '.getAttribute("aria-selected") === "true"'));
+    await page.escape();
+    await post('/api/tools', { enabled: true, files: true, tests: false, testCommand: '', testSeconds: 60, notifications: true });
+    await closeDrawer();
+    await openDrawer();
+    await page.waitFor($('#project-off') + '.hidden').catch(() => {});
+    check('with files on again, the drawer drops that line', await page.eval($('#project-off') + '.hidden'));
+    await closeDrawer();
+
+    // A task as long as one can be: the card holds 400 characters and stays inside the drawer.
+    await newTeamChat();
+    await ask(page, '[team-edge] Please do the long job.');
+    await page.waitFor(textOf('#project-badge') + ' === "1"', 10000).catch(() => {});
+    const edgeId = await freshChat();
+    await openDrawer();
+    const boardEdge = await page.eval(boardRows);
+    check('a task of 2000 characters shows as 400 on its card, ending in dots, and the card keeps all of it in its tooltip', boardEdge.length === 1 &&
+      boardEdge[0].text.length === 400 && boardEdge[0].text.endsWith('...') && boardEdge[0].text.startsWith('[team-task] xxx') &&
+      await page.eval($('#project-tasks .task-text') + '.title.length === 2000'), boardEdge.map((r) => r.text.length));
+    check('the long card stays inside the drawer', await page.eval(`(() => {
+      const panel = ${PANEL};
+      return panel.scrollWidth <= panel.clientWidth + 1 && document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1;
+    })()`));
+    await sleep(800); // the drawer slides in for half a second
+    await page.layout('project drawer, a task of 2000 characters');
+    await closeDrawer();
+
+    // A bot that is not a team's has no project: the button goes and a drawer that was open is shut.
+    await openDrawer();
+    await page.click('#bot-list .bot-btn[data-bot-id="' + claudeId + '"]');
+    await page.waitFor(BTN + '.hidden', 10000).catch(() => {});
+    check('opening a chat of a single bot hides the Project button and shuts the drawer', await page.eval(BTN + '.hidden && ' + drawerShut));
+    await page.click(crewButton);
+    await page.waitFor($(crewButton) + '.getAttribute("aria-pressed") === "true"').catch(() => {});
+    await page.click('#chat-list .chat-item[data-id="' + secondId + '"]');
+    await page.waitFor('!' + BTN + '.hidden').catch(() => {});
+    check('and going back to the team brings the button back, with the drawer still shut', await page.eval('!' + BTN + '.hidden && ' + drawerShut));
+
+    // Narrow windows: the drawer fits inside the window, nothing scrolls sideways, and the bar's buttons do not overlap.
+    for (const chatId of [secondId, edgeId]) {
+      await page.click('#chat-list .chat-item[data-id="' + chatId + '"]');
+      await page.waitFor($('#chat-list .chat-item[data-id="' + chatId + '"]') + '.classList.contains("active")').catch(() => {});
+      for (const width of [640, 480, 420]) {
+        await page.size(width, 760);
+        await sleep(400);
+        await openDrawer();
+        await sleep(300);
+        const fit = await page.eval(`(() => {
+          const panel = ${PANEL}.getBoundingClientRect();
+          const root = document.documentElement;
+          const boxes = [${$('#btn-todo')}, ${BTN}, ${$('#model-select')}].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
+          let overlap = false;
+          for (let i = 0; i < boxes.length; i++) {
+            for (let j = i + 1; j < boxes.length; j++) {
+              const a = boxes[i];
+              const b = boxes[j];
+              if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) overlap = true;
+            }
+          }
+          return { inside: panel.left >= -1 && panel.right <= innerWidth + 1 && panel.width >= 280, sideways: root.scrollWidth > root.clientWidth + 1,
+            overlap, bar: boxes.length, panel: [Math.round(panel.left), Math.round(panel.right)], width: innerWidth };
+        })()`);
+        check('at ' + width + ' wide the drawer is inside the window, nothing scrolls sideways, and the bar buttons do not overlap',
+          fit.inside && !fit.sideways && !fit.overlap && fit.bar === 3, fit);
+        await page.layout(width + ' wide project drawer');
+        if (chatId === secondId) await page.shot('project-drawer-' + width);
+        await closeDrawer();
+      }
+      await page.size(1280, 820);
+      await sleep(400);
+    }
+    check('no errors in the project steps', page.errors.length === 0, page.errors);
 
     await page.click('#panel-edit');
     await page.waitFor('!' + $('#team-editor') + '.hidden');

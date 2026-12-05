@@ -1,6 +1,7 @@
 // Tests for teams: the rules a team's name and bots must keep (and the exact Console refusal), the team ids, the teams
 // file in the data folder (create, reload, change, delete with its team chats), the chats a team owns, the words the
-// lead and a teammate are given, the cut of a long answer, and the hand_off tool's checks in a team chat.
+// lead and a teammate are given, the cut of a long answer, the hand_off tool's checks in a team chat, and the project
+// the team builds (the task records kept in the chat, the digest a teammate reads, and the files a hand-off reports).
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -258,6 +259,14 @@ static void test_team_store(const fs::path& root) {
     saved_before.set("team", "not-a-team");
     write_file_atomic(root / "chats" / (old_chat + ".json"), saved_before.dump());
     CHECK(store.get_chat(old_chat).get_str("team").empty());
+
+    // The tasks of a project: a new chat starts with none, a chat saved before projects has none, and a tasks field
+    // that is not a list reads as none.
+    CHECK(store.get_chat(normal_chat).at("tasks").is_array() && store.get_chat(normal_chat).at("tasks").size() == 0);
+    CHECK(store.get_chat(old_chat).at("tasks").is_array() && store.get_chat(old_chat).at("tasks").size() == 0);
+    saved_before.set("tasks", "oops");
+    write_file_atomic(root / "chats" / (old_chat + ".json"), saved_before.dump());
+    CHECK(store.get_chat(old_chat).at("tasks").is_array() && store.get_chat(old_chat).at("tasks").size() == 0);
 }
 
 // The words the lead and a teammate are given. A teammate's notes show their first line only, or "no notes" when the
@@ -350,6 +359,38 @@ static void test_hand_off_in_team() {
     CHECK(capped.jobs.empty());
 }
 
+// The files a teammate wrote are told to the lead after the teammate's words, in every case: when it answered, when it
+// was stopped, and when it could not answer. With no files the words are as they were.
+static void test_hand_off_files_line() {
+    const auto outcome_for = [](bool answered, bool stopped, std::vector<std::string> files) {
+        HandoffOutcome outcome;
+        outcome.answered = answered;
+        outcome.stopped = stopped;
+        outcome.answer = answered ? "Made two files." : "";
+        outcome.problem = answered || stopped ? "" : "The model was not reachable.";
+        outcome.files = std::move(files);
+        return outcome;
+    };
+    const auto run_with = [&](const HandoffOutcome& outcome) {
+        ToolContext ctx;
+        ctx.teammate_names = {"Ada", "Ben"};
+        ctx.handoff = [&outcome](size_t, const std::string&) { return outcome; };
+        return run_block("name: hand_off\nto: Ada\n---\nBuild the page", ctx);
+    };
+    const ToolResult done = run_with(outcome_for(true, false, {"index.html", "css/style.css"}));
+    CHECK(done.ok && done.text == "Ada answered:\nMade two files.\nFiles Ada wrote: index.html, css/style.css.");
+    CHECK(done.summary == "Ada answered.");
+    const ToolResult stopped = run_with(outcome_for(false, true, {"index.html"}));
+    CHECK(!stopped.ok && stopped.text == "Ada was stopped before it answered.\nFiles Ada wrote: index.html.");
+    const ToolResult failed = run_with(outcome_for(false, false, {"a.txt", "b.txt"}));
+    CHECK(!failed.ok &&
+          failed.text == "Ada could not answer: The model was not reachable.\nFiles Ada wrote: a.txt, b.txt.");
+    const ToolResult none = run_with(outcome_for(true, false, {}));
+    CHECK(none.ok && none.text == "Ada answered:\nMade two files.");
+    const ToolResult none_failed = run_with(outcome_for(false, false, {}));
+    CHECK(!none_failed.ok && none_failed.text == "Ada could not answer: The model was not reachable.");
+}
+
 // An unknown tool gets the tools its chat has. hand_off is among them only in a team chat, where it works.
 static void test_unknown_tool_names() {
     ToolContext chat;
@@ -368,6 +409,228 @@ static void test_unknown_tool_names() {
     CHECK(sent.jobs.empty());
 }
 
+// A line cut for the board and the digest: one line, single spaces, cut to the limit in characters with "..." at the
+// end (the dots count in the limit), and no dangling space before the dots.
+static void test_short_line() {
+    CHECK(short_line("", 160).empty());
+    CHECK(short_line("  Make   the\nmap\t now  ", 160) == "Make the map now");
+    CHECK(short_line(std::string(160, 'a'), 160) == std::string(160, 'a'));
+    CHECK(short_line(std::string(161, 'a'), 160) == std::string(157, 'a') + "...");
+    CHECK(short_line(repeat("\xC3\xA9", 160), 160) == repeat("\xC3\xA9", 160));  // characters, not bytes
+    CHECK(short_line(repeat("\xC3\xA9", 161), 160) == repeat("\xC3\xA9", 157) + "...");
+    CHECK(short_line("abcd efgh ijkl", 8) == "abcd...");  // the space before the dots is dropped
+    CHECK(short_line("abcdefghij", 4) == "a...");
+    CHECK(short_line("abcdefghij", 3) == "abc");  // no room for the dots
+    CHECK(short_line("abcdefghij", 0).empty());
+}
+
+static void test_quiet_answer() {
+    CHECK(quiet_answer({}) == "It sent no answer.");
+    CHECK(quiet_answer({"quiet.txt"}) == "It wrote quiet.txt. It sent no other words.");
+    CHECK(quiet_answer({"index.html", "style.css"}) == "It wrote index.html, style.css. It sent no other words.");
+    CHECK(quiet_answer({"a", "b", "c", "d"}) == "It wrote a, b, c, d. It sent no other words.");
+    CHECK(quiet_answer({"a", "b", "c", "d", "e"}) == "It wrote a, b, c, d and 1 more. It sent no other words.");
+    CHECK(quiet_answer({"a", "b", "c", "d", "e", "f", "g"}) == "It wrote a, b, c, d and 3 more. It sent no other words.");
+}
+
+// A task record's id, only (the other fields do not matter to the list).
+static Json record(const std::string& id, const std::string& status = "working") {
+    Json task = new_task(id, "bot", "Ada", "Task " + id, "2026-12-05T10:00:00Z");
+    task.set("status", status);
+    return task;
+}
+
+static std::vector<std::string> ids_of(const Json& chat) {
+    std::vector<std::string> out;
+    for (const Json& item : chat.at("tasks").items()) out.push_back(item.get_str("id"));
+    return out;
+}
+
+// The task records a team chat keeps: a new one is "working" with nothing yet, upsert replaces by id or adds (60 at
+// most, the newest), remove takes some out, settle turns "working" into "stopped", and the list is read back tidily.
+static void test_task_records() {
+    const Json fresh = new_task("t1", "bot-id", "Ada", "Write the story", "2026-12-05T10:00:00Z");
+    CHECK(fresh.get_str("id") == "t1" && fresh.get_str("to") == "bot-id" && fresh.get_str("name") == "Ada");
+    CHECK(fresh.get_str("text") == "Write the story" && fresh.get_str("status") == "working");
+    CHECK(fresh.get_str("created") == "2026-12-05T10:00:00Z" && fresh.get_str("note").empty());
+    CHECK(fresh.at("tools").is_array() && fresh.at("tools").size() == 0);
+    CHECK(fresh.at("files").is_array() && fresh.at("files").size() == 0);
+
+    // Upsert: a chat with no tasks field gets one; the same id replaces the record, a new id goes on the end.
+    Json chat = Json::object();
+    upsert_task(chat, record("t1"));
+    CHECK(ids_of(chat) == std::vector<std::string>{"t1"});
+    upsert_task(chat, record("t2"));
+    Json finished = record("t1", "done");
+    finished.set("note", "Finished.");
+    upsert_task(chat, finished);
+    CHECK(ids_of(chat) == (std::vector<std::string>{"t1", "t2"}));
+    CHECK(chat.at("tasks").items()[0].get_str("status") == "done" && chat.at("tasks").items()[0].get_str("note") == "Finished.");
+    CHECK(chat.at("tasks").items()[1].get_str("status") == "working");
+    // A tasks field that is not a list is replaced.
+    Json odd = Json::object();
+    odd.set("tasks", "oops");
+    upsert_task(odd, record("t1"));
+    CHECK(ids_of(odd) == std::vector<std::string>{"t1"});
+
+    // Sixty at most: the oldest go first.
+    Json many = Json::object();
+    for (int i = 1; i <= 61; ++i) upsert_task(many, record("t" + std::to_string(i)));
+    const std::vector<std::string> kept = ids_of(many);
+    CHECK(kept.size() == 60 && kept.front() == "t2" && kept.back() == "t61");
+    upsert_task(many, record("t2", "done"));  // a record that is kept can still be changed
+    CHECK(ids_of(many).size() == 60 && many.at("tasks").items()[0].get_str("status") == "done");
+
+    // Remove: the ids given go, the rest stay in order; nothing happens for ids that are not there.
+    Json three = Json::object();
+    for (const char* id : {"a", "b", "c"}) upsert_task(three, record(id));
+    remove_tasks(three, {"b", "zzz"});
+    CHECK(ids_of(three) == (std::vector<std::string>{"a", "c"}));
+    remove_tasks(three, {});
+    CHECK(ids_of(three) == (std::vector<std::string>{"a", "c"}));
+    remove_tasks(three, {"a", "c"});
+    CHECK(ids_of(three).empty());
+    Json none = Json::object();
+    remove_tasks(none, {"a"});  // no tasks field: nothing to do, and none is made
+    CHECK(none.find("tasks") == nullptr);
+
+    // Settle: only "working" changes, to "stopped". The answer says whether anything changed.
+    Json run = Json::object();
+    upsert_task(run, record("w", "working"));
+    upsert_task(run, record("d", "done"));
+    upsert_task(run, record("f", "failed"));
+    upsert_task(run, record("s", "stopped"));
+    CHECK(settle_tasks(run));
+    CHECK(run.at("tasks").items()[0].get_str("status") == "stopped" && run.at("tasks").items()[1].get_str("status") == "done");
+    CHECK(run.at("tasks").items()[2].get_str("status") == "failed" && run.at("tasks").items()[3].get_str("status") == "stopped");
+    CHECK(!settle_tasks(run));
+    Json bare = Json::object();
+    CHECK(!settle_tasks(bare) && bare.find("tasks") == nullptr);
+
+    // Reading the list back: records with no id are skipped, files that are not text are skipped.
+    Json saved = Json::object();
+    Json list = Json::array();
+    Json good = record("g", "done");
+    Json files = Json::array();
+    files.push("a.txt");
+    files.push(Json(7));
+    files.push("sub/b.txt");
+    good.set("files", files);
+    list.push(good);
+    list.push(Json::object());  // no id
+    list.push(Json("not an object"));
+    saved.set("tasks", list);
+    const std::vector<ProjectTask> read = project_tasks(saved);
+    CHECK(read.size() == 1 && read[0].id == "g" && read[0].name == "Ada" && read[0].text == "Task g");
+    CHECK(read[0].status == "done" && read[0].files == (std::vector<std::string>{"a.txt", "sub/b.txt"}));
+    CHECK(project_tasks(Json::object()).empty());
+}
+
+// What the lead is told when teammates may use files, and what the lead's team block says about them.
+static void test_project_lead_text() {
+    const std::vector<TeamMember> mates = {TeamMember{"Ada", "Writes."}};
+    const std::string plain = team_block("Crew", mates, false);
+    CHECK(plain == team_block("Crew", mates));  // the default is the old text
+    CHECK(plain.find("- A teammate answers once, with no tools. Its answer is kept in the team chat and comes back to "
+                     "you in your next message. An answer over 4000 characters is cut.\n") != std::string::npos);
+    CHECK(plain.find("project folder") == std::string::npos);
+    const std::string project = team_block("Crew", mates, true);
+    CHECK(project.find("- A teammate works on its task by itself and may write, read and list files in the project "
+                       "folder. Its answer is kept in the team chat and comes back to you in your next message, with "
+                       "the names of the files it wrote. An answer over 4000 characters is cut.\n") != std::string::npos);
+    CHECK(project.find("answers once") == std::string::npos);
+    // Everything else in the block is the same in both.
+    const size_t cut_plain = plain.find("- A teammate answers once");
+    const size_t cut_project = project.find("- A teammate works on its task");
+    CHECK(cut_plain != std::string::npos && cut_plain == cut_project);
+    CHECK(plain.substr(0, cut_plain) == project.substr(0, cut_project));
+    CHECK(plain.substr(plain.find("- Write a teammate's name")) == project.substr(project.find("- Write a teammate's name")));
+
+    const std::string lead = lead_project_block();
+    CHECK(lead.rfind("The project folder: this chat has one folder, and the whole team shares it.", 0) == 0);
+    CHECK(lead.find("Before your final answer, read the important files with read_file") != std::string::npos);
+    CHECK(lead.find("A step that builds on a teammate's file goes in a later message, after that file exists.") != std::string::npos);
+    CHECK(lead.find("In the final answer, tell the person what was made, the file names, and how to use it.") != std::string::npos);
+}
+
+static ProjectTask task_of(const std::string& name, const std::string& text, const std::string& status,
+                           std::vector<std::string> files = {}) {
+    ProjectTask task;
+    task.id = "id-" + name;
+    task.name = name;
+    task.text = text;
+    task.status = status;
+    task.files = std::move(files);
+    return task;
+}
+
+// The digest a teammate reads at the start of its task, to the word.
+static void test_teammate_project_block() {
+    const std::string top =
+        "The project. Ada leads this team, and the team shares one folder. Everything you make goes in that folder, so "
+        "your teammates can use it and the person can open it.\n";
+    const std::string how =
+        "\nHow to work in the folder:\n"
+        "- Make each file with write_file: the path field, then --- and the whole file. Give the finished file, not a "
+        "sketch, and do not paste the file into your answer.\n"
+        "- Read what your teammates wrote with read_file before you build on it, and keep their file names and the "
+        "things they promised.\n"
+        "- Use plain file names such as index.html or story.txt. A file can be 200000 bytes, and the folder holds 60 "
+        "files.\n"
+        "- When your task is done, answer in a few lines: what you made, the file names, and what the next teammate "
+        "needs to know.\n";
+    // Nothing yet: no goal line, no list of tasks, an empty folder.
+    CHECK(teammate_project_block("Ada", "", {}, {}) == top + how + "\nThe folder is empty so far.");
+    CHECK(teammate_project_block("Ada", "   \n ", {}, {}) == top + how + "\nThe folder is empty so far.");
+
+    // The person's words, tasks in every state, and files.
+    const std::vector<ProjectTask> tasks = {
+        task_of("Ben", "Write the questions in questions.txt", "done", {"questions.txt"}),
+        task_of("Cy", "Draw the board", "failed"),
+        task_of("Dee", "Add  sounds\nand music", "stopped"),
+        task_of("Eve", "Test it", "working"),
+        task_of("Fay", "Make the menu", "done", {"menu.html", "css/menu.css"}),
+    };
+    const std::vector<ProjectFile> files = {{"questions.txt", 120}, {"index.html", 2048}};
+    const std::string full = teammate_project_block("Ada", "Make a quiz game", tasks, files);
+    const std::string want =
+        top + "The person asked: Make a quiz game\n" + how +
+        "\nDone so far:\n"
+        "- Ben (done): Write the questions in questions.txt Files: questions.txt.\n"
+        "- Cy (could not finish): Draw the board\n"
+        "- Dee (stopped): Add sounds and music\n"
+        "- Eve (working): Test it\n"
+        "- Fay (done): Make the menu Files: menu.html, css/menu.css.\n"
+        "\nFiles in the folder now:\n"
+        "- questions.txt (120 bytes)\n"
+        "- index.html (2048 bytes)";
+    CHECK(full == want);
+
+    // The goal is cut at 600 characters, and a task's words at 160.
+    const std::string long_goal(601, 'g');
+    CHECK(teammate_project_block("Ada", long_goal, {}, {}).find("The person asked: " + std::string(597, 'g') + "...\n") !=
+          std::string::npos);
+    const std::string cut_task =
+        teammate_project_block("Ada", "", {task_of("Ben", std::string(161, 'x'), "done")}, {});
+    CHECK(cut_task.find("- Ben (done): " + std::string(157, 'x') + "...\n") != std::string::npos);
+
+    // Only the newest 8 tasks are shown, in order.
+    std::vector<ProjectTask> ten;
+    for (int i = 1; i <= 10; ++i) ten.push_back(task_of("N" + std::to_string(i), "step", "done"));
+    const std::string recent = teammate_project_block("Ada", "", ten, {});
+    CHECK(recent.find("- N1 (") == std::string::npos && recent.find("- N2 (") == std::string::npos);
+    const size_t at3 = recent.find("- N3 (done): step\n");
+    const size_t at10 = recent.find("- N10 (done): step\n");
+    CHECK(at3 != std::string::npos && at10 != std::string::npos && at3 < at10);
+
+    // Forty files are listed, then "and N more". The list does not end with a line break.
+    std::vector<ProjectFile> many;
+    for (int i = 1; i <= 45; ++i) many.push_back({"f" + std::to_string(i) + ".txt", static_cast<uint64_t>(i)});
+    const std::string listed = teammate_project_block("Ada", "", {}, many);
+    CHECK(listed.find("- f40.txt (40 bytes)\n") != std::string::npos && listed.find("f41.txt") == std::string::npos);
+    CHECK(listed.compare(listed.size() - 12, 12, "- and 5 more") == 0 && listed.back() != '\n');
+}
+
 void test_team() {
     const fs::path dir = fs::temp_directory_path() / ("aether-test-team-" + new_id());
     {
@@ -379,7 +642,13 @@ void test_team() {
     test_team_texts();
     test_clip_answer();
     test_hand_off_in_team();
+    test_hand_off_files_line();
     test_unknown_tool_names();
+    test_short_line();
+    test_quiet_answer();
+    test_task_records();
+    test_project_lead_text();
+    test_teammate_project_block();
     std::error_code ec;
     fs::remove_all(dir, ec);
 }

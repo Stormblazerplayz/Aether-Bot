@@ -21,7 +21,7 @@ import unittest
 from pathlib import Path
 
 from tests.fake_anthropic import (NEXT_INLINE, THINK_TRICKY, TODO_INLINE, UTF8_TEXT, TEAM_ANSWER, TEAM_CUT, TEAM_FINAL,
-                                  FakeAnthropic)
+                                  MATE_BAD_DONE, MATE_DONE, MATE_REVIEWED, MATE_TWO_DONE, FakeAnthropic)
 from tests.fake_github import FakeGitHub
 from tests.fake_ollama import FakeOllama
 
@@ -3941,6 +3941,321 @@ class TeamTurnTests(ServerCase):
         self.assertEqual(tool_results(events), [("hand_off", False)])
         self.assertTrue(any("[1] hand_off: failed\nhand_off works only in a team chat." in c["text"] for c in calls))
         self.assertEqual(kinds_of(events)[-1], "done")
+
+
+HANDED_FROM_NORA = "Nora hands you this task:"
+DOT_DOT = "A path cannot go up a folder with \"..\". Give a path inside this chat's folder."
+ONLY_FILES = "You can use write_file, read_file and list_files here."
+WROTE_PAGE = {"name": "write_file", "label": "write_file index.html", "ok": True,
+              "summary": "Wrote index.html (24 bytes)."}
+
+
+class ProjectTurnTests(ServerCase):
+    """A team that builds a project. Its teammates have the file tools in the team's folder, and the chat keeps a record
+    of each task. The fake Claude plays every bot; a task with a [mate-...] marker makes the teammate use the tools."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        app = cls.app
+        cls.nora = make_bot(app, "Nora", instructions="Lead the team.")
+        cls.ada = make_bot(app, "Ada", instructions="Builds web pages.")
+        cls.cy = make_bot(app, "Cy", instructions="Checks the work.")
+        cls.team = make_team(app, "Crew", [cls.nora, cls.ada, cls.cy])
+
+    def start(self):
+        status, chat = self.app.post("/api/teams/%s/chats" % self.team["id"], {})
+        self.assertEqual(status, 200, chat)
+        return chat["id"]
+
+    def run_team(self, text):
+        """Says text in a new team chat. Returns the chat id, the events, the lead's requests and the teammates'."""
+        chat = self.start()
+        before = len(fake.calls)
+        events = self.app.ask(chat, text)
+        calls = fake.calls[before:]
+        mates = [c for c in calls if c["textsAll"].startswith(HANDED_FROM_NORA)]
+        lead = [c for c in calls if not c["textsAll"].startswith(HANDED_FROM_NORA)]
+        return chat, events, lead, mates
+
+    def files(self, chat):
+        status, listing = self.app.get("/api/chats/%s/files" % chat)
+        self.assertEqual(status, 200, listing)
+        return [(f["path"], f["size"]) for f in listing]
+
+    def tasks(self, chat):
+        return self.app.chat(chat)["tasks"]
+
+    def mate_messages(self, chat):
+        return [m for m in self.app.chat(chat)["messages"] if m.get("from")]
+
+    def test_a_teammate_writes_a_file_and_the_lead_hears_of_it(self):
+        chat, events, lead, mates = self.run_team("[team-site] Build a page.")
+        self.assertEqual((len(lead), len(mates)), (2, 2))
+        # Ada's first message: the lead's task, then the project as it stands and how to use the folder's tools.
+        first = mates[0]
+        self.assertEqual(first["roles"], ["user"])
+        self.assertEqual(first["text"], "Nora hands you this task:\n\n[team-task] [mate-write] Make the page.")
+        self.assertIsNone(first["tools"])  # the tools are in the text, not in the API's own tools list
+        self.assertIn("You answer for Nora in the team Crew. Give your part of the work only, in plain words.",
+                      first["system"])
+        self.assertIn("Builds web pages.", first["system"])
+        self.assertIn("The project. Nora leads this team, and the team shares one folder. Everything you make goes in "
+                      "that folder, so your teammates can use it and the person can open it.\n"
+                      "The person asked: [team-site] Build a page.\n\nHow to work in the folder:\n", first["system"])
+        self.assertTrue(first["system"].count("\nThe folder is empty so far.") == 1, first["system"])
+        self.assertNotIn("\nDone so far:", first["system"])
+        self.assertIn("<tool>\nname: write_file\npath: index.html\n---\nThe whole file.\n</tool>\n", first["system"])
+        self.assertIn("You have 4 messages for this task.", first["system"])
+        # Her second message carries what her tool did, then the way to go on.
+        second = mates[1]
+        self.assertEqual(second["roles"], ["user", "assistant", "user"])
+        self.assertEqual(second["text"], "Tool results:\n[1] write_file index.html: ok\nWrote index.html (24 bytes).\n\n"
+                                         "Go on with your task. When it is done, say what you made, in a few lines.")
+        # The lead is told how to run a project, and hears of the file in its next message.
+        self.assertIn("The project folder: this chat has one folder, and the whole team shares it.", lead[0]["system"])
+        self.assertIn("- A teammate works on its task by itself and may write, read and list files in the project "
+                      "folder. Its answer is kept in the team chat and comes back to you in your next message, with "
+                      "the names of the files it wrote. An answer over 4000 characters is cut.\n", lead[0]["system"])
+        self.assertNotIn("answers once, with no tools", lead[0]["system"])
+        self.assertIn("[1] hand_off Ada: ok\nAda answered:\n" + MATE_DONE + "\nFiles Ada wrote: index.html.",
+                      lead[1]["text"])
+        # The steps of the run, in order: three task updates, Ada's answer, then the lead's own tool result.
+        self.assertEqual(kinds_of(events), ["start", "task", "task", "task", "handoff", "tool", "auto", "start", "done"])
+        tasks = [e["task"] for e in events if e["t"] == "task"]
+        self.assertEqual([(t["status"], t["tools"], t["files"]) for t in tasks],
+                         [("working", [], []), ("working", [WROTE_PAGE], ["index.html"]),
+                          ("done", [WROTE_PAGE], ["index.html"])])
+        self.assertEqual(len({t["id"] for t in tasks}), 1)
+        self.assertEqual(tasks[2]["note"], MATE_DONE)
+        handoff = next(e for e in events if e["t"] == "handoff")
+        self.assertEqual((handoff["name"], handoff["from"], handoff["text"], handoff["taskId"], handoff["files"],
+                          handoff["tools"]),
+                         ("Ada", self.ada["id"], MATE_DONE, tasks[0]["id"], ["index.html"], [WROTE_PAGE]))
+        # The chat keeps the task's record and the teammate's message, and the folder keeps the file.
+        record = self.tasks(chat)[0]
+        self.assertEqual({k: record[k] for k in ("id", "to", "name", "text", "status", "note", "files", "tools")},
+                         {"id": tasks[0]["id"], "to": self.ada["id"], "name": "Ada",
+                          "text": "[team-task] [mate-write] Make the page.", "status": "done", "note": MATE_DONE,
+                          "files": ["index.html"], "tools": [WROTE_PAGE]})
+        self.assertTrue(record["created"] and record["finished"] >= record["created"], record)
+        message = self.mate_messages(chat)[0]
+        self.assertEqual((message["text"], message["task"], message["tools"], message["from_name"]),
+                         (MATE_DONE, record["id"], [WROTE_PAGE], "Ada"))
+        self.assertEqual(self.files(chat), [("index.html", 24)])
+        status, headers, body = self.app.request("GET", "/api/chats/%s/file/index.html" % chat)
+        self.assertEqual((status, body), (200, b"<h1>Hello from Ada</h1>\n"))
+        self.assertEqual(headers["content-type"], "text/plain; charset=utf-8")
+
+    def test_two_files_in_one_message_are_both_made_and_both_named(self):
+        chat, events, lead, mates = self.run_team("[team-two] Build a page with a style.")
+        self.assertEqual((len(lead), len(mates)), (2, 2))
+        self.assertEqual(mates[1]["text"],
+                         "Tool results:\n[1] write_file index.html: ok\nWrote index.html (24 bytes).\n"
+                         "[2] write_file style.css: ok\nWrote style.css (20 bytes).\n\n"
+                         "Go on with your task. When it is done, say what you made, in a few lines.")
+        self.assertIn("Ada answered:\n" + MATE_TWO_DONE + "\nFiles Ada wrote: index.html, style.css.", lead[1]["text"])
+        self.assertEqual(self.files(chat), [("index.html", 24), ("style.css", 20)])
+        self.assertEqual(self.tasks(chat)[0]["files"], ["index.html", "style.css"])
+        self.assertEqual([(c["label"], c["ok"]) for c in self.tasks(chat)[0]["tools"]],
+                         [("write_file index.html", True), ("write_file style.css", True)])
+
+    def test_a_second_teammate_sees_the_first_ones_work_and_reads_its_file(self):
+        chat, events, lead, mates = self.run_team("[team-pair] Build a page and check it.")
+        self.assertEqual((len(lead), len(mates)), (3, 6))  # Ada twice, Cy four times
+        cy = mates[2:]
+        # Cy's first message: what Ada did and the file she made, but nothing about Cy's own task.
+        self.assertEqual(cy[0]["text"], "Nora hands you this task:\n\n[team-task] [mate-read] Check the page.")
+        self.assertIn("\nDone so far:\n- Ada (done): [team-task] [mate-write] Make the page. Files: index.html.\n"
+                      "\nFiles in the folder now:\n- index.html (24 bytes)", cy[0]["system"])
+        self.assertNotIn("- Cy (", cy[0]["system"])
+        self.assertIn("The person asked: [team-pair] Build a page and check it.", cy[0]["system"])
+        go_on = "\n\nGo on with your task. When it is done, say what you made, in a few lines."
+        self.assertEqual(cy[1]["text"], "Tool results:\n[1] list_files: ok\nindex.html (24 bytes)" + go_on)
+        self.assertTrue(cy[2]["text"].startswith("Tool results:\n[1] read_file index.html: ok\n<h1>Hello from Ada</h1>\n"),
+                        cy[2]["text"])
+        self.assertEqual(cy[3]["text"], "Tool results:\n[1] write_file review.md: ok\nWrote review.md (21 bytes).\n\n"
+                                        "That was your last use of tools. Say what you made, in a few lines.")
+        self.assertEqual([c["turns"] for c in cy], [1, 3, 5, 7])
+        self.assertIn("[1] hand_off Cy: ok\nCy answered:\n" + MATE_REVIEWED + "\nFiles Cy wrote: review.md.",
+                      lead[2]["text"])
+        tasks = self.tasks(chat)
+        self.assertEqual([(t["name"], t["status"], t["files"]) for t in tasks],
+                         [("Ada", "done", ["index.html"]), ("Cy", "done", ["review.md"])])
+        self.assertEqual([(c["name"], c["label"], c["ok"], c["summary"]) for c in tasks[1]["tools"]],
+                         [("list_files", "list_files", True, "1 file in this chat's folder."),
+                          ("read_file", "read_file index.html", True, "Read index.html (24 bytes)."),
+                          ("write_file", "write_file review.md", True, "Wrote review.md (21 bytes).")])
+        self.assertEqual(self.files(chat), [("index.html", 24), ("review.md", 21)])
+        self.assertEqual([m["from_name"] for m in self.mate_messages(chat)], ["Ada", "Cy"])
+
+    def test_a_teammate_has_four_messages_and_the_last_one_runs_no_tools(self):
+        chat, events, lead, mates = self.run_team("[team-loop] Keep going.")
+        self.assertEqual((len(lead), len(mates)), (2, 4))
+        self.assertEqual([c["turns"] for c in mates], [1, 3, 5, 7])
+        self.assertEqual(mates[3]["text"], "Tool results:\n[1] write_file part3.txt: ok\nWrote part3.txt (8 bytes).\n\n"
+                                           "That was your last use of tools. Say what you made, in a few lines.")
+        self.assertEqual(self.files(chat), [("part1.txt", 8), ("part2.txt", 8), ("part3.txt", 8)])
+        self.assertEqual(len(self.tasks(chat)[0]["tools"]), 3)
+        # Her fourth message asked for one more file. It is not run, and its words are the answer.
+        self.assertIn("Ada answered:\nStill working.\nFiles Ada wrote: part1.txt, part2.txt, part3.txt.", lead[1]["text"])
+        self.assertEqual([m["text"] for m in self.mate_messages(chat)], ["Still working."])
+
+    def test_a_teammate_may_use_the_three_file_tools_and_nothing_else(self):
+        chat, events, lead, mates = self.run_team("[team-bad] Try some things.")
+        self.assertEqual((len(lead), len(mates)), (2, 2))
+        self.assertEqual(mates[1]["text"],
+                         "Tool results:\n[1] write_file ../escape.txt: failed\n" + DOT_DOT + "\n"
+                         "[2] note: failed\n" + ONLY_FILES + "\n"
+                         "[3] hand_off: failed\n" + ONLY_FILES + "\n\n"
+                         "Go on with your task. When it is done, say what you made, in a few lines.")
+        record = self.tasks(chat)[0]
+        self.assertEqual([(c["label"], c["ok"], c["summary"]) for c in record["tools"]],
+                         [("write_file ../escape.txt", False, DOT_DOT), ("note", False, ONLY_FILES),
+                          ("hand_off", False, ONLY_FILES)])
+        self.assertEqual((record["status"], record["files"]), ("done", []))
+        self.assertEqual(self.files(chat), [])
+        self.assertFalse((self.app.data / "workspaces" / "escape.txt").exists())
+        self.assertIn("Ada answered:\n" + MATE_BAD_DONE, lead[1]["text"])
+        self.assertNotIn("Files Ada wrote", lead[1]["text"])
+        # Cy was never asked: the refused hand_off did nothing.
+        self.assertEqual(len([c for c in mates if "Nora hands you this task:" in c["text"]]), 1)
+
+    def test_a_teammate_that_writes_a_file_without_a_word_still_gets_an_honest_answer(self):
+        chat, events, lead, mates = self.run_team("[team-quiet] Write one file.")
+        self.assertEqual((len(lead), len(mates)), (2, 2))  # the file, then an empty message
+        said = "It wrote quiet.txt. It sent no other words."
+        record = self.tasks(chat)[0]
+        self.assertEqual((record["status"], record["note"], record["files"]), ("done", said, ["quiet.txt"]))
+        self.assertEqual([m["text"] for m in self.mate_messages(chat)], [said])
+        self.assertIn("Ada answered:\n" + said + "\nFiles Ada wrote: quiet.txt.", lead[1]["text"])
+        self.assertEqual(self.files(chat), [("quiet.txt", 6)])
+
+    def test_a_teammate_that_cannot_answer_leaves_a_failed_task(self):
+        chat, events, lead, mates = self.run_team("[team-fail] Build a page.")
+        reason = "Claude refused the request: messages: something is wrong"
+        self.assertEqual((len(lead), len(mates)), (2, 1))
+        record = self.tasks(chat)[0]
+        self.assertEqual((record["status"], record["note"], record["files"], record["tools"]), ("failed", reason, [], []))
+        self.assertIn("[1] hand_off Ada: failed\nAda could not answer: " + reason, lead[1]["text"])
+        self.assertEqual(self.mate_messages(chat), [])
+        self.assertEqual(tool_results(events), [("hand_off Ada", False)])
+        self.assertEqual([e["task"]["status"] for e in events if e["t"] == "task"], ["working", "failed"])
+        self.assertEqual([e for e in events if e["t"] == "handoff"], [])
+
+    def test_stop_while_a_teammate_works_leaves_the_task_stopped(self):
+        app = self.app
+        chat = self.start()
+        fake.rearm()
+        before = len(fake.calls)
+        conn, res = app.open_stream(chat, {"text": "[team-hold] Build a page."})
+        try:
+            wait_until(lambda: any(c["textsAll"].startswith(HANDED_FROM_NORA) for c in fake.calls[before:]),
+                       "Ada's request")
+            self.assertEqual([(t["name"], t["status"]) for t in self.tasks(chat)], [("Ada", "working")])
+            self.assertEqual(app.post("/api/chats/%s/stop" % chat)[1], {"ok": True})
+            rest = [json.loads(line) for line in res.read().splitlines() if line]
+        finally:
+            conn.close()
+            fake.release()
+        self.assertEqual(rest[-1]["t"], "stopped")
+        self.assertEqual([e["task"]["status"] for e in rest if e["t"] == "task"], ["working", "stopped"])
+        self.assertEqual([e for e in rest if e["t"] == "handoff"], [])
+        self.assertEqual([(t["name"], t["status"]) for t in self.tasks(chat)], [("Ada", "stopped")])
+        self.assertEqual(self.mate_messages(chat), [])
+        self.assertEqual(self.files(chat), [])
+
+    def test_with_files_off_a_teammate_answers_once_as_before(self):
+        app = self.app
+        for setting in ({"files": False}, {"enabled": False}):
+            with self.subTest(setting):
+                self.assertEqual(app.post("/api/tools", setting)[0], 200)
+                try:
+                    chat, events, lead, mates = self.run_team("[team-site] Build a page.")
+                finally:
+                    app.post("/api/tools", default_tools())
+                self.assertEqual((len(lead), len(mates)), (2, 1))
+                self.assertNotIn("The project.", mates[0]["system"])
+                self.assertNotIn("write_file", mates[0]["system"])
+                self.assertIn("- A teammate answers once, with no tools.", lead[0]["system"])
+                self.assertNotIn("The project folder:", lead[0]["system"])
+                # Nothing ran: the words are the answer, the tool block among them, and no file was made.
+                said = self.mate_messages(chat)[0]["text"]
+                self.assertTrue(said.startswith("Writing the page.\n<tool>\nname: write_file"), said)
+                self.assertEqual(self.files(chat), [])
+                record = self.tasks(chat)[0]
+                self.assertEqual((record["status"], record["tools"], record["files"]), ("done", [], []))
+                self.assertNotIn("Files Ada wrote", lead[1]["text"])
+
+    def test_a_task_left_working_shows_as_stopped_and_is_settled_at_the_next_run(self):
+        app = self.app
+        chat = self.start()
+        path = app.data / "chats" / (chat + ".json")
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        doc["tasks"] = [{"id": "0123456789abcdef" * 2, "to": self.ada["id"], "name": "Ada", "text": "Make the page.",
+                         "status": "working", "tools": [], "files": [], "note": "", "created": "2026-01-01T00:00:00Z"}]
+        path.write_text(json.dumps(doc), encoding="utf-8")
+        self.assertEqual(self.tasks(chat)[0]["status"], "stopped")  # shown as stopped: nothing is running
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["tasks"][0]["status"], "working")  # not saved
+        before = len(fake.calls)
+        events = app.ask(chat, "[team-ada] Add 40 and 2.")
+        self.assertEqual(kinds_of(events)[-1], "done")
+        # The run saved the change, and the teammate who started it was told what happened to the old task.
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["tasks"][0]["status"], "stopped")
+        ada = next(c for c in fake.calls[before:] if c["textsAll"].startswith(HANDED_FROM_NORA))
+        self.assertIn("\nDone so far:\n- Ada (stopped): Make the page.\n", ada["system"])
+        self.assertEqual([(t["status"], t["text"]) for t in self.tasks(chat)],
+                         [("stopped", "Make the page."), ("done", "[team-task] Add 40 and 2.")])
+
+    def test_regenerate_takes_back_the_teammate_and_its_task_but_leaves_its_file(self):
+        app = self.app
+        chat, events, lead, mates = self.run_team("[team-site] Build a page.")
+        first = self.tasks(chat)
+        self.assertEqual(len(first), 1)
+        events = app.ask(chat, "", regenerate=True)
+        self.assertEqual(kinds_of(events)[-1], "done")
+        now = self.tasks(chat)
+        self.assertEqual([(t["status"], t["files"]) for t in now], [("done", ["index.html"])])
+        self.assertNotEqual(now[0]["id"], first[0]["id"])  # the old record went with the old answer
+        self.assertEqual(len(self.mate_messages(chat)), 1)
+        self.assertEqual(self.files(chat), [("index.html", 24)])
+
+    def test_the_file_route_shows_text_files_and_says_why_it_cannot_show_others(self):
+        app = self.app
+        chat = self.start()
+        folder = app.data / "workspaces" / chat
+        (folder / "sub").mkdir(parents=True)
+        (folder / "notes.txt").write_bytes(b"hello\n")
+        (folder / "a b.txt").write_bytes(b"spaces\n")
+        (folder / "sub" / "deep.txt").write_bytes(b"deep\n")
+        (folder / "big.txt").write_bytes(b"x" * 200001)
+        (folder / "bin.dat").write_bytes(b"\xff\xfe\x00bad")
+
+        def get(name, who=chat):
+            return app.request("GET", "/api/chats/%s/file/%s" % (who, name))
+
+        for name, body in [("notes.txt", b"hello\n"), ("a%20b.txt", b"spaces\n"), ("sub/deep.txt", b"deep\n"),
+                           ("sub%2Fdeep.txt", b"deep\n")]:
+            status, headers, data = get(name)
+            self.assertEqual((status, data), (200, body), name)
+            self.assertEqual(headers["content-type"], "text/plain; charset=utf-8", name)
+            self.assertEqual((headers["cache-control"], headers["x-content-type-options"]), ("no-store", "nosniff"))
+        refused = [
+            ("nope.txt", 404, "not_found", "There is no file called nope.txt."),
+            ("sub", 400, "bad_request", "sub is a folder, not a file."),
+            ("big.txt", 413, "too_large", "big.txt is bigger than 200000 bytes, so it is not shown here."),
+            ("bin.dat", 415, "bad_type", "bin.dat is not plain text, so it cannot be shown here."),
+            ("..%2Fsettings.json", 400, "bad_request", DOT_DOT),
+            ("..%5Csettings.json", 400, "bad_request", DOT_DOT),
+            ("C%3A%2Fwindows%2Fwin.ini", 400, "bad_request",
+             "A drive letter cannot be used. Give a path inside this chat's folder."),
+            ("", 400, "bad_request", "Say which file, like path: hello.py."),
+        ]
+        for name, status, code, words in refused:
+            got, _, data = get(name)
+            self.assertEqual((got, json.loads(data)), (status, {"error": words, "code": code}), name)
+        self.assertEqual(get("notes.txt", "0" * 32)[0], 404)  # a chat that does not exist has no files
+        self.assertEqual(app.request("GET", "/api/chats/%s/file/notes.txt" % chat, token=False)[0], 403)
 
 
 def wait_for_run(data, not_pid=None, timeout=40):

@@ -1,5 +1,6 @@
 // Unit tests for the bot tools: the calculator, dice, the clock text, safe paths in a chat's folder, reading a tool
-// block (hand_off's to: field included), running each tool in a temporary folder, and hand_off outside a team chat.
+// block (hand_off's to: field included), running each tool in a temporary folder, what the page may read of a chat's
+// folder, the limits of a teammate's tools, and hand_off outside a team chat.
 #include <windows.h>
 
 #include <chrono>
@@ -626,6 +627,146 @@ static void test_test_runs(const fs::path& dir) {
     }
 }
 
+// The page's view of a file in a chat's folder: the status it gets and the words it is shown. A file is shown whole when
+// it is plain text of kMaxFileBytes (200000) bytes at most and lies inside the folder.
+static void test_workspace_text(const fs::path& dir) {
+    const fs::path ws = dir / "viewed";
+    std::error_code ec;
+    fs::create_directories(ws / "sub", ec);
+    write_file_atomic(ws / "story.txt", "Once upon a time.\n");
+    write_file_atomic(ws / "sub" / "deep.txt", "deep");
+    write_file_atomic(ws / "empty.txt", "");
+    write_file_atomic(ws / "accents.txt", "caf\xC3\xA9");
+    write_file_atomic(ws / "binary.dat", std::string("ab\xFF\xFE", 4));
+    write_file_atomic(ws / "exact.txt", std::string(kMaxFileBytes, 'x'));
+    write_file_atomic(ws / "big.txt", std::string(kMaxFileBytes + 1, 'x'));
+
+    std::string text, problem;
+    const auto read = [&](const std::string& path) {
+        text = "untouched";
+        problem.clear();
+        return read_workspace_text(ws, path, text, problem);
+    };
+    CHECK(read("story.txt") == 200 && text == "Once upon a time.\n" && problem.empty());
+    CHECK(read("sub/deep.txt") == 200 && text == "deep");
+    CHECK(read("sub\\deep.txt") == 200 && text == "deep");  // a backslash is a slash
+    CHECK(read("empty.txt") == 200 && text.empty());
+    CHECK(read("accents.txt") == 200 && text == "caf\xC3\xA9");
+    CHECK(read("exact.txt") == 200 && text.size() == kMaxFileBytes);
+
+    // Too big, not text, a folder, no such file: the text is left as it was, and the words say why.
+    CHECK(read("big.txt") == 413 && text == "untouched");
+    CHECK(problem == "big.txt is bigger than 200000 bytes, so it is not shown here.");
+    CHECK(read("binary.dat") == 415 && text == "untouched");
+    CHECK(problem == "binary.dat is not plain text, so it cannot be shown here.");
+    CHECK(read("sub") == 400 && problem == "sub is a folder, not a file.");
+    CHECK(read("missing.txt") == 404 && problem == "There is no file called missing.txt.");
+    CHECK(read("sub/missing.txt") == 404);
+
+    // A path that is not allowed is refused before any file is looked at.
+    CHECK(read("../story.txt") == 400 && !problem.empty() && text == "untouched");
+    CHECK(read("") == 400 && !problem.empty());
+    CHECK(read("/story.txt") == 400);
+    CHECK(read("C:\\Windows\\win.ini") == 400);
+    CHECK(read("a/b/c/d/e/f.txt") == 400);
+    CHECK(read_workspace_text(fs::path(), "story.txt", text, problem) == 400);
+    CHECK(problem == "This chat has no folder here.");
+    CHECK(read_workspace_text(dir / "no-such-folder", "story.txt", text, problem) == 404);
+
+    // A link inside the folder is not followed (where this PC lets the test make one).
+    const fs::path link = ws / "link";
+    fs::create_directory_symlink(ws / "sub", link, ec);
+    if (!ec) {
+        CHECK(read("link/deep.txt") == 400 && problem == "That path leaves the chat's folder.");
+        fs::remove(link, ec);
+    }
+}
+
+// A teammate at work has the three file tools. Every other tool is turned down with the same words, before it can do
+// anything, and a write tells the board the cleaned path it wrote.
+static void test_teammate_tools(const fs::path& dir) {
+    Notifier notifier;
+    Reminders reminders(dir / "mate-reminders.json", notifier, 60000);
+    Store store(dir / "mate-store");
+    const Json bot =
+        store.create_bot("Ada", "aqua", config::kFallbackIcon, config::kDefaultModel, false, true, Json());
+    ToolContext ctx;
+    ctx.workspace = dir / "mate-folder";
+    ctx.notifier = &notifier;
+    ctx.reminders = &reminders;
+    ctx.store = &store;
+    ctx.bot_id = bot.get_str("id");
+    ctx.bot_name = "Ada";
+    ctx.now_ms = [] { return static_cast<int64_t>(0); };
+    ctx.rng = first_face;
+    ctx.settings.enabled = true;
+    ctx.settings.files = true;
+    ctx.settings.tests = true;
+    ctx.teammate = true;
+
+    const std::string only = "You can use write_file, read_file and list_files here.";
+    for (const char* block : {"notify\nHello", "clock", "name: remind\nminutes: 5\n---\nStretch", "calc\n1+1",
+                              "dice\n1d6", "name: note\n---\nA note", "run_tests", "name: hand_off\nto: Ben\n---\nHelp",
+                              "frobnicate"}) {
+        const ToolResult refused = run_block(block, ctx);
+        CHECK(!refused.ok && refused.text == only && refused.path.empty());
+    }
+    CHECK(notifier.last() == 0);
+    CHECK(reminders.pending() == 0);
+    const std::optional<Json> after = store.find_bot(ctx.bot_id);
+    CHECK(after && bot_notes(*after).empty());
+
+    // The three file tools work, and the write names the path it kept, tidied. A file ends with a line break, so "Hello"
+    // is kept as six bytes.
+    fs::create_directories(ctx.workspace);
+    ToolResult r = run_block("name: write_file\npath: .\\notes\\a.txt\n---\nHello", ctx);
+    CHECK(r.ok && r.path == "notes/a.txt" && r.text == "Wrote notes/a.txt (6 bytes).");
+    r = run_block("name: read_file\npath: notes/a.txt", ctx);
+    CHECK(r.ok && r.text == "Hello\n" && r.path.empty());
+    r = run_block("list_files", ctx);
+    CHECK(r.ok && r.text == "notes/a.txt (6 bytes)" && r.path.empty());
+    // A write that is refused names no path.
+    r = run_block("name: write_file\npath: ../out.txt\n---\nx", ctx);
+    CHECK(!r.ok && r.path.empty());
+    ctx.settings.files = false;
+    r = run_block("name: write_file\npath: b.txt\n---\nx", ctx);
+    CHECK(!r.ok && r.text == "Files are off in Settings." && r.path.empty());
+
+    // The same tools in a chat that is not a teammate's still work as before, and note is allowed there.
+    ToolContext lead = ctx;
+    lead.teammate = false;
+    lead.settings.files = true;
+    CHECK(run_block("name: note\n---\nA note", lead).ok);
+    CHECK(run_block("clock", lead).ok);
+    r = run_block("name: write_file\npath: lead.txt\n---\nx", lead);
+    CHECK(r.ok && r.path == "lead.txt");
+}
+
+// What a teammate is told about its tools. The numbers come from kTeammatePasses (4).
+static void test_teammate_instructions() {
+    const std::string full = teammate_tools_instructions(false);
+    CHECK(full.find("name: write_file\npath: index.html\n---\nThe whole file.\n</tool>") != std::string::npos);
+    CHECK(full.find("- write_file: write a file. Field: path. Body: the whole file. A file with the same name is "
+                    "replaced.\n") != std::string::npos);
+    CHECK(full.find("- read_file: read a file. Field: path.\n") != std::string::npos);
+    CHECK(full.find("- list_files: list the files. No arguments.\n") != std::string::npos);
+    CHECK(full.find("4 folders at most") != std::string::npos);
+    CHECK(full.find("You have 4 messages for this task. Your last message has no tools, so make your files before it, "
+                    "then say what you made.") != std::string::npos);
+    // Nothing that a teammate may not use is taught.
+    for (const char* other : {"name: note", "calc", "notify", "remind", "dice", "run_tests", "hand_off", "clock"}) {
+        CHECK(full.find(other) == std::string::npos);
+    }
+    const std::string compact = teammate_tools_instructions(true);
+    CHECK(compact.find("write_file (path, then --- and the whole file), read_file (path), list_files.") !=
+          std::string::npos);
+    CHECK(compact.find("You have 4 messages for this task, and the last one has no tools.") != std::string::npos);
+    CHECK(compact.size() < full.size());
+    for (const char* other : {"name: note", "calc", "notify", "remind", "dice", "run_tests", "hand_off", "clock"}) {
+        CHECK(compact.find(other) == std::string::npos);
+    }
+}
+
 // A hand_off in a normal chat has no team behind it, so there is no teammate to pass the task to. The bot is told so.
 static void test_hand_off_outside_team() {
     ToolContext ctx;  // a normal chat: no hand-off is wired up
@@ -648,7 +789,10 @@ void test_tools() {
     test_note_change_reading();
     test_note_change_applying();
     test_workspace_files(dir);
+    test_workspace_text(dir);
     test_tool_runs(dir);
+    test_teammate_tools(dir);
+    test_teammate_instructions();
     test_test_runs(dir);
     test_hand_off_outside_team();
     std::error_code ec;

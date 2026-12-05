@@ -148,3 +148,154 @@ test('only ASCII capitals match in a name, so an accented capital is another let
     assert.equal(T.teamNameKey(cp(0xc9) + 'MILE'), cp(0xc9) + 'mile');
     assert.equal(T.teamNameKey('  Ada  '), 'ada');
 });
+
+
+// ---- the project: task records, the board's words, file sizes and addresses
+
+const taskOf = (id, status, extra) => Object.assign({ id: id, status: status, name: 'Ada', text: 'Do ' + id }, extra || {});
+
+test('a task record always comes out with the same fields, and one without an id is dropped', () => {
+    for (const bad of [null, undefined, 'x', 7, [], {}, { id: 5 }, { id: '' }]) assert.equal(T.normalizeTask(bad), null);
+    const raw = {
+        id: 't1', to: 'b1', name: 'Ada', text: 'Make the page', status: 'done',
+        tools: [
+            { name: 'write_file', label: 'write_file index.html', ok: true, summary: 'Wrote index.html (24 bytes).' },
+            null, 'x', { name: '', label: '' }, { name: 'read_file' }, { name: 'list_files', label: 'list_files', ok: 'yes' },
+        ],
+        files: ['index.html', 'index.html', '', 7, 'style.css'],
+        note: 'Made it.', created: '2026-12-05T07:00:00Z', finished: 5,
+    };
+    const before = JSON.stringify(raw);
+    assert.deepEqual(T.normalizeTask(raw), {
+        id: 't1', to: 'b1', name: 'Ada', text: 'Make the page', status: 'done',
+        tools: [
+            { name: 'write_file', label: 'write_file index.html', ok: true, summary: 'Wrote index.html (24 bytes).' },
+            { name: 'read_file', label: 'read_file', ok: false, summary: '' },
+            { name: 'list_files', label: 'list_files', ok: false, summary: '' },
+        ],
+        files: ['index.html', 'style.css'],
+        note: 'Made it.', created: '2026-12-05T07:00:00Z', finished: '',
+    });
+    assert.equal(JSON.stringify(raw), before, 'the record that was given is not changed');
+});
+
+test('a status the page does not know reads as stopped, and the four it knows are kept', () => {
+    for (const status of ['working', 'done', 'failed', 'stopped']) {
+        assert.equal(T.normalizeTask({ id: 'a', status: status }).status, status);
+    }
+    for (const status of ['weird', '', 'DONE', 4, null, undefined]) {
+        assert.equal(T.normalizeTask({ id: 'a', status: status }).status, 'stopped');
+    }
+    assert.deepEqual(T.STATUSES, ['working', 'done', 'failed', 'stopped']);
+    assert.equal(T.statusText('working'), 'Working');
+    assert.equal(T.statusText('done'), 'Done');
+    assert.equal(T.statusText('failed'), 'Failed');
+    assert.equal(T.statusText('stopped'), 'Stopped');
+    assert.equal(T.statusText('weird'), 'Stopped');
+});
+
+test('a task list keeps its order, drops records that will not do, and keeps the first of a repeated id', () => {
+    assert.deepEqual(T.taskList(undefined), []);
+    assert.deepEqual(T.taskList('x'), []);
+    assert.deepEqual(T.taskList({ id: 'a' }), []);
+    const list = T.taskList([taskOf('a', 'done'), null, { text: 'no id' }, taskOf('b', 'working'), taskOf('a', 'failed'), 3]);
+    assert.deepEqual(list.map((t) => t.id + ':' + t.status), ['a:done', 'b:working']);
+});
+
+test('a task list keeps the newest 60 records', () => {
+    assert.equal(T.TASKS_MAX, 60);
+    const many = [];
+    for (let i = 0; i < 70; i += 1) many.push(taskOf('t' + i, 'done'));
+    const list = T.taskList(many);
+    assert.equal(list.length, 60);
+    assert.equal(list[0].id, 't10');
+    assert.equal(list[59].id, 't69');
+});
+
+test('putting a task in replaces the record with the same id, else adds it at the end', () => {
+    const base = [taskOf('a', 'working'), taskOf('b', 'done')];
+    const changed = T.withTask(base, taskOf('a', 'done', { files: ['x.txt'] }));
+    assert.deepEqual(changed.map((t) => t.id + ':' + t.status), ['a:done', 'b:done']);
+    assert.deepEqual(changed[0].files, ['x.txt']);
+    const added = T.withTask(base, taskOf('c', 'working'));
+    assert.deepEqual(added.map((t) => t.id + ':' + t.status), ['a:working', 'b:done', 'c:working']);
+    assert.deepEqual(base.map((t) => t.status), ['working', 'done'], 'the list that was given is not changed');
+    assert.deepEqual(T.withTask(base, { text: 'no id' }).map((t) => t.id), ['a', 'b']);
+    assert.deepEqual(T.withTask(undefined, taskOf('z', 'working')).map((t) => t.id), ['z']);
+});
+
+test('putting a task into a full list drops the oldest one', () => {
+    const full = [];
+    for (let i = 0; i < 60; i += 1) full.push(taskOf('t' + i, 'done'));
+    const next = T.withTask(full, taskOf('new', 'working'));
+    assert.equal(next.length, 60);
+    assert.equal(next[0].id, 't1');
+    assert.equal(next[59].id, 'new');
+    const same = T.withTask(full, taskOf('t5', 'failed'));
+    assert.equal(same.length, 60);
+    assert.equal(same[0].id, 't0');
+    assert.equal(same[5].status, 'failed');
+});
+
+test('the counts say how many tasks are in each state', () => {
+    const list = [taskOf('a', 'done'), taskOf('b', 'working'), taskOf('c', 'done'), taskOf('d', 'failed'), taskOf('e', 'weird')];
+    assert.deepEqual(T.taskCounts(list), { working: 1, done: 2, failed: 1, stopped: 1, total: 5 });
+    assert.deepEqual(T.taskCounts([]), { working: 0, done: 0, failed: 0, stopped: 0, total: 0 });
+    assert.deepEqual(T.taskCounts(null), { working: 0, done: 0, failed: 0, stopped: 0, total: 0 });
+});
+
+test('the line under the board heading counts tasks, those working or failed, and files', () => {
+    const dot = ' ' + cp(0xb7) + ' ';
+    assert.equal(T.projectSummary([], 0), 'Nothing here yet');
+    assert.equal(T.projectSummary(undefined, undefined), 'Nothing here yet');
+    assert.equal(T.projectSummary([taskOf('a', 'working')], 0), '1 task' + dot + '1 working');
+    assert.equal(T.projectSummary([taskOf('a', 'done')], 1), '1 task' + dot + '1 file');
+    assert.equal(T.projectSummary([], 2), '2 files');
+    assert.equal(
+        T.projectSummary([taskOf('a', 'done'), taskOf('b', 'failed'), taskOf('c', 'working'), taskOf('d', 'stopped')], 3),
+        '4 tasks' + dot + '1 working' + dot + '1 failed' + dot + '3 files');
+    // A stopped task is counted as a task and says nothing more; a count that is not a whole number is cut down.
+    assert.equal(T.projectSummary([taskOf('a', 'stopped')], 0), '1 task');
+    assert.equal(T.projectSummary([], 2.9), '2 files');
+    for (const odd of [NaN, -3, Infinity, 'x', null]) assert.equal(T.projectSummary([], odd), 'Nothing here yet');
+});
+
+test('a file size is said in bytes, then KB, then MB, with one decimal only below ten', () => {
+    const cases = [
+        [0, '0 bytes'], [1, '1 byte'], [2, '2 bytes'], [24, '24 bytes'], [999, '999 bytes'],
+        [1000, '1 KB'], [1500, '1.5 KB'], [1999, '2 KB'], [9949, '9.9 KB'], [9950, '10 KB'], [10499, '10 KB'], [10500, '11 KB'],
+        [200000, '200 KB'], [999499, '999 KB'], [999999, '1 MB'], [1000000, '1 MB'], [1234567, '1.2 MB'], [25000000, '25 MB'],
+        [-5, '0 bytes'], [NaN, '0 bytes'], [Infinity, '0 bytes'], ['12', '0 bytes'], [24.9, '24 bytes'],
+    ];
+    for (const [bytes, words] of cases) assert.equal(T.sizeText(bytes), words, String(bytes));
+});
+
+test('a file path goes into an address with each part encoded and the slashes kept', () => {
+    assert.equal(T.encodePath('index.html'), 'index.html');
+    assert.equal(T.encodePath('notes/a.txt'), 'notes/a.txt');
+    assert.equal(T.encodePath('a b/' + cp(0xfc) + '.txt'), 'a%20b/%C3%BC.txt');
+    assert.equal(T.encodePath('x#y?z%.txt'), 'x%23y%3Fz%25.txt');
+    assert.equal(T.encodePath('a/b/c/d.txt'), 'a/b/c/d.txt');
+    assert.equal(T.encodePath(undefined), '');
+    assert.equal(T.encodePath(null), '');
+});
+
+test('a file name is the last part of its path', () => {
+    assert.equal(T.fileName('a/b/c.txt'), 'c.txt');
+    assert.equal(T.fileName('c.txt'), 'c.txt');
+    assert.equal(T.fileName('a/'), '');
+    assert.equal(T.fileName(''), '');
+    assert.equal(T.fileName(null), '');
+});
+
+test('a folder listing keeps files with a path, in order, and reads a bad size as 0', () => {
+    assert.deepEqual(T.fileList(undefined), []);
+    assert.deepEqual(T.fileList({ path: 'a' }), []);
+    const list = T.fileList([
+        { path: 'a.html', size: 24 }, null, 'b', { size: 3 }, { path: '', size: 3 }, { path: 'z/c.css', size: '9' },
+        { path: 'd.js', size: -4 }, { path: 'e.md', size: 20.7 }, { path: 7, size: 1 },
+    ]);
+    assert.deepEqual(list, [
+        { path: 'a.html', size: 24 }, { path: 'z/c.css', size: 0 }, { path: 'd.js', size: 0 }, { path: 'e.md', size: 20 },
+    ]);
+});
