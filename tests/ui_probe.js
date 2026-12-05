@@ -281,28 +281,50 @@ async function launch(data, env, size) {
   return { proc, page };
 }
 
+// How many times a page had to be loaded again, over the whole run (the last line of the report says so).
+let pageReloads = 0;
+
 async function launchInBrowser(data, env, width, height) {
   const runFile = path.join(data, 'run.json');
   fs.rmSync(runFile, { force: true }); // a run before this one may have left it behind
-  const proc = spawn(EXE, ['--serve', '--data', data], { env, windowsHide: true, stdio: 'ignore' });
-  const end = Date.now() + 40000;
-  while (!fs.existsSync(runFile)) {
-    if (proc.exitCode !== null) throw new Error('Aether exited with ' + proc.exitCode);
-    if (Date.now() > end) throw new Error('Aether did not start');
-    await sleep(100);
+  const app = { proc: spawn(EXE, ['--serve', '--data', data], { env, windowsHide: true, stdio: 'ignore' }) };
+  // Everything below runs with the app and the browser already started. If any step fails they must not be left
+  // running (a program left behind keeps this script alive after the error), so they are stopped before it is thrown.
+  try {
+    const end = Date.now() + 40000;
+    while (!fs.existsSync(runFile)) {
+      if (app.proc.exitCode !== null) throw new Error('Aether exited with ' + app.proc.exitCode);
+      if (Date.now() > end) throw new Error('Aether did not start');
+      await sleep(100);
+    }
+    await sleep(300); // run.json is written just before the server answers
+    const url = JSON.parse(fs.readFileSync(runFile, 'utf8')).url;
+    const port = await freePort();
+    app.profile = fs.mkdtempSync(path.join(os.tmpdir(), 'aether-ui-profile-'));
+    app.browser = spawn(BROWSER, ['--headless=new', '--no-sandbox', '--disable-gpu', '--mute-audio',
+      '--remote-debugging-port=' + port, '--user-data-dir=' + app.profile, '--window-size=' + width + ',' + height, 'about:blank'],
+    { stdio: 'ignore', windowsHide: true });
+    app.page = await connect(port, (u) => u === 'about:blank' || u.startsWith('http://127.0.0.1'));
+    await app.page.size(width, height);
+    // Once, in 1 of 4 full runs (and in none of 60 plain starts in a row), a page asked a server that had only just
+    // started for its files and never got two of them. A page that is not ready after 12 s is loaded again, up to 3
+    // times in all, and every reload is printed, so a slow start never passes as a quiet one.
+    for (let attempt = 1; ; attempt++) {
+      await app.page.send('Page.navigate', { url });
+      try {
+        await app.page.waitFor('document.readyState === "complete" && !!document.querySelector("#rail")', attempt < 3 ? 12000 : 30000);
+        break;
+      } catch (err) {
+        if (attempt >= 3) throw err;
+        pageReloads++;
+        console.log('NOTE the page was not ready after 12 s; loading it again (load ' + (attempt + 1) + ' of 3)');
+      }
+    }
+    return app;
+  } catch (err) {
+    await stop(app);
+    throw err;
   }
-  await sleep(300); // run.json is written just before the server answers
-  const url = JSON.parse(fs.readFileSync(runFile, 'utf8')).url;
-  const port = await freePort();
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'aether-ui-profile-'));
-  const browser = spawn(BROWSER, ['--headless=new', '--no-sandbox', '--disable-gpu', '--mute-audio',
-    '--remote-debugging-port=' + port, '--user-data-dir=' + profile, '--window-size=' + width + ',' + height, 'about:blank'],
-  { stdio: 'ignore', windowsHide: true });
-  const page = await connect(port, (u) => u === 'about:blank' || u.startsWith('http://127.0.0.1'));
-  await page.size(width, height);
-  await page.send('Page.navigate', { url });
-  await page.waitFor('document.readyState === "complete" && !!document.querySelector("#rail")', 30000);
-  return { proc, browser, profile, page };
 }
 
 // Asks a program to end. One that ignores the request is ended by force after 5 s, and one that is stuck is not waited
@@ -1526,6 +1548,7 @@ async function main() {
   }
   const failed = results.filter((r) => !r.ok).length;
   console.log(`\n${results.length - failed}/${results.length} checks passed`);
+  console.log(`page loads repeated: ${pageReloads}`);
   process.exitCode = failed ? 1 : 0;
 }
 
