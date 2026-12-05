@@ -1424,7 +1424,78 @@ static void test_clean_line() {
     CHECK(clean_line("a\xE2\x80\xAE" "b", 10) == "ab");        // right-to-left override
     CHECK(clean_line("a\x01" "b", 10) == "ab");
     CHECK(clean_line("", 10).empty() && clean_line(" \n\t ", 10).empty());
+    // A space is handled before the invisible characters: U+2028 and U+0085 are in both lists, and stay a space.
+    // (tests/test_research.js has the same vectors, so the page and the server tidy a line the same way.)
+    CHECK(clean_line("a\xE2\x80\xA8" "b", 10) == "a b");       // U+2028 line separator
+    CHECK(clean_line("a\xC2\x85" "b", 10) == "a b");            // U+0085 next line
+    CHECK(clean_line("a\xC2\xA0\xC2\xA0" "b", 10) == "a b");    // two no-break spaces
+    CHECK(clean_line("a \xE2\x80\x8B b", 10) == "a  b");       // a zero-width space is not a space: two stay
+    CHECK(clean_line("\xE3\x80\x80" "a\xE3\x80\x80", 10) == "a");  // ideographic spaces at the ends
     CHECK(clean_bot_name("  Pixel\n  bot ") == "Pixel bot");
+}
+
+// Pages from a web search. Only an address that is safe to open becomes a link, and a title is one clean line.
+static void test_web_sources() {
+    std::string url;
+    std::string title;
+    CHECK(clean_source("https://www.example.com/a?b=1#c", "A  page\n title", url, title));
+    CHECK(url == "https://www.example.com/a?b=1#c");
+    CHECK(title == "A page title");
+
+    // http works, the scheme may be in capitals, the address is trimmed, and with no title the host is the title
+    url.clear();
+    title.clear();
+    CHECK(clean_source("  HTTP://Example.org  ", "", url, title));
+    CHECK(url == "HTTP://Example.org");
+    CHECK(title == "example.org");
+    CHECK(clean_source("https://example.com", "   ", url, title) && title == "example.com");
+    CHECK(clean_source("https://www.example.com/", "\t\n", url, title) && title == "example.com");
+
+    // Other safe shapes: a port, an IPv6 host, a letter that is not ASCII, percent signs, a query and a fragment
+    CHECK(clean_source("https://example.com:8443/a", "t", url, title) && url == "https://example.com:8443/a");
+    CHECK(clean_source("http://[::1]:8080/x", "", url, title) && title == "[::1]");
+    CHECK(clean_source("https://example.com/\xC3\xA9", "t", url, title) && url == "https://example.com/\xC3\xA9");
+    CHECK(clean_source("https://example.com/a%20b?q=1&r=2#x", "t", url, title));
+
+    // Anything else is not safe to open, and nothing is changed
+    const std::vector<std::string> unsafe = {
+        "", "   ", "javascript:alert(1)", "JavaScript:alert(1)", "data:text/html,<b>x</b>", "ftp://example.com/a",
+        "file:///etc/passwd", "//example.com/a", "example.com/a", "https://", "https:///a", "http://:80/",
+        "https://exa mple.com/", "https://example.com/a b", "https://example.com/a\"b", "https://example.com/<b>",
+        "https://example.com/a>b", "https://example.com\\evil", "https://user@example.com/",
+        "https://user:pw@example.com/", "https://example.com/\x01" "x", "https://example.com/a\x7F",
+        "https://example.com/\tx", "https://example.com/a\nb", std::string("https://example.com/a\0b", 23),
+        "https://example.com/\xC3\x28", "https://example.com/\xFF"};
+    for (const std::string& bad : unsafe) {
+        std::string keep_url = "keep";
+        std::string keep_title = "keep";
+        CHECK(!clean_source(bad, "Title", keep_url, keep_title));
+        CHECK(keep_url == "keep" && keep_title == "keep");
+    }
+
+    // 2000 characters of address are fine, 2001 are not
+    const std::string base = "https://example.com/";
+    CHECK(clean_source(base + std::string(1980, 'a'), "t", url, title) && url.size() == 2000);
+    CHECK(!clean_source(base + std::string(1981, 'a'), "t", url, title));
+
+    // A title is cut at 160 characters (letters, not bytes), tidied, and stripped of invisible characters
+    CHECK(clean_source(base, std::string(200, 'x'), url, title) && title == std::string(160, 'x'));
+    std::string accents;
+    for (int i = 0; i < 200; ++i) accents += "\xC3\xA9";
+    CHECK(clean_source(base, accents, url, title) && utf8_count(title) == 160 && title.size() == 320);
+    CHECK(clean_source(base, "a\xE2\x80\x8B" "b\x01 c", url, title) && title == "ab c");
+
+    // The host: lower case, no port, no leading www., and a name made only of "www." and a suffix keeps it
+    CHECK(source_host("https://www.Example.org:8080/a?b") == "example.org");
+    CHECK(source_host("http://example.com") == "example.com");
+    CHECK(source_host("https://example.com?x=1") == "example.com");
+    CHECK(source_host("https://example.com#top") == "example.com");
+    CHECK(source_host("https://www.com/x") == "www.com");
+    CHECK(source_host("https://www.a.b.example.co.uk/") == "a.b.example.co.uk");
+    CHECK(source_host("http://[::1]:8080/x") == "[::1]");
+    CHECK(source_host("http://[2001:db8::1]/x") == "[2001:db8::1]");
+    CHECK(source_host("example.com/a") == "example.com");
+    CHECK(source_host("").empty());
 }
 
 int main() {
@@ -1447,6 +1518,7 @@ int main() {
     test_local_rules();
     test_local_http_pieces();
     test_clean_line();
+    test_web_sources();
     test_work();
     test_notify();
     test_reminders();

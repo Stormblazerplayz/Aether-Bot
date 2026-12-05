@@ -13,10 +13,10 @@ const ROOT = path.join(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-// The twelve files the page is made of. Each one is embedded in the app and listed in the build files.
+// The thirteen files the page is made of. Each one is embedded in the app and listed in the build files.
 const WEB_FILES = [
   'index.html', 'styles.css', 'effects.css', 'teams.css', 'lib.js', 'icons.js',
-  'sounds.js', 'orb.js', 'work.js', 'effects.js', 'teams.js', 'app.js',
+  'sounds.js', 'orb.js', 'work.js', 'effects.js', 'teams.js', 'research.js', 'app.js',
 ];
 
 // The markup contract. Each id appears once in web/index.html, and web/app.js reads it.
@@ -24,7 +24,7 @@ const CONTRACT_IDS = [
   'toolsSettings', 'toolsOn', 'toolsFiles', 'toolsTests', 'toolsNotify', 'toolsTestCommand',
   'toolsTestSeconds', 'toolsSave', 'toolsStatus', 'soundSettings', 'soundOn', 'soundVolume',
   'soundVolumeLabel', 'consoleSettings', 'botConsoleOn', 'botConsoleFind', 'botConsoleAgent',
-  'botConsoleEnv', 'botConsoleStatus', 'botConsoleNote', 'chatOrb',
+  'botConsoleEnv', 'botConsoleStatus', 'botConsoleNote', 'chatOrb', 'btnThink', 'btnSearch', 'modeNote',
 ];
 
 // The team rail and the team editor. Each id appears once in web/index.html. The script reads each one except the
@@ -36,7 +36,7 @@ const TEAM_IDS = [
 const TEAM_LABEL_ONLY_IDS = ['team-group', 'team-group-title', 'team-mates-title'];
 
 // The scripts at the end of the body, in the order they must load.
-const SCRIPT_ORDER = ['lib', 'icons', 'sounds', 'orb', 'work', 'effects', 'teams', 'app']
+const SCRIPT_ORDER = ['lib', 'icons', 'sounds', 'orb', 'work', 'effects', 'teams', 'research', 'app']
   .map((name) => `/static/${name}.js`);
 
 // Words no web file may contain. TODO and FIXME count only as whole words, so MAX_TODOS is allowed.

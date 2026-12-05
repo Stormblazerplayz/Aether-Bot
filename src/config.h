@@ -53,6 +53,16 @@ inline constexpr size_t kMaxTextChars = 60000;
 inline constexpr size_t kMaxJsonBytes = 12 * 1024 * 1024;
 inline constexpr size_t kMaxHistoryChars = 400000;
 
+// Think and Search. A thinking summary longer than this is cut. A reply may search the web kSearchesPerReply times
+// (the request's max_uses), and a saved message keeps the searches and the pages they found up to these limits.
+inline constexpr size_t kMaxThoughtChars = 20000;
+inline constexpr int kSearchesPerReply = 3;
+inline constexpr size_t kMaxSearchQueries = 6;
+inline constexpr size_t kMaxSearchQueryChars = 200;
+inline constexpr size_t kMaxSources = 10;
+inline constexpr size_t kMaxSourceUrlChars = 2000;
+inline constexpr size_t kMaxSourceTitleChars = 160;
+
 // Limits for a bot's Console agent. The ids are checked when the person turns it on. Longer ids cannot be real ones:
 // valid_console_ids allows 100 characters after the prefix.
 inline constexpr size_t kConsoleIdChars = 120;

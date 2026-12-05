@@ -16,6 +16,7 @@ IDR_EFFECTSJS  RCDATA "../web/effects.js"
 IDR_EFFECTSCSS RCDATA "../web/effects.css"
 IDR_TEAMSJS    RCDATA "../web/teams.js"
 IDR_TEAMSCSS   RCDATA "../web/teams.css"
+IDR_RESEARCHJS RCDATA "../web/research.js"
 IDR_LIGHTNING  RCDATA "../presets/lightning.txt"
 IDR_LOADER     RCDATA "../third_party/WebView2Loader.dll"
 

@@ -193,6 +193,51 @@ std::string clean_line(std::string_view raw, size_t max_chars) {
     return rtrim(utf8_prefix(visible_only(collapse_spaces(raw)), max_chars));
 }
 
+std::string source_host(std::string_view url) {
+    size_t start = url.find("://");
+    start = start == std::string_view::npos ? 0 : start + 3;
+    const size_t end = url.find_first_of("/?#", start);
+    std::string host(url.substr(start, end == std::string_view::npos ? std::string_view::npos : end - start));
+    for (char& c : host) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
+    }
+    if (!host.empty() && host.front() == '[') {
+        const size_t close = host.find(']');  // an IPv6 address: the port, if any, comes after the bracket
+        if (close != std::string::npos) host.erase(close + 1);
+    } else {
+        const size_t colon = host.rfind(':');
+        if (colon != std::string::npos) host.erase(colon);
+    }
+    // "www.example.com" is shown as "example.com", but "www.com" is a name of its own
+    if (host.compare(0, 4, "www.") == 0 && host.find('.', 4) != std::string::npos) host.erase(0, 4);
+    return host;
+}
+
+bool clean_source(std::string_view url, std::string_view title, std::string& safe_url, std::string& safe_title) {
+    const std::string address = trim(url);
+    if (address.empty() || address.size() > config::kMaxSourceUrlChars || !utf8_valid(address)) return false;
+    size_t scheme = 0;
+    if (find_ci(address, "https://") == 0) {
+        scheme = 8;
+    } else if (find_ci(address, "http://") == 0) {
+        scheme = 7;
+    } else {
+        return false;
+    }
+    for (const char raw : address) {
+        const unsigned char c = static_cast<unsigned char>(raw);
+        if (c <= 0x20 || c == 0x7F || c == '"' || c == '<' || c == '>' || c == '\\') return false;
+    }
+    const size_t end = address.find_first_of("/?#", scheme);
+    const std::string authority = address.substr(scheme, end == std::string::npos ? std::string::npos : end - scheme);
+    if (authority.empty() || authority.find('@') != std::string::npos) return false;
+    if (source_host(address).empty()) return false;
+    safe_url = address;
+    safe_title = clean_line(title, config::kMaxSourceTitleChars);
+    if (safe_title.empty()) safe_title = source_host(address);
+    return true;
+}
+
 std::string clean_bot_name(std::string_view raw) { return clean_line(raw, config::kMaxBotNameChars); }
 
 std::string bot_instructions(const Json& bot, std::string_view lightning) {

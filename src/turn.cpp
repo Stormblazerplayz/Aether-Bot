@@ -3,6 +3,7 @@
 // bot is done, the time is up, or Stop is pressed (see work.h).
 #include "turn.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -273,33 +274,71 @@ private:
     TagFilter next_ = make_next_filter();
 };
 
+// One thing a request reports while it streams, in the order it came: a piece of the reply, a piece of the thinking
+// summary, the words of a web search, or the pages a search found or the reply cites.
+struct Piece {
+    enum class Kind { Text, Thought, Search, Sources };
+    Kind kind = Kind::Text;
+    std::string text;
+    std::vector<Source> sources;
+};
+
 // The upstream request runs on its own thread, so Stop takes effect at once even while the model is silent. A stopped
 // request finishes in the background and its words are dropped.
 struct Pump {
     std::mutex lock;
     std::condition_variable wake;
-    std::deque<std::string> texts;
+    std::deque<Piece> pieces;
     std::atomic<bool> cancel{false};
     bool done = false;
     std::optional<UpstreamError> error;
     Usage usage;
 };
 
-// Starts one pass's request on its own thread. The pump collects what the thread reports.
-std::shared_ptr<Pump> start_pass(const Streamer& stream, const std::string& key, bool local, const Json& request) {
+// Starts one pass's request on its own thread. The pump collects what the thread reports. The thinking summary and the
+// searches are only collected when the pass asked for them.
+std::shared_ptr<Pump> start_pass(const Streamer& stream, const std::string& key, bool local, const Json& request,
+                                 bool thoughts = false, bool searches = false) {
     auto pump = std::make_shared<Pump>();
-    std::thread([pump, stream, key, request, local] {
+    std::thread([pump, stream, key, request, local, thoughts, searches] {
         Usage usage;
         std::optional<UpstreamError> error;
+        const auto push = [&pump](Piece piece) {
+            {
+                std::lock_guard<std::mutex> guard(pump->lock);
+                pump->pieces.push_back(std::move(piece));
+            }
+            pump->wake.notify_one();
+        };
+        if (thoughts) {
+            usage.on_thought = [&push](const std::string& text) {
+                Piece piece;
+                piece.kind = Piece::Kind::Thought;
+                piece.text = text;
+                push(std::move(piece));
+            };
+        }
+        if (searches) {
+            usage.on_search = [&push](const std::string& query) {
+                Piece piece;
+                piece.kind = Piece::Kind::Search;
+                piece.text = query;
+                push(std::move(piece));
+            };
+            usage.on_sources = [&push](const std::vector<Source>& found) {
+                Piece piece;
+                piece.kind = Piece::Kind::Sources;
+                piece.sources = found;
+                push(std::move(piece));
+            };
+        }
         try {
             error = stream(
                 key, request,
-                [&pump](const std::string& piece) {
-                    {
-                        std::lock_guard<std::mutex> guard(pump->lock);
-                        pump->texts.push_back(piece);
-                    }
-                    pump->wake.notify_one();
+                [&](const std::string& piece) {
+                    Piece text;
+                    text.text = piece;
+                    push(std::move(text));
                     return !pump->cancel.load();
                 },
                 [&pump] { return pump->cancel.load(); }, usage);
@@ -308,6 +347,10 @@ std::shared_ptr<Pump> start_pass(const Streamer& stream, const std::string& key,
                                   local ? "Unexpected error while talking to the local model."
                                         : "Unexpected error while talking to Claude."};
         }
+        // The callbacks point at this thread's own variables, so they do not outlive it.
+        usage.on_thought = nullptr;
+        usage.on_search = nullptr;
+        usage.on_sources = nullptr;
         std::lock_guard<std::mutex> guard(pump->lock);
         pump->error = error;
         pump->usage = usage;
@@ -354,17 +397,19 @@ struct Words {
 Words wait_for_words(const std::shared_ptr<Pump>& pump, const std::atomic<bool>& cancel) {
     Words words;
     while (true) {
-        std::deque<std::string> batch;
+        std::deque<Piece> batch;
         bool done = false;
         {
             std::unique_lock<std::mutex> guard(pump->lock);
             pump->wake.wait_for(guard, std::chrono::milliseconds(50),
-                                [&] { return !pump->texts.empty() || pump->done; });
-            batch.swap(pump->texts);
+                                [&] { return !pump->pieces.empty() || pump->done; });
+            batch.swap(pump->pieces);
             done = pump->done;
             if (done) words.error = pump->error;
         }
-        for (const std::string& piece : batch) words.text += piece;
+        for (const Piece& piece : batch) {
+            if (piece.kind == Piece::Kind::Text) words.text += piece.text;
+        }
         if (done) return words;
         if (cancel.load()) {
             pump->cancel.store(true);
@@ -373,6 +418,89 @@ Words wait_for_words(const std::shared_ptr<Pump>& pump, const std::atomic<bool>&
         }
     }
 }
+
+// What the bot showed besides its words in one pass: a summary of its thinking, the searches it made and the pages it
+// found or cited. It is saved on the pass's message, and each part is sent to the page as it arrives.
+struct Extras {
+    std::string thought;
+    int64_t started_ms = 0;         // when the pass began
+    int64_t first_text_ms = -1;     // when its first word arrived
+    int64_t thought_ms = 0;         // how long the thinking took: until the first word, else until the pass ended
+    std::vector<std::string> queries;
+    std::vector<Source> sources;
+
+    // The part of this piece of the summary that is kept (the summary stops at kMaxThoughtChars characters).
+    std::string add_thought(const std::string& piece) {
+        const size_t have = utf8_count(thought);
+        if (have >= config::kMaxThoughtChars) return std::string();
+        const std::string kept = utf8_prefix(piece, config::kMaxThoughtChars - have);
+        thought += kept;
+        return kept;
+    }
+
+    // The search words as they are saved, or nothing when they are empty or the pass has made enough searches.
+    std::string add_query(const std::string& raw) {
+        const std::string query = clean_line(raw, config::kMaxSearchQueryChars);
+        if (query.empty() || queries.size() >= config::kMaxSearchQueries) return std::string();
+        queries.push_back(query);
+        return query;
+    }
+
+    // Adds the pages that are safe to show as links, once each. A page the reply cites counts as cited even when the
+    // search found it first. Cited pages come first, then the others in the order found, and only kMaxSources stay.
+    // True when the list changed.
+    bool add_sources(const std::vector<Source>& found) {
+        const std::vector<Source> before = sources;
+        for (const Source& raw : found) {
+            Source clean;
+            if (!clean_source(raw.url, raw.title, clean.url, clean.title)) continue;
+            clean.cited = raw.cited;
+            bool known = false;
+            for (Source& have : sources) {
+                if (have.url != clean.url) continue;
+                known = true;
+                if (clean.cited) have.cited = true;
+                break;
+            }
+            if (!known) sources.push_back(std::move(clean));
+        }
+        std::stable_partition(sources.begin(), sources.end(), [](const Source& s) { return s.cited; });
+        if (sources.size() > config::kMaxSources) sources.resize(config::kMaxSources);
+        if (sources.size() != before.size()) return true;
+        for (size_t i = 0; i < sources.size(); ++i) {
+            if (sources[i].url != before[i].url || sources[i].cited != before[i].cited) return true;
+        }
+        return false;
+    }
+
+    void text_arrived(int64_t now) {
+        if (first_text_ms < 0) first_text_ms = now;
+    }
+
+    // The pass is over: the thinking took until the first word, or until now when no word came.
+    void finish(int64_t now) {
+        const int64_t until = first_text_ms >= 0 ? first_text_ms : now;
+        thought_ms = std::max<int64_t>(0, until - started_ms);
+    }
+
+    Json queries_json() const {
+        Json out = Json::array();
+        for (const std::string& query : queries) out.push(query);
+        return out;
+    }
+
+    Json sources_json() const {
+        Json out = Json::array();
+        for (const Source& source : sources) {
+            Json item = Json::object();
+            item.set("url", source.url);
+            item.set("title", source.title);
+            item.set("cited", source.cited);
+            out.push(std::move(item));
+        }
+        return out;
+    }
+};
 
 }  // namespace
 
@@ -385,6 +513,16 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
     if (utf8_count(text) > config::kMaxTextChars) throw TurnError{413, "That message is too long.", "too_large"};
     const bool regenerate = body.at("regenerate").truthy();
     const bool intro = body.at("intro").boolean();
+    // Think and Search are switches on the page. They are checked as they are written; a model on this PC and a Console
+    // agent ignore them, as they have no such options.
+    const Json& want_think = body.at("think");
+    if (!want_think.is_null() && !want_think.is_bool()) {
+        throw TurnError{400, "Think must be true or false.", "bad_request"};
+    }
+    const Json& want_search = body.at("search");
+    if (!want_search.is_null() && !want_search.is_bool()) {
+        throw TurnError{400, "Search must be true or false.", "bad_request"};
+    }
     WorkPlan plan;
     std::string work_problem;
     if (!parse_work_request(body, options.minute_ms, plan, work_problem)) {
@@ -559,6 +697,28 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
     request.set("max_tokens", config::kMaxOutputTokens);
     request.set("messages", std::move(messages));
     request.set("system", system_text);
+    // Think: Claude thinks as hard as "high" and writes a summary of its thinking, which the page shows above the reply.
+    // Search: Claude may search the web a few times while it answers. Only a reply from Claude itself takes either.
+    const bool think = want_think.boolean() && !local && !console_on && !intro;
+    const bool search = want_search.boolean() && !local && !console_on && !intro;
+    if (think) {
+        Json thinking = Json::object();
+        thinking.set("type", "adaptive");
+        thinking.set("display", "summarized");
+        request.set("thinking", std::move(thinking));
+        Json output = Json::object();
+        output.set("effort", "high");
+        request.set("output_config", std::move(output));
+    }
+    if (search) {
+        Json tool = Json::object();
+        tool.set("type", "web_search_20250305");
+        tool.set("name", "web_search");
+        tool.set("max_uses", config::kSearchesPerReply);
+        Json tools = Json::array();
+        tools.push(std::move(tool));
+        request.set("tools", std::move(tools));
+    }
 
     claim.keep = true;
     Turn turn;
@@ -576,6 +736,8 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
     turn.console = console_on;
     turn.console_agent = console_agent;
     turn.tools_on = tools_on;
+    turn.think = think;
+    turn.search = search;
     turn.work = plan;
     turn.workspace = workspace;
     turn.notes = notes;
@@ -723,7 +885,10 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
         start.set("model", turn.model);
         send(start);
 
-        const std::shared_ptr<Pump> pump = start_pass(stream, turn.key, turn.local, request);
+        // The pass's clock starts before its request does, so the thinking time never misses the first moments.
+        Extras extras;
+        extras.started_ms = now_of();
+        const std::shared_ptr<Pump> pump = start_pass(stream, turn.key, turn.local, request, turn.think, turn.search);
         const TodoList before = todos;
         Chain chain;
         bool todos_changed = false;
@@ -754,22 +919,51 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
         Usage pass_usage;
         bool pass_stopped = false;
         while (true) {
-            std::deque<std::string> batch;
+            std::deque<Piece> batch;
             bool done = false;
             {
                 std::unique_lock<std::mutex> guard(pump->lock);
                 pump->wake.wait_for(guard, std::chrono::milliseconds(50),
-                                    [&] { return !pump->texts.empty() || pump->done; });
-                batch.swap(pump->texts);
+                                    [&] { return !pump->pieces.empty() || pump->done; });
+                batch.swap(pump->pieces);
                 done = pump->done;
                 if (done) {
                     pass_error = pump->error;
                     pass_usage = pump->usage;
                 }
             }
-            for (const std::string& piece : batch) {
-                show(chain.feed(piece));
-                apply_blocks();
+            for (const Piece& piece : batch) {
+                switch (piece.kind) {
+                    case Piece::Kind::Text:
+                        extras.text_arrived(now_of());
+                        show(chain.feed(piece.text));
+                        apply_blocks();
+                        break;
+                    case Piece::Kind::Thought: {
+                        // The thinking summary never goes through the filters: whatever it says, no tool runs from it.
+                        const std::string kept = extras.add_thought(piece.text);
+                        if (kept.empty()) break;
+                        Json event = event_of("thought");
+                        event.set("text", kept);
+                        send(event);
+                        break;
+                    }
+                    case Piece::Kind::Search: {
+                        const std::string query = extras.add_query(piece.text);
+                        if (query.empty()) break;
+                        Json event = event_of("search");
+                        event.set("query", query);
+                        send(event);
+                        break;
+                    }
+                    case Piece::Kind::Sources:
+                        if (extras.add_sources(piece.sources)) {
+                            Json event = event_of("sources");
+                            event.set("sources", extras.sources_json());
+                            send(event);
+                        }
+                        break;
+                }
             }
             if (done) break;
             if (turn.cancel->load()) {
@@ -781,6 +975,7 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
         stopped = pass_stopped;
         error = pass_error;
         usage = pass_usage;
+        extras.finish(now_of());
 
         // A block that was never closed counts only if the reply ended properly.
         const bool whole = !stopped && !error;
@@ -830,6 +1025,15 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
             message.set("todoBefore", todos_to_json(before));  // so Regenerate can put the list back
             message.set("todoAfter", todos_to_json(todos));
         }
+        if (!extras.thought.empty()) {
+            message.set("thought", extras.thought);
+            message.set("thoughtMs", static_cast<long long>(extras.thought_ms));
+        }
+        if (!extras.queries.empty()) message.set("searches", extras.queries_json());
+        if (!extras.sources.empty()) message.set("sources", extras.sources_json());
+        // The switches this reply was asked with, so the page can still say so when Claude refused the request.
+        if (turn.think) message.set("think", true);
+        if (turn.search) message.set("search", true);
         if (stopped) message.set("stopped", true);
         if (!stopped && error) {
             message.set("error", error->message);

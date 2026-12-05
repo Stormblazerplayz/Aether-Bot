@@ -20,7 +20,8 @@ import time
 import unittest
 from pathlib import Path
 
-from tests.fake_anthropic import NEXT_INLINE, TODO_INLINE, UTF8_TEXT, TEAM_ANSWER, TEAM_CUT, TEAM_FINAL, FakeAnthropic
+from tests.fake_anthropic import (NEXT_INLINE, THINK_TRICKY, TODO_INLINE, UTF8_TEXT, TEAM_ANSWER, TEAM_CUT, TEAM_FINAL,
+                                  FakeAnthropic)
 from tests.fake_github import FakeGitHub
 from tests.fake_ollama import FakeOllama
 
@@ -1017,6 +1018,422 @@ class ReplyTests(ServerCase):
         self.assertEqual(events[-1]["usage"]["stopReason"], "max_tokens")
         events = app.ask(app.new_chat(), "[refusal] go")
         self.assertEqual((events[-1]["t"], events[-1]["usage"]["stopReason"], text_of(events)), ("done", "refusal", ""))
+
+
+# ---------------------------------------------------------------------------------------------------
+# Think and Search: the summary of a bot's thinking, and the web pages it looked at
+# ---------------------------------------------------------------------------------------------------
+SUMMARY = "Let me work this out. Light bends as it passes through air, so the sky looks blue."
+SEARCH_REPLY = "Let me look that up.\n\nThe sky is blue because air scatters blue light the most."
+SKY = "https://example.com/sky"
+RAYLEIGH = "https://www.example.org/physics/rayleigh?x=1"
+CLOUDS = "https://clouds.example.net/"
+WEB_SEARCH_TOOL = {"type": "web_search_20250305", "name": "web_search", "max_uses": 3}
+
+
+def of_kind(events, kind):
+    return [e for e in events if e["t"] == kind]
+
+
+def asked_once(app, text, **extra):
+    """Asks in a new chat. Returns the chat id, the events, and the one request the fake Claude got."""
+    chat = app.new_chat()
+    before = len(fake.calls)
+    events = app.ask(chat, text, **extra)
+    assert len(fake.calls) == before + 1, "expected one request, got %d" % (len(fake.calls) - before)
+    return chat, events, fake.calls[before]
+
+
+def fake_post(body, key=KEY):
+    """One request straight to the fake Claude. Returns the status and the bytes it answered."""
+    conn = http.client.HTTPConnection("127.0.0.1", int(fake.url.rsplit(":", 1)[1]), timeout=30)
+    full = dict({"model": "claude-haiku-5-5", "max_tokens": 50, "stream": True,
+                 "messages": [{"role": "user", "content": "hi"}]}, **body)
+    conn.request("POST", "/v1/messages", json.dumps(full).encode(),
+                 {"x-api-key": key, "content-type": "application/json", "anthropic-version": "2023-06-01"})
+    res = conn.getresponse()
+    data = res.read()
+    conn.close()
+    return res.status, data
+
+
+class ThinkTests(ServerCase):
+    """The Think switch: the request asks for a summary of the thinking, which is shown above the reply and saved."""
+
+    def test_think_asks_for_a_summary_and_shows_it(self):
+        app = self.app
+        chat, events, call = asked_once(app, "[think] Why is the sky blue?", think=True)
+        self.assertEqual(call["thinking"], {"type": "adaptive", "display": "summarized"})
+        self.assertEqual(call["outputConfig"], {"effort": "high"})
+        self.assertIsNone(call["tools"])
+        pieces = [e["text"] for e in of_kind(events, "thought")]
+        self.assertEqual(pieces, ["Let me work this out. ", "Light bends as it passes through air, ",
+                                  "so the sky looks blue."])
+        kinds = [e["t"] for e in events]
+        self.assertLess(kinds.index("thought"), kinds.index("delta"))  # the thinking comes before the words
+        self.assertEqual(text_of(events), "You said: [think] Why is the sky blue?.")
+        self.assertEqual(events[-1]["t"], "done")
+        reply = app.chat(chat)["messages"][-1]
+        self.assertEqual(reply["thought"], SUMMARY)
+        self.assertIsInstance(reply["thoughtMs"], int)
+        self.assertTrue(0 <= reply["thoughtMs"] < 30000, reply["thoughtMs"])
+        self.assertEqual(reply["text"], "You said: [think] Why is the sky blue?.")
+        for field in ("searches", "sources"):
+            self.assertNotIn(field, reply)
+
+    def test_with_think_off_nothing_is_asked_and_nothing_shows(self):
+        app = self.app
+        for extra in ({}, {"think": False}, {"think": None}):
+            chat, events, call = asked_once(app, "[think] Why?", **extra)
+            self.assertIsNone(call["thinking"], extra)
+            self.assertIsNone(call["outputConfig"], extra)
+            self.assertEqual(of_kind(events, "thought"), [], extra)
+            self.assertEqual(text_of(events), "You said: [think] Why?.", extra)
+            reply = app.chat(chat)["messages"][-1]
+            for field in ("thought", "thoughtMs"):
+                self.assertNotIn(field, reply, extra)
+
+    def test_the_reply_remembers_the_switches_it_was_asked_with(self):
+        # The page needs them to say, under a refused request, that Think or Search may be the cause.
+        app = self.app
+        cases = [({"think": True}, ["think"]), ({"search": True}, ["search"]), ({"think": True, "search": True}, ["think", "search"]),
+                 ({}, []), ({"think": False, "search": False}, []), ({"think": None, "search": None}, [])]
+        for extra, expected in cases:
+            chat, events, _ = asked_once(app, "[think] hi", **extra)
+            self.assertEqual(events[-1]["t"], "done", extra)
+            reply = app.chat(chat)["messages"][-1]
+            for field in ("think", "search"):
+                if field in expected:
+                    self.assertIs(reply[field], True, (extra, field))
+                else:
+                    self.assertNotIn(field, reply, (extra, field))
+
+    def test_a_refused_request_keeps_the_switches_it_was_sent_with(self):
+        app = self.app
+        for marker, kind in (("[error-bad]", "bad_request"), ("[error-model]", "model")):
+            chat = app.new_chat()
+            events = app.ask(chat, marker + " with both on", think=True, search=True)
+            self.assertEqual((events[-1]["t"], events[-1]["kind"]), ("error", kind), marker)
+            reply = app.chat(chat)["messages"][-1]
+            self.assertEqual((reply["errorKind"], reply.get("think"), reply.get("search")), (kind, True, True), marker)
+            # the same refusal without the switches has nothing to say about them
+            chat = app.new_chat()
+            events = app.ask(chat, marker + " with both off")
+            self.assertEqual((events[-1]["t"], events[-1]["kind"]), ("error", kind), marker)
+            reply = app.chat(chat)["messages"][-1]
+            for field in ("think", "search"):
+                self.assertNotIn(field, reply, marker)
+
+    def test_a_stopped_reply_keeps_the_switches_too(self):
+        app = self.app
+        chat = app.new_chat()
+        fake.rearm()
+        self.addCleanup(fake.release)
+        conn, res = app.open_stream(chat, {"text": "[think-hold] hm", "think": True, "search": True})
+        first = [json.loads(res.readline()) for _ in range(2)]
+        self.assertEqual([e["t"] for e in first], ["start", "thought"])
+        self.assertEqual(app.post("/api/chats/%s/stop" % chat)[1], {"ok": True})
+        self.assertEqual(finish_stream(conn, res)[-1]["t"], "stopped")
+        reply = app.chat(chat)["messages"][-1]
+        self.assertTrue(reply["stopped"])
+        self.assertEqual((reply.get("think"), reply.get("search")), (True, True))
+        fake.release()
+
+    def test_an_empty_summary_shows_nothing(self):
+        app = self.app
+        chat, events, call = asked_once(app, "[think-none] Quick one.", think=True)
+        self.assertEqual(call["thinking"], {"type": "adaptive", "display": "summarized"})
+        self.assertEqual(of_kind(events, "thought"), [])
+        self.assertEqual(text_of(events), "You said: [think-none] Quick one..")
+        reply = app.chat(chat)["messages"][-1]
+        for field in ("thought", "thoughtMs"):
+            self.assertNotIn(field, reply)
+
+    def test_a_long_summary_is_cut_at_20000_characters(self):
+        app = self.app
+        chat, events, _ = asked_once(app, "[think-long] Think hard.", think=True)
+        sent = "".join(e["text"] for e in of_kind(events, "thought"))
+        self.assertEqual(sent, "x" * 20000)
+        reply = app.chat(chat)["messages"][-1]
+        self.assertEqual(reply["thought"], "x" * 20000)
+        self.assertEqual(events[-1]["t"], "done")
+
+    def test_nothing_in_a_summary_acts(self):
+        app = self.app
+        bot = make_bot(app, "Think tester")
+        chat = app.new_chat(botId=bot["id"])
+        events = app.ask(chat, "[think-tricky] go", think=True)
+        saved = app.chat(chat)
+        reply = saved["messages"][-1]
+        self.assertEqual(reply["text"], "You said: [think-tricky] go.")
+        self.assertEqual(reply["thought"], "".join(THINK_TRICKY))
+        self.assertIn("<tool>\nnote\nSECRET-NOTE\n</tool>", reply["thought"])  # kept as it was written
+        self.assertEqual(saved["todos"], [])
+        for field in ("next", "progress", "todosChanged"):
+            self.assertNotIn(field, reply)
+        for kind in ("tool", "todos", "auto", "work"):
+            self.assertEqual(of_kind(events, kind), [], kind)
+        self.assertEqual(events[-1]["t"], "done")
+        # no note was kept, so a new chat of this bot is not told about one
+        self.assertNotIn("SECRET-NOTE", system_after(app, app.new_chat(botId=bot["id"])))
+
+    def test_stop_while_thinking_keeps_the_summary_so_far(self):
+        app = self.app
+        chat = app.new_chat()
+        fake.rearm()
+        self.addCleanup(fake.release)
+        conn, res = app.open_stream(chat, {"text": "[think-hold] hm", "think": True})
+        first = [json.loads(res.readline()) for _ in range(2)]
+        self.assertEqual([e["t"] for e in first], ["start", "thought"])
+        self.assertEqual(first[1]["text"], "Let me work this out. ")
+        self.assertEqual(app.post("/api/chats/%s/stop" % chat)[1], {"ok": True})
+        rest = finish_stream(conn, res)
+        self.assertEqual(rest[-1]["t"], "stopped")
+        reply = app.chat(chat)["messages"][-1]
+        self.assertTrue(reply["stopped"])
+        self.assertEqual(reply["thought"], "Let me work this out. ")
+        self.assertIsInstance(reply["thoughtMs"], int)
+        self.assertEqual(reply["text"], "")
+        self.assertNotIn("usage", reply)
+        fake.release()
+        self.assertEqual(app.ask(chat, "after")[-1]["t"], "done")
+
+    def test_think_must_be_true_or_false(self):
+        app = self.app
+        chat = app.new_chat()
+        for wrong in ("yes", 1, [], {}):
+            status, body = app.stream(chat, {"text": "hi", "think": wrong})
+            self.assertEqual((status, body["code"], body["error"]),
+                             (400, "bad_request", "Think must be true or false."), repr(wrong))
+        self.assertEqual(app.chat(chat)["messages"], [])
+
+    def test_regenerate_gives_a_new_summary_or_none(self):
+        app = self.app
+        chat, _, _ = asked_once(app, "[think] again", think=True)
+        events = app.ask(chat, "", regenerate=True, think=True)
+        self.assertEqual("".join(e["text"] for e in of_kind(events, "thought")), SUMMARY)
+        messages = app.chat(chat)["messages"]
+        self.assertEqual([m["role"] for m in messages], ["user", "assistant"])
+        self.assertEqual(messages[1]["thought"], SUMMARY)
+        app.ask(chat, "", regenerate=True)  # Think is off this time
+        again = app.chat(chat)["messages"]
+        self.assertEqual(len(again), 2)
+        self.assertNotIn("thought", again[1])
+
+    def test_a_summary_is_never_sent_back_as_history(self):
+        app = self.app
+        chat, _, _ = asked_once(app, "[think] first", think=True)
+        before = len(fake.calls)
+        app.ask(chat, "second", think=True)
+        history = fake.calls[before]["textsAll"]
+        self.assertIn("You said: [think] first.", history)
+        self.assertNotIn("Light bends", history)
+        self.assertNotIn("Let me work this out", history)
+
+    def test_the_stand_in_refuses_a_wrong_setting(self):
+        """If the stand-in took any request, the wire checks above could never fail. It answers like the API does."""
+        good = {"thinking": {"type": "adaptive", "display": "summarized"}, "output_config": {"effort": "high"},
+                "tools": [dict(WEB_SEARCH_TOOL)]}
+        status, data = fake_post(good)
+        self.assertEqual(status, 200, data[:200])
+        wrong = [
+            {"thinking": {"type": "enabled", "budget_tokens": 2000}},
+            {"thinking": {"type": "adaptive", "display": "full"}},
+            {"thinking": {"type": "adaptive"}},
+            {"thinking": "adaptive"},
+            {"output_config": {"effort": "very high"}},
+            {"output_config": {}},
+            {"tools": []},
+            {"tools": [{"type": "web_search_20250305", "name": "web_search"}]},
+            {"tools": [{"type": "web_search_20250305", "name": "web_search", "max_uses": 0}]},
+            {"tools": [{"type": "web_search_20250305", "name": "web_search", "max_uses": 11}]},
+            {"tools": [{"type": "web_search_20250305", "name": "web_search", "max_uses": True}]},
+            {"tools": [{"type": "web_fetch_20250910", "name": "web_fetch", "max_uses": 3}]},
+        ]
+        for fields in wrong:
+            status, data = fake_post(fields)
+            self.assertEqual(status, 400, fields)
+            self.assertEqual(json.loads(data)["error"]["type"], "invalid_request_error", fields)
+
+    def test_think_in_a_team_reaches_the_lead_and_not_the_teammate(self):
+        app = self.app
+        lead, mate = make_bot(app, "Nora"), make_bot(app, "Ada")
+        team = make_team(app, "Thinkers", [lead, mate])
+        status, chat = app.post("/api/teams/%s/chats" % team["id"], {})
+        self.assertEqual(status, 200, chat)
+        before = len(fake.calls)
+        events = app.ask(chat["id"], "[team-ada] Add 40 and 2.", think=True, search=True)
+        calls = fake.calls[before:]
+        self.assertEqual(events[-1]["t"], "done")
+        self.assertEqual(len(calls), 3)  # the lead, Ada, the lead again
+        self.assertEqual([c["thinking"] is not None for c in calls], [True, False, True])
+        self.assertEqual([c["tools"] is not None for c in calls], [True, False, True])
+        self.assertEqual([c["outputConfig"] is not None for c in calls], [True, False, True])
+        self.assertEqual(calls[0]["tools"], [WEB_SEARCH_TOOL])
+
+
+class SearchTests(ServerCase):
+    """The Search switch: the web search tool is offered, and what the bot searched and found is shown and saved."""
+
+    def test_search_offers_the_tool_and_shows_what_was_found(self):
+        app = self.app
+        chat, events, call = asked_once(app, "[search] Why is the sky blue?", search=True)
+        self.assertEqual(call["tools"], [WEB_SEARCH_TOOL])
+        self.assertIsNone(call["thinking"])
+        self.assertIsNone(call["outputConfig"])
+        self.assertEqual(text_of(events), SEARCH_REPLY)
+        self.assertEqual([e["query"] for e in of_kind(events, "search")], ["why is the sky blue"])
+        lists = of_kind(events, "sources")
+        self.assertEqual(len(lists), 2)
+        self.assertEqual([(s["url"], s["cited"]) for s in lists[0]["sources"]],
+                         [(SKY, False), (RAYLEIGH, False), (CLOUDS, False)])
+        self.assertEqual([(s["url"], s["cited"]) for s in lists[1]["sources"]],
+                         [(RAYLEIGH, True), (SKY, False), (CLOUDS, False)])
+        self.assertEqual([e["t"] for e in steps_of(events)], ["start", "search", "sources", "sources", "done"])
+        self.assertEqual(of_kind(events, "thought"), [])
+        reply = app.chat(chat)["messages"][-1]
+        self.assertEqual(reply["text"], SEARCH_REPLY)
+        self.assertEqual(reply["searches"], ["why is the sky blue"])
+        self.assertEqual(reply["sources"], [
+            {"url": RAYLEIGH, "title": "Rayleigh scattering", "cited": True},
+            {"url": SKY, "title": "Why the sky is blue", "cited": False},
+            {"url": CLOUDS, "title": "A page about clouds", "cited": False},
+        ])
+        self.assertNotIn("thought", reply)
+
+    def test_with_search_off_there_is_no_tool_and_no_chips(self):
+        app = self.app
+        for extra in ({}, {"search": False}, {"search": None}):
+            chat, events, call = asked_once(app, "[search] hi", **extra)
+            self.assertIsNone(call["tools"], extra)
+            self.assertEqual(text_of(events), "You said: [search] hi.", extra)
+            for kind in ("search", "sources"):
+                self.assertEqual(of_kind(events, kind), [], extra)
+            reply = app.chat(chat)["messages"][-1]
+            for field in ("searches", "sources"):
+                self.assertNotIn(field, reply, extra)
+
+    def test_a_search_that_fails_leaves_the_answer_going(self):
+        app = self.app
+        chat, events, _ = asked_once(app, "[search-error] anything", search=True)
+        self.assertEqual(events[-1]["t"], "done")
+        self.assertEqual(text_of(events), "Let me look that up.\n\nI could not search just now, so this is from memory.")
+        self.assertEqual([e["query"] for e in of_kind(events, "search")], ["why is the sky blue"])
+        self.assertEqual(of_kind(events, "sources"), [])
+        reply = app.chat(chat)["messages"][-1]
+        self.assertEqual(reply["searches"], ["why is the sky blue"])
+        self.assertNotIn("sources", reply)
+        self.assertNotIn("error", reply)
+
+    def test_a_paused_turn_ends_the_reply_and_says_why(self):
+        app = self.app
+        chat, events, _ = asked_once(app, "[search-pause] anything", search=True)
+        self.assertEqual(events[-1]["t"], "done")
+        self.assertEqual(events[-1]["usage"]["stopReason"], "pause_turn")
+        self.assertEqual(text_of(events), "Let me look that up.")
+        reply = app.chat(chat)["messages"][-1]
+        self.assertEqual(reply["text"], "Let me look that up.")
+        self.assertEqual(reply["searches"], ["why is the sky blue"])
+        self.assertEqual(reply["usage"]["stopReason"], "pause_turn")
+        self.assertNotIn("error", reply)
+
+    def test_too_many_searches_and_pages_are_kept_to_the_limits(self):
+        app = self.app
+        chat, events, _ = asked_once(app, "[search-many] everything", search=True)
+        self.assertEqual(events[-1]["t"], "done")
+        wanted = ["query %d" % n for n in range(1, 7)]
+        self.assertEqual([e["query"] for e in of_kind(events, "search")], wanted)
+        lists = of_kind(events, "sources")
+        self.assertTrue(lists)
+        self.assertTrue(all(len(e["sources"]) <= 10 for e in lists), [len(e["sources"]) for e in lists])
+        reply = app.chat(chat)["messages"][-1]
+        self.assertEqual(reply["searches"], wanted)
+        urls = [s["url"] for s in reply["sources"]]
+        self.assertEqual(urls, ["https://example.com/p12"] + ["https://example.com/p%d" % n for n in range(1, 10)])
+        self.assertEqual([s["cited"] for s in reply["sources"]], [True] + [False] * 9)
+        self.assertEqual(reply["sources"][0]["title"], "Page 12")
+        self.assertEqual(reply["sources"][1]["title"], "Page 1")
+        self.assertEqual(lists[-1]["sources"], reply["sources"])  # what the page was told is what was saved
+        # nothing that is not a plain web page, and nothing listed twice
+        everything = json.dumps(events) + json.dumps(reply)
+        for title in ("Not a web page", "A quote in the address", "Somebody at home"):
+            self.assertNotIn(title, everything)
+        self.assertNotIn("javascript", everything)
+        self.assertTrue(all(u.startswith("https://") and '"' not in u and "@" not in u for u in urls), urls)
+        self.assertEqual(len(urls), len(set(urls)))
+
+    def test_think_and_search_together(self):
+        app = self.app
+        chat, events, call = asked_once(app, "[think] [search] Why is the sky blue?", think=True, search=True)
+        self.assertEqual(call["thinking"], {"type": "adaptive", "display": "summarized"})
+        self.assertEqual(call["outputConfig"], {"effort": "high"})
+        self.assertEqual(call["tools"], [WEB_SEARCH_TOOL])
+        self.assertEqual("".join(e["text"] for e in of_kind(events, "thought")), SUMMARY)
+        self.assertEqual([e["query"] for e in of_kind(events, "search")], ["why is the sky blue"])
+        self.assertEqual(text_of(events), SEARCH_REPLY)
+        kinds = [e["t"] for e in steps_of(events)]
+        self.assertEqual(kinds[0], "start")
+        self.assertLess(kinds.index("thought"), kinds.index("search"))
+        reply = app.chat(chat)["messages"][-1]
+        self.assertEqual((reply["thought"], reply["searches"]), (SUMMARY, ["why is the sky blue"]))
+        self.assertEqual([s["url"] for s in reply["sources"]], [RAYLEIGH, SKY, CLOUDS])
+
+    def test_search_must_be_true_or_false(self):
+        app = self.app
+        chat = app.new_chat()
+        for wrong in ("yes", 0, [], {}):
+            status, body = app.stream(chat, {"text": "hi", "search": wrong})
+            self.assertEqual((status, body["code"], body["error"]),
+                             (400, "bad_request", "Search must be true or false."), repr(wrong))
+        self.assertEqual(app.chat(chat)["messages"], [])
+
+    def test_what_a_search_found_is_not_sent_back_as_history(self):
+        app = self.app
+        chat, _, _ = asked_once(app, "[search] first", search=True)
+        before = len(fake.calls)
+        app.ask(chat, "second", search=True)
+        history = fake.calls[before]["textsAll"]
+        self.assertIn("The sky is blue because air scatters blue light the most.", history)
+        self.assertNotIn("example.org", history)
+        self.assertNotIn("Rayleigh", history)
+
+    def test_regenerate_searches_again_or_not_at_all(self):
+        app = self.app
+        chat, _, _ = asked_once(app, "[search] once more", search=True)
+        before = len(fake.calls)
+        events = app.ask(chat, "", regenerate=True, search=True)
+        self.assertEqual(fake.calls[before]["tools"], [WEB_SEARCH_TOOL])
+        self.assertEqual(len(of_kind(events, "search")), 1)
+        reply = app.chat(chat)["messages"][-1]
+        self.assertEqual(len(app.chat(chat)["messages"]), 2)
+        self.assertEqual(len(reply["sources"]), 3)
+        app.ask(chat, "", regenerate=True)  # Search is off this time
+        again = app.chat(chat)["messages"]
+        self.assertEqual(len(again), 2)
+        for field in ("searches", "sources"):
+            self.assertNotIn(field, again[1])
+
+    def test_stop_while_searching_keeps_what_was_found(self):
+        app = self.app
+        chat = app.new_chat()
+        fake.rearm()
+        self.addCleanup(fake.release)
+        conn, res = app.open_stream(chat, {"text": "[search-hold] hold on", "search": True})
+        seen = []
+        while not any(e["t"] == "sources" for e in seen):
+            seen.append(json.loads(res.readline()))
+        self.assertEqual([e["t"] for e in seen if e["t"] != "delta"], ["start", "search", "sources"])
+        self.assertEqual(app.post("/api/chats/%s/stop" % chat)[1], {"ok": True})
+        rest = finish_stream(conn, res)
+        self.assertEqual(rest[-1]["t"], "stopped")
+        reply = app.chat(chat)["messages"][-1]
+        self.assertTrue(reply["stopped"])
+        self.assertEqual(reply["text"], "Let me look that up.")
+        self.assertEqual(reply["searches"], ["why is the sky blue"])
+        self.assertEqual([s["url"] for s in reply["sources"]], [SKY, RAYLEIGH, CLOUDS])
+        self.assertNotIn("usage", reply)
+        fake.release()
+        self.assertEqual(app.ask(chat, "after")[-1]["t"], "done")
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -2021,7 +2438,8 @@ class AssetTests(ServerCase):
     key = False
 
     def test_each_script_and_style_is_served_with_its_type(self):
-        for name in ["app.js", "lib.js", "icons.js", "sounds.js", "orb.js", "work.js", "effects.js", "teams.js"]:
+        for name in ["app.js", "lib.js", "icons.js", "sounds.js", "orb.js", "work.js", "effects.js", "teams.js",
+                     "research.js"]:
             status, headers, data = self.app.request("GET", "/static/" + name, token=False)
             self.assertEqual((status, headers["content-type"]), (200, SCRIPT_TYPE), name)
             self.assertEqual(data, (ROOT / "web" / name).read_bytes(), name + " matches web/")
@@ -2037,7 +2455,7 @@ class AssetTests(ServerCase):
         self.assertEqual(re.findall(r'<link rel="stylesheet" href="/static/([\w.]+)">', page)[:3],
                          ["styles.css", "effects.css", "teams.css"])
         self.assertEqual(re.findall(r'<script src="/static/([\w.]+)"></script>', page),
-                         ["lib.js", "icons.js", "sounds.js", "orb.js", "work.js", "effects.js", "teams.js", "app.js"])
+                         ["lib.js", "icons.js", "sounds.js", "orb.js", "work.js", "effects.js", "teams.js", "research.js", "app.js"])
         self.assertLess(page.index("effects.css"), page.index("</head>"))
 
 
@@ -2253,6 +2671,28 @@ class LocalChatTests(LocalCase):
         self.assertEqual(app.ask(app.new_chat(model="local:qwen3:4b"), "no key here")[-1]["t"], "done")
         status, body = app.stream(app.new_chat(), {"text": "but Claude does"})
         self.assertEqual((status, body["code"]), (412, "no_key"))
+
+    def test_a_local_model_ignores_think_and_search(self):
+        # Think and Search belong to Claude. A local model is asked for neither: its own thinking stays off, and the
+        # reply has no thinking summary, no searches and no pages. A wrong value is still refused, for any model.
+        app = self.app
+        chat = app.new_chat(model="local:qwen3:4b")
+        claude_before, before = len(fake.calls), len(self.ollama.calls)
+        events = app.ask(chat, "hello", think=True, search=True)
+        self.assertEqual(events[-1]["t"], "done")
+        self.assertEqual(text_of(events), "You said: hello.")
+        self.assertEqual([e["t"] for e in events if e["t"] in ("thought", "search", "sources")], [])
+        call = self.ollama.calls[before]
+        self.assertEqual((call["think"], call["stream"]), (False, True))
+        self.assertEqual(len(fake.calls), claude_before)  # Claude was not asked at all
+        reply = app.chat(chat)["messages"][-1]
+        self.assertEqual(reply["text"], "You said: hello.")
+        for field in ["thought", "thoughtMs", "searches", "sources", "think", "search"]:
+            self.assertNotIn(field, reply, field)
+        for field, word in [("think", "Think"), ("search", "Search")]:
+            status, body = app.stream(chat, {"text": "x", field: "yes"})
+            self.assertEqual((status, body["code"], body["error"]), (400, "bad_request", word + " must be true or false."))
+        self.assertEqual(len(self.ollama.calls), before + 1)  # the refused messages were not sent on
 
     def test_the_bot_decides_the_model(self):
         app = self.app

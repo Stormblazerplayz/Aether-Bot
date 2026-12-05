@@ -180,6 +180,17 @@
             <svg class="i-stop" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
           </button>
         </div>
+        <div class="mode-row" role="group" aria-label="Answer with">
+          <button id="btnThink" class="mode-pill" type="button" aria-pressed="false" title="Show a summary of the bot's thinking above its answer">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg>
+            <span>Think</span>
+          </button>
+          <button id="btnSearch" class="mode-pill" type="button" aria-pressed="false" title="Let the bot search the web, and show the pages it used">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/></svg>
+            <span>Search</span>
+          </button>
+          <span id="modeNote" class="mode-note" role="status"></span>
+        </div>
         <div class="work-row">
           <label class="work-label" for="workSlider">Work time</label>
           <input id="workSlider" class="work-slider" type="range" min="0" max="481" step="1" value="0" aria-valuetext="Off">
@@ -493,6 +504,7 @@
 <script src="/static/work.js"></script>
 <script src="/static/effects.js"></script>
 <script src="/static/teams.js"></script>
+<script src="/static/research.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

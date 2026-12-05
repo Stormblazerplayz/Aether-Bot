@@ -97,6 +97,8 @@ struct Turn {
     bool console = false;        // a Lightning turn: the Console agent answers, and no Aether tools are offered
     ConsoleAgent console_agent;  // the Console agent and this chat's session (console turns only)
     bool tools_on = false;       // the bot may use Aether tools in this reply
+    bool think = false;          // Claude thinks harder and the thinking summary is shown (Claude replies only)
+    bool search = false;         // Claude may search the web in this reply (Claude replies only)
     WorkPlan work;               // the work timer (off unless the person chose one)
     std::filesystem::path workspace;  // this chat's folder for files (made when a tool first needs it)
     std::vector<std::string> notes;   // what the bot saved earlier, in order
@@ -118,7 +120,9 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
 
 // Runs the passes and emits their events through emit, which returns false once the page has gone. The <tool>,
 // <progress>, <done>, <todos> and <next> blocks are cut out of the text and become events and chips, and never reach the
-// page. Always saves what was produced and frees the chat.
+// page. A reply with Think on also sends "thought" events (pieces of the thinking summary, which no filter reads), and
+// one with Search on sends "search" (the words of a search) and "sources" (the pages found or cited so far). Each pass's
+// message keeps them as thought, thoughtMs, searches and sources. Always saves what was produced and frees the chat.
 void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const Turn& turn,
               const TurnOptions& options, const std::function<bool(const Json&)>& emit);
 

@@ -300,6 +300,7 @@ void App::handle(const HttpRequest& req, HttpResponse& res) {
                 else if (name == "effects.css") res.send(200, kStyle, assets_.effects_css);
                 else if (name == "teams.js") res.send(200, kScript, assets_.teams_js);
                 else if (name == "teams.css") res.send(200, kStyle, assets_.teams_css);
+                else if (name == "research.js") res.send(200, kScript, assets_.research_js);
                 else not_found(res);
             } else if (path.rfind("/api/", 0) == 0) {
                 if (!allowed(req, res, true)) return;

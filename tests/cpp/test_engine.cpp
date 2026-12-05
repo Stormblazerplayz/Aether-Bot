@@ -689,6 +689,580 @@ static void check_next_choice(Store& store) {
     }
 }
 
+// A stand-in for Claude that reports its thinking, its web searches and the pages they found through the callbacks in
+// Usage, as the real stream does, and keeps what each request looked like. `act` says what one request reports: its
+// number (from 0), the way to say words, and the Usage with its callbacks. A callback the turn did not ask for is empty,
+// so `act` calls it only when it is set, as the real stream does. Do not use it where a reply is stopped: a stopped
+// request may still be running when the test ends, and it must not reach the test's own variables.
+struct Reports {
+    using Say = std::function<bool(const std::string&)>;
+    std::vector<Json> requests;
+    std::vector<bool> thought_hook;  // whether each request was given a way to report thoughts
+    std::vector<bool> search_hook;   // and a way to report searches and pages
+    std::function<void(int, const Say&, Usage&)> act;
+    int calls = 0;
+};
+
+static Streamer reporting(Reports& reports) {
+    return [&reports](const std::string&, const Json& request, const Reports::Say& on_text,
+                      const std::function<bool()>&, Usage& usage) -> std::optional<UpstreamError> {
+        const int number = reports.calls++;
+        reports.requests.push_back(request);
+        reports.thought_hook.push_back(static_cast<bool>(usage.on_thought));
+        reports.search_hook.push_back(static_cast<bool>(usage.on_search) && static_cast<bool>(usage.on_sources));
+        if (reports.act) reports.act(number, on_text, usage);
+        usage.stop_reason = "end_turn";
+        usage.input_tokens = 12;
+        usage.output_tokens = 4;
+        return std::nullopt;
+    };
+}
+
+static Source page(const char* url, const char* title, bool cited = false) { return Source{url, title, cited}; }
+
+// The words the person saw, in order.
+static std::string spoken(const std::vector<Json>& events) {
+    std::string words;
+    for (const Json& event : of_kind(events, "delta")) words += event.get_str("text");
+    return words;
+}
+
+// Where the first event of a kind is in the list, or -1.
+static int first_of(const std::vector<Json>& events, const std::string& kind) {
+    for (size_t i = 0; i < events.size(); ++i) {
+        if (events[i].get_str("t") == kind) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+// Think. The request asks for adaptive thinking with a summary at high effort. The summary reaches the page as "thought"
+// events before the words, and is saved with how long the thinking took. No word of it is ever run as a tool, kept as a
+// to-do list or offered as a button, whatever it says.
+static void check_think(Store& store) {
+    const std::string bot = make_bot(store);
+    ActiveStreams active;
+    int64_t clock = 1000;
+    Notifier notifier;
+    const TurnOptions options = options_for(clock, notifier);
+
+    const std::string tricky =
+        "Maybe <tool>\ncalc\n1+1\n</tool> and <todos>\n- [ ] Sneak\n</todos> <next>\n- Sneaky\n</next>.";
+    Reports reports;
+    reports.act = [&clock, &tricky](int, const Reports::Say& say, Usage& usage) {
+        if (usage.on_thought) usage.on_thought("Let me think. ");
+        if (usage.on_thought) usage.on_thought(tricky);
+        clock += 7000;  // the thinking took 7 s
+        say("Because of ");
+        say("scattering.");
+    };
+    const Streamer stream = reporting(reports);
+    const std::string chat = make_chat(store, bot);
+    const Turn turn = start_turn(store, active, kWithKey, kLocalReady, "", chat,
+                                 body_of("{\"text\": \"Why is the sky blue?\", \"think\": true}"), options);
+    CHECK(turn.think);
+    CHECK(!turn.search);
+    CHECK(turn.request.at("thinking").get_str("type") == "adaptive");
+    CHECK(turn.request.at("thinking").get_str("display") == "summarized");
+    CHECK(turn.request.at("output_config").get_str("effort") == "high");
+    CHECK(turn.request.find("tools") == nullptr);
+    // The writing takes 5 s more (the clock moves when the first word is shown), and the thinking time must not count it.
+    std::vector<Json> events;
+    bool writing = false;
+    run_turn(store, active, stream, turn, options, [&](const Json& event) {
+        events.push_back(event);
+        if (event.get_str("t") == "delta" && !writing) {
+            writing = true;
+            clock += 5000;
+        }
+        return true;
+    });
+    CHECK(reports.calls == 1);
+    CHECK(reports.thought_hook.size() == 1 && reports.thought_hook[0]);
+    CHECK(reports.search_hook.size() == 1 && !reports.search_hook[0]);
+    const std::vector<Json> thoughts = of_kind(events, "thought");
+    CHECK(thoughts.size() == 2);
+    if (thoughts.size() == 2) {
+        CHECK(thoughts[0].get_str("text") == "Let me think. ");
+        CHECK(thoughts[1].get_str("text") == tricky);
+        CHECK(thoughts[1].get_str("type") == "thought");
+    }
+    CHECK(first_of(events, "thought") >= 0 && first_of(events, "thought") < first_of(events, "delta"));
+    CHECK(spoken(events) == "Because of scattering.");
+    CHECK(of_kind(events, "tool").empty());
+    CHECK(of_kind(events, "todos").empty());
+    CHECK(of_kind(events, "search").empty() && of_kind(events, "sources").empty());
+    CHECK(of_kind(events, "done").size() == 1);
+    CHECK(store.get_chat(chat).at("todos").size() == 0);
+    const std::vector<Json> stored = messages_of(store, chat);
+    CHECK(stored.size() == 2);
+    if (stored.size() == 2) {
+        CHECK(stored[1].get_str("text") == "Because of scattering.");
+        CHECK(stored[1].get_str("thought") == "Let me think. " + tricky);
+        CHECK(stored[1].at("thoughtMs").integer(-1) == 7000);
+        CHECK(stored[1].find("next") == nullptr);
+        CHECK(stored[1].find("searches") == nullptr && stored[1].find("sources") == nullptr);
+        // the reply remembers the switches it was asked with: Think here, and not Search
+        CHECK(stored[1].find("think") != nullptr && stored[1].at("think").boolean());
+        CHECK(stored[1].find("search") == nullptr);
+    }
+
+    // Think off: nothing is asked for and nothing is hooked up, and a stream that reports thoughts anyway has none kept.
+    Reports quiet;
+    quiet.act = [](int, const Reports::Say& say, Usage& usage) {
+        if (usage.on_thought) usage.on_thought("Never kept.");
+        say("Plain answer.");
+    };
+    const Streamer quiet_stream = reporting(quiet);
+    const std::string quiet_chat = make_chat(store, bot);
+    const Turn off =
+        start_turn(store, active, kWithKey, kLocalReady, "", quiet_chat, body_of("{\"text\": \"Hello\"}"), options);
+    CHECK(!off.think && !off.search);
+    CHECK(off.request.find("thinking") == nullptr);
+    CHECK(off.request.find("output_config") == nullptr);
+    CHECK(off.request.find("tools") == nullptr);
+    const std::vector<Json> quiet_events = run_collect(store, active, quiet_stream, off, options);
+    CHECK(quiet.thought_hook.size() == 1 && !quiet.thought_hook[0]);
+    CHECK(quiet.search_hook.size() == 1 && !quiet.search_hook[0]);
+    CHECK(of_kind(quiet_events, "thought").empty());
+    const std::vector<Json> quiet_stored = messages_of(store, quiet_chat);
+    CHECK(quiet_stored.size() == 2);
+    if (quiet_stored.size() == 2) {
+        CHECK(quiet_stored[1].get_str("text") == "Plain answer.");
+        CHECK(quiet_stored[1].find("thought") == nullptr && quiet_stored[1].find("thoughtMs") == nullptr);
+        CHECK(quiet_stored[1].find("think") == nullptr && quiet_stored[1].find("search") == nullptr);
+    }
+
+    // false, null and a missing field all mean off
+    for (const char* text : {"{\"text\": \"a\", \"think\": false}", "{\"text\": \"a\", \"think\": null}",
+                             "{\"text\": \"a\", \"search\": false, \"think\": false}"}) {
+        const Turn same = start_only(store, active, kWithKey, kLocalReady, make_chat(store, bot), body_of(text),
+                                     options);
+        CHECK(!same.think && !same.search);
+        CHECK(same.request.find("thinking") == nullptr && same.request.find("tools") == nullptr);
+    }
+}
+
+// Search. The request offers the web search tool (3 searches at most). The words of each search and the pages found or
+// cited reach the page, and are saved on the reply. Only addresses that are safe to open are kept, once each, with the
+// cited pages first.
+static void check_search(Store& store) {
+    const std::string bot = make_bot(store);
+    ActiveStreams active;
+    int64_t clock = 1000;
+    Notifier notifier;
+    const TurnOptions options = options_for(clock, notifier);
+
+    Reports reports;
+    reports.act = [](int, const Reports::Say& say, Usage& usage) {
+        say("Let me look. ");
+        if (usage.on_search) usage.on_search("who won the match");
+        if (usage.on_sources) {
+            usage.on_sources(std::vector<Source>{page("https://example.com/a", "Result A"),
+                                                 page("javascript:alert(1)", "Bad"),
+                                                 page("https://example.com/b", "")});
+        }
+        say("The home team won.");
+        if (usage.on_sources) {
+            usage.on_sources(std::vector<Source>{page("https://example.com/b", "Cited B", true),
+                                                 page("https://example.com/a", "A again"),
+                                                 page("https://example.com/c", "Result C")});
+            // the same page again changes nothing, so nothing is sent
+            usage.on_sources(std::vector<Source>{page("https://example.com/b", "Cited B", true)});
+        }
+    };
+    const Streamer stream = reporting(reports);
+    const std::string chat = make_chat(store, bot);
+    const Turn turn = start_turn(store, active, kWithKey, kLocalReady, "", chat,
+                                 body_of("{\"text\": \"Who won?\", \"search\": true}"), options);
+    CHECK(turn.search);
+    CHECK(!turn.think);
+    CHECK(turn.request.find("thinking") == nullptr);
+    CHECK(turn.request.at("tools").size() == 1);
+    if (turn.request.at("tools").size() == 1) {
+        const Json& tool = turn.request.at("tools").items()[0];
+        CHECK(tool.get_str("type") == "web_search_20250305");
+        CHECK(tool.get_str("name") == "web_search");
+        CHECK(tool.at("max_uses").integer(-1) == 3);
+    }
+    const std::vector<Json> events = run_collect(store, active, stream, turn, options);
+    CHECK(reports.search_hook.size() == 1 && reports.search_hook[0]);
+    CHECK(reports.thought_hook.size() == 1 && !reports.thought_hook[0]);
+    CHECK(spoken(events) == "Let me look. The home team won.");
+    const std::vector<Json> searches = of_kind(events, "search");
+    CHECK(searches.size() == 1);
+    if (searches.size() == 1) CHECK(searches[0].get_str("query") == "who won the match");
+    const std::vector<Json> lists = of_kind(events, "sources");
+    CHECK(lists.size() == 2);
+    if (lists.size() == 2) {
+        const std::vector<Json>& first = lists[0].at("sources").items();
+        CHECK(first.size() == 2);
+        if (first.size() == 2) {
+            CHECK(first[0].get_str("url") == "https://example.com/a" && first[0].get_str("title") == "Result A");
+            CHECK(first[1].get_str("url") == "https://example.com/b" && first[1].get_str("title") == "example.com");
+            CHECK(!first[0].at("cited").boolean() && !first[1].at("cited").boolean());
+        }
+        const std::vector<Json>& second = lists[1].at("sources").items();
+        CHECK(second.size() == 3);
+        if (second.size() == 3) {
+            CHECK(second[0].get_str("url") == "https://example.com/b" && second[0].at("cited").boolean());
+            CHECK(second[1].get_str("url") == "https://example.com/a" && !second[1].at("cited").boolean());
+            CHECK(second[2].get_str("url") == "https://example.com/c" && second[2].get_str("title") == "Result C");
+        }
+    }
+    CHECK(of_kind(events, "thought").empty());
+    const std::vector<Json> stored = messages_of(store, chat);
+    CHECK(stored.size() == 2);
+    if (stored.size() == 2) {
+        CHECK(stored[1].get_str("text") == "Let me look. The home team won.");
+        CHECK(stored[1].at("searches").size() == 1);
+        CHECK(stored[1].at("searches").size() == 1 && stored[1].at("searches").items()[0].str() == "who won the match");
+        CHECK(stored[1].at("sources").size() == 3);
+        if (stored[1].at("sources").size() == 3) {
+            CHECK(stored[1].at("sources").items()[0].get_str("url") == "https://example.com/b");
+            CHECK(stored[1].at("sources").items()[0].at("cited").boolean());
+        }
+        CHECK(stored[1].find("thought") == nullptr);
+        CHECK(stored[1].find("search") != nullptr && stored[1].at("search").boolean());
+        CHECK(stored[1].find("think") == nullptr);
+    }
+
+    // Think and Search together: both go in the request, and the reply keeps both
+    Reports both;
+    both.act = [](int, const Reports::Say& say, Usage& usage) {
+        if (usage.on_thought) usage.on_thought("Search first.");
+        if (usage.on_search) usage.on_search("latest news");
+        if (usage.on_sources) usage.on_sources(std::vector<Source>{page("https://news.example.org/x", "News")});
+        say("Here is the news.");
+    };
+    const Streamer both_stream = reporting(both);
+    const std::string both_chat = make_chat(store, bot);
+    const Turn both_turn = start_turn(store, active, kWithKey, kLocalReady, "", both_chat,
+                                      body_of("{\"text\": \"News?\", \"think\": true, \"search\": true}"), options);
+    CHECK(both_turn.think && both_turn.search);
+    CHECK(both_turn.request.find("thinking") != nullptr && both_turn.request.at("tools").size() == 1);
+    run_collect(store, active, both_stream, both_turn, options);
+    CHECK(both.thought_hook.size() == 1 && both.thought_hook[0] && both.search_hook[0]);
+    const std::vector<Json> both_stored = messages_of(store, both_chat);
+    CHECK(both_stored.size() == 2);
+    if (both_stored.size() == 2) {
+        CHECK(both_stored[1].get_str("thought") == "Search first.");
+        CHECK(both_stored[1].at("searches").size() == 1 && both_stored[1].at("sources").size() == 1);
+        CHECK(both_stored[1].at("think").boolean() && both_stored[1].at("search").boolean());
+    }
+}
+
+// The limits: at most 6 searches are kept (each cut at 200 characters, with its spaces tidied), at most 10 pages, a thinking
+// summary stops at 20000 characters and is never cut in the middle of a letter, and a page with an unsafe or very long
+// address is dropped.
+static void check_think_and_search_limits(Store& store) {
+    const std::string bot = make_bot(store);
+    ActiveStreams active;
+    int64_t clock = 1000;
+    Notifier notifier;
+    const TurnOptions options = options_for(clock, notifier);
+
+    Reports reports;
+    reports.act = [](int, const Reports::Say& say, Usage& usage) {
+        usage.on_search(std::string(300, 'q'));
+        usage.on_search("   ");
+        usage.on_search("  spaced   out  ");
+        for (int i = 3; i <= 7; ++i) usage.on_search("query " + std::to_string(i));
+        // nothing here is safe to open, so nothing is kept or sent
+        usage.on_sources(std::vector<Source>{page("javascript:alert(1)", "x"), page("ftp://example.com/a", "x"),
+                                             page("https://user@example.com/", "x"),
+                                             page("https://example.com/a b", "x")});
+        std::vector<Source> many;
+        many.push_back(Source{"https://example.com/" + std::string(1981, 'x'), "Too long", false});  // 2001 characters
+        for (int i = 1; i <= 12; ++i) many.push_back(page(("https://example.com/p" + std::to_string(i)).c_str(), "P"));
+        usage.on_sources(many);
+        usage.on_sources(std::vector<Source>{page("https://example.com/p12", "P", true)});
+        say("Done.");
+    };
+    const Streamer stream = reporting(reports);
+    const std::string chat = make_chat(store, bot);
+    const Turn turn = start_turn(store, active, kWithKey, kLocalReady, "", chat,
+                                 body_of("{\"text\": \"Search a lot\", \"search\": true}"), options);
+    const std::vector<Json> events = run_collect(store, active, stream, turn, options);
+    const std::vector<Json> searches = of_kind(events, "search");
+    CHECK(searches.size() == 6);
+    const std::vector<Json> stored = messages_of(store, chat);
+    CHECK(stored.size() == 2);
+    if (stored.size() == 2) {
+        const std::vector<Json>& queries = stored[1].at("searches").items();
+        CHECK(queries.size() == 6);
+        if (queries.size() == 6) {
+            CHECK(queries[0].str() == std::string(200, 'q'));
+            CHECK(queries[1].str() == "spaced out");
+            CHECK(queries[2].str() == "query 3" && queries[5].str() == "query 6");
+        }
+        const std::vector<Json>& pages = stored[1].at("sources").items();
+        CHECK(pages.size() == 10);
+        if (pages.size() == 10) {
+            CHECK(pages[0].get_str("url") == "https://example.com/p12" && pages[0].at("cited").boolean());
+            CHECK(pages[1].get_str("url") == "https://example.com/p1");
+            CHECK(pages[9].get_str("url") == "https://example.com/p9");
+        }
+    }
+    // the unsafe list sent nothing; then the first real list and the cited change: 2 events
+    CHECK(of_kind(events, "sources").size() == 2);
+
+    // A thinking summary of any length: it is cut at 20000 characters, and a piece is cut between letters
+    const size_t cap = config::kMaxThoughtChars;
+    Reports long_reports;
+    long_reports.act = [cap](int, const Reports::Say& say, Usage& usage) {
+        usage.on_thought(std::string(cap - 10, 'a'));
+        std::string accents;
+        for (int i = 0; i < 30; ++i) accents += "\xC3\xA9";  // 30 letters of 2 bytes each
+        usage.on_thought(accents);
+        usage.on_thought("more");
+        say("Done thinking.");
+    };
+    const Streamer long_stream = reporting(long_reports);
+    const std::string long_chat = make_chat(store, bot);
+    const Turn long_turn = start_turn(store, active, kWithKey, kLocalReady, "", long_chat,
+                                      body_of("{\"text\": \"Think long\", \"think\": true}"), options);
+    const std::vector<Json> long_events = run_collect(store, active, long_stream, long_turn, options);
+    const std::vector<Json> long_thoughts = of_kind(long_events, "thought");
+    CHECK(long_thoughts.size() == 2);
+    if (long_thoughts.size() == 2) {
+        CHECK(long_thoughts[0].get_str("text").size() == cap - 10);
+        CHECK(utf8_count(long_thoughts[1].get_str("text")) == 10);
+        CHECK(long_thoughts[1].get_str("text").size() == 20);
+    }
+    const std::vector<Json> long_stored = messages_of(store, long_chat);
+    CHECK(long_stored.size() == 2);
+    if (long_stored.size() == 2) {
+        CHECK(utf8_count(long_stored[1].get_str("thought")) == cap);
+        CHECK(long_stored[1].get_str("thought").size() == cap - 10 + 20);
+        CHECK(long_stored[1].get_str("text") == "Done thinking.");
+    }
+}
+
+// A model on this PC, a Console agent and an introduction ignore both switches (they have no such options). A message
+// that does not write them as true or false is refused, and nothing of it is saved.
+static void check_think_and_search_unavailable(Store& store) {
+    const std::string bot = make_bot(store);
+    ActiveStreams active;
+    int64_t clock = 1000;
+    Notifier notifier;
+    const TurnOptions options = options_for(clock, notifier);
+    const char* both_on = "{\"text\": \"Hi\", \"think\": true, \"search\": true}";
+
+    const Turn local = start_only(store, active, kNoKey, kLocalReady, make_chat(store, bot, "local:qwen3:4b"),
+                                  body_of(both_on), options);
+    CHECK(local.local && !local.think && !local.search);
+    CHECK(local.request.find("thinking") == nullptr && local.request.find("output_config") == nullptr);
+    CHECK(local.request.find("tools") == nullptr);
+
+    const std::string console_bot = make_bot(store);
+    store.update_bot(console_bot, [](Json& saved) {
+        Json console = Json::object();
+        console.set("on", true);
+        console.set("agentId", "agent_abc");
+        console.set("environmentId", "env_abc");
+        console.set("agentName", "Lightning");
+        saved.set("consoleAgent", console);
+    });
+    const Turn console =
+        start_only(store, active, kWithKey, kLocalReady, make_chat(store, console_bot), body_of(both_on), options);
+    CHECK(console.console && !console.think && !console.search);
+    CHECK(console.request.find("thinking") == nullptr && console.request.find("tools") == nullptr);
+
+    const Turn intro = start_only(store, active, kWithKey, kLocalReady, make_chat(store, bot),
+                                  body_of("{\"intro\": true, \"think\": true, \"search\": true}"), options);
+    CHECK(intro.intro && !intro.think && !intro.search);
+    CHECK(intro.request.find("thinking") == nullptr && intro.request.find("tools") == nullptr);
+
+    const std::string chat = make_chat(store, bot);
+    const Refusal bad_think = refusal_of(store, active, kWithKey, kLocalReady, chat,
+                                         body_of("{\"text\": \"hi\", \"think\": \"yes\"}"), options);
+    CHECK(bad_think.status == 400 && bad_think.message == "Think must be true or false.");
+    CHECK(refusal_of(store, active, kWithKey, kLocalReady, chat, body_of("{\"text\": \"hi\", \"think\": 1}"),
+                     options).message == "Think must be true or false.");
+    const Refusal bad_search = refusal_of(store, active, kWithKey, kLocalReady, chat,
+                                          body_of("{\"text\": \"hi\", \"search\": \"on\"}"), options);
+    CHECK(bad_search.status == 400 && bad_search.message == "Search must be true or false.");
+    CHECK(refusal_of(store, active, kWithKey, kLocalReady, chat, body_of("{\"text\": \"hi\", \"search\": []}"),
+                     options).status == 400);
+    CHECK(messages_of(store, chat).empty());  // nothing was saved for a refused message
+    CHECK(refusal_of(store, active, kWithKey, kLocalReady, chat,
+                     body_of("{\"text\": \"hi\", \"think\": null, \"search\": null}"), options).status == 0);
+}
+
+// A team chat: the lead thinks and searches, and its teammate answers once without either (as before).
+static void check_think_and_search_team(Store& store) {
+    const std::string lead = store.create_bot("Lead", "aqua", "robot", config::kDefaultModel, false, true, Json())
+                                 .get_str("id");
+    const std::string ada = store.create_bot("Ada", "blue", "book", config::kDefaultModel, false, true, Json())
+                                .get_str("id");
+    const std::string team = store.create_team("Crew", {lead, ada}).get_str("id");
+    const std::string chat = store.create_chat(lead, config::kDefaultModel, team).get_str("id");
+    ActiveStreams active;
+    int64_t clock = 1000;
+    Notifier notifier;
+    TurnOptions options = options_for(clock, notifier);
+
+    Reports reports;
+    reports.act = [](int number, const Reports::Say& say, Usage& usage) {
+        if (number == 0) {
+            if (usage.on_thought) usage.on_thought("Ask Ada.");
+            say("Asking.\n<tool>\nname: hand_off\nto: Ada\n---\nCheck the sums\n</tool>\n");
+        } else if (number == 1) {
+            say("The sums are right.");  // Ada: her request has no way to report thoughts or searches
+        } else {
+            if (usage.on_thought) usage.on_thought("Ada agrees.");
+            say("Ada says the sums are right.");
+        }
+    };
+    options.claude_stream = reporting(reports);
+    const Streamer stream = reporting(reports);
+    const Turn turn = start_turn(store, active, kWithKey, kLocalReady, "", chat,
+                                 body_of("{\"text\": \"Check it\", \"think\": true, \"search\": true}"), options);
+    CHECK(turn.think && turn.search);
+    const std::vector<Json> events = run_collect(store, active, stream, turn, options);
+    CHECK(reports.calls == 3);
+    CHECK(of_kind(events, "handoff").size() == 1);
+    CHECK(reports.requests.size() == 3);
+    if (reports.requests.size() == 3) {
+        CHECK(reports.requests[0].find("thinking") != nullptr && reports.requests[0].at("tools").size() == 1);
+        CHECK(reports.requests[1].find("thinking") == nullptr && reports.requests[1].find("tools") == nullptr);
+        CHECK(reports.requests[1].find("output_config") == nullptr);
+        CHECK(reports.requests[2].find("thinking") != nullptr && reports.requests[2].at("tools").size() == 1);
+        CHECK(reports.thought_hook[0] && !reports.thought_hook[1] && reports.thought_hook[2]);
+        CHECK(reports.search_hook[0] && !reports.search_hook[1] && reports.search_hook[2]);
+    }
+    CHECK(of_kind(events, "thought").size() == 2);
+    CHECK(of_kind(events, "done").size() == 1);
+}
+
+// Thinking over several passes and in odd moments: each pass of a tool run or a timed run keeps its own thoughts and
+// their time, Stop keeps what was thought so far, and the thinking is shown but never remembered (it is not sent back to
+// the bot, and Regenerate takes it away with the reply).
+static void check_think_in_runs(Store& store) {
+    const std::string bot = make_bot(store);
+    ActiveStreams active;
+    int64_t clock = 1000;
+    Notifier notifier;
+    const TurnOptions options = options_for(clock, notifier);
+
+    // A tool run: two passes, two sets of thoughts, and Think stays on for the second request
+    Reports tooling;
+    tooling.act = [](int number, const Reports::Say& say, Usage& usage) {
+        if (number == 0) {
+            if (usage.on_thought) usage.on_thought("First thoughts.");
+            say("Checking.\n<tool>\ncalc\n2+2\n</tool>\n");
+        } else {
+            if (usage.on_thought) usage.on_thought("Second thoughts.");
+            say("It is 4.");
+        }
+    };
+    const Streamer tool_stream = reporting(tooling);
+    const std::string tool_chat = make_chat(store, bot);
+    const Turn tool_turn = start_turn(store, active, kWithKey, kLocalReady, "", tool_chat,
+                                      body_of("{\"text\": \"What is 2+2?\", \"think\": true}"), options);
+    const std::vector<Json> tool_events = run_collect(store, active, tool_stream, tool_turn, options);
+    CHECK(tooling.calls == 2);
+    CHECK(of_kind(tool_events, "thought").size() == 2);
+    CHECK(tooling.requests.size() == 2 && tooling.requests[1].at("thinking").get_str("display") == "summarized");
+    const std::vector<Json> tool_stored = messages_of(store, tool_chat);
+    CHECK(tool_stored.size() == 4);
+    if (tool_stored.size() == 4) {
+        CHECK(tool_stored[1].get_str("thought") == "First thoughts.");
+        CHECK(tool_stored[3].get_str("thought") == "Second thoughts.");
+        CHECK(tool_stored[2].find("thought") == nullptr);
+    }
+
+    // A timed run: the clock moves 20 s inside each thinking spell, so each of the 3 passes thought for exactly 20000 ms
+    clock = 1000;
+    Reports timed;
+    timed.act = [&clock](int number, const Reports::Say& say, Usage& usage) {
+        if (usage.on_thought) usage.on_thought("Pass " + std::to_string(number + 1) + " thinking.");
+        clock += 20000;
+        say("Part " + std::to_string(number + 1) + ".");
+    };
+    const Streamer timed_stream = reporting(timed);
+    const std::string timed_chat = make_chat(store, bot);
+    const Turn timed_turn =
+        start_turn(store, active, kWithKey, kLocalReady, "", timed_chat,
+                   body_of("{\"text\": \"Long job\", \"work\": {\"minutes\": 1}, \"think\": true}"), options);
+    run_collect(store, active, timed_stream, timed_turn, options);
+    CHECK(timed.calls == 3);
+    const std::vector<Json> timed_stored = messages_of(store, timed_chat);
+    CHECK(timed_stored.size() == 6);
+    if (timed_stored.size() == 6) {
+        for (const size_t at : {1, 3, 5}) {
+            const std::string number = std::to_string(at / 2 + 1);
+            CHECK(timed_stored[at].get_str("thought") == "Pass " + number + " thinking.");
+            CHECK(timed_stored[at].at("thoughtMs").integer(-1) == 20000);
+        }
+    }
+
+    // Stop comes while the bot is still thinking: what was thought so far stays on the stopped reply, with the time until
+    // Stop (the event sink moves the clock, so the number is exact). This stream keeps nothing of the test's.
+    clock = 1000;
+    const std::string stop_chat = make_chat(store, bot);
+    const Turn halted = start_turn(store, active, kWithKey, kLocalReady, "", stop_chat,
+                                   body_of("{\"text\": \"Stop while thinking\", \"think\": true}"), options);
+    const Streamer thinker = [](const std::string&, const Json&, const std::function<bool(const std::string&)>&,
+                                const std::function<bool()>& cancelled, Usage& usage) -> std::optional<UpstreamError> {
+        if (usage.on_thought) usage.on_thought("Hmm. ");
+        for (int waited = 0; waited < 5000 && !cancelled(); ++waited) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return std::nullopt;
+    };
+    std::vector<Json> stop_events;
+    run_turn(store, active, thinker, halted, options, [&](const Json& event) {
+        stop_events.push_back(event);
+        if (event.get_str("t") == "thought") {
+            clock += 4000;
+            halted.cancel->store(true);
+        }
+        return true;
+    });
+    CHECK(of_kind(stop_events, "stopped").size() == 1);
+    CHECK(of_kind(stop_events, "thought").size() == 1);
+    const std::vector<Json> stop_stored = messages_of(store, stop_chat);
+    CHECK(stop_stored.size() == 2);
+    if (stop_stored.size() == 2) {
+        CHECK(stop_stored[1].at("stopped").boolean());
+        CHECK(stop_stored[1].get_str("thought") == "Hmm. ");
+        CHECK(stop_stored[1].at("thoughtMs").integer(-1) == 4000);
+        CHECK(stop_stored[1].get_str("text").empty());
+    }
+
+    // Shown, not remembered: the next requests never carry a thought, and Regenerate removes it with the reply
+    clock = 1000;
+    Reports memory;
+    memory.act = [](int number, const Reports::Say& say, Usage& usage) {
+        if (usage.on_thought) usage.on_thought(std::string("SECRET-THOUGHT-") + static_cast<char>('A' + number));
+        say("Answer " + std::to_string(number + 1) + ".");
+    };
+    const Streamer memory_stream = reporting(memory);
+    const std::string memory_chat = make_chat(store, bot);
+    for (const char* text : {"{\"text\": \"First\", \"think\": true}", "{\"text\": \"Second\", \"think\": true}"}) {
+        const Turn each = start_turn(store, active, kWithKey, kLocalReady, "", memory_chat, body_of(text), options);
+        run_collect(store, active, memory_stream, each, options);
+    }
+    CHECK(memory.requests.size() == 2);
+    if (memory.requests.size() == 2) {
+        CHECK(memory.requests[1].dump().find("SECRET-THOUGHT") == std::string::npos);
+        CHECK(memory.requests[1].dump().find("Answer 1.") != std::string::npos);
+    }
+    const Turn again = start_turn(store, active, kWithKey, kLocalReady, "", memory_chat,
+                                  body_of("{\"regenerate\": true, \"think\": true}"), options);
+    CHECK(messages_of(store, memory_chat).size() == 3);  // the second answer, with its thought, is gone
+    run_collect(store, active, memory_stream, again, options);
+    CHECK(memory.requests.size() == 3);
+    if (memory.requests.size() == 3) CHECK(memory.requests[2].dump().find("SECRET-THOUGHT") == std::string::npos);
+    const std::vector<Json> memory_stored = messages_of(store, memory_chat);
+    CHECK(memory_stored.size() == 4);
+    if (memory_stored.size() == 4) {
+        CHECK(memory_stored[1].get_str("thought") == "SECRET-THOUGHT-A");
+        CHECK(memory_stored[3].get_str("thought") == "SECRET-THOUGHT-C");
+    }
+}
+
 void test_engine() {
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / ("aether-test-engine-" + new_id());
     std::filesystem::create_directories(dir);
@@ -704,6 +1278,12 @@ void test_engine() {
         check_stop(store);
         check_regenerate(store);
         check_next_choice(store);
+        check_think(store);
+        check_search(store);
+        check_think_and_search_limits(store);
+        check_think_and_search_unavailable(store);
+        check_think_and_search_team(store);
+        check_think_in_runs(store);
     }
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);

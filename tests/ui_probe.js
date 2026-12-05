@@ -350,6 +350,24 @@ async function stop(app) {
   if (app.profile) fs.rmSync(app.profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
 }
 
+// Loads the page again, the way a closed and reopened window does: what the browser keeps (the Think and Search switches)
+// stays, and what lives only in the page goes. A page that is not ready after 12 s is loaded again, like the first load.
+async function reload(page) {
+  for (let attempt = 1; ; attempt++) {
+    await page.eval('window.__before_reload = true');
+    await page.send('Page.reload');
+    try {
+      await page.waitFor('!window.__before_reload && document.readyState === "complete" && ' +
+        'document.querySelectorAll("#bot-list .bot-btn").length >= 2', attempt < 3 ? 12000 : 30000);
+      return;
+    } catch (err) {
+      if (attempt >= 3) throw err;
+      pageReloads++;
+      console.log('NOTE the page was not ready after 12 s; loading it again (load ' + (attempt + 1) + ' of 3)');
+    }
+  }
+}
+
 // Waits for a reply that has been started to end (a very quick one may be over before Stop is ever seen).
 async function settle(page) {
   await page.waitFor($('#btn-send') + '.classList.contains("stop")', 3000).catch(() => {});
@@ -374,6 +392,30 @@ async function settleIntro(page) {
 }
 
 const lastReply = '[...document.querySelectorAll("#thread .msg.assistant")].pop()';
+// Think and Search. What the stand-in writes for "[think]", the pages it finds for "[search]", and the words the page
+// uses when a switch cannot be used or a request is refused (web/research.js, web/app.js).
+const THINK_TEXT = 'Let me work this out. Light bends as it passes through air, so the sky looks blue.';
+const SKY_QUERY = 'why is the sky blue';
+const SKY_PAGES = [ // the page the answer used comes first, then the others in the order they were found
+  { title: 'Rayleigh scattering', url: 'https://www.example.org/physics/rayleigh?x=1', host: 'example.org', cited: true },
+  { title: 'Why the sky is blue', url: 'https://example.com/sky', host: 'example.com', cited: false },
+  { title: 'A page about clouds', url: 'https://clouds.example.net/', host: 'clouds.example.net', cited: false },
+];
+const PAUSE_TEXT = 'The search paused before the answer was finished. Send "continue" for the rest.';
+const LOCAL_REASON = 'A model on this PC cannot think out loud or search the web. Pick a Claude model to use this.';
+const CONSOLE_REASON = 'A bot that answers through the Console cannot think out loud or search the web.';
+const REFUSED_HINT = 'Think or Search may not work with this model. Try turning it off under the text box.';
+// The parts of the newest reply in the order they are drawn: the thinking block, the searches, the words, the pages,
+// then anything else (the footer, a note, the next-step buttons) under the name of its first class.
+const replyParts = '[...' + lastReply + '.querySelector(".reply-body").children].map((e) => ' +
+  '({ thought: "thought", "search-row": "searched", md: "md", "sources-row": "sources" })[e.classList[0]] || e.classList[0]).join()';
+// Only the parts Think and Search draw, in order. A reply also carries a footer and, with tools on, a line about the run.
+const replyMain = '[...' + lastReply + '.querySelector(".reply-body").children].map((e) => ' +
+  '({ thought: "thought", "search-row": "searched", md: "md", "sources-row": "sources" })[e.classList[0]]).filter(Boolean).join()';
+// The two pills as "pressed/disabled" each, and what the browser has saved for them.
+const pills = '(() => ["#btnThink", "#btnSearch"].map((id) => { const b = document.querySelector(id); ' +
+  'return b.getAttribute("aria-pressed") + "/" + b.getAttribute("aria-disabled"); }).join(" "))()';
+const savedSwitches = 'window.localStorage.getItem("aether.research.v1")';
 // The words on the next-step buttons under the newest reply, in order.
 const nextWords = '[...document.querySelectorAll("#thread .next-btn")].map(b => b.querySelector("span").textContent)';
 // What the fake Claude writes for "[next-html]": two buttons whose words look like markup.
@@ -627,6 +669,320 @@ async function main() {
 
     const sizes = await page.eval('({s: ' + $('#thread') + '.scrollHeight, c: ' + $('#thread') + '.clientHeight})');
     check('the thread is long enough to scroll', sizes.s > sizes.c + 300, sizes);
+
+    // ---- Think and Search: two switches under the text box, saved in the browser and sent with the message
+    const release = () => fetch(claude.url + '/__release'); // lets a held reply go on
+    const rearm = () => fetch(claude.url + '/__rearm'); // and makes the next held reply wait again
+    // Every message the page posts is kept in the page, so a test can read what was sent (or not sent).
+    // The list is window.__posted (the next-step checks keep their own count in window.__sent), it is wrapped once per page
+    // load, and a message it cannot read is passed on all the same: watching must never stop a send.
+    const watchSends = () => page.eval('(() => { window.__posted = []; if (window.__postedWatched) return; window.__postedWatched = true; ' +
+      'const real = window.fetch.bind(window); window.fetch = (url, options) => { ' +
+      'try { if (options && options.method === "POST" && /\\/api\\/chats\\/[^/]+\\/messages$/.test(String(url))) ' +
+      'window.__posted.push(JSON.parse(options.body)); } catch (err) { /* not kept */ } return real(url, options); }; })()');
+    const lastSent = () => page.eval('window.__posted[window.__posted.length - 1]');
+    const newPage = async () => {
+      await page.click('#new-chat');
+      await page.waitFor($('#empty') + '.hidden === false');
+    };
+    await newPage();
+    check('Think and Search start off: two pills right under the send bar, and no note beside them',
+      await page.eval(pills) === 'false/false false/false' && await page.eval(textOf('#modeNote') + ' === ""') && await page.eval(`(() => {
+        const bar = ${$('#btn-send')}.closest('.row');
+        const row = ${$('.mode-row')};
+        return bar.nextElementSibling === row && [...row.querySelectorAll('button')].map((b) => b.textContent.trim()).join() === 'Think,Search' &&
+          row.getBoundingClientRect().top >= bar.getBoundingClientRect().bottom - 1;
+      })()`), await page.eval(pills));
+    await page.click('#btnThink');
+    check('Think turns on, and the choice is saved in the browser', await page.eval(pills) === 'true/false false/false' &&
+      await page.eval(savedSwitches) === '{"think":true,"search":false}', await page.eval(savedSwitches));
+    await page.click('#btnSearch');
+    check('Search turns on beside it', await page.eval(pills) === 'true/false true/false' &&
+      await page.eval(savedSwitches) === '{"think":true,"search":true}', await page.eval(savedSwitches));
+    await page.layout('think and search pills on');
+    await page.shot('think-pills');
+    await reload(page);
+    await watchSends();
+    check('both stay on when the page is loaded again', await page.eval(pills) === 'true/false true/false', await page.eval(pills));
+    await newPage();
+
+    // Think alone
+    await page.click('#btnSearch');
+    check('Search turns off again, and Think stays on', await page.eval(pills) === 'true/false false/false' &&
+      await page.eval(savedSwitches) === '{"think":true,"search":false}');
+    await ask(page, '[think] ' + SKY_QUERY);
+    const thinkSent = await lastSent();
+    check('a message with Think on says think: true, and has no search field', thinkSent.think === true && !('search' in thinkSent), thinkSent);
+    const thinkCall = (await calls()).pop();
+    check('Claude was asked for an adaptive thinking summary at high effort, and was given no tools',
+      !!thinkCall.thinking && thinkCall.thinking.type === 'adaptive' && thinkCall.thinking.display === 'summarized' &&
+      Object.keys(thinkCall.thinking).length === 2 && !!thinkCall.outputConfig && thinkCall.outputConfig.effort === 'high' &&
+      Object.keys(thinkCall.outputConfig).length === 1 && thinkCall.tools === null, thinkCall);
+    check('the reply has a thinking block above its words: closed, and saying how long the bot thought', await page.eval(`(() => {
+      const box = ${lastReply}.querySelector('details.thought');
+      return !!box && !box.open && !box.classList.contains('live') &&
+        /^Thought for (a moment|\\d+ s)$/.test(box.querySelector('.thought-label').textContent);
+    })()`) && (await page.eval(replyParts)).startsWith('thought,md,'), await page.eval(replyParts));
+    check('the summary is word for word what Claude wrote', await page.eval(
+      lastReply + '.querySelector(".thought-body").textContent === ' + JSON.stringify(THINK_TEXT)),
+      await page.eval(lastReply + '.querySelector(".thought-body").textContent'));
+    await page.eval(lastReply + '.querySelector("details.thought summary").click()');
+    check('a click on the block opens it and shows the words', await page.eval(`(() => {
+      const box = ${lastReply}.querySelector('details.thought');
+      const body = box.querySelector('.thought-body').getBoundingClientRect();
+      return box.open && body.height > 20 && body.width > 100;
+    })()`));
+    await page.layout('thinking summary open');
+    await page.shot('think-open');
+
+    // Search alone. The block the reader opened above must stay open when the thread is drawn again.
+    await page.click('#btnThink');
+    await page.click('#btnSearch');
+    check('Think off and Search on: the choice is saved', await page.eval(pills) === 'false/false true/false' &&
+      await page.eval(savedSwitches) === '{"think":false,"search":true}');
+    await ask(page, '[search] ' + SKY_QUERY);
+    const searchSent = await lastSent();
+    check('a message with Search on says search: true, and has no think field', searchSent.search === true && !('think' in searchSent), searchSent);
+    const searchCall = (await calls()).pop();
+    check('Claude was given the web search tool, three searches at most, and no thinking setting',
+      Array.isArray(searchCall.tools) && searchCall.tools.length === 1 && searchCall.tools[0].type === 'web_search_20250305' &&
+      searchCall.tools[0].name === 'web_search' && searchCall.tools[0].max_uses === 3 && searchCall.thinking === null &&
+      searchCall.outputConfig === null, searchCall);
+    check('the reply shows what was searched, then the words, then the pages', await page.eval(replyMain) === 'searched,md,sources',
+      await page.eval(replyParts));
+    check('the row says Searched, and has one chip with the search in it', await page.eval(`(() => {
+      const row = ${lastReply}.querySelector('.search-row');
+      const chips = [...row.querySelectorAll('.search-chip')];
+      return !row.classList.contains('live') && row.querySelector('.row-label').textContent === 'Searched' && chips.length === 1 &&
+        chips[0].textContent === ${JSON.stringify(SKY_QUERY)} && chips[0].title === ${JSON.stringify(SKY_QUERY)};
+    })()`));
+    const skyLinks = await page.eval(`[...${lastReply}.querySelectorAll('.sources-row a.source-chip')].map((a) => ({
+      title: a.querySelector('.src-title').textContent, url: a.getAttribute('href'), host: a.querySelector('.src-host').textContent,
+      cited: a.classList.contains('cited'), target: a.target, rel: a.rel, said: !!a.querySelector('.sr'), name: a.title }))`);
+    check('the pages are links in order: the one the answer used first, then the others as they were found',
+      JSON.stringify(skyLinks.map((l) => [l.title, l.url, l.host, l.cited])) ===
+      JSON.stringify(SKY_PAGES.map((l) => [l.title, l.url, l.host, l.cited])), skyLinks);
+    check('every link opens in the browser and leaves the page behind, and the one the answer used says so in words',
+      skyLinks.every((l) => l.target === '_blank' && l.rel === 'noopener noreferrer' && l.said === l.cited) &&
+      skyLinks[0].name === 'Rayleigh scattering (example.org) · used in the answer' && skyLinks[1].name === 'Why the sky is blue (example.com)', skyLinks);
+    check('the thinking block the reader opened is still open after the thread was drawn again', await page.eval(`(() => {
+      const boxes = document.querySelectorAll('#thread details.thought');
+      return boxes.length === 1 && boxes[0].open && boxes[0].querySelector('.thought-body').textContent === ${JSON.stringify(THINK_TEXT)};
+    })()`));
+    await page.layout('searched, with sources');
+    await page.shot('search-sources');
+
+    // Both, with many searches and many pages. The page keeps the limits the engine keeps.
+    await page.click('#btnThink');
+    check('both on again', await page.eval(pills) === 'true/false true/false' &&
+      await page.eval(savedSwitches) === '{"think":true,"search":true}');
+    await ask(page, '[think] [search-many] research the sky');
+    const manyLinks = await page.eval(`[...${lastReply}.querySelectorAll('.sources-row a.source-chip')].map((a) => ({
+      title: a.querySelector('.src-title').textContent, url: a.getAttribute('href'), cited: a.classList.contains('cited') }))`);
+    check('a reply with thinking and searching shows them in order: the block, the searches, the words, the pages',
+      await page.eval(replyMain) === 'thought,searched,md,sources', await page.eval(replyParts));
+    check('eight searches show as six chips, the ones the engine kept', await page.eval(
+      '[...' + lastReply + '.querySelectorAll(".search-chip")].map((c) => c.textContent).join("|") === ' +
+      JSON.stringify('query 1|query 2|query 3|query 4|query 5|query 6')));
+    check('twenty pages show as ten links: the cited one first, none twice, and none that is not safe', manyLinks.length === 10 &&
+      manyLinks[0].title === 'Page 12' && manyLinks[0].cited && manyLinks.slice(1).every((l) => !l.cited) &&
+      new Set(manyLinks.map((l) => l.url)).size === 10 && manyLinks.every((l) => /^https:\/\/example\.com\/p\d+$/.test(l.url)), manyLinks);
+    check('no link anywhere on the page runs script, carries a quote, or hides a name before the @', await page.eval(
+      '[...document.querySelectorAll("#thread a[href]")].every((a) => !/^javascript:/i.test(a.getAttribute("href")) && !/["@]/.test(a.getAttribute("href")))'));
+    await page.layout('thinking, searches and many pages');
+    await page.shot('think-search-reply');
+
+    // A search that paused, and a search that failed
+    await ask(page, '[search-pause] look it up');
+    check('a paused search says so under the words, and how to go on', await page.eval(
+      lastReply + '.querySelector(".reply-note").textContent === ' + JSON.stringify(PAUSE_TEXT)) &&
+      await page.eval(lastReply + '.querySelectorAll(".search-chip").length === 1'));
+    await ask(page, '[search-error] look it up');
+    check('a search that failed still shows its chip, and the answer goes on without pages', await page.eval(`(() => {
+      const reply = ${lastReply};
+      return reply.querySelectorAll('.search-chip').length === 1 && !reply.querySelector('.sources-row') &&
+        reply.querySelector('.md').textContent.includes('this is from memory');
+    })()`));
+
+    // A request Claude refuses: only a refusal about the request or the model gets the hint about the switches
+    await ask(page, '[error-bad] go');
+    check('a refused request (400) names Think and Search as a likely cause, once', await page.eval(
+      lastReply + '.querySelectorAll(".err-hint").length === 1 && ' + lastReply + '.querySelector(".err-hint").textContent === ' +
+      JSON.stringify(REFUSED_HINT)), await page.eval(lastReply + '.textContent'));
+    // The advice is saved with the reply (it knows which switches were on), so it comes back with the chat.
+    const refusedChat = await page.eval('document.querySelector(".chat-item.active").dataset.id');
+    await reload(page);
+    await watchSends();
+    await page.waitFor('!!document.querySelector(".chat-item[data-id=\\"' + refusedChat + '\\"]")', 20000);
+    await page.click('.chat-item[data-id="' + refusedChat + '"]');
+    await page.waitFor('document.querySelectorAll("#thread .msg.assistant").length >= 1', 10000);
+    check('the advice is still there when the page is loaded again and the chat is opened', await page.eval(
+      lastReply + '.querySelectorAll(".err-hint").length === 1 && ' + lastReply + '.querySelector(".err-hint").textContent === ' +
+      JSON.stringify(REFUSED_HINT)), await page.eval(lastReply + '.textContent'));
+    await ask(page, '[error-model] go');
+    check('so does a model this key cannot use (404)', await page.eval(lastReply + '.querySelectorAll(".err-hint").length === 1'));
+    await ask(page, '[error-rate] go');
+    check('but a rate limit is not about the switches, and gets no hint', await page.eval(
+      lastReply + '.querySelector(".err-kind").textContent === "Rate limit" && !' + lastReply + '.querySelector(".err-hint")'));
+
+    // While the bot thinks: a live block that opens by itself, counts the time, and hides the typing dots
+    await rearm();
+    await page.type('#input', '[think-hold] let me see');
+    await page.enter();
+    await page.waitFor(lastReply + '.querySelector("details.thought.live .thought-body")?.textContent.includes("Let me work this out")', 20000);
+    check('while the bot thinks: the block is open and live, its label counts the time, and the typing dots are gone', await page.eval(`(() => {
+      const reply = ${lastReply};
+      const box = reply.querySelector('details.thought');
+      const dots = reply.querySelector('.typing');
+      return box.open && box.classList.contains('live') && /^Thinking… ?(\\d+ s)?$/.test(box.querySelector('.thought-label').textContent) &&
+        (!dots || getComputedStyle(dots).display === 'none');
+    })()`), await page.eval(lastReply + '.querySelector(".thought-label").textContent'));
+    await sleep(200); // a frame or two for the chat to follow the block as it grew
+    check('the live block is in full view in the chat, not hidden under the text box', await page.eval(`(() => {
+      const box = ${lastReply}.querySelector('details.thought').getBoundingClientRect();
+      const thread = ${$('#thread')}.getBoundingClientRect();
+      return box.top >= thread.top - 1 && box.bottom <= thread.bottom + 1;
+    })()`), await page.eval(`(() => {
+      const box = ${lastReply}.querySelector('details.thought').getBoundingClientRect();
+      const thread = ${$('#thread')}.getBoundingClientRect();
+      return { box: [Math.round(box.top), Math.round(box.bottom)], thread: [Math.round(thread.top), Math.round(thread.bottom)] };
+    })()`));
+    check('the notch says Thinking, and that the summary shows above the answer', await page.eval(
+      notch() + ' === "Thinking" && ' + $('#notch') + '.dataset.mode === "thinking" && ' + textOf('#notch-detail') +
+      ' === "Lightning is thinking it through. The summary shows above the answer."'), await page.eval(notch()));
+    await page.layout('thinking live');
+    await page.shot('think-live');
+    // A reader who closes the block and opens it again has touched it: it is theirs, and stays open.
+    await page.eval(lastReply + '.querySelector("details.thought summary").click()');
+    check('a click on the live block closes it, and it stays closed while more thinking comes in', await page.eval(
+      '!' + lastReply + '.querySelector("details.thought").open'));
+    await page.eval(lastReply + '.querySelector("details.thought summary").click()');
+    await release();
+    await settle(page);
+    await rearm();
+    check('a block the reader touched stays open when the reply is saved, and now says how long the bot thought', await page.eval(`(() => {
+      const box = ${lastReply}.querySelector('details.thought');
+      return !!box && box.open && !box.classList.contains('live') &&
+        /^Thought for (a moment|\\d+ s)$/.test(box.querySelector('.thought-label').textContent) &&
+        box.querySelector('.thought-body').textContent.startsWith('Let me work this out.');
+    })()`), await page.eval(replyParts));
+
+    // While the bot searches: a live row with the query, the pages already found, and a notch that says what for
+    await page.type('#input', '[search-hold] look it up');
+    await page.enter();
+    await page.waitFor(lastReply + '.querySelector(".search-row.live")', 20000);
+    await page.waitFor(lastReply + '.querySelector(".sources-row a")', 20000);
+    check('while the bot searches: the row says Searching with the query, the pages found so far are linked, and the dots are gone',
+      await page.eval(`(() => {
+        const reply = ${lastReply};
+        const row = reply.querySelector('.search-row');
+        const dots = reply.querySelector('.typing');
+        return row.querySelector('.row-label').textContent === 'Searching' &&
+          [...row.querySelectorAll('.search-chip')].map((c) => c.textContent).join('|') === ${JSON.stringify(SKY_QUERY)} &&
+          reply.querySelectorAll('.sources-row a.source-chip').length === 3 && (!dots || getComputedStyle(dots).display === 'none');
+      })()`), await page.eval(replyParts));
+    check('the notch says Searching, and what for', await page.eval(
+      notch() + ' === "Searching" && ' + $('#notch') + '.dataset.mode === "working" && ' + textOf('#notch-detail') +
+      ' === "Lightning is searching the web for \\"' + SKY_QUERY + '\\". Press Stop whenever you like."'), await page.eval(textOf('#notch-detail')));
+    await page.layout('searching live');
+    await page.shot('search-live');
+    await release();
+    await settle(page);
+    await rearm();
+    check('when the answer is in, the row says Searched, and the pages stay', await page.eval(`(() => {
+      const reply = ${lastReply};
+      const row = reply.querySelector('.search-row');
+      return !row.classList.contains('live') && row.querySelector('.row-label').textContent === 'Searched' &&
+        reply.querySelectorAll('.sources-row a.source-chip').length === 3 && reply.querySelector('.md').textContent.includes('blue light the most.');
+    })()`), await page.eval(replyParts));
+
+    // Stop while the bot thinks: what it had thought stays, above the Stopped tag
+    await page.type('#input', '[think-hold] stop me');
+    await page.enter();
+    await page.waitFor(lastReply + '.querySelector("details.thought.live .thought-body")?.textContent.includes("Let me work this out")', 20000);
+    await page.click('#btn-send'); // the send button is Stop while the reply runs
+    await page.waitFor(lastReply + '.querySelector(".tag.stopped")', 15000);
+    check('Stop while the bot thinks keeps the summary so far, above a Stopped tag', await page.eval(`(() => {
+      const reply = ${lastReply};
+      const box = reply.querySelector('details.thought');
+      return !!box && !box.classList.contains('live') && /^Thought/.test(box.querySelector('.thought-label').textContent) &&
+        box.querySelector('.thought-body').textContent.startsWith('Let me work this out.') && !!reply.querySelector('.tag.stopped');
+    })()`), await page.eval(replyParts));
+    await release();
+    await rearm();
+    await sleep(300);
+
+    // A model on this PC cannot think or search: the pills are greyed out, a click says why, and nothing is sent
+    await newPage();
+    await page.eval('(() => { const s = ' + $('#model-select') + '; s.value = "local:qwen3:4b"; s.dispatchEvent(new Event("change")); })()');
+    check('with a model on this PC, both pills are greyed out and say why in a few words; what was saved is kept',
+      await page.eval(pills) === 'false/true false/true' && await page.eval(textOf('#modeNote') + ' === "Needs a Claude model"') &&
+      await page.eval($('#modeNote') + '.title') === LOCAL_REASON && await page.eval(savedSwitches) === '{"think":true,"search":true}',
+      await page.eval(pills));
+    await page.click('#btnThink');
+    check('a click on a greyed pill gives the whole reason, and changes nothing', await page.eval(
+      textOf('#toast') + '.includes(' + JSON.stringify(LOCAL_REASON) + ')') && await page.eval(pills) === 'false/true false/true' &&
+      await page.eval(savedSwitches) === '{"think":true,"search":true}', await page.eval(textOf('#toast')));
+    await ask(page, 'hello from this PC');
+    const localSent = await lastSent();
+    check('a message to a model on this PC carries neither switch', !('think' in localSent) && !('search' in localSent), localSent);
+    check('and is answered as usual, with no thinking block, no searches and no pages', await page.eval(`(() => {
+      const reply = ${lastReply};
+      return reply.querySelector('.md').textContent.includes('You said: hello from this PC') &&
+        !reply.querySelector('details.thought, .search-row, .sources-row');
+    })()`));
+    await page.shot('think-blocked');
+    await page.size(420, 760);
+    await sleep(400);
+    await page.layout('think and search, a note beside them, 420 wide');
+    await page.size(1280, 820);
+    await sleep(300);
+    await newPage();
+    check('on a Claude model again, the pills are back as they were saved', await page.eval(pills) === 'true/false true/false' &&
+      await page.eval(textOf('#modeNote') + ' === ""'), await page.eval(pills));
+
+    // A bot that answers through the Console cannot either. The page only learns of a new bot when it loads, so it loads again.
+    const consoleBot = await post('/api/bots', { name: 'Console probe', instructions: 'Do the work.',
+      consoleAgent: { on: true, agentId: 'agent_011CZxLightning', environmentId: 'env_011CZxCloud', agentName: 'Lightning' } });
+    check('a bot that answers through the Console is made for this check', !!consoleBot.id && !!consoleBot.consoleAgent &&
+      consoleBot.consoleAgent.on === true, consoleBot);
+    await reload(page);
+    await watchSends();
+    await page.eval('[...document.querySelectorAll("#bot-list .bot-btn")].find((b) => b.dataset.botId === ' + JSON.stringify(consoleBot.id) + ').click()');
+    await page.waitFor(textOf('#panel-name') + ' === "Console probe"');
+    check('on a bot that answers through the Console, both pills are greyed out, with their own few words', await page.eval(pills) === 'false/true false/true' &&
+      await page.eval(textOf('#modeNote') + ' === "Not for Console bots"') && await page.eval(savedSwitches) === '{"think":true,"search":true}', await page.eval(pills));
+    await page.click('#btnSearch');
+    check('and a click gives the Console reason, and changes nothing', await page.eval(
+      textOf('#toast') + '.includes(' + JSON.stringify(CONSOLE_REASON) + ')') && await page.eval(pills) === 'false/true false/true' &&
+      await page.eval(savedSwitches) === '{"think":true,"search":true}', await page.eval(textOf('#toast')));
+    const goneBot = await post('/api/bots/' + consoleBot.id + '/delete', {});
+    check('the bot made for this check is deleted again', goneBot.ok === true, goneBot);
+    await reload(page);
+    await watchSends();
+    // A page that loads opens the newest chat, and that is the one answered by a model on this PC: its pills are greyed.
+    check('a page that loads opens the newest chat, which is on a model on this PC, so the pills are greyed out',
+      await page.eval(pills) === 'false/true false/true' && await page.eval(textOf('#modeNote') + ' === "Needs a Claude model"'), await page.eval(pills));
+    await newPage();
+    check('the rail is back to two bots, and a clean page has the pills as they were saved', await page.eval(count('#bot-list .bot-btn') + ' === 2') &&
+      await page.eval(pills) === 'true/false true/false' && await page.eval(textOf('#modeNote') + ' === ""'), await page.eval(pills));
+
+    // Off again: nothing is sent, and a refusal gets no hint about switches that were not on
+    await page.click('#btnThink');
+    await page.click('#btnSearch');
+    check('both pills turn off, and the browser keeps that', await page.eval(pills) === 'false/false false/false' &&
+      await page.eval(savedSwitches) === '{"think":false,"search":false}', await page.eval(savedSwitches));
+    await newPage();
+    await ask(page, 'a plain question');
+    const plainSent = await lastSent();
+    const plainCall = (await calls()).pop();
+    check('with both off, a message carries neither switch, and Claude is given no thinking setting and no tools',
+      !('think' in plainSent) && !('search' in plainSent) && plainCall.thinking === null && plainCall.outputConfig === null &&
+      plainCall.tools === null, [plainSent, plainCall]);
+    await ask(page, '[error-bad] go');
+    check('a refused request gets no hint about switches that were off', await page.eval(
+      lastReply + '.querySelector(".err-kind").textContent === "Request refused" && !' + lastReply + '.querySelector(".err-hint")'));
+    check('no errors in the page during Think and Search', page.errors.length === 0, page.errors);
 
     // ---- a clean page saves nothing; a model picked there is for that chat only; pictures
     const listed = (await get('/api/chats')).chats.length;

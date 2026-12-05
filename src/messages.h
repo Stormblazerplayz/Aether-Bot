@@ -35,6 +35,16 @@ std::string clean_name(const Json* value);
 // Empty if nothing is left.
 std::string clean_line(std::string_view raw, size_t max_chars);
 
+// A page from a web search, made safe to show as a link. Only an http or https address that has a host qualifies: no
+// spaces, quotes, angle brackets, backslashes or control characters, no "name@" before the host, at most 2000
+// characters. The title becomes one clean line of at most 160 characters, or the host when nothing is left of it.
+// Returns false (and sets nothing) when the address is not safe.
+bool clean_source(std::string_view url, std::string_view title, std::string& safe_url, std::string& safe_title);
+
+// "example.org" from "https://www.Example.org:8080/a?b": the host in lower case, without a port or a leading "www."
+// (a name like "www.com" keeps it, as nothing would be left).
+std::string source_host(std::string_view url);
+
 // A safe bot name: printable characters, single spaces, at most 40. Empty if nothing is left.
 std::string clean_bot_name(std::string_view raw);
 

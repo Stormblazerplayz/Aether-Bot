@@ -19,6 +19,9 @@ on your own PC. One small `.exe`, written in C++, with a roster of bots you can 
 - **To-do lists.** A chat can have a list that the bot keeps for you. See [To-do lists](#to-do-lists).
 - **Work time.** Under the send bar, pick how long a bot may work on your message: off, from one minute
   to eight hours, or continuous. An ETA shows how far the job has got. See [Work time](#work-time).
+- **Think and Search.** Two switches under the send bar. Think shows a summary of what the bot thought
+  above its answer. Search lets the bot look things up on the web and shows the searches and the pages it
+  used. See [Think and Search](#think-and-search).
 - **Bot tools.** Bots can keep notes, set reminders, work out sums, roll dice, read and write files in
   their chat's folder, and run your tests. See [Bot tools](#bot-tools).
 - **Notices and sounds.** Notices from bots and reminders show in the app and, if you want, as balloons
@@ -168,6 +171,39 @@ chat uses the same time.
 - The bot is told how to use its time: plan first, build in small steps and check each one, do not repeat
   itself, and say plainly what it could not check.
 - Without a time, a run that keeps asking for tools stops after six passes in a row.
+
+## Think and Search
+
+Two switches sit under the send bar, above the work-time slider: **Think** and **Search**. Both start off,
+and the choice is saved on this PC.
+
+![One reply with Think and Search on: the thinking summary open, a Searched chip, the answer and the pages it found](docs/think-search.jpg)
+
+- **Think** asks Claude to think harder before it answers (the adaptive thinking setting at high effort) and
+  to write a short summary of that thinking. The summary shows above the answer in a block that stays closed
+  until you open it, and it says how long the bot thought, for example *Thought for 7 s*. While the bot is
+  still thinking, the block is open and says *Thinking…* with the time so far, the notch says *Thinking*, and
+  the typing dots give way to the block. If you close it, it stays closed.
+- **Search** lets Claude search the web while it answers, up to three searches for each reply. A **Searched**
+  row shows each search as a chip (six at most), and a **Sources** row shows the pages it found (ten at most),
+  the ones the answer used first, with a tick. A page opens in your normal browser. Only plain `http` and
+  `https` addresses (at most 2,000 bytes, with no `name@` in front of the site) become links. Anthropic charges for each web search on top of the
+  usual price of the tokens; its pricing page has the current figure.
+- If the bot's search stops before it has finished, the reply says so: *The search paused before the answer
+  was finished. Send "continue" for the rest.*
+- **Stop** keeps what the bot had thought, searched and found so far, above the *Stopped* tag.
+- The summary is kept with the reply, up to 20,000 characters, and is only ever shown as plain text: nothing
+  written in it runs as a tool, changes the to-do list or makes a next-step button. It is never sent back to
+  Claude in a later message, and **Regenerate** thinks or searches again, or not at all, as the switches say
+  at that moment.
+- Both switches are for Claude models. With a model on this PC, or a bot that answers through the Console
+  agent, the two buttons are greyed out and a note beside them says why (*Needs a Claude model* or *Not for
+  Console bots*). Pressing one gives the whole reason and changes nothing. What you had saved comes back
+  when you pick a bot that can use them. In a team chat the switches reach the lead, and the teammates
+  answer as before.
+- If Claude refuses a message that was sent with Think or Search on (a refused request, or a model your key
+  cannot use), the error ends with *Think or Search may not work with this model. Try turning it off under the
+  text box.* The note is saved with the reply, so it is still there when you open the chat again.
 
 ## Bot tools
 
@@ -386,10 +422,10 @@ node tests/ui_probe.js
 
 The first builds Aether, then runs the C++ tests, the Node tests and the API tests. It also builds a second
 copy numbered 99.0.0 (`build-new\`), which the update tests install over a copy of the first one. To run
-only the Node tests, use this command (all eight files):
+only the Node tests, use this command (all nine files):
 
 ```powershell
-node --test tests/test_markdown.js tests/test_icons.js tests/test_page.js tests/test_work.js tests/test_sounds.js tests/test_orb.js tests/test_effects.js tests/test_teams.js
+node --test tests/test_markdown.js tests/test_icons.js tests/test_page.js tests/test_work.js tests/test_sounds.js tests/test_orb.js tests/test_effects.js tests/test_teams.js tests/test_research.js
 ```
 
 The second command drives the real window off-screen against the stand-ins, checks every screen and state
@@ -438,7 +474,7 @@ You do not need these. The tests use them to point Aether at stand-ins.
 | Folder | What is in it |
 |:--|:--|
 | `src/` | The app: window, local server, Claude and Ollama clients, to-do lists, next-step buttons, the work timer (`work`), bot tools (`tools`), notices and reminders (`notify`, `reminders`), the Console agent (`console`), teams (`team`), updater, storage |
-| `web/` | The screen: `index.html`, `styles.css` and `effects.css` (the look and the rail motions), `app.js` (the screen's logic), `teams.js` and `teams.css` (the team list and editor), `work.js` (the timer slider and ETA), `sounds.js` (the sounds), `orb.js` (the orb), `effects.js` (the rail motions), `icons.js` (the 15 bot faces) and `lib.js` (Markdown and helpers), built into the exe |
+| `web/` | The screen: `index.html`, `styles.css` and `effects.css` (the look and the rail motions), `app.js` (the screen's logic), `teams.js` and `teams.css` (the team list and editor), `work.js` (the timer slider and ETA), `research.js` (the Think and Search switches and the checks on what they show), `sounds.js` (the sounds), `orb.js` (the orb), `effects.js` (the rail motions), `icons.js` (the 15 bot faces) and `lib.js` (Markdown and helpers), built into the exe |
 | `presets/` | Lightning's instructions, which every bot builds on unless you switch that off |
 | `res/`, `tools/` | The app icon (`aether.ico`, drawn by `tools/make_icon.py` from the numbers in `tools/logo_svg.py`) and Windows resources |
 | `third_party/` | Microsoft's WebView2 loader and its licence |

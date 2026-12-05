@@ -42,6 +42,7 @@ struct Assets {
     std::string effects_css;  // ... and their styles
     std::string teams_js;     // the team editor and the team cards
     std::string teams_css;    // ... and their styles
+    std::string research_js;  // the Think and Search switches, and what a reply shows besides its words
 };
 
 class App {

@@ -48,6 +48,8 @@
     chip: 'M8 8h8v8H8zM10 3v3M14 3v3M10 18v3M14 18v3M3 10h3M3 14h3M18 10h3M18 14h3',
     list: 'M9 6h11M9 12h11M9 18h11M4 6l1.2 1.2L7 5.2M4 12l1.2 1.2L7 11.2M4 18l1.2 1.2L7 17.2',
     next: 'M5 12h13M12.5 6.5 18 12l-5.5 5.5',
+    search: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.3 15.3 20 20',
+    link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
   };
   const icon = (name) => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + ICON_PATHS[name] + '"/></svg>';
   const ICON_TRASH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V5h6v2M6.5 7l1 12h9l1-12"/></svg>';
@@ -64,7 +66,9 @@
   const MAX_TODO_CHARS = 160;
   const WORK = window.AetherWork; // work time: the slider's values and the run's sums, from web/work.js
   const TEAMS = window.AetherTeams; // the team rules the server also has: the limits and the form checks, web/teams.js
+  const R = window.AetherResearch; // Think and Search: what a reply shows besides its words, and the switches, web/research.js
   const WORK_KEY = 'aether.work.v1'; // the slider's position: 0 is Off, 1 to 480 minutes, 481 Continuous
+  const RESEARCH_KEY = 'aether.research.v1'; // the Think and Search switches, as {"think":false,"search":false}
   const DRAFT_KEY = 'aether.draft.v1'; // unsent text by chat id, or by 'new:' and the bot id for a chat not made yet
   const INTRO_KEY = 'aether.intro.v1'; // chats whose introduction waits for a key
   const DRAFT_MS = 300; // a draft is saved this long after the last key press
@@ -122,6 +126,7 @@
     todoSeq: 0,
     todoEditing: false,
     work: 0, // the work slider: 0 is Off, 1 to 480 minutes, 481 Continuous
+    research: { think: false, search: false }, // the two switches under the text box (saved on this PC)
     run: null, // the timed run on screen: {chatId, at, snap}; null when no run is on
     draftTimer: 0, // a draft waiting to be saved
     draftFor: '', // the chat (or the new chat for a bot) that the waiting draft belongs to
@@ -596,6 +601,7 @@
     renderTodos();
     renderNotch();
     renderIntroNote();
+    paintResearch();
     syncOrb();
   }
 
@@ -673,11 +679,15 @@
     return foot;
   }
 
-  function errorNode(kind, message) {
+  // asked: the switches the message was sent with ({ think, search }). Think or Search is the likeliest reason the API
+  // refuses a request that it takes without them, so a refusal then says how to turn them off.
+  function errorNode(kind, message, asked) {
     const box = el('div', 'error-box');
     box.setAttribute('role', 'alert');
     box.appendChild(el('div', 'err-kind', ERROR_TITLES[kind] || 'Error'));
     box.appendChild(el('div', '', message || 'Something went wrong.'));
+    const hint = R.hintFor(kind, asked);
+    if (hint) box.appendChild(el('div', 'err-hint', hint));
     return box;
   }
 
@@ -686,6 +696,7 @@
     const reason = message.usage && message.usage.stopReason;
     const who = state.chat && isLocalModel(state.chat.model) ? 'The model' : 'Claude';
     if (reason === 'max_tokens') return 'Cut off at the reply length limit. Send "continue" for the rest.';
+    if (reason === 'pause_turn') return R.PAUSE_NOTE;
     if (reason === 'refusal') return who + ' declined to answer this.';
     const ran = Array.isArray(message.tools) && message.tools.length > 0;
     if (!message.text && !message.error && !message.todosChanged && !ran && !nextSteps(message).length) {
@@ -783,6 +794,69 @@
     return row.childNodes.length ? row : null;
   }
 
+  // ---- what a reply shows besides its words: a summary of its thinking, the searches it made, and the pages it found.
+  // Their words are only ever set as text. A page address becomes a link only after research.js has checked it.
+
+  // The thinking block, closed unless the person opens it. live: the bot is still thinking. id: the reply it belongs
+  // to, so a block that was open stays open when the thread is drawn again.
+  function thoughtNode(text, label, live, id) {
+    const box = el('details', 'thought' + (live ? ' live' : ''));
+    if (id) box.dataset.id = id;
+    const head = el('summary', 'thought-head');
+    head.innerHTML = icon('idea');
+    head.appendChild(el('span', 'thought-label', label));
+    box.append(head, el('div', 'thought-body', text));
+    return box;
+  }
+
+  // The thinking block of a saved reply, or null when it has no summary.
+  function savedThought(message) {
+    const text = R.thoughtOf(message.thought);
+    return text ? thoughtNode(text, R.thoughtLabel(message.thoughtMs), false, message.id) : null;
+  }
+
+  // The searches a reply made, one chip each. live: the bot is still searching. Null when there are none.
+  function searchRow(queries, live) {
+    if (!queries.length) return null;
+    const row = el('div', 'search-row' + (live ? ' live' : ''));
+    row.setAttribute('role', 'group');
+    row.setAttribute('aria-label', 'Web searches');
+    row.appendChild(el('span', 'row-label', live ? 'Searching' : 'Searched'));
+    for (const query of queries) {
+      const chip = el('span', 'search-chip');
+      chip.innerHTML = icon('search');
+      chip.appendChild(el('span', '', query));
+      chip.title = query;
+      row.appendChild(chip);
+    }
+    return row;
+  }
+
+  // The pages a reply found or cited, as links that open in the browser. The pages come from research.js, so each
+  // address was checked. A page the answer used has a tick instead of the link sign, and says so in words for a
+  // screen reader. Null when there are none.
+  function sourcesRow(pages) {
+    if (!pages.length) return null;
+    const row = el('div', 'sources-row');
+    row.setAttribute('role', 'group');
+    row.setAttribute('aria-label', 'Sources');
+    row.appendChild(el('span', 'row-label', 'Sources'));
+    for (const page of pages) {
+      const host = R.hostOf(page.url);
+      const link = el('a', 'source-chip' + (page.cited ? ' cited' : ''));
+      link.href = page.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.title = page.title + (page.title === host ? '' : ' (' + host + ')') + (page.cited ? ' · used in the answer' : '');
+      link.innerHTML = icon(page.cited ? 'check' : 'link');
+      link.appendChild(el('span', 'src-title', page.title));
+      if (page.title !== host) link.appendChild(el('span', 'src-host', host));
+      if (page.cited) link.appendChild(el('span', 'sr', ' (used in the answer)'));
+      row.appendChild(link);
+    }
+    return row;
+  }
+
   // How far a timed run has got, as the bot said it: a bar, and the bot's own words for where it is.
   function progressNode(progress) {
     const percent = Math.max(0, Math.min(100, Math.round(Number(progress.percent) || 0)));
@@ -853,12 +927,18 @@
     const reply = el('div', 'reply');
     reply.appendChild(avatar(bot, 'mark'));
     const body = el('div', 'reply-body');
+    const thought = savedThought(message);
+    if (thought) body.appendChild(thought);
+    const searched = searchRow(R.queryList(message.searches), false);
+    if (searched) body.appendChild(searched);
     if (message.text) {
       const md = el('div', 'md');
       md.innerHTML = L.renderMarkdown(message.text);
       body.appendChild(md);
     }
-    if (message.error) body.appendChild(errorNode(message.errorKind, message.error));
+    const found = sourcesRow(R.sourceList(message.sources));
+    if (found) body.appendChild(found);
+    if (message.error) body.appendChild(errorNode(message.errorKind, message.error, { think: message.think, search: message.search }));
     const note = replyNote(message);
     if (note) body.appendChild(el('div', 'reply-note', note));
     const tools = Array.isArray(message.tools) ? toolRow(message.tools) : null;
@@ -882,6 +962,7 @@
     const thread = $('#thread');
     const wasNear = thread.hidden || nearBottom();
     const top = thread.scrollTop;
+    const opened = new Set(Array.from(thread.querySelectorAll('details.thought[open]')).map((n) => n.dataset.id));
     const all = state.chat && Array.isArray(state.chat.messages) ? state.chat.messages : [];
     const messages = all.filter(isShown);
     const empty = messages.length === 0;
@@ -895,6 +976,9 @@
     messages.forEach((m, index) => { if (m.role === 'assistant') lastAssistant = index; });
     messages.forEach((m, index) => inner.appendChild(
       messageNode(m, index === lastAssistant, bot, index === messages.length - 1)));
+    for (const box of inner.querySelectorAll('details.thought')) {
+      if (box.dataset.id && opened.has(box.dataset.id)) box.open = true;
+    }
     thread.appendChild(inner);
     if (keepPosition && !wasNear) thread.scrollTop = top;
     else keepScrolled(true);
@@ -1100,7 +1184,36 @@
       chatId: state.chat.id, botId: currentBot().id, teamId: state.chat.team || '', wrap: node.wrap, body: node.body,
       md: null, text: '', frame: 0,
       done: false, started: false, toolRow: null, ended: null,
+      asked: { think: false, search: false }, // the switches the message carried (runTurn fills it in)
+      ...freshParts(),
     };
+  }
+
+  // What Think and Search add to one pass of a live reply: the thinking block, the searches and the pages, and what
+  // the bot is doing now ('thinking', 'searching' or 'writing'; '' before anything). A new pass starts them again.
+  function freshParts() {
+    return {
+      thoughtEl: null, thoughtBody: null, thoughtTitle: null, thoughtRaw: '', thoughtShown: '', thoughtStart: 0,
+      thoughtMs: 0, thoughtTouched: false, thoughtFrame: 0, searchRow: null, searches: [], sourcesRow: null, sources: [],
+      phase: '',
+    };
+  }
+
+  // The parts of a live reply in the order they read. Each one is put before the first part that comes after it.
+  const PASS_PARTS = ['thoughtEl', 'searchRow', 'md', 'sourcesRow', 'toolRow'];
+
+  // Shows one part of the live reply: in place of its older copy, or else before the parts that come after it, or else
+  // before the thinking dots, or else last.
+  function showPart(turn, key, node) {
+    const old = turn[key];
+    if (old && old.parentNode === turn.body) {
+      old.replaceWith(node);
+    } else {
+      const later = PASS_PARTS.slice(PASS_PARTS.indexOf(key) + 1).map((k) => turn[k])
+        .find((n) => n && n.parentNode === turn.body);
+      turn.body.insertBefore(node, later || turn.body.querySelector('.typing'));
+    }
+    turn[key] = node;
   }
 
   function renderLive(turn) {
@@ -1108,8 +1221,7 @@
     if (!turn.md) {
       const dots = turn.body.querySelector('.typing');
       if (dots) dots.remove(); // the thinking dots give way to the words; any tool chips already in the pass stay
-      turn.md = el('div', 'md streaming');
-      turn.body.appendChild(turn.md);
+      showPart(turn, 'md', el('div', 'md streaming'));
     }
     const follow = nearBottom();
     turn.md.innerHTML = L.renderMarkdown(turn.text);
@@ -1126,13 +1238,15 @@
   function showTurnError(turn, kind, message) {
     if (turn.frame) cancelAnimationFrame(turn.frame);
     turn.frame = 0;
+    setPhase(turn, '');
     if (turn.text) {
       renderLive(turn);
       turn.md.classList.remove('streaming');
     } else {
-      turn.body.textContent = '';
+      const dots = turn.body.querySelector('.typing');
+      if (dots) dots.remove(); // the thinking, the searches and the tool chips stay above the error
     }
-    turn.body.appendChild(errorNode(kind, message));
+    turn.body.appendChild(errorNode(kind, message, turn.asked));
     keepScrolled(false);
   }
 
@@ -1143,6 +1257,7 @@
 
   // A later pass opens a new reply below the chip of the request that started it.
   function startPassBody(turn) {
+    setPhase(turn, '');
     if (turn.md && turn.text) renderLive(turn);
     if (turn.md) turn.md.classList.remove('streaming');
     if (turn.frame) cancelAnimationFrame(turn.frame);
@@ -1155,6 +1270,8 @@
     turn.md = null;
     turn.text = '';
     turn.toolRow = null;
+    if (turn.thoughtFrame) cancelAnimationFrame(turn.thoughtFrame);
+    Object.assign(turn, freshParts());
     keepScrolled(false);
   }
 
@@ -1163,7 +1280,7 @@
   function addRunChip(turn, event) {
     const inner = threadInner();
     if (!inner) return;
-    if (!turn.md && !turn.toolRow) turn.wrap.remove();
+    if (!turn.md && !turn.toolRow && !turn.thoughtEl && !turn.searchRow && !turn.sourcesRow) turn.wrap.remove();
     inner.appendChild(runChipNode({ kind: event.kind, label: event.label }));
     keepScrolled(false);
   }
@@ -1257,6 +1374,88 @@
     keepScrolled(false);
   }
 
+  // What the bot is doing now in this pass: 'thinking', 'searching', 'writing', or '' for none of these. Leaving
+  // 'thinking' fixes the time the thinking took and folds its block (unless the person opened it). The live parts and
+  // the notch are drawn again for the new state.
+  function setPhase(turn, phase) {
+    const was = turn.phase;
+    if (was === phase) return;
+    turn.phase = phase;
+    if (was === 'thinking') turn.thoughtMs = Date.now() - turn.thoughtStart;
+    if (turn.thoughtEl && !turn.thoughtTouched && (was === 'thinking' || phase === 'thinking')) {
+      turn.thoughtEl.open = phase === 'thinking';
+    }
+    if (turn.thoughtEl) paintThought(turn);
+    if (turn.searchRow) paintSearches(turn);
+    renderNotch();
+  }
+
+  // Draws the live thinking block: its words, and its label, which counts the time while the bot is still thinking.
+  function paintThought(turn) {
+    const box = turn.thoughtEl;
+    if (!box) return;
+    const thinking = turn.phase === 'thinking';
+    box.classList.toggle('live', thinking);
+    const label = thinking ? R.thinkingLabel(Date.now() - turn.thoughtStart) : R.thoughtLabel(turn.thoughtMs);
+    if (turn.thoughtTitle.textContent !== label) turn.thoughtTitle.textContent = label;
+    const text = R.thoughtOf(turn.thoughtRaw);
+    if (text === turn.thoughtShown) return;
+    const body = turn.thoughtBody;
+    const stick = body.scrollHeight - body.scrollTop - body.clientHeight < 40; // a reader at the end keeps following
+    const follow = nearBottom(); // so does a reader at the end of the chat, while the block grows
+    body.textContent = text;
+    turn.thoughtShown = text;
+    if (stick) body.scrollTop = body.scrollHeight;
+    if (follow) keepScrolled(true);
+  }
+
+  // A piece of the thinking summary. Pieces come fast, so the block is drawn once a frame at most.
+  function onThought(turn, event) {
+    if (typeof event.text !== 'string' || !event.text) return;
+    turn.thoughtRaw += event.text;
+    if (!turn.thoughtStart) turn.thoughtStart = Date.now();
+    if (!turn.thoughtEl) {
+      const box = thoughtNode('', R.thinkingLabel(0), true, turn.assistantId);
+      box.open = true;
+      box.querySelector('summary').addEventListener('click', () => { turn.thoughtTouched = true; });
+      turn.thoughtBody = box.querySelector('.thought-body');
+      turn.thoughtTitle = box.querySelector('.thought-label');
+      showPart(turn, 'thoughtEl', box);
+      keepScrolled(false);
+    }
+    setPhase(turn, 'thinking');
+    if (!turn.thoughtFrame) {
+      turn.thoughtFrame = requestAnimationFrame(() => {
+        turn.thoughtFrame = 0;
+        paintThought(turn);
+      });
+    }
+  }
+
+  // The searches of the pass as chips: the row says "Searching" while the bot is still at it, and "Searched" after.
+  function paintSearches(turn) {
+    const row = searchRow(R.queryList(turn.searches), turn.phase === 'searching');
+    if (!row) return;
+    showPart(turn, 'searchRow', row);
+    keepScrolled(false);
+  }
+
+  function onSearch(turn, event) {
+    if (typeof event.query !== 'string') return;
+    turn.searches.push(event.query);
+    setPhase(turn, 'searching');
+    paintSearches(turn);
+  }
+
+  // The pages found so far. The server sends the whole list each time, so the row is made again.
+  function onSources(turn, event) {
+    turn.sources = R.sourceList(event.sources);
+    const row = sourcesRow(turn.sources);
+    if (!row) return;
+    showPart(turn, 'sourcesRow', row);
+    keepScrolled(false);
+  }
+
   function onEvent(turn, event) {
     if (turn.done) return;
     const mood = orbForEvent(event);
@@ -1271,8 +1470,15 @@
       turn.started = true;
       turn.assistantId = event.assistantId;
     } else if (event.t === 'delta') {
+      setPhase(turn, 'writing');
       turn.text += event.text;
       scheduleRender(turn);
+    } else if (event.t === 'thought') {
+      onThought(turn, event);
+    } else if (event.t === 'search') {
+      onSearch(turn, event);
+    } else if (event.t === 'sources') {
+      onSources(turn, event);
     } else if (event.t === 'todos') {
       turn.todos = event.todos;
       if (state.chat && state.chat.id === turn.chatId) {
@@ -1288,6 +1494,7 @@
     } else if (event.t === 'work') {
       onWork(turn, event);
     } else if (event.t === 'done' || event.t === 'stopped') {
+      setPhase(turn, '');
       turn.done = true;
       turn.outcome = event;
     } else if (event.t === 'error') {
@@ -1316,7 +1523,11 @@
     if (busy) {
       dropAnswerFlash(); // "Done" for the last reply must not hang on while the next one is being written
       state.notch.startedAt = Date.now();
-      state.notch.tick = setInterval(() => { renderNotch(); renderRun(); }, 1000);
+      state.notch.tick = setInterval(() => {
+        renderNotch();
+        renderRun();
+        if (state.turn && state.turn.phase === 'thinking') paintThought(state.turn); // the time so far
+      }, 1000);
     }
     renderBots();
     renderTeams();
@@ -1369,9 +1580,9 @@
   // The orb state for a turn event, or '' when the event does not change the orb.
   function orbForEvent(event) {
     switch (event.t) {
-      case 'start': return 'thinking';
+      case 'start': case 'thought': return 'thinking';
       case 'delta': return 'writing';
-      case 'work': case 'tool': case 'auto': case 'handoff': return 'working';
+      case 'work': case 'tool': case 'auto': case 'handoff': case 'search': return 'working';
       case 'error': return 'problem';
       case 'stopped': return 'idle';
       default: return '';
@@ -1429,6 +1640,7 @@
   }
 
   async function runTurn(turn, payload) {
+    turn.asked = { think: payload.body.think === true, search: payload.body.search === true };
     setBusy(true, turn.botId, turn.chatId, turn.teamId);
     state.turn = turn;
     state.controller = new AbortController();
@@ -1481,6 +1693,9 @@
     } finally {
       if (turn.frame) cancelAnimationFrame(turn.frame);
       turn.frame = 0;
+      if (turn.thoughtFrame) cancelAnimationFrame(turn.thoughtFrame);
+      turn.thoughtFrame = 0;
+      setPhase(turn, '');
       if (turn.md && turn.text) renderLive(turn);
       state.controller = null;
       state.turn = null;
@@ -1548,7 +1763,9 @@
       renderChips();
     };
     playSound('send');
-    const result = await runTurn(turn, { body: { text, attachments: sentAtts, work: workRequest() }, restore });
+    const result = await runTurn(turn, {
+      body: Object.assign({ text, attachments: sentAtts, work: workRequest() }, researchFields()), restore,
+    });
     if (result.started) dropDraft(draftBefore, sentText); // the draft goes only once the server has the message
   }
 
@@ -1562,7 +1779,9 @@
     const turn = startTurnUI(true);
     // Nothing to give back to the composer if the message never left: the chat is reloaded, and the buttons with it.
     playSound('send');
-    await runTurn(turn, { body: { text, attachments: [], work: workRequest() }, restore: null });
+    await runTurn(turn, {
+      body: Object.assign({ text, attachments: [], work: workRequest() }, researchFields()), restore: null,
+    });
   }
 
   async function regenerate() {
@@ -1573,7 +1792,9 @@
     if (keyMissing()) return;
     messages.pop();
     const turn = startTurnUI(false);
-    await runTurn(turn, { body: { regenerate: true, work: workRequest() }, restore: null });
+    await runTurn(turn, {
+      body: Object.assign({ regenerate: true, work: workRequest() }, researchFields()), restore: null,
+    });
   }
 
   async function stopReply() {
@@ -1626,6 +1847,50 @@
   // The "work" field of a message: null when the slider is Off, else the run it asks for.
   function workRequest() {
     return WORK.requestFor(state.work);
+  }
+
+  // ---- Think and Search: two switches under the text box, saved on this PC. Each one that is on goes with the message.
+  // Why they cannot be used with the bot on screen: 'console' (it answers through the Console), 'local' (a model on
+  // this PC), or '' (they can). The engine decides the same way (src/turn.cpp), so a message never carries a switch
+  // that would be refused. Before the bots have loaded there is nothing to judge, so they count as usable.
+  function researchKind() {
+    if (!state.bots.length) return '';
+    const bot = currentBot();
+    if (bot && bot.consoleAgent && bot.consoleAgent.on === true) return 'console';
+    return isLocalModel(selectedModel()) ? 'local' : '';
+  }
+
+  function loadResearch() {
+    state.research = R.switchesFrom(storeRead(RESEARCH_KEY));
+    paintResearch();
+  }
+
+  function paintResearch() {
+    const pills = R.pillsFor(state.research, researchKind());
+    for (const [id, name] of [['#btnThink', 'think'], ['#btnSearch', 'search']]) {
+      const button = $(id);
+      button.setAttribute('aria-pressed', pills[name].pressed ? 'true' : 'false');
+      button.setAttribute('aria-disabled', pills[name].blocked ? 'true' : 'false');
+    }
+    $('#modeNote').textContent = pills.note;
+    $('#modeNote').title = pills.reason;
+  }
+
+  function toggleResearch(name) {
+    const kind = researchKind();
+    if (kind) {
+      toast(R.reasonFor(kind)); // a blocked pill says why, and keeps what was saved
+      return;
+    }
+    state.research[name] = state.research[name] !== true;
+    storeWrite(RESEARCH_KEY, R.switchesText(state.research));
+    if (state.research[name]) playSound('toggle');
+    paintResearch();
+  }
+
+  // The "think" and "search" fields of a message: only the switches that are on, and none when they cannot be used.
+  function researchFields() {
+    return R.requestFor(state.research, researchKind());
   }
 
   // ---- drafts: what is typed and not sent is kept per chat (or per bot, for a chat not made yet) until it is sent
@@ -2968,19 +3233,35 @@
       };
     }
     if (state.busy) {
-      const words = state.turn ? countWords(state.turn.text) : 0;
+      const turn = state.turn;
+      const words = turn ? countWords(turn.text) : 0;
       const spent = clock(Date.now() - n.startedAt);
+      const stop = { label: 'Stop', kind: 'danger', run: stopReply };
+      if (turn && turn.phase === 'searching') {
+        // Think and Search: the bot is looking something up, and says what for.
+        const queries = R.queryList(turn.searches);
+        const last = queries.length ? queries[queries.length - 1] : '';
+        return {
+          mode: 'working', icon: 'waves', text: 'Searching', meta: spent,
+          detail: bot.name + ' is searching the web' + (last ? ' for "' + last + '"' : '') + '. Press Stop whenever you like.',
+          action: stop,
+        };
+      }
+      const thinking = !!turn && turn.phase === 'thinking'; // Think is on, and a summary is coming in
+      const writing = words > 0 && !thinking;
       let detail = bot.name + ' is writing the reply. Press Stop whenever you like.';
-      if (!words) {
+      if (thinking) {
+        detail = bot.name + ' is thinking it through. The summary shows above the answer.';
+      } else if (!words) {
         detail = bot.name + ' is thinking. Waiting for the first words.';
         if (isLocalModel(selectedModel())) detail += ' A model that was not used for a while needs a moment to load.';
       }
       return {
-        mode: words ? 'writing' : 'thinking', icon: words ? 'bars' : 'waves',
-        text: words ? 'Writing' : 'Thinking',
-        meta: words ? words + ' words · ' + spent : spent,
+        mode: writing ? 'writing' : 'thinking', icon: writing ? 'bars' : 'waves',
+        text: writing ? 'Writing' : 'Thinking',
+        meta: writing ? words + ' words · ' + spent : spent,
         detail: detail,
-        action: { label: 'Stop', kind: 'danger', run: stopReply },
+        action: stop,
       };
     }
     const pull = state.local && state.local.pull;
@@ -3587,6 +3868,8 @@
     input.addEventListener('input', autosize);
     input.addEventListener('input', scheduleDraft);
     $('#workSlider').addEventListener('input', (event) => setWork(event.target.value));
+    $('#btnThink').addEventListener('click', () => toggleResearch('think'));
+    $('#btnSearch').addEventListener('click', () => toggleResearch('search'));
     $('#intro-key').addEventListener('click', () => openSettings('Add your API key to start chatting.', 'claude'));
     input.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
@@ -3735,6 +4018,7 @@
   async function init() {
     bindEvents();
     loadWork();
+    loadResearch();
     try {
       const info = await api('/api/state');
       state.hasKey = info.hasKey;

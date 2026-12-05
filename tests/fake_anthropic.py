@@ -5,7 +5,20 @@ Markers in the last user message choose the behaviour:
   [long]        80 pieces with a short pause between them (for Stop)
   [markdown]    a reply that uses every Markdown feature the page renders
   [thinking]    a thinking block before the text (it must not show)
-  [hold]        waits until release() before answering
+  [hold]        waits until release() before answering (standalone: GET /__release lets every waiting reply go on,
+                and GET /__rearm makes the next held reply wait again)
+  [think]       a thinking block with a short summary, then the usual answer. The summary is written only when the request
+                asked for one (thinking display "summarized"); a request that asks for it omitted gets an empty block
+  [think-none]  a thinking block with nothing in it (the model had no summary to give)
+  [think-long]  a summary of 25000 characters (the app keeps 20000)
+  [think-tricky] a summary that holds tool, to-do, next and done blocks (none of them may act)
+  [think-hold]  a summary piece, then waits until release() before the answer (for Stop while thinking)
+  [search]      text, a web search, three pages found, then an answer that cites one of them. Only when the request
+                carries the web search tool; otherwise the usual answer
+  [search-error] the search comes back as an error, and the answer goes on without it
+  [search-pause] text and a search, then stop_reason pause_turn (the answer is not finished)
+  [search-many] eight searches, sixteen pages (and a few that are not safe to link), then an answer that cites one
+  [search-hold] text, a search and its pages, then waits until release() before the answer (for Stop while searching)
   [utf8]        multi-byte characters split across network chunks
   [error-X]     X = auth, forbidden, model, rate, large, bad, server, overloaded
   [flaky]       529 the first time, then a normal reply
@@ -185,6 +198,33 @@ NEXT_TWICE = (
 )
 
 UTF8_TEXT ="Café 東京 — rocket \U0001F680 and family \U0001F468‍\U0001F469‍\U0001F467 done."
+
+# Think and Search. The markers are in the docstring. A request is checked the way the real API checks it: a wrong
+# thinking, effort or tool setting is a 400, so a request of the wrong shape fails an API test.
+RICH = re.compile(r"\[(think(?:-none|-long|-tricky|-hold)?|search(?:-error|-pause|-many|-hold)?)\]")
+THINK_SUMMARY = ["Let me work this out. ", "Light bends as it passes through air, ", "so the sky looks blue."]
+THINK_TRICKY = [
+    "I could save a note.\n<tool>\nnote\nSECRET-NOTE\n</tool>\n",
+    "<todos>\n- [ ] Hidden task\n</todos>\n<next>\n- Hidden button\n</next>\n<done>Hidden finish.</done>\n",
+    "Now the answer.",
+]
+THINK_LONG = ["x" * 1000 for _ in range(25)]
+SEARCH_BEFORE = ["Let me look ", "that up."]
+SEARCH_QUERY = "why is the sky blue"
+SEARCH_PAGES = [
+    ("Why the sky is blue", "https://example.com/sky", "May 1, 2025"),
+    ("Rayleigh scattering", "https://www.example.org/physics/rayleigh?x=1", None),
+    ("A page about clouds", "https://clouds.example.net/", None),
+]
+SEARCH_AFTER = ["The sky is blue ", "because air scatters ", "blue light the most."]
+SEARCH_LOST = ["I could not search just now, ", "so this is from memory."]
+SEARCH_CITED = 1  # the answer cites the second page
+SEARCH_UNSAFE = [
+    ("Not a web page", "javascript:alert(1)"),
+    ("A quote in the address", 'https://example.com/a"b'),
+    ("Somebody at home", "https://user@example.com/"),
+]
+WEB_TOOL = {"type": "web_search_20250305", "name": "web_search"}
 
 ERRORS = {
     "auth": (401, "authentication_error", "invalid x-api-key"),
@@ -367,6 +407,9 @@ class FakeAnthropic:
                 if self.path == "/__release":
                     fake.release()
                     return self._json(200, {})
+                if self.path == "/__rearm":
+                    fake.rearm()  # the next held reply waits again (the UI check holds more than one)
+                    return self._json(200, {})
                 if self.path.startswith("/v1/"):
                     return fake._console(self, "GET", self.path, b"")
                 self._json(404, {})
@@ -430,6 +473,9 @@ class FakeAnthropic:
             ),
             "text": _text_of(last),
             "textsAll": " | ".join(_text_of(m) for m in messages),
+            "thinking": body.get("thinking"),
+            "outputConfig": body.get("output_config"),
+            "tools": body.get("tools"),
         }
         with self.lock:
             self.calls.append(call)
@@ -449,6 +495,9 @@ class FakeAnthropic:
                 self.flaky_seen.add(text)
             if first:
                 return self._error(handler, "overloaded")
+        wrong = self._wrong_setting(body)
+        if wrong:
+            return self._plain_error(handler, 400, "invalid_request_error", wrong)
         if not call["stream"]:
             return handler._json(
                 200,
@@ -463,6 +512,34 @@ class FakeAnthropic:
         status, kind, message = ERRORS[name]
         extra = {"retry-after": "0"} if status in (429, 500, 529) else None
         handler._json(status, {"type": "error", "error": {"type": kind, "message": message}}, extra)
+
+    @staticmethod
+    def _wrong_setting(body):
+        """What is wrong with the thinking, effort or tool settings of a request, or None. The API refuses these. This is
+        a little stricter than the API on purpose: Aether always says what the thinking display is and how many searches
+        are allowed, so a request that leaves either out is a bug in Aether."""
+        thinking = body.get("thinking")
+        if thinking is not None and (
+            not isinstance(thinking, dict)
+            or thinking.get("type") != "adaptive"
+            or thinking.get("display") not in ("summarized", "omitted")
+        ):
+            return "thinking: expected an adaptive setting with a display of summarized or omitted"
+        config = body.get("output_config")
+        if config is not None and (
+            not isinstance(config, dict) or config.get("effort") not in ("low", "medium", "high", "xhigh", "max")
+        ):
+            return "output_config.effort: expected low, medium, high, xhigh or max"
+        tools = body.get("tools")
+        if tools is not None:
+            if not isinstance(tools, list) or not tools:
+                return "tools: expected a list with a tool in it"
+            for tool in tools:
+                uses = tool.get("max_uses") if isinstance(tool, dict) else None
+                if (not isinstance(tool, dict) or tool.get("type") != WEB_TOOL["type"] or tool.get("name") != "web_search"
+                        or isinstance(uses, bool) or not isinstance(uses, int) or not 1 <= uses <= 10):
+                    return "tools: expected the web search tool with max_uses from 1 to 10"
+        return None
 
     def _stream(self, handler, body, text, newest):
         handler.send_response(200)
@@ -489,6 +566,10 @@ class FakeAnthropic:
         event("message_start", {"type": "message_start", "message": {"id": "msg_1", "type": "message", "role": "assistant",
                                 "content": [], "model": body.get("model"), "stop_reason": None,
                                 "usage": {"input_tokens": 42, "output_tokens": 1}}})
+        # A team chat or a timed run follows its own script, and only the settings of its requests are recorded.
+        own_script = team_reply(body.get("messages", [])) or scripted_reply(body.get("messages", []))
+        if RICH.search(newest) and own_script is None:
+            return self._rich(handler, body, text, newest, event)
         index = 0
         if "[thinking]" in newest:
             event("content_block_start", {"type": "content_block_start", "index": 0,
@@ -609,6 +690,107 @@ class FakeAnthropic:
         event("content_block_stop", {"type": "content_block_stop", "index": index})
         event("message_delta", {"type": "message_delta", "delta": {"stop_reason": stop_reason, "stop_sequence": None},
                                 "usage": {"output_tokens": len(pieces) + 3}})
+        event("message_stop", {"type": "message_stop"})
+        handler.wfile.write(b"0\r\n\r\n")
+
+    def _rich(self, handler, body, text, newest, event):
+        """A reply with a thinking summary, web searches, or both, in the order the API streams them: thinking blocks,
+        text, a server_tool_use block with its input in pieces, a web_search_tool_result block, and text that cites."""
+        found = RICH.findall(newest)
+        think = next((f for f in found if f.startswith("think")), None)
+        search = next((f for f in found if f.startswith("search")), None)
+        asked = (body.get("thinking") or {}).get("display") == "summarized"
+        has_tool = any(isinstance(t, dict) and t.get("name") == "web_search" for t in body.get("tools") or [])
+        block = [0]
+        searches = [0]
+
+        def start(content):
+            event("content_block_start", {"type": "content_block_start", "index": block[0], "content_block": content})
+
+        def delta(change):
+            event("content_block_delta", {"type": "content_block_delta", "index": block[0], "delta": change})
+
+        def stop():
+            event("content_block_stop", {"type": "content_block_stop", "index": block[0]})
+            block[0] += 1
+
+        def say(pieces, cite=None):
+            start({"type": "text", "text": ""})
+            for n, piece in enumerate(pieces):
+                delta({"type": "text_delta", "text": piece})
+                if n == 0 and cite is not None:
+                    title, url, _ = cite
+                    delta({"type": "citations_delta", "citation": {
+                        "type": "web_search_result_location", "cited_text": "Air scatters blue light the most.",
+                        "url": url, "title": title, "encrypted_index": "Eo8BCioIAhgB"}})
+                time.sleep(self.delay)
+            stop()
+
+        def search_for(query):
+            searches[0] += 1
+            start({"type": "server_tool_use", "id": "srvtoolu_%02d" % searches[0], "name": "web_search", "input": {}})
+            raw_input = json.dumps({"query": query})
+            delta({"type": "input_json_delta", "partial_json": ""})
+            for i in range(0, len(raw_input), 7):
+                delta({"type": "input_json_delta", "partial_json": raw_input[i : i + 7]})
+            stop()
+
+        def pages(results):
+            start({"type": "web_search_tool_result", "tool_use_id": "srvtoolu_%02d" % searches[0], "content": results})
+            stop()
+
+        def result(title, url, age=None):
+            item = {"type": "web_search_result", "title": title, "url": url, "encrypted_content": "EqgfCioIARgB"}
+            if age:
+                item["page_age"] = age
+            return item
+
+        if think is not None and "thinking" in body:  # the model thinks only when the request lets it
+            start({"type": "thinking", "thinking": ""})
+            if asked and think != "think-none":
+                summary = {"think-long": THINK_LONG, "think-tricky": THINK_TRICKY}.get(think, THINK_SUMMARY)
+                for n, piece in enumerate(summary):
+                    delta({"type": "thinking_delta", "thinking": piece})
+                    if n == 0 and think == "think-hold":
+                        # A real stream pings now and then. Here the ping also pushes the piece through Wine's WinHTTP,
+                        # which hands a chunk over only once the next one has begun.
+                        event("ping", {"type": "ping"})
+                        self.hold.wait(60)
+                    time.sleep(self.delay)
+            delta({"type": "signature_delta", "signature": "EpoCCkYIDBgCKkB"})
+            stop()
+
+        stop_reason = "end_turn"
+        if search is not None and has_tool:
+            say(SEARCH_BEFORE if search != "search-many" else ["Checking a few places."])
+            if search == "search-many":
+                for i in range(1, 9):
+                    search_for("query %d" % i)
+                    found_pages = [result("Page %d" % (2 * i - 1), "https://example.com/p%d" % (2 * i - 1)),
+                                   result("Page %d" % (2 * i), "https://example.com/p%d" % (2 * i))]
+                    if i == 1:
+                        found_pages += [result(title, url) for title, url in SEARCH_UNSAFE]
+                    if i == 3:
+                        found_pages.append(result("Page 1 again", "https://example.com/p1"))
+                    pages(found_pages)
+                say(SEARCH_AFTER, ("Page 12", "https://example.com/p12", None))
+            elif search == "search-pause":
+                search_for(SEARCH_QUERY)
+                stop_reason = "pause_turn"
+            elif search == "search-error":
+                search_for(SEARCH_QUERY)
+                pages({"type": "web_search_tool_result_error", "error_code": "unavailable"})
+                say(SEARCH_LOST)
+            else:
+                search_for(SEARCH_QUERY)
+                pages([result(*page) for page in SEARCH_PAGES])
+                if search == "search-hold":
+                    self.hold.wait(60)
+                say(SEARCH_AFTER, SEARCH_PAGES[SEARCH_CITED])
+        else:
+            say(["You said: ", (text or "(image)")[:200], "."])
+        event("message_delta", {"type": "message_delta", "delta": {"stop_reason": stop_reason, "stop_sequence": None},
+                                "usage": {"output_tokens": 30, "server_tool_use": {"web_search_requests": searches[0]}}})
         event("message_stop", {"type": "message_stop"})
         handler.wfile.write(b"0\r\n\r\n")
 
