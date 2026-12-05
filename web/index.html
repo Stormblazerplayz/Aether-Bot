@@ -447,13 +447,27 @@
       <textarea id="bot-starters" rows="4" aria-describedby="bot-starters-hint bot-starters-problem" placeholder="For example: Quiz me on fractions"></textarea>
       <p id="bot-starters-problem" class="note err" hidden></p>
     </section>
-    <section class="modal-sec">
+    <section id="bot-memory" class="modal-sec" aria-labelledby="bot-memory-title">
       <div class="sec-head">
-        <h3>Notes</h3>
-        <button id="bot-forget" class="act" type="button" hidden>Forget notes</button>
+        <h3 id="bot-memory-title">Memory</h3>
+        <span class="sec-tools">
+          <span id="bot-memory-count" class="muted small"></span>
+          <button id="bot-forget" class="act" type="button" hidden>Forget all</button>
+        </span>
       </div>
-      <p class="muted small">Things this bot wrote down for itself. It reads them before every chat.</p>
-      <div id="bot-notes" class="bot-notes" aria-live="polite"></div>
+      <p id="bot-memory-hint" class="muted small">Things this bot keeps in mind. It reads them before every chat, and it can add its own. Add, change or delete any of them here.</p>
+      <p id="bot-memory-empty" class="muted small" hidden></p>
+      <ol id="bot-notes" class="bot-notes"></ol>
+      <div id="bot-note-add" class="note-add">
+        <label class="sr" for="bot-note-new">Add a note</label>
+        <textarea id="bot-note-new" class="note-box" rows="2" maxlength="1000" autocomplete="off" placeholder="For example: Likes short answers" aria-describedby="bot-note-counter bot-note-problem"></textarea>
+        <div class="note-meta">
+          <span id="bot-note-counter" class="note-counter muted small">0 / 200</span>
+          <button id="bot-note-add-btn" class="btn small" type="button" disabled>Add note</button>
+        </div>
+        <p id="bot-note-problem" class="note err" hidden></p>
+      </div>
+      <p id="bot-memory-status" class="note" role="status" aria-live="polite"></p>
     </section>
     <section id="consoleSettings" class="modal-sec">
       <div class="sec-head">
@@ -545,6 +559,7 @@
 <script src="/static/research.js"></script>
 <script src="/static/voice.js"></script>
 <script src="/static/companions.js"></script>
+<script src="/static/memory.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

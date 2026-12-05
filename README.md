@@ -182,6 +182,40 @@ characters.
   `starters`. The local server refuses a bad list with a sentence; a file edited by hand is put right when it
   is read (cut to 80 characters, the first four kept) instead of being thrown away.
 
+### Memory
+
+Every bot keeps **notes**: short things it remembers, like *Likes short answers* or *Is learning fractions*.
+The bot reads them before every chat, and it can add its own with the `note` tool. You can see, add, change
+and delete them yourself in the bot's editor, under **Memory**.
+
+![The Memory part of a bot's editor: four notes, the second one being changed](docs/memory.jpg)
+
+- **Each note is a card**: its number, its words, **Edit** and **Delete**. The heading says how many there
+  are (*3 of 30 notes*, or *No notes yet*). A new bot has none yet, and says notes come after you create it.
+- **Add a note** in the box under the cards. **Enter** adds it. **Shift+Enter** starts a new line, which
+  becomes a space. The counter counts the way the engine does (spaces squeezed together, hidden marks
+  dropped), so *19 / 200* means the engine will keep 19 characters.
+- **What is wrong is said as you type**, in the engine's own words: over 200 characters (with the number),
+  no words in it, a note that is already there (even in other letters or spacing), or 30 notes already. While
+  something is wrong, **Add note** stays off and the words stay in the box. A box takes 1000 characters at
+  most, only as a safety stop. Nothing is cut.
+- **Edit** turns the card into a box with its words, the cursor at the end, its own counter, **Save** and
+  **Cancel**. **Enter** saves and **Escape** cancels. One note is changed at a time, so the other cards, and
+  **Forget all**, wait. Saving the same words changes nothing.
+- **Delete** asks first and names the note (cut to 80 characters if it is long). **Forget all** asks first
+  too, and says what stays: *The bot keeps its name and its chats.*
+- **A note can move while you change it**, because the bot may write one in a chat. Every change is sent
+  with the words the note had when you saw it. If they are not the same any more, nothing is changed, the
+  list is shown as it is now, your words stay in the box and a line says what happened. If the note was
+  removed, your words move to the box for a new note. Nothing you typed is lost.
+- **Words waiting in a note's box stop Save** for the whole bot (*You typed a note but did not add it.*), so
+  they are never left behind.
+- **The page and the engine use the same rules**, and the engine checks every change again and has the last
+  word. For other programs: `GET /api/bots/<id>/notes` lists the notes, and `POST` to the same address takes
+  `{"change":"add","text":"..."}`, or `"edit"` and `"remove"` with `index` and `was`. A change that finds a
+  different note answers `409` with the notes as they are. Notes saved by an older version are tidied when
+  they are read.
+
 ## The notch
 
 The notch is a small pill in the header. It changes with what Aether is doing, and it opens into a
@@ -315,7 +349,7 @@ message. Each one shows as a chip in the thread.
 | `clock` | Gives the date and time now | Bots can use tools |
 | `calc` | Works out a sum such as `2+2*3`, with brackets, `^` and `%`, up to 200 characters | Bots can use tools |
 | `dice` | Rolls dice such as `2d6+3`: up to 100 dice of up to 1000 sides | Bots can use tools |
-| `note` | Keeps a note for the bot: up to 30 notes of 200 characters, which the bot sees with every message | Bots can use tools |
+| `note` | Keeps a note for the bot: up to 30 notes of 200 characters, which the bot sees with every message. You can read and change them under **Memory** in the bot's editor | Bots can use tools |
 | `write_file`, `read_file`, `list_files` | Write, read and list files in the chat's folder | Let bots read and write files |
 | `run_tests` | Runs your test command on this PC and gives the bot the output | Let bots run your tests |
 
@@ -519,15 +553,15 @@ node tests/ui_probe.js
 
 The first builds Aether, then runs the C++ tests, the Node tests and the API tests. It also builds a second
 copy numbered 99.0.0 (`build-new\`), which the update tests install over a copy of the first one. To run
-only the Node tests, use this command (all eleven files):
+only the Node tests, use this command (all twelve files):
 
 ```powershell
-node --test tests/test_markdown.js tests/test_icons.js tests/test_page.js tests/test_work.js tests/test_sounds.js tests/test_orb.js tests/test_effects.js tests/test_teams.js tests/test_research.js tests/test_voice.js tests/test_companions.js
+node --test tests/test_markdown.js tests/test_icons.js tests/test_page.js tests/test_work.js tests/test_sounds.js tests/test_orb.js tests/test_effects.js tests/test_teams.js tests/test_research.js tests/test_voice.js tests/test_companions.js tests/test_memory.js
 ```
 
 The second command drives the real window off-screen against the stand-ins, checks every screen and state
 (first run, chats, Stop, errors, to-do lists, bots and their faces, next-step buttons, Think and Search, Read aloud,
-companions and starter buttons, Local AI, updates, teams and their chats, narrow windows and more) and saves
+companions and starter buttons, a bot's memory, Local AI, updates, teams and their chats, narrow windows and more) and saves
 pictures to `screenshots\`.
 
 Add `--new-exe build-new\Release\Aether.exe` (the 99.0.0 copy that `build.ps1 -Test` makes) to also go
@@ -571,8 +605,8 @@ You do not need these. The tests use them to point Aether at stand-ins.
 
 | Folder | What is in it |
 |:--|:--|
-| `src/` | The app: window, local server, Claude and Ollama clients, to-do lists, next-step buttons and bot starter buttons, the work timer (`work`), bot tools (`tools`), notices and reminders (`notify`, `reminders`), the Console agent (`console`), teams (`team`), updater, storage |
-| `web/` | The screen: `index.html`, `styles.css` and `effects.css` (the look and the rail motions), `app.js` (the screen's logic), `teams.js` and `teams.css` (the team list and editor), `work.js` (the timer slider and ETA), `research.js` (the Think and Search switches and the checks on what they show), `voice.js` (what Read aloud says, how it is cut up, the saved voice settings), `companions.js` (the twelve companions, how a free name is chosen, how starter lines are checked), `sounds.js` (the sounds), `orb.js` (the orb), `effects.js` (the rail motions), `icons.js` (the 15 bot faces) and `lib.js` (Markdown and helpers), built into the exe |
+| `src/` | The app: window, local server, Claude and Ollama clients, to-do lists, next-step buttons, bot starter buttons and bot notes, the work timer (`work`), bot tools (`tools`), notices and reminders (`notify`, `reminders`), the Console agent (`console`), teams (`team`), updater, storage |
+| `web/` | The screen: `index.html`, `styles.css` and `effects.css` (the look and the rail motions), `app.js` (the screen's logic), `teams.js` and `teams.css` (the team list and editor), `work.js` (the timer slider and ETA), `research.js` (the Think and Search switches and the checks on what they show), `voice.js` (what Read aloud says, how it is cut up, the saved voice settings), `companions.js` (the twelve companions, how a free name is chosen, how starter lines are checked), `memory.js` (the rules and the sentences for a bot's notes, and the bodies of the changes), `sounds.js` (the sounds), `orb.js` (the orb), `effects.js` (the rail motions), `icons.js` (the 15 bot faces) and `lib.js` (Markdown and helpers), built into the exe |
 | `presets/` | Lightning's instructions, which every bot builds on unless you switch that off |
 | `res/`, `tools/` | The app icon (`aether.ico`, drawn by `tools/make_icon.py` from the numbers in `tools/logo_svg.py`) and Windows resources |
 | `third_party/` | Microsoft's WebView2 loader and its licence |

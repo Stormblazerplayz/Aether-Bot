@@ -123,6 +123,33 @@ std::string tools_instructions(const ToolSettings& settings, bool compact, const
 // The notes saved on a bot (tidied).
 std::vector<std::string> bot_notes(const Json& bot);
 
+// ---- the notes as a person changes them (Memory, in the bot editor): add one, edit one, delete one
+
+enum class NoteChangeKind { Add, Edit, Remove };
+
+struct NoteChange {
+    NoteChangeKind kind = NoteChangeKind::Add;
+    size_t index = 0;  // Edit and Remove: which note, counting from 0 (the oldest)
+    std::string was;   // Edit and Remove: the words the person saw there, so a note that changed meanwhile is not hit
+    std::string text;  // Add and Edit: the new words, cleaned the way notes are kept, never cut
+};
+
+// Reads a change from a request body: {"change": "add" | "edit" | "remove", "text": ..., "index": ..., "was": ...}.
+// "text" is for add and edit; "index" and "was" are for edit and remove. Strict, like the rest of the API: nothing is
+// cut or guessed, so a note over kNoteChars is refused, not shortened. Returns "" when it reads fine, else what is
+// wrong, in plain words.
+std::string read_note_change(const Json& body, NoteChange& out);
+
+enum class NoteOutcome {
+    Done,     // the notes were changed
+    Refused,  // the change is not allowed: the notes are full, or the words are already a note
+    Changed   // the notes are not the way the person saw them: the bot wrote or forgot something meanwhile
+};
+
+// Applies the change to notes (as bot_notes gives them). Unless the outcome is Done the notes are as they were and
+// problem says what is wrong. A repeat is a note with the same words in another letter case or with other spacing.
+NoteOutcome apply_note_change(std::vector<std::string>& notes, const NoteChange& change, std::string& problem);
+
 inline TagFilter make_tool_filter() { return TagFilter("<tool>", "</tool>", true, true); }
 
 // ---- the pieces, public so they can be tested to the digit

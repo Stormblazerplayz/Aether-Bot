@@ -2487,6 +2487,308 @@ class ForgetTests(ServerCase):
         self.assertEqual(self.app.post("/api/bots/%s/forget" % ("0" * 32))[0], 404)
 
 
+class NotesTests(ServerCase):
+    """GET and POST /api/bots/<id>/notes: the Memory part of the bot editor. A note is a line of words the bot keeps
+    and is told about in every chat. The person can add one, edit one and delete one. Edit and delete name the note by
+    its place and by the words it had when the person saw it, so a note that changed meanwhile (the bot wrote or
+    forgot something) is never hit by mistake: the answer is 409 with the notes as they are now."""
+
+    def make_bot(self, name="Memory"):
+        status, bot = self.app.post("/api/bots", {"name": name})
+        self.assertEqual(status, 200, bot)
+        return bot["id"]
+
+    def change(self, bot_id, **body):
+        return self.app.post("/api/bots/%s/notes" % bot_id, body)
+
+    def notes(self, bot_id):
+        status, body = self.app.get("/api/bots/%s/notes" % bot_id)
+        self.assertEqual(status, 200, body)
+        return body["notes"]
+
+    def in_state(self, bot_id):
+        return {b["id"]: b for b in self.app.get("/api/state")[1]["bots"]}[bot_id]["notes"]
+
+    def add(self, bot_id, text):
+        status, body = self.change(bot_id, change="add", text=text)
+        self.assertEqual(status, 200, body)
+        return body["notes"]
+
+    def refused(self, bot_id, error, **body):
+        """The change is not allowed: 400, with the sentence and no notes (the person's view is still right)."""
+        status, answer = self.change(bot_id, **body)
+        self.assertEqual((status, answer), (400, {"error": error, "code": "bad_request"}), repr(body)[:100])
+
+    def stale(self, bot_id, now, **body):
+        """The person's view is old: 409, with the notes as they are now."""
+        status, answer = self.change(bot_id, **body)
+        self.assertEqual((status, answer), (409, {
+            "error": "The notes changed since you looked at them.", "code": "conflict", "notes": now}), repr(body)[:100])
+
+    def test_a_new_bot_has_no_notes(self):
+        bot_id = self.make_bot("Fresh")
+        self.assertEqual(self.app.get("/api/bots/%s/notes" % bot_id), (200, {"notes": []}))
+        self.assertEqual(self.in_state(bot_id), [])
+
+    def test_a_note_is_added_at_the_end_and_shows_everywhere(self):
+        bot_id = self.make_bot()
+        self.assertEqual(self.change(bot_id, change="add", text="Likes cats"),
+                         (200, {"ok": True, "notes": ["Likes cats"]}))
+        self.assertEqual(self.change(bot_id, change="add", text="Lives in Leeds"),
+                         (200, {"ok": True, "notes": ["Likes cats", "Lives in Leeds"]}))
+        self.assertEqual(self.change(bot_id, change="add", text="Calls the bot Sparky")[1]["notes"],
+                         ["Likes cats", "Lives in Leeds", "Calls the bot Sparky"])
+        self.assertEqual(self.notes(bot_id), ["Likes cats", "Lives in Leeds", "Calls the bot Sparky"])
+        self.assertEqual(self.in_state(bot_id), ["Likes cats", "Lives in Leeds", "Calls the bot Sparky"])
+
+    def test_a_note_is_tidied_the_way_the_bots_own_notes_are(self):
+        bot_id = self.make_bot()
+        self.assertEqual(self.add(bot_id, "  Likes   tea\nwith\tmilk  "), ["Likes tea with milk"])
+        self.assertEqual(self.add(bot_id, "Caf\u00e9\u00a0menu\u200b"), ["Likes tea with milk", "Caf\u00e9 menu"])
+        # The same words in another letter case or with other spacing are the same note.
+        self.refused(bot_id, "That note is already there.", change="add", text="likes TEA   with milk")
+        self.refused(bot_id, "That note is already there.", change="add", text="Caf\u00e9 menu")
+        self.assertEqual(self.notes(bot_id), ["Likes tea with milk", "Caf\u00e9 menu"])
+
+    def test_a_note_is_kept_whole_or_refused_never_cut(self):
+        bot_id = self.make_bot()
+        for letter in ("a", "\u00e9", "\U0001F600"):  # a character is one character, whatever its bytes
+            self.assertEqual(self.change(bot_id, change="add", text=letter * 200)[0], 200, letter)
+            self.refused(bot_id, "A note can have 200 characters at most. This one has 201.",
+                         change="add", text=letter * 201)
+            self.assertEqual(self.notes(bot_id)[-1], letter * 200)
+        self.assertEqual(len(self.notes(bot_id)), 3)
+        # The count is of the tidied words: spaces at the end do not count, spaces in the middle count once.
+        self.assertEqual(self.change(bot_id, change="add", text="b" * 200 + "   \n ")[0], 200)
+        self.refused(bot_id, "A note can have 200 characters at most. This one has 500.", change="add", text="c" * 500)
+        self.refused(bot_id, "A note can have 200 characters at most. This one has 201.",
+                     change="add", text="d" * 100 + "   \t  " + "d" * 100)
+        self.assertEqual(len(self.notes(bot_id)), 4)
+
+    def test_there_is_room_for_30_notes(self):
+        bot_id = self.make_bot()
+        for n in range(30):
+            self.assertEqual(len(self.add(bot_id, "Note %d" % n)), n + 1)
+        self.refused(bot_id, "The notes are full (30 of 30). Delete one first.", change="add", text="Note 30")
+        self.assertEqual(self.notes(bot_id), ["Note %d" % n for n in range(30)])
+        status, body = self.change(bot_id, change="remove", index=5, was="Note 5")
+        self.assertEqual((status, len(body["notes"]), body["notes"][5]), (200, 29, "Note 6"))
+        self.assertEqual(self.add(bot_id, "Note 30")[-1], "Note 30")
+        self.assertEqual(len(self.notes(bot_id)), 30)
+        # A full list still lets a note be edited and deleted.
+        self.assertEqual(self.change(bot_id, change="edit", index=0, was="Note 0", text="First note")[0], 200)
+        self.assertEqual(self.notes(bot_id)[0], "First note")
+
+    def test_a_note_is_edited_where_it_is(self):
+        bot_id = self.make_bot()
+        for text in ("One", "Two", "Three"):
+            self.add(bot_id, text)
+        self.assertEqual(self.change(bot_id, change="edit", index=1, was="Two", text="  Two  and\na half "),
+                         (200, {"ok": True, "notes": ["One", "Two and a half", "Three"]}))
+        self.assertEqual(self.notes(bot_id), ["One", "Two and a half", "Three"])
+        # Saving the same words again, or only the capitals, is fine: a note is not "another note" to itself.
+        self.assertEqual(self.change(bot_id, change="edit", index=2, was="Three", text="Three")[0], 200)
+        self.assertEqual(self.change(bot_id, change="edit", index=2, was="Three", text="THREE")[1]["notes"][2], "THREE")
+        # Words that another note already has are refused, and nothing changes.
+        self.refused(bot_id, "Another note already says that.", change="edit", index=0, was="One", text="two AND a half")
+        self.assertEqual(self.notes(bot_id), ["One", "Two and a half", "THREE"])
+        # A long note is refused, not cut, and an empty one needs words.
+        self.refused(bot_id, "A note can have 200 characters at most. This one has 201.",
+                     change="edit", index=0, was="One", text="e" * 201)
+        self.refused(bot_id, "A note needs some words in it.", change="edit", index=0, was="One", text="   ")
+        self.assertEqual(self.notes(bot_id), ["One", "Two and a half", "THREE"])
+
+    def test_a_note_is_deleted_and_the_rest_close_up(self):
+        bot_id = self.make_bot()
+        for text in ("One", "Two", "Three"):
+            self.add(bot_id, text)
+        self.assertEqual(self.change(bot_id, change="remove", index=0, was="One"),
+                         (200, {"ok": True, "notes": ["Two", "Three"]}))
+        self.assertEqual(self.change(bot_id, change="remove", index=1, was="Three")[1]["notes"], ["Two"])
+        self.assertEqual(self.change(bot_id, change="remove", index=0, was="Two")[1]["notes"], [])
+        self.assertEqual(self.notes(bot_id), [])
+        self.assertEqual(self.in_state(bot_id), [])
+        # A deleted note can be written again.
+        self.assertEqual(self.add(bot_id, "One"), ["One"])
+
+    def test_a_view_that_is_old_is_not_acted_on(self):
+        bot_id = self.make_bot()
+        for text in ("One", "Two", "Three"):
+            self.add(bot_id, text)
+        # The words are not the ones at that place.
+        self.stale(bot_id, ["One", "Two", "Three"], change="edit", index=1, was="Three", text="Changed")
+        self.stale(bot_id, ["One", "Two", "Three"], change="remove", index=0, was="Two")
+        # The place is not there any more.
+        self.stale(bot_id, ["One", "Two", "Three"], change="remove", index=3, was="Three")
+        self.stale(bot_id, ["One", "Two", "Three"], change="edit", index=99, was="Nine", text="Changed")
+        # Capitals count: the person's view has to be exactly what is saved.
+        self.stale(bot_id, ["One", "Two", "Three"], change="remove", index=0, was="one")
+        self.assertEqual(self.notes(bot_id), ["One", "Two", "Three"])
+        # The view that was old is put right by the notes in the answer: acting on them works.
+        self.assertEqual(self.change(bot_id, change="remove", index=2, was="Three")[0], 200)
+
+    def test_the_bots_own_note_is_one_of_them_and_a_change_keeps_the_rest(self):
+        app = self.app
+        bot_id = self.make_bot("Own notes")
+        self.add(bot_id, "Likes cats")
+        app.ask(app.new_chat(botId=bot_id), "[tool-note] Keep a note.")  # the bot writes one in a chat
+        self.assertEqual(self.notes(bot_id), ["Likes cats", "Keep the answers short."])
+        # The person's view was [Likes cats], from before the bot wrote. Editing that note keeps the bot's.
+        self.assertEqual(self.change(bot_id, change="edit", index=0, was="Likes cats", text="Likes dogs")[1]["notes"],
+                         ["Likes dogs", "Keep the answers short."])
+        # The bot's note is edited like any other, and the bot is told the new words in its next chat.
+        self.assertIn("Keep the answers short.", system_after(app, app.new_chat(botId=bot_id)))
+        self.assertEqual(self.change(bot_id, change="edit", index=1, was="Keep the answers short.",
+                                     text="Keep answers brief.")[0], 200)
+        system = system_after(app, app.new_chat(botId=bot_id))
+        self.assertIn("Keep answers brief.", system)
+        self.assertNotIn("Keep the answers short.", system)
+        self.assertIn("Likes dogs", system)
+        # A note the person adds reaches the bot, and one the person deletes does not.
+        self.add(bot_id, "Call me Sam.")
+        self.assertEqual(self.change(bot_id, change="remove", index=1, was="Keep answers brief.")[0], 200)
+        system = system_after(app, app.new_chat(botId=bot_id))
+        self.assertIn("Call me Sam.", system)
+        self.assertNotIn("Keep answers brief.", system)
+
+    def test_a_note_the_bot_forgets_makes_the_view_old(self):
+        app = self.app
+        bot_id = self.make_bot("Forgetter")
+        app.ask(app.new_chat(botId=bot_id), "[tool-note] Keep a note.")
+        self.assertEqual(self.notes(bot_id), ["Keep the answers short."])
+        self.assertEqual(app.post("/api/bots/%s/forget" % bot_id), (200, {"ok": True}))
+        self.stale(bot_id, [], change="edit", index=0, was="Keep the answers short.", text="Keep answers brief.")
+        self.stale(bot_id, [], change="remove", index=0, was="Keep the answers short.")
+        # Adding does not need a view, so it works, on the empty list.
+        self.assertEqual(self.add(bot_id, "A fresh start"), ["A fresh start"])
+
+    def test_what_is_not_a_change_is_refused_in_plain_words(self):
+        bot_id = self.make_bot()
+        self.add(bot_id, "Keep me")
+        what = "Say what to do with the notes: add, edit or remove."
+        for body in ({}, {"change": "explode"}, {"change": ""}, {"change": 5}, {"change": None}, {"change": ["add"]},
+                     {"change": "ADD", "text": "x"}, {"text": "Keep me too"}):
+            self.refused(bot_id, what, **body)
+        for body in ({"change": "add"}, {"change": "add", "text": 5}, {"change": "add", "text": None},
+                     {"change": "add", "text": ["a"]}, {"change": "edit", "index": 0, "was": "Keep me"},
+                     {"change": "edit", "index": 0, "was": "Keep me", "text": {"a": 1}}):
+            self.refused(bot_id, "A note must be text.", **body)
+        for text in ("", "   ", "\n\t", "...", "!?", "\u200b"):
+            self.refused(bot_id, "A note needs some words in it.", change="add", text=text)
+        which = "Say which note, counting from 0."
+        for index in (None, -1, 1.5, "0", True, 1000, 12345, [0]):
+            for kind in ("edit", "remove"):
+                body = {"change": kind, "was": "Keep me", "text": "Keep me too"}
+                if index is not None:
+                    body["index"] = index
+                self.refused(bot_id, which, **body)
+        words = "Send the words the note had when you saw it."
+        self.refused(bot_id, words, change="edit", index=0, text="Keep me too")
+        self.refused(bot_id, words, change="remove", index=0)
+        self.refused(bot_id, words, change="remove", index=0, was=5)
+        self.refused(bot_id, words, change="edit", index=0, was=None, text="Keep me too")
+        self.assertEqual(self.notes(bot_id), ["Keep me"])
+        # The body has to be a JSON object with a "change" in it; the engine does not guess.
+        path = "/api/bots/%s/notes" % bot_id
+        for raw, error in ((b"", what), (b"[1]", "The request must be a JSON object."),
+                           (b"not json", "The request is not valid JSON.")):
+            status, _, data = self.app.request("POST", path, raw)
+            self.assertEqual((status, json.loads(data)), (400, {"error": error, "code": "bad_request"}), raw)
+        self.assertEqual(self.notes(bot_id), ["Keep me"])
+
+    def test_an_unknown_bot_is_not_found(self):
+        nobody = "0" * 32
+        self.assertEqual(self.app.get("/api/bots/%s/notes" % nobody)[0], 404)
+        self.assertEqual(self.change(nobody, change="add", text="Hello")[0], 404)
+        self.assertEqual(self.change(nobody, change="remove", index=0, was="Hello")[0], 404)
+
+    def test_only_the_notes_address_is_a_notes_route(self):
+        bot_id = self.make_bot("Address")
+        self.add(bot_id, "Hidden")
+        # A bot's own address is no notes route, and neither is anything that only starts like one.
+        for path in ("/api/bots/%s" % bot_id, "/api/bots/%s/" % bot_id, "/api/bots/%s/note" % bot_id,
+                     "/api/bots/%s/notes/0" % bot_id, "/api/bots/%s/notes/" % bot_id):
+            self.assertEqual(self.app.get(path)[0], 404, path)
+            self.assertEqual(self.app.post(path, {"change": "add", "text": "Sneaky"})[0], 404, path)
+        self.assertEqual(self.notes(bot_id), ["Hidden"])
+
+    def test_the_notes_of_one_bot_are_not_another_bots(self):
+        first, second = self.make_bot("First"), self.make_bot("Second")
+        self.add(first, "Mine")
+        self.assertEqual((self.notes(first), self.notes(second)), (["Mine"], []))
+        self.add(second, "Mine")  # the same words in another bot are no repeat
+        self.assertEqual(self.change(first, change="remove", index=0, was="Mine")[1]["notes"], [])
+        self.assertEqual((self.notes(first), self.notes(second)), ([], ["Mine"]))
+        self.stale(first, [], change="remove", index=0, was="Mine")
+
+    def test_the_built_in_bots_have_notes_too(self):
+        app = self.app
+        for bot_id in (LIGHTNING_ID, CLAUDE_ID):
+            self.addCleanup(app.post, "/api/bots/%s/forget" % bot_id)
+            self.assertEqual(self.notes(bot_id), [])
+            self.assertEqual(self.add(bot_id, "Built in"), ["Built in"])
+            self.assertEqual(self.in_state(bot_id), ["Built in"])
+            self.assertEqual(self.change(bot_id, change="edit", index=0, was="Built in", text="Still here")[0], 200)
+            self.assertIn("Still here", system_after(app, app.new_chat(botId=bot_id)))
+            self.assertEqual(self.change(bot_id, change="remove", index=0, was="Still here")[1]["notes"], [])
+
+    def test_forget_empties_the_list_and_notes_can_be_added_again(self):
+        bot_id = self.make_bot("Wiped")
+        for n in range(30):
+            self.add(bot_id, "Note %d" % n)
+        self.assertEqual(self.app.post("/api/bots/%s/forget" % bot_id), (200, {"ok": True}))
+        self.assertEqual(self.notes(bot_id), [])
+        self.assertEqual(self.add(bot_id, "Note 0"), ["Note 0"])
+
+    def test_notes_saved_by_an_older_version_are_shown_the_way_the_bot_uses_them(self):
+        data = Path(tempfile.mkdtemp(dir=temp_root))
+        notes = ["  Spaced   out  ", 5, "", None, "...ok", "Keep"] + ["Note %d" % n for n in range(40)]
+        old = [{"id": LIGHTNING_ID, "name": "Lightning", "color": "aqua", "model": "claude-haiku-5-5"},
+               {"id": "a" * 32, "name": "Old friend", "color": "rose", "model": "claude-haiku-5-5", "notes": notes}]
+        (data / "bots.json").write_text(json.dumps({"bots": old}), encoding="utf-8")
+        again = Server(data=data)
+        try:
+            shown = again.get("/api/bots/%s/notes" % ("a" * 32))[1]["notes"]
+            # Not text and empty lines go, the rest is tidied, and the bot only ever uses the first 30.
+            self.assertEqual(shown, ["Spaced out", "...ok", "Keep"] + ["Note %d" % n for n in range(27)])
+            self.assertEqual(len(shown), 30)
+            # The place a note has in that list is the place the change uses.
+            status, body = again.post("/api/bots/%s/notes" % ("a" * 32),
+                                      {"change": "remove", "index": 1, "was": "...ok"})
+            self.assertEqual((status, body["notes"][:3], len(body["notes"])), (200, ["Spaced out", "Keep", "Note 0"], 29))
+            self.assertEqual(again.get("/api/bots/%s/notes" % ("a" * 32))[1]["notes"], body["notes"])
+        finally:
+            again.close()
+
+    def test_the_notes_survive_a_restart(self):
+        data = Path(tempfile.mkdtemp(dir=temp_root))
+        first = Server(data=data)
+        try:
+            bot_id = first.post("/api/bots", {"name": "Keeper"})[1]["id"]
+            for text in ("One", "Two", "Three"):
+                self.assertEqual(first.post("/api/bots/%s/notes" % bot_id, {"change": "add", "text": text})[0], 200)
+            self.assertEqual(first.post("/api/bots/%s/notes" % bot_id,
+                                        {"change": "edit", "index": 1, "was": "Two", "text": "Deux"})[0], 200)
+            self.assertEqual(first.post("/api/bots/%s/notes" % bot_id,
+                                        {"change": "remove", "index": 0, "was": "One"})[0], 200)
+        finally:
+            first.close()
+        again = Server(data=data)
+        try:
+            self.assertEqual(again.get("/api/bots/%s/notes" % bot_id)[1]["notes"], ["Deux", "Three"])
+        finally:
+            again.close()
+
+    def test_the_notes_routes_need_the_session_token(self):
+        bot_id = self.make_bot("Guarded")
+        self.add(bot_id, "Private")
+        path = "/api/bots/%s/notes" % bot_id
+        self.assertEqual(self.app.request("GET", path, token=False)[0], 403)
+        for body in (b'{"change":"add","text":"Sneaky"}', b'{"change":"remove","index":0,"was":"Private"}'):
+            self.assertEqual(self.app.request("POST", path, body, token=False)[0], 403)
+        self.assertEqual(self.notes(bot_id), ["Private"])
+
+
 class ToolRunTests(ServerCase):
     """The bot tools inside a run: what each one shows, what it leaves behind, and what the model is told back."""
 
@@ -2585,7 +2887,7 @@ class AssetTests(ServerCase):
 
     def test_each_script_and_style_is_served_with_its_type(self):
         for name in ["app.js", "lib.js", "icons.js", "sounds.js", "orb.js", "work.js", "effects.js", "teams.js",
-                     "research.js", "voice.js", "companions.js"]:
+                     "research.js", "voice.js", "companions.js", "memory.js"]:
             status, headers, data = self.app.request("GET", "/static/" + name, token=False)
             self.assertEqual((status, headers["content-type"]), (200, SCRIPT_TYPE), name)
             self.assertEqual(data, (ROOT / "web" / name).read_bytes(), name + " matches web/")
@@ -2601,7 +2903,7 @@ class AssetTests(ServerCase):
         self.assertEqual(re.findall(r'<link rel="stylesheet" href="/static/([\w.]+)">', page)[:3],
                          ["styles.css", "effects.css", "teams.css"])
         self.assertEqual(re.findall(r'<script src="/static/([\w.]+)"></script>', page),
-                         ["lib.js", "icons.js", "sounds.js", "orb.js", "work.js", "effects.js", "teams.js", "research.js", "voice.js", "companions.js", "app.js"])
+                         ["lib.js", "icons.js", "sounds.js", "orb.js", "work.js", "effects.js", "teams.js", "research.js", "voice.js", "companions.js", "memory.js", "app.js"])
         self.assertLess(page.index("effects.css"), page.index("</head>"))
 
 

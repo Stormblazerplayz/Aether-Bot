@@ -80,6 +80,15 @@ static void test_util() {
     CHECK(trim("  \xE2\x80\x83hi there \n") == "hi there");
     CHECK(trim(" \n ").empty());
     CHECK(collapse_spaces("  a \t b\r\n  c  ") == "a b c");
+    CHECK(same_words("  Make\tIT   Harder ") == "make it harder");
+    CHECK(same_words("\xC3\x89t\xC3\xA9") == "\xC3\x89t\xC3\xA9");  // only ASCII letters change case
+    CHECK(same_words(" \n ").empty());
+    CHECK(same_words("AZ  Az aZ az") == "az az az az");  // the first and the last capital fold too
+    CHECK(same_words("@[`{") == "@[`{");                  // and the characters next to them do not
+    CHECK(has_words("a") && has_words("7") && has_words("...x") && has_words("\xC3\xA9") && has_words("\xE2\x9C\x93"));
+    CHECK(!has_words("") && !has_words("  ") && !has_words("...") && !has_words("\"'`") && !has_words("- * _"));
+    CHECK(has_words("A") && has_words("Z") && has_words("z") && has_words("0") && has_words("9"));  // both ends of each range
+    CHECK(!has_words("@[`{/:"));                                                                    // and just outside them
     CHECK(utf8_count("h\xC3\xA9\xF0\x9F\x9A\x80") == 3);
     CHECK(utf8_prefix("h\xC3\xA9llo", 2) == "h\xC3\xA9");
     CHECK(utf8_valid("ok \xE2\x9C\x93"));

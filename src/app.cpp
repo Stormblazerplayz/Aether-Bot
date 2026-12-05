@@ -48,6 +48,13 @@ Json ok_json(bool ok) {
     return body;
 }
 
+// The notes as a list of text, the way the bot file and the page hold them.
+Json notes_json(const std::vector<std::string>& notes) {
+    Json list = Json::array();
+    for (const std::string& note : notes) list.push(note);
+    return list;
+}
+
 Json has_key_json(bool has) {
     Json body = Json::object();
     body.set("hasKey", has);
@@ -310,6 +317,7 @@ void App::handle(const HttpRequest& req, HttpResponse& res) {
                 else if (name == "research.js") res.send(200, kScript, assets_.research_js);
                 else if (name == "voice.js") res.send(200, kScript, assets_.voice_js);
                 else if (name == "companions.js") res.send(200, kScript, assets_.companions_js);
+                else if (name == "memory.js") res.send(200, kScript, assets_.memory_js);
                 else not_found(res);
             } else if (path.rfind("/api/", 0) == 0) {
                 if (!allowed(req, res, true)) return;
@@ -412,6 +420,14 @@ void App::api_get(const HttpRequest& req, HttpResponse& res) {
             return send_json(res, 200, workspace_listing(store_.chat_workspace(id)));
         }
     }
+    // /api/bots/<id>/notes: the one action this route allows. A bot's own address is not a route here.
+    if (parse_item_route(path, "/api/bots/", {"notes"}, id, action) && !action.empty()) {
+        const std::optional<Json> bot = store_.find_bot(id);
+        if (!bot) throw NotFound();
+        Json body = Json::object();
+        body.set("notes", notes_json(bot_notes(*bot)));
+        return send_json(res, 200, body);
+    }
     if (path.rfind("/api/uploads/", 0) == 0) {
         auto found = store_.upload_file(path.substr(13));
         std::string bytes;
@@ -456,7 +472,8 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
     std::string id, action;
     if (parse_chat_route(path, id, action) && !action.empty()) return chat_action(res, id, action, body);
     if (parse_team_route(path, id, action)) return team_action(res, id, action, body);
-    if (parse_item_route(path, "/api/bots/", {"update", "delete", "forget"}, id, action) && !action.empty()) {
+    if (parse_item_route(path, "/api/bots/", {"update", "delete", "forget", "notes"}, id, action) &&
+        !action.empty()) {
         return bot_action(res, id, action, body);
     }
     not_found(res);
@@ -540,6 +557,32 @@ void App::bot_action(HttpResponse& res, const std::string& bot_id, const std::st
     if (action == "forget") {
         store_.update_bot(bot_id, [](Json& bot) { bot.set("notes", Json::array()); });
         return send_json(res, 200, ok_json(true));
+    }
+    if (action == "notes") {
+        NoteChange change;
+        const std::string problem = read_note_change(body, change);
+        if (!problem.empty()) return send_error(res, 400, problem, "bad_request");
+        // Changed while the store holds the bot, so a note the bot writes in a chat at the same moment is not lost.
+        NoteOutcome outcome = NoteOutcome::Done;
+        std::string why;
+        const Json saved = store_.update_bot(bot_id, [&](Json& bot) {
+            std::vector<std::string> notes = bot_notes(bot);
+            outcome = apply_note_change(notes, change, why);
+            if (outcome == NoteOutcome::Done) bot.set("notes", notes_json(notes));
+        });
+        Json reply = Json::object();
+        int status = 200;
+        if (outcome == NoteOutcome::Done) {
+            reply.set("ok", true);
+        } else {
+            status = outcome == NoteOutcome::Changed ? 409 : 400;
+            reply.set("error", why);
+            reply.set("code", outcome == NoteOutcome::Changed ? "conflict" : "bad_request");
+        }
+        // The notes as they are now go back with a change that went through, and with one made on old notes (so the
+        // person sees the real ones). A change that was only not allowed leaves the notes as the person saw them.
+        if (outcome != NoteOutcome::Refused) reply.set("notes", notes_json(bot_notes(saved)));
+        return send_json(res, status, reply);
     }
     if (bot_id == config::kLightningBotId) {
         return send_error(res, 400, "Lightning can't be deleted.", "bad_request");

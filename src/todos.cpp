@@ -10,15 +10,6 @@ namespace aether {
 
 namespace {
 
-char lower(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
-
-// Words the way tasks are compared: single spaces, ASCII lower case.
-std::string same_words(std::string_view text) {
-    std::string out = collapse_spaces(text);
-    for (char& c : out) c = lower(c);
-    return out;
-}
-
 bool starts_with(std::string_view text, std::string_view prefix) { return text.substr(0, prefix.size()) == prefix; }
 
 std::string new_unique_id(std::set<std::string>& used) {

@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 #include <string_view>
 #include <vector>
@@ -1217,6 +1218,85 @@ std::vector<std::string> bot_notes(const Json& bot) {
         if (out.size() >= kMaxNotes) break;
     }
     return out;
+}
+
+// ---- the notes as a person changes them
+
+std::string read_note_change(const Json& body, NoteChange& out) {
+    out = NoteChange();
+    const Json* change = body.find("change");
+    const std::string kind = change && change->is_string() ? change->str() : std::string();
+    if (kind == "add") {
+        out.kind = NoteChangeKind::Add;
+    } else if (kind == "edit") {
+        out.kind = NoteChangeKind::Edit;
+    } else if (kind == "remove") {
+        out.kind = NoteChangeKind::Remove;
+    } else {
+        return "Say what to do with the notes: add, edit or remove.";
+    }
+    constexpr size_t kNoLimit = std::numeric_limits<size_t>::max();
+    if (out.kind != NoteChangeKind::Remove) {
+        const Json* text = body.find("text");
+        if (!text || !text->is_string()) return "A note must be text.";
+        // Read whole, with nothing cut, so a note that is too long can be told from one that fits.
+        out.text = clean_line(text->str(), kNoLimit);
+        if (!has_words(out.text)) return "A note needs some words in it.";
+        const size_t size = utf8_count(out.text);
+        if (size > kNoteChars) {
+            return "A note can have " + std::to_string(kNoteChars) + " characters at most. This one has " +
+                   std::to_string(size) + ".";
+        }
+    }
+    if (out.kind != NoteChangeKind::Add) {
+        // A whole number from 0: what a number prints as is only digits when it is one.
+        const Json* index = body.find("index");
+        const std::string digits = index && index->is_number() ? index->dump() : std::string();
+        if (digits.empty() || digits.size() > 3 || digits.find_first_not_of("0123456789") != std::string::npos) {
+            return "Say which note, counting from 0.";
+        }
+        out.index = static_cast<size_t>(index->integer());
+        const Json* was = body.find("was");
+        if (!was || !was->is_string()) return "Send the words the note had when you saw it.";
+        out.was = clean_line(was->str(), kNoLimit);
+    }
+    return {};
+}
+
+NoteOutcome apply_note_change(std::vector<std::string>& notes, const NoteChange& change, std::string& problem) {
+    problem.clear();
+    if (change.kind == NoteChangeKind::Add) {
+        if (notes.size() >= kMaxNotes) {
+            const std::string limit = std::to_string(kMaxNotes);
+            problem = "The notes are full (" + limit + " of " + limit + "). Delete one first.";
+            return NoteOutcome::Refused;
+        }
+        const std::string words = same_words(change.text);
+        for (const std::string& note : notes) {
+            if (same_words(note) != words) continue;
+            problem = "That note is already there.";
+            return NoteOutcome::Refused;
+        }
+        notes.push_back(change.text);
+        return NoteOutcome::Done;
+    }
+    // Edit and Remove aim at one note. If it is not there, or says something else now, the person saw old notes.
+    if (change.index >= notes.size() || notes[change.index] != change.was) {
+        problem = "The notes changed since you looked at them.";
+        return NoteOutcome::Changed;
+    }
+    if (change.kind == NoteChangeKind::Remove) {
+        notes.erase(notes.begin() + static_cast<std::ptrdiff_t>(change.index));
+        return NoteOutcome::Done;
+    }
+    const std::string words = same_words(change.text);
+    for (size_t at = 0; at < notes.size(); ++at) {
+        if (at == change.index || same_words(notes[at]) != words) continue;
+        problem = "Another note already says that.";
+        return NoteOutcome::Refused;
+    }
+    notes[change.index] = change.text;
+    return NoteOutcome::Done;
 }
 
 // ---- the calculator, dice and clock

@@ -19,6 +19,7 @@ IDR_TEAMSCSS   RCDATA "../web/teams.css"
 IDR_RESEARCHJS RCDATA "../web/research.js"
 IDR_VOICEJS    RCDATA "../web/voice.js"
 IDR_COMPANIONSJS RCDATA "../web/companions.js"
+IDR_MEMORYJS   RCDATA "../web/memory.js"
 IDR_LIGHTNING  RCDATA "../presets/lightning.txt"
 IDR_LOADER     RCDATA "../third_party/WebView2Loader.dll"
 

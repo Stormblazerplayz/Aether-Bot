@@ -13,10 +13,10 @@ const ROOT = path.join(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-// The fifteen files the page is made of. Each one is embedded in the app and listed in the build files.
+// The sixteen files the page is made of. Each one is embedded in the app and listed in the build files.
 const WEB_FILES = [
   'index.html', 'styles.css', 'effects.css', 'teams.css', 'lib.js', 'icons.js',
-  'sounds.js', 'orb.js', 'work.js', 'effects.js', 'teams.js', 'research.js', 'voice.js', 'companions.js', 'app.js',
+  'sounds.js', 'orb.js', 'work.js', 'effects.js', 'teams.js', 'research.js', 'voice.js', 'companions.js', 'memory.js', 'app.js',
 ];
 
 // The markup contract. Each id appears once in web/index.html, and web/app.js reads it.
@@ -28,6 +28,8 @@ const CONTRACT_IDS = [
   'voicePick', 'voiceRate', 'voiceRateLabel', 'voiceAuto', 'voiceTry', 'voiceNote',
   'bot-companions', 'bot-companion-hint', 'bot-companion-list', 'bot-companion-status', 'bot-companion-said',
   'bot-companion-undo', 'bot-starters', 'bot-starters-count', 'bot-starters-hint', 'bot-starters-problem',
+  'bot-memory', 'bot-memory-title', 'bot-memory-count', 'bot-memory-hint', 'bot-memory-empty', 'bot-notes', 'bot-note-add',
+  'bot-note-new', 'bot-note-counter', 'bot-note-add-btn', 'bot-note-problem', 'bot-memory-status', 'bot-forget',
 ];
 
 // The team rail and the team editor. Each id appears once in web/index.html. The script reads each one except the
@@ -39,7 +41,7 @@ const TEAM_IDS = [
 const TEAM_LABEL_ONLY_IDS = ['team-group', 'team-group-title', 'team-mates-title'];
 
 // The scripts at the end of the body, in the order they must load.
-const SCRIPT_ORDER = ['lib', 'icons', 'sounds', 'orb', 'work', 'effects', 'teams', 'research', 'voice', 'companions', 'app']
+const SCRIPT_ORDER = ['lib', 'icons', 'sounds', 'orb', 'work', 'effects', 'teams', 'research', 'voice', 'companions', 'memory', 'app']
   .map((name) => `/static/${name}.js`);
 
 // Words no web file may contain. TODO and FIXME count only as whole words, so MAX_TODOS is allowed.
@@ -276,6 +278,12 @@ function serverRoutes(cpp) {
       }
     }
   }
+  // The bot item GET dispatch names the actions it accepts, the way the bot POST dispatch does below.
+  const botGet = need(
+    /parse_item_route\(path,\s*"(\/api\/[^"]+\/)",\s*\{([^}]*)\}/.exec(getBody),
+    'the bot item GET dispatch',
+  );
+  for (const x of botGet[2].matchAll(/"(\w+)"/g)) add('GET', `${botGet[1]}:id/${x[1]}`);
   need(getBody.includes('parse_chat_route(path, id, action)'), 'the chat item GET dispatch');
   add('GET', `${chatPrefix}:id`);
   for (const action of actionsIn(getBody)) add('GET', `${chatPrefix}:id/${action}`);
@@ -327,7 +335,7 @@ test('markup contract: each id appears exactly once in web/index.html', () => {
 
 // Section ids and the note are read by the markup itself (a tab or aria-describedby names them), not by the script.
 // Test 1 still checks that each of them appears once.
-const MARKUP_ONLY_IDS = ['soundSettings', 'consoleSettings', 'botConsoleNote', 'bot-starters-hint'];
+const MARKUP_ONLY_IDS = ['soundSettings', 'consoleSettings', 'botConsoleNote', 'bot-starters-hint', 'bot-memory-title', 'bot-memory-hint'];
 
 test('markup contract: web/app.js reads each id the script needs', () => {
   const js = read('web/app.js');
@@ -396,6 +404,34 @@ test('companions and starters: the part for a new bot starts hidden, and the sta
   const js = read('web/app.js');
   assert.match(js, /body\.starters = /, 'a save sends the starters');
   assert.match(js, /AetherCompanions/, 'the page uses web/companions.js');
+});
+
+test('memory: the notes are a list, the box for a new note names its counter and its problem line, and Add starts off', () => {
+  const html = read('web/index.html');
+  const tagOf = (id) => {
+    const found = new RegExp(`<[^>]*\\sid="${id}"[^>]*>`).exec(html);
+    assert.ok(found, `web/index.html has no element with id "${id}"`);
+    return found[0];
+  };
+  assert.match(tagOf('bot-memory'), /\saria-labelledby="bot-memory-title"/, 'the section is named by its heading');
+  assert.match(tagOf('bot-notes'), /^<ol\b/, 'the notes are a numbered list');
+  assert.match(tagOf('bot-note-new'), /^<textarea\b/, 'a note is typed in a box that wraps');
+  assert.match(tagOf('bot-note-new'), /\saria-describedby="bot-note-counter bot-note-problem"/);
+  assert.match(tagOf('bot-note-add-btn'), /^<button\b[^>]*\stype="button"/, 'Add note is a plain button');
+  assert.match(tagOf('bot-note-add-btn'), /\sdisabled\b/, 'Add note starts off: there is nothing to add yet');
+  assert.match(tagOf('bot-note-problem'), /\shidden\b/, 'no problem is shown before there is one');
+  assert.match(tagOf('bot-memory-status'), /\srole="status"/, 'what happened to the notes is read out');
+  assert.match(tagOf('bot-forget'), /\shidden\b/, 'Forget all starts hidden (a new bot has nothing to forget)');
+  // The boxes stop at the same safety limit (nothing is cut below it), and the page uses only what memory.js has.
+  const js = read('web/app.js');
+  const stop = /const NOTE_BOX_CHARS = (\d+);/.exec(js);
+  assert.ok(stop, 'web/app.js has no NOTE_BOX_CHARS');
+  assert.match(tagOf('bot-note-new'), new RegExp(`\\smaxlength="${stop[1]}"`), 'both boxes stop at the same length');
+  assert.match(js, /box\.maxLength = NOTE_BOX_CHARS;/, 'the box of a note being changed takes the same limit');
+  const used = [...new Set([...js.matchAll(/\bME\.(\w+)/g)].map((x) => x[1]))].sort();
+  const exported = Object.keys(require('../web/memory.js'));
+  assert.deepEqual(used.filter((name) => !exported.includes(name)), [], 'web/app.js uses names that web/memory.js does not export');
+  assert.ok(used.length >= 8, `the page uses the rules of web/memory.js (it uses ${used.join(', ')})`);
 });
 
 test('team editor: the name field takes the limit that teams.js enforces, and the editor starts hidden', () => {

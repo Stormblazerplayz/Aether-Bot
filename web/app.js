@@ -69,6 +69,7 @@
   const R = window.AetherResearch; // Think and Search: what a reply shows besides its words, and the switches, web/research.js
   const V = window.AetherVoice; // Read aloud: what is said, and the Voice settings, web/voice.js (the page works without it)
   const CO = window.AetherCompanions; // ready-made bots to start from, and the rules for starter buttons, web/companions.js
+  const ME = window.AetherMemory; // the rules and the sentences for a bot's notes, as the engine has them, web/memory.js
   const WORK_KEY = 'aether.work.v1'; // the slider's position: 0 is Off, 1 to 480 minutes, 481 Continuous
   const RESEARCH_KEY = 'aether.research.v1'; // the Think and Search switches, as {"think":false,"search":false}
   const VOICE_KEY = 'aether.voice.v1'; // the Voice settings, as {"voice":"","rate":1,"auto":false}
@@ -169,6 +170,7 @@
       const error = new Error(data.error || 'Request failed (' + res.status + ').');
       error.code = data.code;
       error.status = res.status;
+      error.data = data; // the whole answer: a refused change to the notes comes with the notes as they are
       throw error;
     }
     return data;
@@ -2876,7 +2878,7 @@
     startCompanions(!bot);
     setNote('#bot-msg', '');
     loadConsoleControls(bot || null);
-    renderBotNotes(bot || null);
+    startMemory(bot || null);
     updateEditorPreview();
     $('#bot-editor').hidden = false;
     $('#bot-editor .modal-card').scrollTop = 0;
@@ -3105,47 +3107,398 @@
     return { on: on.checked, agentId: agentId, environmentId: env.value, agentName: agentName };
   }
 
-  // ---- the notes a bot keeps (in the bot editor), and forgetting them
-  function renderBotNotes(bot) {
-    const box = $('#bot-notes');
-    const forget = $('#bot-forget');
-    const notes = bot && Array.isArray(bot.notes)
-      ? bot.notes.filter((note) => typeof note === 'string' && note.trim() !== '')
-      : [];
-    if (box) {
-      box.textContent = '';
-      if (notes.length) {
-        for (const note of notes) box.appendChild(el('p', 'bot-note', note));
-      } else {
-        box.appendChild(el('p', 'bot-notes-empty muted small', 'No notes yet.'));
-      }
-    }
-    if (forget) {
-      forget.hidden = !bot;
-      forget.disabled = notes.length === 0;
+  // ---- Memory: the notes a bot keeps, in the bot editor. A person can add, change and delete them, or forget them all.
+  // The rules and the sentences are in web/memory.js, so the page tells a person what is wrong while they type. The
+  // engine checks everything again and has the last word.
+  const NOTE_BOX_CHARS = 1000; // a safety stop for the boxes: the problem is told from 201 characters on, and nothing is cut
+  let memory = { id: null, notes: [], editing: -1, was: '', draft: '', busy: false };
+
+  const MEMORY_MOVED = {
+    changed: 'That note changed while you were changing it. Your words are still in the box: save them to replace it, or cancel.',
+    gone: 'That note was removed while you were changing it. Your words are in the box for a new note.',
+  };
+  const MEMORY_STALE = 'The notes changed since you looked at them, so nothing was changed. Here they are as they are now.';
+
+  // What Save said about words waiting in a note's box goes away as soon as the notes move on (a key, an Add, a Save).
+  let pendingLine = '';
+  function memoryLine(message, kind) {
+    if (pendingLine && $('#bot-msg').textContent === pendingLine) setNote('#bot-msg', '');
+    pendingLine = '';
+    setNote('#bot-memory-status', message, kind);
+  }
+  const sameList = (a, b) => a.length === b.length && a.every((text, at) => text === b[at]);
+
+  // The page's copy of a bot keeps its notes in step with the engine's.
+  function setBotNotes(id, notes) {
+    state.bots = state.bots.map((b) => (b.id === id ? Object.assign({}, b, { notes: notes }) : b));
+  }
+
+  // A new editor starts with the notes this page knows, then asks the engine for the notes as they are now: the bot
+  // may have written some since the page opened.
+  function startMemory(bot) {
+    memory = { id: bot ? bot.id : null, notes: bot ? ME.tidyList(bot.notes) : [], editing: -1, was: '', draft: '', busy: false };
+    $('#bot-note-new').value = '';
+    memoryLine('');
+    paintMemory();
+    if (bot) refreshMemory(bot.id);
+  }
+
+  async function refreshMemory(id) {
+    try {
+      const data = await api('/api/bots/' + id + '/notes');
+      if (memory.id !== id || memory.busy) return;
+      const moved = takeNotes(data.notes);
+      if (moved) memoryLine(MEMORY_MOVED[moved], 'err');
+    } catch (err) {
+      // The notes on show stay as they were, and a change that cannot be made says why.
     }
   }
 
-  // Forgets what the bot has noted. The bot keeps its name and its chats. The person is asked first.
-  async function forgetNotes() {
-    const id = state.editing ? state.editing.id : null;
-    const bot = id ? state.bots.find((b) => b.id === id) : null;
-    if (!bot) return;
-    const ok = await confirmBox(
-      'Forget what this bot has noted? The bot keeps its name and its chats.', 'Forget notes');
-    if (!ok) return;
-    const forget = $('#bot-forget');
-    if (forget) forget.disabled = true;
-    try {
-      await api('/api/bots/' + bot.id + '/forget', 'POST', {});
-      state.bots = state.bots.map((b) => (b.id === bot.id ? Object.assign({}, b, { notes: [] }) : b));
-      if (state.editing && state.editing.id === bot.id) {
-        renderBotNotes(state.bots.find((b) => b.id === bot.id));
-        setNote('#bot-msg', 'The notes were forgotten.', 'ok');
+  // What was typed in a note's own box goes to the box for a new note, so a note that vanished does not take the words
+  // with it. Nothing is lost: a box that already has words keeps them, and the new words follow.
+  function keepTyped() {
+    const typed = memory.draft.replace(/\s+$/, '');
+    memory.draft = '';
+    if (!typed.trim()) return;
+    const add = $('#bot-note-new');
+    const have = add.value.replace(/\s+$/, '');
+    add.value = have.trim() ? have + ' ' + typed : typed;
+  }
+
+  // Shows the notes the engine sent. A note being changed stays open while it is still in its place. If its words
+  // changed under the person, the box keeps what they typed and the note counts from its new words. If it is gone,
+  // what they typed goes to the box for a new note. Returns what happened to that note: '', 'changed' or 'gone'.
+  function takeNotes(list) {
+    const next = ME.tidyList(list);
+    setBotNotes(memory.id, next);
+    let moved = '';
+    if (memory.editing >= 0 && next[memory.editing] !== memory.was) {
+      if (memory.editing < next.length) {
+        memory.was = next[memory.editing];
+        moved = 'changed';
+      } else {
+        keepTyped();
+        memory.editing = -1;
+        moved = 'gone';
       }
+    }
+    if (!moved && sameList(next, memory.notes)) return '';
+    memory.notes = next;
+    paintMemory();
+    return moved;
+  }
+
+  // One note, as a card: its number, its words, and Edit and Delete.
+  function noteRow(text, at) {
+    const row = el('li', 'bot-note');
+    row.dataset.at = String(at);
+    const acts = el('span', 'note-acts');
+    for (const [what, label] of [['edit', 'Edit'], ['delete', 'Delete']]) {
+      const button = el('button', 'act' + (what === 'delete' ? ' act-danger' : ''), label);
+      button.type = 'button';
+      button.dataset.do = what;
+      button.setAttribute('aria-label', label + ' note ' + (at + 1));
+      acts.appendChild(button);
+    }
+    row.append(el('span', 'note-no', String(at + 1)), el('p', 'note-text', text), acts);
+    return row;
+  }
+
+  // The same card while its words are being changed: a box with the words so far, a counter, and Save and Cancel.
+  function editRow(at) {
+    const row = el('li', 'bot-note editing');
+    row.dataset.at = String(at);
+    const label = el('label', 'sr', 'Change note ' + (at + 1));
+    label.htmlFor = 'bot-note-edit';
+    const box = el('textarea', 'note-box');
+    box.id = 'bot-note-edit';
+    box.rows = 2;
+    box.maxLength = NOTE_BOX_CHARS;
+    box.value = memory.draft;
+    box.setAttribute('autocomplete', 'off');
+    box.setAttribute('aria-describedby', 'bot-note-edit-counter bot-note-edit-problem');
+    const counter = el('span', 'note-counter muted small');
+    counter.id = 'bot-note-edit-counter';
+    const buttons = el('span', 'note-acts');
+    for (const [what, label2, cls] of [['save', 'Save', 'btn small'], ['cancel', 'Cancel', 'btn small ghost']]) {
+      const button = el('button', cls, label2);
+      button.type = 'button';
+      button.dataset.do = what;
+      buttons.appendChild(button);
+    }
+    const meta = el('div', 'note-meta');
+    meta.append(counter, buttons);
+    const problem = el('p', 'note err');
+    problem.id = 'bot-note-edit-problem';
+    problem.hidden = true;
+    const body = el('div', 'note-body');
+    body.append(label, box, meta, problem);
+    row.append(el('span', 'note-no', String(at + 1)), body);
+    return row;
+  }
+
+  // Draws the whole section: the cards, the count, and what a new bot or an empty list says.
+  function paintMemory() {
+    const isNew = memory.id === null;
+    const list = $('#bot-notes');
+    list.textContent = '';
+    memory.notes.forEach((text, at) => list.appendChild(memory.editing === at ? editRow(at) : noteRow(text, at)));
+    const empty = $('#bot-memory-empty');
+    empty.hidden = !isNew && memory.notes.length > 0;
+    empty.textContent = isNew
+      ? 'A new bot has no notes yet. Create it first, then you can add notes here.'
+      : 'Add one below, or ask the bot to remember something in a chat.';
+    $('#bot-memory-count').textContent = isNew ? '' : ME.countLine(memory.notes.length);
+    $('#bot-note-add').hidden = isNew;
+    $('#bot-forget').hidden = isNew || memory.notes.length === 0; // nothing to forget, nothing to press
+    syncMemory();
+  }
+
+  // What changes with every key and every request, without drawing the cards again (a box being typed in keeps its
+  // place): the counters, the problem lines, and which buttons can be pressed.
+  function syncMemory() {
+    const busy = memory.busy;
+    const changing = memory.editing >= 0;
+    const add = $('#bot-note-new');
+    const typed = add.value;
+    const has = typed.trim() !== '';
+    const verdict = ME.check(typed, memory.notes, -1);
+    const count = ME.counter(typed);
+    const counter = $('#bot-note-counter');
+    counter.textContent = count.label;
+    counter.classList.toggle('over', count.over);
+    // A problem with the words typed is an error. With nothing typed, a full list is only said, in a plainer line.
+    const full = memory.id !== null && memory.notes.length >= ME.MAX_NOTES;
+    const say = has ? verdict.problem : full ? ME.fullLine() : '';
+    const problem = $('#bot-note-problem');
+    problem.hidden = !say;
+    problem.textContent = say;
+    problem.classList.toggle('err', has);
+    add.setAttribute('aria-invalid', has && verdict.problem ? 'true' : 'false');
+    $('#bot-note-add-btn').disabled = busy || !has || !!verdict.problem;
+    const box = $('#bot-note-edit');
+    if (changing && box) {
+      const now = ME.check(box.value, memory.notes, memory.editing);
+      const size = ME.counter(box.value);
+      const label = $('#bot-note-edit-counter');
+      label.textContent = size.label;
+      label.classList.toggle('over', size.over);
+      const line = $('#bot-note-edit-problem');
+      line.hidden = !now.problem;
+      line.textContent = now.problem;
+      box.setAttribute('aria-invalid', now.problem ? 'true' : 'false');
+      $('#bot-notes [data-do="save"]').disabled = busy || !!now.problem;
+      $('#bot-notes [data-do="cancel"]').disabled = busy;
+    }
+    // One note is changed at a time, so the other cards wait: Edit and Delete would move the places under it.
+    for (const button of document.querySelectorAll('#bot-notes [data-do="edit"], #bot-notes [data-do="delete"]')) {
+      button.disabled = busy || changing;
+    }
+    $('#bot-forget').disabled = busy || changing || memory.notes.length === 0;
+  }
+
+  function focusNote(at, what) {
+    const button = document.querySelector('#bot-notes .bot-note[data-at="' + at + '"] [data-do="' + what + '"]');
+    if (button && !button.disabled) button.focus();
+  }
+
+  // Sends one change to the engine. Returns 'done' when it went through, 'stale' when the notes were not what the person
+  // saw (the engine's list is shown and nothing was changed), 'refused' when the engine said no (its own words are shown)
+  // and 'failed' for anything else. endsEdit closes the note's box when the change goes through.
+  async function changeMemory(body, doneLine, endsEdit) {
+    const id = memory.id;
+    if (!id || memory.busy) return 'failed';
+    memory.busy = true;
+    syncMemory();
+    try {
+      const data = await api('/api/bots/' + id + '/notes', 'POST', body);
+      memory.busy = false;
+      if (memory.id !== id) {
+        setBotNotes(id, ME.tidyList(data.notes));
+        return 'done';
+      }
+      if (endsEdit) {
+        memory.editing = -1;
+        memory.draft = '';
+        memory.was = '';
+      }
+      takeNotes(data.notes);
+      memoryLine(doneLine, 'ok');
+      return 'done';
     } catch (err) {
-      if (forget) forget.disabled = false;
-      setNote('#bot-msg', err.status === 404 ? 'That bot no longer exists.' : err.message, 'err');
+      memory.busy = false;
+      if (memory.id !== id) return 'failed';
+      if (err.status === 409 && err.data && Array.isArray(err.data.notes)) {
+        const moved = takeNotes(err.data.notes);
+        memoryLine(moved ? MEMORY_MOVED[moved] : MEMORY_STALE, 'err');
+        return 'stale';
+      }
+      syncMemory();
+      if (err.status === 404) {
+        memoryLine('That bot no longer exists.', 'err');
+        return 'failed';
+      }
+      memoryLine(err.message, 'err');
+      if (err.status === 400) {
+        refreshMemory(id); // a refusal may be because the notes just changed: show them as they are
+        return 'refused';
+      }
+      return 'failed';
+    }
+  }
+
+  async function addNote() {
+    const box = $('#bot-note-new');
+    const id = memory.id;
+    if (!id || memory.busy || !box.value.trim()) return;
+    const verdict = ME.check(box.value, memory.notes, -1);
+    if (verdict.problem) {
+      syncMemory(); // the problem line says what is wrong, and the words stay in the box
+      return;
+    }
+    const result = await changeMemory(ME.addBody(verdict.text), 'Note added.', false);
+    if (result === 'done' && memory.id === id) {
+      box.value = '';
+      syncMemory();
+      box.focus();
+      box.scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  function startNoteEdit(at) {
+    if (memory.busy || memory.editing >= 0 || at < 0 || at >= memory.notes.length) return;
+    memory.editing = at;
+    memory.was = memory.notes[at];
+    memory.draft = memory.notes[at];
+    memoryLine('');
+    paintMemory();
+    const box = $('#bot-note-edit');
+    box.focus();
+    box.setSelectionRange(box.value.length, box.value.length);
+    box.scrollIntoView({ block: 'nearest' });
+  }
+
+  function stopNoteEdit() {
+    const at = memory.editing;
+    memory.editing = -1;
+    memory.draft = '';
+    memory.was = '';
+    memoryLine('');
+    paintMemory();
+    focusNote(at, 'edit');
+  }
+
+  async function saveNoteEdit() {
+    const at = memory.editing;
+    const box = $('#bot-note-edit');
+    const id = memory.id;
+    if (at < 0 || !box || memory.busy) return;
+    const verdict = ME.check(box.value, memory.notes, at);
+    if (verdict.problem) {
+      syncMemory();
+      return;
+    }
+    if (verdict.text === memory.was) {
+      stopNoteEdit(); // the same words: there is nothing to save
+      return;
+    }
+    const result = await changeMemory(ME.editBody(at, memory.was, verdict.text), 'Note changed.', true);
+    if (result === 'done' && memory.id === id) focusNote(at, 'edit');
+  }
+
+  async function deleteNote(at) {
+    const was = memory.notes[at];
+    const id = memory.id;
+    if (!id || memory.busy || memory.editing >= 0 || was === undefined) return;
+    const ok = await confirmBox('Delete the note "' + shortText(was, 80) + '"? The bot will not read it any more.', 'Delete');
+    if (memory.id !== id) return;
+    if (!ok) {
+      focusNote(at, 'delete');
+      return;
+    }
+    const result = await changeMemory(ME.removeBody(at, was), 'Note deleted.', false);
+    if (result === 'done' && memory.id === id) $('#bot-note-new').focus();
+  }
+
+  // Forgets all the notes. The bot keeps its name and its chats. The person is asked first.
+  async function forgetNotes() {
+    const id = memory.id;
+    if (!id || memory.busy || memory.editing >= 0) return;
+    const ok = await confirmBox('Forget what this bot has noted? The bot keeps its name and its chats.', 'Forget all');
+    if (!ok || memory.id !== id) return;
+    memory.busy = true;
+    syncMemory();
+    try {
+      await api('/api/bots/' + id + '/forget', 'POST', {});
+      memory.busy = false;
+      takeNotes([]);
+      memoryLine('The notes were forgotten.', 'ok');
+      if (memory.id === id) $('#bot-note-new').focus(); // the button that was pressed is gone now
+    } catch (err) {
+      memory.busy = false;
+      syncMemory();
+      memoryLine(err.status === 404 ? 'That bot no longer exists.' : err.message, 'err');
+    }
+  }
+
+  // Words typed for a note and not yet added or saved. Save for the whole bot would leave them behind, so it stops and says
+  // so instead. Returns { box, line } for the box that has them, or null when nothing is waiting.
+  function pendingNote() {
+    if (memory.id === null) return null;
+    const edit = $('#bot-note-edit');
+    if (memory.editing >= 0 && edit && ME.cleanNote(edit.value) !== memory.was) {
+      return { box: edit, line: 'You are changing note ' + (memory.editing + 1) + '. Press Save or Cancel on it first.' };
+    }
+    const add = $('#bot-note-new');
+    if (ME.cleanNote(add.value) !== '') {
+      return { box: add, line: 'You typed a note but did not add it. Press Add note, or clear the box.' };
+    }
+    return null;
+  }
+
+  function onNoteClick(event) {
+    const button = event.target.closest('button[data-do]');
+    const row = button ? button.closest('.bot-note') : null;
+    if (!button || !row || button.disabled) return;
+    const at = Number(row.dataset.at);
+    const what = button.dataset.do;
+    if (what === 'edit') startNoteEdit(at);
+    else if (what === 'delete') deleteNote(at);
+    else if (what === 'save') saveNoteEdit();
+    else if (what === 'cancel') stopNoteEdit();
+  }
+
+  // A key typed in either kind of box: what is shown follows it, and what was said about the last change goes.
+  function onMemoryInput(event) {
+    const id = event.target.id;
+    if (id === 'bot-note-edit') memory.draft = event.target.value;
+    else if (id !== 'bot-note-new') return;
+    memoryLine('');
+    syncMemory();
+  }
+
+  // Enter adds the note or saves the change (Shift+Enter makes a new line, which the engine turns into a space). Escape
+  // in a note's box cancels the change, and in the box for a new note clears it. Only an Escape with nothing to clear
+  // goes on to close the editor, so a stray Escape does not take typed words with it.
+  function onMemoryKey(event) {
+    const box = event.target;
+    if (!box || box.tagName !== 'TEXTAREA') return;
+    const adding = box.id === 'bot-note-new';
+    if (!adding && box.id !== 'bot-note-edit') return;
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      if (adding) addNote();
+      else saveNoteEdit();
+    } else if (event.key === 'Escape' && (!adding || box.value !== '')) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (adding) {
+        box.value = '';
+        memoryLine('');
+        syncMemory();
+      } else {
+        stopNoteEdit();
+      }
     }
   }
 
@@ -3178,6 +3531,13 @@
       return;
     }
     body.starters = starters.list;
+    const waiting = pendingNote();
+    if (waiting) {
+      pendingLine = waiting.line;
+      setNote('#bot-msg', waiting.line, 'err');
+      waiting.box.focus();
+      return;
+    }
     // The Console settings go with every save, new bots too. With the switch on, both choices must be made first.
     const consoleSent = consoleBody();
     if (consoleSent) body.consoleAgent = consoleSent;
@@ -4302,6 +4662,10 @@
     listen('#botConsoleOn', 'change', syncConsoleControls);
     listen('#botConsoleFind', 'click', findConsole);
     listen('#bot-forget', 'click', forgetNotes);
+    listen('#bot-notes', 'click', onNoteClick);
+    listen('#bot-memory', 'input', onMemoryInput);
+    listen('#bot-memory', 'keydown', onMemoryKey);
+    listen('#bot-note-add-btn', 'click', addNote);
 
     // Escape closes the thing on top.
     document.addEventListener('keydown', (event) => {

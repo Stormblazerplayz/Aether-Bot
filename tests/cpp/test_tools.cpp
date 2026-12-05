@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <initializer_list>
 #include <optional>
 #include <string>
 #include <vector>
@@ -245,6 +246,196 @@ static void test_bot_notes() {
     CHECK(bot_notes(Json::object()).empty());
 }
 
+// ---- notes changed by a person (the Memory manager)
+
+static Json body_of(const std::string& text) {
+    Json out;
+    CHECK(Json::parse(text, out));
+    return out;
+}
+
+static Json note_body(const std::string& change, const std::string& text) {
+    Json body = Json::object();
+    body.set("change", change);
+    body.set("text", text);
+    return body;
+}
+
+// What reading a request body says: empty when it reads fine. change holds what was read.
+static std::string note_problem(const Json& body, NoteChange& change) { return read_note_change(body, change); }
+static std::string note_problem(const std::string& body, NoteChange& change) {
+    return read_note_change(body_of(body), change);
+}
+// A quoted piece of text is text, not a Json value: without this the call is ambiguous.
+static std::string note_problem(const char* body, NoteChange& change) {
+    return note_problem(std::string(body), change);
+}
+
+// A change that must read fine.
+static NoteChange note_change(const std::string& body) {
+    NoteChange change;
+    CHECK(note_problem(body, change).empty());
+    return change;
+}
+
+static std::string repeated(const std::string& unit, size_t times) {
+    std::string out;
+    for (size_t i = 0; i < times; ++i) out += unit;
+    return out;
+}
+
+static std::vector<std::string> notes_of(std::initializer_list<const char*> items) {
+    std::vector<std::string> out;
+    for (const char* item : items) out.push_back(item);
+    return out;
+}
+
+static void test_note_change_reading() {
+    NoteChange c;
+    // Add: the words are cleaned the way notes are kept (spaces collapsed, hidden characters dropped).
+    CHECK(note_problem(R"({"change":"add","text":"  Likes   short\nanswers  "})", c).empty());
+    CHECK(c.kind == NoteChangeKind::Add && c.text == "Likes short answers");
+    CHECK(note_problem(R"({"change":"add","text":"a\u200bb\u0001c"})", c).empty() && c.text == "abc");
+    CHECK(note_problem(R"({"change":"add","text":"a","index":-5,"was":7})", c).empty());  // an add reads no place
+    CHECK(c.index == 0 && c.was.empty());
+    CHECK(note_problem(note_body("add", "\xE2\x9C\x93"), c).empty());  // a tick alone is words: it is not ASCII
+
+    // The longest note is 200 characters, counted as characters and not bytes, after spaces are collapsed. One more
+    // is refused, never cut.
+    const std::string too_long = "A note can have 200 characters at most. This one has 201.";
+    CHECK(note_problem(note_body("add", std::string(200, 'x')), c).empty() && utf8_count(c.text) == 200);
+    CHECK(note_problem(note_body("add", std::string(201, 'x')), c) == too_long);
+    CHECK(note_problem(note_body("add", repeated("\xC3\xA9", 200)), c).empty() && c.text.size() == 400);
+    CHECK(note_problem(note_body("add", repeated("\xC3\xA9", 201)), c) == too_long);
+    CHECK(note_problem(note_body("add", repeated("\xF0\x9F\x9A\x80", 200)), c).empty());
+    CHECK(note_problem(note_body("add", repeated("\xF0\x9F\x9A\x80", 201)), c) == too_long);
+    CHECK(note_problem(note_body("add", std::string(150, 'x') + std::string(100, ' ') + std::string(40, 'y')), c)
+              .empty() &&
+          utf8_count(c.text) == 191);
+    CHECK(note_problem(note_body("add", std::string(250, 'x')), c) ==
+          "A note can have 200 characters at most. This one has 250.");
+
+    // What to do must be said in exactly these words.
+    const std::string say = "Say what to do with the notes: add, edit or remove.";
+    CHECK(note_problem("{}", c) == say);
+    CHECK(note_problem(R"({"change":"nope","text":"a"})", c) == say);
+    CHECK(note_problem(R"({"change":"ADD","text":"a"})", c) == say);
+    CHECK(note_problem(R"({"change":5})", c) == say);
+    CHECK(note_problem(R"({"change":null})", c) == say);
+
+    // The words must be text with some words in it.
+    CHECK(note_problem(R"({"change":"add"})", c) == "A note must be text.");
+    CHECK(note_problem(R"({"change":"add","text":5})", c) == "A note must be text.");
+    CHECK(note_problem(R"({"change":"add","text":null})", c) == "A note must be text.");
+    CHECK(note_problem(R"({"change":"edit","index":0,"was":"a"})", c) == "A note must be text.");
+    for (const std::string empty : {"\"\"", "\"   \"", "\"...\"", "\"\\\"'`\"", "\"\\u200b\"", "\"- * _\""}) {
+        CHECK(note_problem("{\"change\":\"add\",\"text\":" + empty + "}", c) == "A note needs some words in it.");
+    }
+    // The words are checked before the place is.
+    CHECK(note_problem(R"({"change":"edit","text":"...","index":-1})", c) == "A note needs some words in it.");
+
+    // Edit and remove name a note by its place, counting from 0, and send the words they saw there.
+    const std::string which = "Say which note, counting from 0.";
+    for (const std::string bad : {"", ",\"index\":-1", ",\"index\":1.5", ",\"index\":\"1\"", ",\"index\":null",
+                                  ",\"index\":true", ",\"index\":1000", ",\"index\":1e+20"}) {
+        CHECK(note_problem("{\"change\":\"remove\",\"was\":\"a\"" + bad + "}", c) == which);
+    }
+    CHECK(note_problem(R"({"change":"remove","index":0,"was":"a"})", c).empty() && c.index == 0);
+    CHECK(note_problem(R"({"change":"remove","index":999,"was":"a"})", c).empty() && c.index == 999);
+    CHECK(note_problem(R"({"change":"remove","index":2.0,"was":"a"})", c).empty() && c.index == 2);
+    const std::string seen = "Send the words the note had when you saw it.";
+    CHECK(note_problem(R"({"change":"remove","index":0})", c) == seen);
+    CHECK(note_problem(R"({"change":"remove","index":0,"was":3})", c) == seen);
+    CHECK(note_problem(R"({"change":"edit","index":0,"text":"x"})", c) == seen);
+    CHECK(note_problem(R"({"change":"remove","index":3,"was":"  old   note ","text":"ignored"})", c).empty());
+    CHECK(c.kind == NoteChangeKind::Remove && c.index == 3 && c.was == "old note" && c.text.empty());
+    CHECK(note_problem(R"({"change":"edit","index":1,"was":"old note","text":" new  words "})", c).empty());
+    CHECK(c.kind == NoteChangeKind::Edit && c.index == 1 && c.was == "old note" && c.text == "new words");
+}
+
+static void test_note_change_applying() {
+    std::string why;
+    const std::string full = "The notes are full (30 of 30). Delete one first.";
+
+    // Add puts the note last. A repeat (another letter case, other spacing) and a 31st note are refused.
+    std::vector<std::string> notes;
+    CHECK(apply_note_change(notes, note_change(R"({"change":"add","text":"Likes short answers"})"), why) ==
+          NoteOutcome::Done);
+    CHECK(notes == notes_of({"Likes short answers"}) && why.empty());
+    CHECK(apply_note_change(notes, note_change(R"({"change":"add","text":"  likes   SHORT answers "})"), why) ==
+          NoteOutcome::Refused);
+    CHECK(why == "That note is already there." && notes == notes_of({"Likes short answers"}));
+    CHECK(apply_note_change(notes, note_change(R"({"change":"add","text":"Likes short answers too"})"), why) ==
+          NoteOutcome::Done);
+    CHECK(notes == notes_of({"Likes short answers", "Likes short answers too"}) && why.empty());
+
+    notes.clear();
+    for (int n = 1; n <= 29; ++n) notes.push_back("note " + std::to_string(n));
+    CHECK(apply_note_change(notes, note_change(R"({"change":"add","text":"the thirtieth"})"), why) ==
+          NoteOutcome::Done);
+    CHECK(notes.size() == 30 && notes[29] == "the thirtieth");
+    CHECK(apply_note_change(notes, note_change(R"({"change":"add","text":"one too many"})"), why) ==
+          NoteOutcome::Refused);
+    CHECK(why == full && notes.size() == 30 && notes[29] == "the thirtieth");
+    // Full is said before a repeat is.
+    CHECK(apply_note_change(notes, note_change(R"({"change":"add","text":"NOTE 1"})"), why) == NoteOutcome::Refused);
+    CHECK(why == full && notes.size() == 30);
+    // Taking one away makes room, and the others keep their order.
+    CHECK(apply_note_change(notes, note_change(R"({"change":"remove","index":0,"was":"note 1"})"), why) ==
+          NoteOutcome::Done);
+    CHECK(notes.size() == 29 && notes[0] == "note 2" && notes[28] == "the thirtieth" && why.empty());
+    CHECK(apply_note_change(notes, note_change(R"({"change":"add","text":"one more"})"), why) == NoteOutcome::Done);
+    CHECK(notes.size() == 30 && notes[29] == "one more");
+
+    // Edit replaces the note at that place, if it still says what the person saw.
+    notes = notes_of({"alpha", "beta", "gamma"});
+    CHECK(apply_note_change(notes, note_change(R"({"change":"edit","index":1,"was":"beta","text":"Beta, changed"})"),
+                            why) == NoteOutcome::Done);
+    CHECK(notes == notes_of({"alpha", "Beta, changed", "gamma"}) && why.empty());
+    const std::string changed = "The notes changed since you looked at them.";
+    CHECK(apply_note_change(notes, note_change(R"({"change":"edit","index":1,"was":"beta","text":"x"})"), why) ==
+          NoteOutcome::Changed);  // the place holds other words now
+    CHECK(why == changed && notes == notes_of({"alpha", "Beta, changed", "gamma"}));
+    CHECK(apply_note_change(notes, note_change(R"({"change":"edit","index":3,"was":"gamma","text":"x"})"), why) ==
+          NoteOutcome::Changed);  // there is no fourth note
+    CHECK(why == changed);
+    CHECK(apply_note_change(notes, note_change(R"({"change":"edit","index":0,"was":"  ALPHA ","text":"x"})"), why) ==
+          NoteOutcome::Changed);  // the same words in another letter case are not what was seen
+    CHECK(notes == notes_of({"alpha", "Beta, changed", "gamma"}));
+    // A note cannot become another note's words, but it can change its own case and spacing, or stay as it is.
+    CHECK(apply_note_change(notes, note_change(R"({"change":"edit","index":2,"was":"gamma","text":"ALPHA"})"), why) ==
+          NoteOutcome::Refused);
+    CHECK(why == "Another note already says that." && notes == notes_of({"alpha", "Beta, changed", "gamma"}));
+    CHECK(apply_note_change(notes, note_change(R"({"change":"edit","index":0,"was":"alpha","text":"ALPHA  one"})"),
+                            why) == NoteOutcome::Done);
+    CHECK(notes[0] == "ALPHA one" && why.empty());
+    CHECK(apply_note_change(notes, note_change(R"({"change":"edit","index":0,"was":"ALPHA one","text":"alpha ONE"})"),
+                            why) == NoteOutcome::Done);
+    CHECK(notes[0] == "alpha ONE");
+    CHECK(apply_note_change(notes, note_change(R"({"change":"edit","index":2,"was":"gamma","text":"gamma"})"), why) ==
+          NoteOutcome::Done);
+    CHECK(notes == notes_of({"alpha ONE", "Beta, changed", "gamma"}));
+
+    // Remove takes out the note at that place, if it still says what the person saw.
+    notes = notes_of({"alpha", "beta", "gamma"});
+    CHECK(apply_note_change(notes, note_change(R"({"change":"remove","index":1,"was":"beta"})"), why) ==
+          NoteOutcome::Done);
+    CHECK(notes == notes_of({"alpha", "gamma"}) && why.empty());
+    CHECK(apply_note_change(notes, note_change(R"({"change":"remove","index":1,"was":"beta"})"), why) ==
+          NoteOutcome::Changed);  // beta is gone: the place holds gamma
+    CHECK(why == changed && notes == notes_of({"alpha", "gamma"}));
+    CHECK(apply_note_change(notes, note_change(R"({"change":"remove","index":2,"was":"gamma"})"), why) ==
+          NoteOutcome::Changed);  // there is no third note
+    CHECK(apply_note_change(notes, note_change(R"({"change":"remove","index":1,"was":"gamma"})"), why) ==
+          NoteOutcome::Done);
+    CHECK(apply_note_change(notes, note_change(R"({"change":"remove","index":0,"was":"alpha"})"), why) ==
+          NoteOutcome::Done);
+    CHECK(notes.empty());
+    CHECK(apply_note_change(notes, note_change(R"({"change":"remove","index":0,"was":"alpha"})"), why) ==
+          NoteOutcome::Changed);  // nothing is left to take out
+    CHECK(why == changed && notes.empty());
+}
+
 static void test_workspace_files(const fs::path& dir) {
     const fs::path ws = dir / "listing";
     std::error_code ec;
@@ -454,6 +645,8 @@ void test_tools() {
     test_hand_off_blocks();
     test_render_and_instructions();
     test_bot_notes();
+    test_note_change_reading();
+    test_note_change_applying();
     test_workspace_files(dir);
     test_tool_runs(dir);
     test_test_runs(dir);

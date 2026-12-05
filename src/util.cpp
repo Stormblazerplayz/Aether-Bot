@@ -162,6 +162,22 @@ std::string collapse_spaces(std::string_view s) {
     return out;
 }
 
+std::string same_words(std::string_view text) {
+    std::string out = collapse_spaces(text);
+    for (char& c : out) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return out;
+}
+
+bool has_words(std::string_view text) {
+    for (char c : text) {
+        const unsigned char u = static_cast<unsigned char>(c);
+        if ((u >= '0' && u <= '9') || (u >= 'A' && u <= 'Z') || (u >= 'a' && u <= 'z') || u >= 0x80) return true;
+    }
+    return false;
+}
+
 static char lower_ascii(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
 
 size_t find_ci(std::string_view hay, std::string_view needle, size_t from) {

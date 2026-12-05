@@ -1885,6 +1885,473 @@ async function main() {
     }
 
 
+    // ---- Memory: the notes a bot keeps are listed in its editor, where a person can add, change and delete them
+    {
+      const NEW_LINE = 'A new bot has no notes yet. Create it first, then you can add notes here.';
+      const EMPTY_LINE = 'Add one below, or ask the bot to remember something in a chat.';
+      const FULL_LINE = 'The notes are full (30 of 30). Delete one first.';
+      const REPEAT_LINE = 'That note is already there.';
+      const MOVED_LINE = 'That note changed while you were changing it. Your words are still in the box: save them to replace it, or cancel.';
+      const GONE_LINE = 'That note was removed while you were changing it. Your words are in the box for a new note.';
+      const STALE_LINE = 'The notes changed since you looked at them, so nothing was changed. Here they are as they are now.';
+      const WAITING_NEW = 'You typed a note but did not add it. Press Add note, or clear the box.';
+      const COMBINED = 'Draft idea Brand new words'; // what was already in the box for a new note, then the words of a note that vanished
+      const notesOf = async (id) => (await get('/api/bots/' + id + '/notes')).notes;
+      const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+      // What the editor shows: the words on each card, in order.
+      const cards = () => page.eval('[...document.querySelectorAll("#bot-notes .bot-note .note-text")].map((p) => p.textContent)');
+      const numbers = () => page.eval('[...document.querySelectorAll("#bot-notes .note-no")].map((n) => n.textContent).join()');
+      const card = (at, what) => '#bot-notes .bot-note[data-at="' + at + '"] [data-do="' + what + '"]';
+      const openEditor = async (opener) => {
+        await page.click(opener || '#panel-edit');
+        await page.waitFor('!' + $('#bot-editor') + '.hidden');
+        await sleep(450); // the card finishes sliding in
+      };
+      const closeEditor = async () => {
+        await page.click('#bot-editor [data-close]');
+        await page.waitFor($('#bot-editor') + '.hidden');
+      };
+      const onIt = (selector) => 'document.activeElement === ' + $(selector);
+      const showMemory = () => page.eval($('#bot-memory') + '.scrollIntoView({ block: "start" })');
+      const askConfirm = () => page.waitFor('!' + $('#confirm') + '.hidden');
+
+      // ---- a new bot has no notes to show yet
+      await page.waitFor($('#toast') + '.hidden', 6000);
+      await page.click('#new-bot');
+      await page.waitFor('!' + $('#bot-editor') + '.hidden');
+      await sleep(450);
+      check('a new bot\'s editor has a Memory part, which says notes come after the bot is made: no box to add one and no Forget all', await page.eval(
+        '!' + $('#bot-memory') + '.hidden && ' + textOf('#bot-memory-title') + ' === "Memory" && ' +
+        $('#bot-memory') + '.getAttribute("aria-labelledby") === "bot-memory-title" && ' +
+        $('#bot-memory-status') + '.getAttribute("role") === "status" && ' + $('#bot-memory-status') + '.getAttribute("aria-live") === "polite" && ' +
+        '!' + $('#bot-memory-empty') + '.hidden && ' + textOf('#bot-memory-empty') + ' === ' + JSON.stringify(NEW_LINE) + ' && ' +
+        $('#bot-note-add') + '.hidden && ' + $('#bot-forget') + '.hidden && ' + textOf('#bot-memory-count') + ' === "" && ' +
+        count('#bot-notes .bot-note') + ' === 0'));
+      await page.type('#bot-name', 'Memory pal');
+      await page.click('#bot-save');
+      await page.waitFor($('#bot-editor') + '.hidden');
+      await settleIntro(page);
+      const pal = (await get('/api/state')).bots.find((b) => b.name === 'Memory pal');
+      check('the bot is made, and it has no notes', !!pal && same(await notesOf(pal.id), []), pal);
+
+      // ---- a bot with no notes
+      await openEditor();
+      check('a bot with no notes says so beside the heading and in one plain line, and offers the box for a new note, with no Forget all', await page.eval(
+        '/reads them before every chat/.test(' + textOf('#bot-memory-hint') + ') && ' +
+        textOf('#bot-memory-count') + ' === "No notes yet" && !' + $('#bot-memory-empty') + '.hidden && ' +
+        textOf('#bot-memory-empty') + ' === ' + JSON.stringify(EMPTY_LINE) + ' && !' + $('#bot-note-add') + '.hidden && ' +
+        $('#bot-forget') + '.hidden && ' + count('#bot-notes .bot-note') + ' === 0'));
+      check('the box for a new note has its label, starts empty at 0 / 200, and Add note is off', await page.eval(
+        textOf('label[for="bot-note-new"]') + ' === "Add a note" && ' + $('#bot-note-new') + '.value === "" && ' +
+        textOf('#bot-note-counter') + ' === "0 / 200" && ' + $('#bot-note-add-btn') + '.disabled && ' + $('#bot-note-problem') + '.hidden && ' +
+        $('#bot-note-new') + '.getAttribute("aria-invalid") === "false"'));
+
+      const colour = (selector) => page.eval('getComputedStyle(' + $(selector) + ').color');
+      const edge = (selector) => page.eval('getComputedStyle(' + $(selector) + ').borderTopColor');
+      const calmCounter = await colour('#bot-note-counter');
+      const calmEdge = await edge('#bot-note-new');
+
+      // ---- the first note, typed with extra spaces and a line break
+      await page.type('#bot-note-new', '  Likes   short\nanswers  ');
+      check('the counter counts a note the way the engine keeps it, with spaces and the line break squeezed (19 / 200), and Add note turns on', await page.eval(
+        textOf('#bot-note-counter') + ' === "19 / 200" && !' + $('#bot-note-counter') + '.classList.contains("over") && !' +
+        $('#bot-note-add-btn') + '.disabled && ' + $('#bot-note-problem') + '.hidden'));
+      await page.enter();
+      await page.waitFor(count('#bot-notes .bot-note') + ' === 1');
+      check('Enter adds the note, tidied: one card in a numbered list, number 1, its words, and Edit and Delete named for it', await page.eval(
+        '(() => { const row = document.querySelector("#bot-notes .bot-note"); return row.tagName === "LI" && row.parentElement.tagName === "OL" && getComputedStyle(row.parentElement).listStyleType === "none" && ' +
+        'row.querySelector(".note-no").textContent === "1" && row.querySelector(".note-text").textContent === "Likes short answers" && ' +
+        'row.querySelector("[data-do=edit]").getAttribute("aria-label") === "Edit note 1" && ' +
+        'row.querySelector("[data-do=delete]").getAttribute("aria-label") === "Delete note 1"; })()'));
+      check('the box is emptied and keeps the focus for the next note, its counter is back to 0 / 200 with Add note off, and the line says "Note added."', await page.eval(
+        $('#bot-note-new') + '.value === "" && ' + onIt('#bot-note-new') + ' && ' + textOf('#bot-note-counter') + ' === "0 / 200" && ' +
+        $('#bot-note-add-btn') + '.disabled && ' + textOf('#bot-memory-status') + ' === "Note added." && ' +
+        $('#bot-memory-status') + '.classList.contains("ok")'));
+      check('the count says "1 of 30 notes", Forget all shows, the empty line goes, and the engine has the same one note', await page.eval(
+        textOf('#bot-memory-count') + ' === "1 of 30 notes" && !' + $('#bot-forget') + '.hidden && !' + $('#bot-forget') + '.disabled && ' +
+        $('#bot-memory-empty') + '.hidden') && same(await notesOf(pal.id), ['Likes short answers']));
+
+      // ---- what is wrong with a note is said while it is typed, in the engine's own words
+      await page.type('#bot-note-new', 'likes SHORT answers');
+      check('a note that is already there is told at once, in red: Add note stays off, the words stay in the box, and the line about the last change is gone', await page.eval(
+        textOf('#bot-memory-status') + ' === "" && !' + $('#bot-note-problem') + '.hidden && ' + textOf('#bot-note-problem') + ' === ' + JSON.stringify(REPEAT_LINE) + ' && ' +
+        $('#bot-note-problem') + '.classList.contains("err") && ' + $('#bot-note-new') + '.getAttribute("aria-invalid") === "true" && ' +
+        $('#bot-note-add-btn') + '.disabled && ' + $('#bot-note-new') + '.value === "likes SHORT answers"'));
+      await sleep(300);
+      check('a note with a problem has an edge on its box that a calm box does not', (await edge('#bot-note-new')) !== calmEdge);
+      await page.enter();
+      await sleep(250);
+      check('Enter does nothing with it: one card, one note in the engine, the words are still there, and no try is told', same(await cards(), ['Likes short answers']) &&
+        same(await notesOf(pal.id), ['Likes short answers']) && await page.eval($('#bot-note-new') + '.value === "likes SHORT answers" && ' + textOf('#bot-memory-status') + ' === ""'));
+      await page.type('#bot-note-new', 'a'.repeat(201));
+      check('a note of 201 characters is too long: the counter goes red and says 201 / 200, and the line gives the number', await page.eval(
+        textOf('#bot-note-counter') + ' === "201 / 200" && ' + $('#bot-note-counter') + '.classList.contains("over") && ' +
+        textOf('#bot-note-problem') + ' === "A note can have 200 characters at most. This one has 201." && ' + $('#bot-note-add-btn') + '.disabled'));
+      await sleep(300);
+      check('the counter changes colour when the note is too long', (await colour('#bot-note-counter')) !== calmCounter);
+      await page.type('#bot-note-new', 'a'.repeat(200));
+      check('one of exactly 200 is fine: the counter says 200 / 200 and Add note is on', await page.eval(
+        textOf('#bot-note-counter') + ' === "200 / 200" && !' + $('#bot-note-counter') + '.classList.contains("over") && ' +
+        $('#bot-note-problem') + '.hidden && !' + $('#bot-note-add-btn') + '.disabled'));
+      await page.type('#bot-note-new', 'a'.repeat(1100));
+      check('a box stops taking words at 1000 characters, as a safety stop, and the counter and the line still say what is wrong', await page.eval(
+        $('#bot-note-new') + '.value.length === 1000 && ' + textOf('#bot-note-counter') + ' === "1000 / 200" && ' +
+        textOf('#bot-note-problem') + ' === "A note can have 200 characters at most. This one has 1000." && ' + $('#bot-note-add-btn') + '.disabled'));
+      await page.type('#bot-note-new', '!!!');
+      check('marks with no words in them are told: "A note needs some words in it."', await page.eval(
+        textOf('#bot-note-problem') + ' === "A note needs some words in it." && ' + $('#bot-note-add-btn') + '.disabled'));
+      await page.escape();
+      check('Escape in a box with words clears it and leaves the editor open', await page.eval(
+        $('#bot-note-new') + '.value === "" && !' + $('#bot-editor') + '.hidden && ' + $('#bot-note-problem') + '.hidden && ' +
+        textOf('#bot-note-counter') + ' === "0 / 200"'));
+      await page.escape();
+      check('another Escape, with nothing to clear, closes the editor', await page.eval($('#bot-editor') + '.hidden'));
+      await openEditor();
+      await page.type('#bot-note-new', 'Words left in the box');
+      await closeEditor();
+      // The first picture of an editor opened again is drawn at once from what this page knows, before the engine is asked.
+      const firstPicture = await page.eval('(() => { ' + $('#panel-edit') + '.click(); return [...document.querySelectorAll("#bot-notes .bot-note .note-text")].map((p) => p.textContent); })()');
+      await page.waitFor('!' + $('#bot-editor') + '.hidden');
+      await sleep(450);
+      check('the first picture of an editor opened again already has the notes as they are now, before the engine is asked again', same(firstPicture, ['Likes short answers']), firstPicture);
+      check('an editor opened again starts clean: an empty box at 0 / 200 with Add note off, and the notes as the engine has them', await page.eval(
+        $('#bot-note-new') + '.value === "" && ' + textOf('#bot-note-counter') + ' === "0 / 200" && ' + $('#bot-note-add-btn') + '.disabled && ' +
+        $('#bot-note-problem') + '.hidden') && same(await cards(), ['Likes short answers']));
+      // An Enter that only settles a word typed with an input method (isComposing) is not "add".
+      await page.type('#bot-note-new', 'Still typing this');
+      const composing = await page.eval(`(() => { const box = document.querySelector('#bot-note-new');
+        const press = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, isComposing: true });
+        box.dispatchEvent(press); return press.defaultPrevented; })()`);
+      await sleep(250);
+      check('an Enter that only settles a word typed with an input method adds nothing and is left alone', composing === false &&
+        same(await cards(), ['Likes short answers']) && same(await notesOf(pal.id), ['Likes short answers']) &&
+        await page.eval($('#bot-note-new') + '.value === "Still typing this"'));
+
+      // ---- three more notes: Enter, a line break with Shift+Enter, and the button
+      await page.type('#bot-note-new', 'Is learning fractions and loves pizza examples');
+      await page.enter();
+      await page.waitFor(count('#bot-notes .bot-note') + ' === 2');
+      await page.type('#bot-note-new', 'Do not use big words');
+      await page.enter();
+      await page.waitFor(count('#bot-notes .bot-note') + ' === 3');
+      await page.type('#bot-note-new', 'Wants ');
+      const shiftEnter = (type) => page.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: 8, text: type === 'keyDown' ? '\r' : undefined });
+      await shiftEnter('keyDown');
+      await shiftEnter('keyUp');
+      await page.send('Input.insertText', { text: 'examples' });
+      check('Shift+Enter makes a new line in the box and adds nothing, and the counter still counts the engine\'s way (14 / 200)', await page.eval(
+        $('#bot-note-new') + '.value === "Wants \\nexamples" && ' + textOf('#bot-note-counter') + ' === "14 / 200"') && (await cards()).length === 3);
+      await page.eval($('#bot-note-add-btn') + '.focus()'); // the way the button is reached with the keyboard
+      await page.click('#bot-note-add-btn');
+      await page.waitFor(count('#bot-notes .bot-note') + ' === 4');
+      const four = ['Likes short answers', 'Is learning fractions and loves pizza examples', 'Do not use big words', 'Wants examples'];
+      check('the Add note button adds it as one line of words: four cards, "4 of 30 notes", the engine has the same four, and the box has the focus back', same(await cards(), four) &&
+        same(await notesOf(pal.id), four) && (await page.eval(textOf('#bot-memory-count'))) === '4 of 30 notes' && (await numbers()) === '1,2,3,4' &&
+        (await page.eval(onIt('#bot-note-new'))));
+      check('Forget all and Delete are marked as the risky buttons: their colour is not the colour of Edit', await page.eval(
+        '(() => { const c = (s) => getComputedStyle(document.querySelector(s)).color; const edit = c("#bot-notes [data-do=edit]"); ' +
+        'return c("#bot-forget") !== edit && c("#bot-notes [data-do=delete]") !== edit; })()'));
+      await showMemory();
+      await page.shot('memory');
+
+      // ---- changing a note
+      await page.click(card(1, 'edit'));
+      check('Edit turns that card into a box with its words, the cursor at the end, its number, its own counter (46 / 200), Save and Cancel', await page.eval(
+        '(() => { const box = document.querySelector("#bot-note-edit"); return !!box && box.value === ' + JSON.stringify(four[1]) + ' && document.activeElement === box && ' +
+        'box.selectionStart === box.value.length && box.closest(".bot-note").dataset.at === "1" && ' +
+        'box.closest(".bot-note").querySelector(".note-no").textContent === "2" && ' +
+        'document.querySelector("#bot-note-edit-counter").textContent === "46 / 200" && ' +
+        '!!document.querySelector("#bot-notes [data-do=save]") && !!document.querySelector("#bot-notes [data-do=cancel]") && ' +
+        'document.querySelector("label[for=bot-note-edit]").textContent === "Change note 2"; })()'));
+      check('while one note is open the other cards wait: their Edit and Delete are off, and so is Forget all', await page.eval(
+        count('#bot-notes .bot-note:not(.editing) button') + ' === 6 && [...document.querySelectorAll("#bot-notes .bot-note:not(.editing) button")].every((b) => b.disabled) && ' +
+        $('#bot-forget') + '.disabled'));
+      await page.type('#bot-note-edit', 'Is learning fractions');
+      check('typing in it moves its own counter (21 / 200), and with nothing wrong its line stays away and the box is not marked', await page.eval(
+        textOf('#bot-note-edit-counter') + ' === "21 / 200" && !' + $('#bot-notes [data-do="save"]') + '.disabled && ' + $('#bot-note-edit-problem') + '.hidden && ' +
+        textOf('#bot-note-edit-problem') + ' === "" && ' + $('#bot-note-edit') + '.getAttribute("aria-invalid") === "false"'));
+      await page.type('#bot-note-edit', 'b'.repeat(201));
+      check('a note being changed tells too many characters the same way: 201 / 200 in red, the line with the number, and Save off', await page.eval(
+        textOf('#bot-note-edit-counter') + ' === "201 / 200" && ' + $('#bot-note-edit-counter') + '.classList.contains("over") && ' +
+        textOf('#bot-note-edit-problem') + ' === "A note can have 200 characters at most. This one has 201." && ' + $('#bot-notes [data-do="save"]') + '.disabled'));
+      await page.type('#bot-note-edit', 'b'.repeat(1100));
+      check('and the box of a note being changed stops at 1000 characters too', await page.eval($('#bot-note-edit') + '.value.length === 1000'));
+      await page.type('#bot-note-edit', 'Is learning fractions');
+      await page.click('#bot-notes [data-do="save"]');
+      await page.waitFor('!' + $('#bot-note-edit'));
+      const edited = ['Likes short answers', 'Is learning fractions', 'Do not use big words', 'Wants examples'];
+      check('Save puts the new words in the same place, says "Note changed.", and gives the focus back to that card\'s Edit button', same(await cards(), edited) &&
+        same(await notesOf(pal.id), edited) && await page.eval(
+          textOf('#bot-memory-status') + ' === "Note changed." && document.activeElement === ' + $(card(1, 'edit')) + ' && ' +
+          '[...document.querySelectorAll("#bot-notes button")].every((b) => !b.disabled)'));
+      await page.click(card(2, 'edit'));
+      await page.type('#bot-note-edit', 'Something else');
+      await page.escape();
+      check('Escape in a note\'s box cancels the change: the card has its old words, Edit has the focus, the editor is open, and nothing was sent', same(await cards(), edited) &&
+        same(await notesOf(pal.id), edited) && await page.eval(
+          '!' + $('#bot-note-edit') + ' && document.activeElement === ' + $(card(2, 'edit')) + ' && !' + $('#bot-editor') + '.hidden'));
+      await page.click(card(2, 'edit'));
+      await page.type('#bot-note-edit', 'LIKES short ANSWERS');
+      check('a change into another note\'s words says "Another note already says that.", and Save is off', await page.eval(
+        '!' + $('#bot-note-edit-problem') + '.hidden && ' + textOf('#bot-note-edit-problem') + ' === "Another note already says that." && ' +
+        $('#bot-notes [data-do="save"]') + '.disabled && ' + $('#bot-note-edit') + '.getAttribute("aria-invalid") === "true"'));
+      await page.enter();
+      await sleep(250);
+      check('Enter in the box of a note being changed does nothing with a problem: the box stays open with the same words, no try is told, and the engine has the same notes',
+        same(await notesOf(pal.id), edited) && await page.eval($('#bot-note-edit') + '.value === "LIKES short ANSWERS" && ' + textOf('#bot-memory-status') + ' === ""'));
+      await page.type('#bot-note-edit', 'Do not use big words');
+      await page.enter();
+      await page.waitFor('!' + $('#bot-note-edit'));
+      check('Enter with the same words closes the box, changes nothing, and says nothing about it', same(await cards(), edited) && same(await notesOf(pal.id), edited) &&
+        (await page.eval(textOf('#bot-memory-status'))) === '');
+
+      // ---- a note that changes under the person (here the engine is changed by another request while the box is open)
+      await page.click(card(3, 'edit'));
+      await page.type('#bot-note-edit', 'Wants examples and jokes');
+      const moved = await post('/api/bots/' + pal.id + '/notes', { change: 'edit', index: 3, was: 'Wants examples', text: 'Wants pictures' });
+      check('(the other change goes through in the engine)', moved.ok === true && moved.notes[3] === 'Wants pictures', moved);
+      await page.click('#bot-notes [data-do="save"]');
+      await page.waitFor(textOf('#bot-memory-status') + ' === ' + JSON.stringify(MOVED_LINE));
+      check('a note that changed under the person is not overwritten: their words are still in the box, the line says what happened, and the engine keeps the other change', await page.eval(
+        $('#bot-note-edit') + '.value === "Wants examples and jokes" && ' + $('#bot-memory-status') + '.classList.contains("err")') &&
+        (await notesOf(pal.id))[3] === 'Wants pictures');
+      await page.click('#bot-notes [data-do="save"]');
+      await page.waitFor('!' + $('#bot-note-edit'));
+      const jokes = ['Likes short answers', 'Is learning fractions', 'Do not use big words', 'Wants examples and jokes'];
+      check('saving again, now they have been told, replaces it', same(await cards(), jokes) && same(await notesOf(pal.id), jokes));
+      await page.click(card(3, 'edit'));
+      await page.type('#bot-note-edit', 'Brand new words');
+      await page.type('#bot-note-new', 'Draft idea');
+      const removed = await post('/api/bots/' + pal.id + '/notes', { change: 'remove', index: 3, was: 'Wants examples and jokes' });
+      check('(the note is removed in the engine meanwhile)', removed.ok === true && removed.notes.length === 3, removed);
+      await page.click('#bot-notes [data-do="save"]');
+      await page.waitFor(textOf('#bot-memory-status') + ' === ' + JSON.stringify(GONE_LINE));
+      check('a note removed under the person: its box closes, three cards are left, and their words wait in the box for a new note, after the words already there', await page.eval(
+        '!' + $('#bot-note-edit') + ' && ' + $('#bot-note-new') + '.value === ' + JSON.stringify(COMBINED) + ' && ' + count('#bot-notes .bot-note') + ' === 3'));
+      await page.click('#bot-note-add-btn');
+      await page.waitFor(count('#bot-notes .bot-note') + ' === 4');
+      check('and Add note makes them a note of their own', same(await notesOf(pal.id), ['Likes short answers', 'Is learning fractions', 'Do not use big words', COMBINED]));
+
+      // ---- deleting a note
+      await post('/api/bots/' + pal.id + '/notes', { change: 'edit', index: 0, was: 'Likes short answers', text: 'Likes brief answers' });
+      await page.click(card(0, 'delete'));
+      await askConfirm();
+      check('Delete asks first and names the note', await page.eval(
+        textOf('#confirm-text') + ' === \'Delete the note "Likes short answers"? The bot will not read it any more.\' && ' + textOf('#confirm-ok') + ' === "Delete"'));
+      await page.click('#confirm-ok');
+      await page.waitFor(textOf('#bot-memory-status') + ' === ' + JSON.stringify(STALE_LINE));
+      const now4 = ['Likes brief answers', 'Is learning fractions', 'Do not use big words', COMBINED];
+      check('a Delete aimed at a note that has changed deletes nothing: the line says so, and the cards show the notes as they are now', same(await cards(), now4) &&
+        same(await notesOf(pal.id), now4));
+      await page.click(card(1, 'delete'));
+      await askConfirm();
+      await page.escape();
+      check('Escape closes only the question: the note is still there, the editor is open, and the Delete button has the focus back', same(await cards(), now4) && await page.eval(
+        $('#confirm') + '.hidden && !' + $('#bot-editor') + '.hidden && document.activeElement === ' + $(card(1, 'delete'))));
+      await page.click(card(1, 'delete'));
+      await askConfirm();
+      await page.click('#confirm-ok');
+      await page.waitFor(count('#bot-notes .bot-note') + ' === 3');
+      const now3 = ['Likes brief answers', 'Do not use big words', COMBINED];
+      check('Delete removes it for good: three cards numbered 1, 2, 3, "3 of 30 notes", "Note deleted.", the focus on the box for a new note, and the engine agrees',
+        same(await cards(), now3) && same(await notesOf(pal.id), now3) && (await numbers()) === '1,2,3' && await page.eval(
+          textOf('#bot-memory-count') + ' === "3 of 30 notes" && ' + textOf('#bot-memory-status') + ' === "Note deleted." && ' + onIt('#bot-note-new')));
+
+      await closeEditor();
+      await openEditor();
+      check('an editor opened again has no old line under the notes', await page.eval(textOf('#bot-memory-status') + ' === ""') && same(await cards(), now3));
+
+      // ---- the engine refuses a note the page did not know was a repeat: its own words show, and the list is brought up to date
+      await post('/api/bots/' + pal.id + '/notes', { change: 'add', text: 'Plays guitar' });
+      await page.type('#bot-note-new', 'plays GUITAR');
+      check('(the page does not know yet: nothing is said about the words)', await page.eval($('#bot-note-problem') + '.hidden && !' + $('#bot-note-add-btn') + '.disabled'));
+      await page.click('#bot-note-add-btn');
+      await page.waitFor(count('#bot-notes .bot-note') + ' === 4');
+      check('when the engine says no, its own words show, the list is brought up to date, and the typed words stay', same(await cards(), now3.concat(['Plays guitar'])) &&
+        await page.eval(textOf('#bot-memory-status') + ' === ' + JSON.stringify(REPEAT_LINE) + ' && ' + $('#bot-memory-status') + '.classList.contains("err") && ' +
+          $('#bot-note-new') + '.value === "plays GUITAR" && ' + textOf('#bot-note-problem') + ' === ' + JSON.stringify(REPEAT_LINE)));
+      await page.escape();
+
+      // ---- what the bot writes itself shows up here too
+      await closeEditor();
+      await page.click('#new-chat');
+      await page.waitFor($('#empty') + '.hidden === false');
+      await page.type('#input', '[tool-note] Keep a note.');
+      await page.enter();
+      await page.waitFor('/Noted\\./.test(' + $('#thread') + '.innerText)', 20000);
+      await page.waitFor('!' + $('#btn-send') + '.classList.contains("stop")', 20000);
+      const five = now3.concat(['Plays guitar', 'Keep the answers short.']);
+      check('(the bot wrote a note of its own in a chat)', same(await notesOf(pal.id), five), await notesOf(pal.id));
+      await openEditor();
+      await page.waitFor(count('#bot-notes .bot-note') + ' === 5');
+      check('what the bot wrote shows in the editor, last, after the others', same(await cards(), five) && (await page.eval(textOf('#bot-memory-count'))) === '5 of 30 notes');
+
+      // ---- Forget all
+      await page.click('#bot-forget');
+      await askConfirm();
+      check('Forget all asks first, and says what stays', await page.eval(
+        textOf('#confirm-text') + ' === "Forget what this bot has noted? The bot keeps its name and its chats." && ' + textOf('#confirm-ok') + ' === "Forget all"'));
+      await page.click('#confirm-cancel');
+      await sleep(250);
+      check('answering no keeps every note', same(await cards(), five) && same(await notesOf(pal.id), five));
+      await page.click('#bot-forget');
+      await askConfirm();
+      await page.click('#confirm-ok');
+      await page.waitFor(count('#bot-notes .bot-note') + ' === 0');
+      check('Forget all empties the list: "No notes yet", the plain line, "The notes were forgotten.", no Forget all, and the focus on the box for a new note', await page.eval(
+        textOf('#bot-memory-count') + ' === "No notes yet" && !' + $('#bot-memory-empty') + '.hidden && ' + textOf('#bot-memory-empty') + ' === ' + JSON.stringify(EMPTY_LINE) + ' && ' +
+        textOf('#bot-memory-status') + ' === "The notes were forgotten." && ' + $('#bot-forget') + '.hidden && ' + onIt('#bot-note-new')));
+      const chatsOfPal = (await get('/api/chats')).chats.filter((c) => c.botId === pal.id).length;
+      check('the engine has no notes, and the bot and its chats are still there', same(await notesOf(pal.id), []) && chatsOfPal >= 2 &&
+        (await get('/api/state')).bots.some((b) => b.id === pal.id && b.name === 'Memory pal'), chatsOfPal);
+
+      // ---- thirty notes is the most: the line says so, and one has to go before another comes
+      const filled = [];
+      for (let n = 1; n <= 30; n += 1) filled.push(await post('/api/bots/' + pal.id + '/notes', { change: 'add', text: 'Note number ' + n }));
+      check('(thirty notes go into the engine)', filled.every((r) => r.ok === true) && filled[29].notes.length === 30);
+      await closeEditor();
+      await openEditor();
+      await page.waitFor(count('#bot-notes .bot-note') + ' === 30');
+      check('a full list says so beside the heading, and with nothing typed the line under the box says it plainly, not in red', await page.eval(
+        textOf('#bot-memory-count') + ' === "30 of 30 notes, full" && !' + $('#bot-note-problem') + '.hidden && ' + textOf('#bot-note-problem') + ' === ' + JSON.stringify(FULL_LINE) + ' && ' +
+        '!' + $('#bot-note-problem') + '.classList.contains("err") && ' + $('#bot-note-add-btn') + '.disabled'));
+      await page.type('#bot-note-new', 'One more');
+      check('typing a note then makes the same line a problem, in red, and Add note stays off', await page.eval(
+        textOf('#bot-note-problem') + ' === ' + JSON.stringify(FULL_LINE) + ' && ' + $('#bot-note-problem') + '.classList.contains("err") && ' +
+        $('#bot-note-add-btn') + '.disabled && ' + $('#bot-note-new') + '.getAttribute("aria-invalid") === "true"'));
+      await page.enter();
+      await sleep(250);
+      check('Enter does nothing: still thirty cards and thirty notes in the engine', (await cards()).length === 30 && (await notesOf(pal.id)).length === 30);
+      await showMemory();
+      await page.shot('memory-full');
+      await page.escape();
+      await page.click(card(29, 'delete'));
+      await askConfirm();
+      await page.click('#confirm-ok');
+      await page.waitFor(count('#bot-notes .bot-note') + ' === 29');
+      check('deleting one makes room: "29 of 30 notes" and the full line is gone', await page.eval(
+        textOf('#bot-memory-count') + ' === "29 of 30 notes" && ' + $('#bot-note-problem') + '.hidden') && (await notesOf(pal.id)).length === 29);
+
+      // ---- Save for the whole bot never leaves words behind in a note's box
+      await page.type('#bot-note-new', 'Words I have not added');
+      await page.eval($('#bot-save') + '.focus()');
+      await page.click('#bot-save');
+      await sleep(300);
+      check('Save stops while words wait in the box for a new note: the editor stays open, the line says why, the words are still there and the box has the focus', await page.eval(
+        '!' + $('#bot-editor') + '.hidden && ' + textOf('#bot-msg') + ' === ' + JSON.stringify(WAITING_NEW) + ' && ' + $('#bot-msg') + '.classList.contains("err") && ' +
+        $('#bot-note-new') + '.value === "Words I have not added" && ' + onIt('#bot-note-new')));
+      await page.escape();
+      check('clearing the box takes that line away', await page.eval(textOf('#bot-msg') + ' === "" && ' + $('#bot-note-new') + '.value === ""'));
+      await page.click(card(0, 'edit'));
+      await page.type('#bot-note-edit', 'Changed but not saved');
+      await page.eval($('#bot-save') + '.focus()');
+      await page.click('#bot-save');
+      await sleep(300);
+      check('Save also stops for a note being changed, and names it', await page.eval(
+        '!' + $('#bot-editor') + '.hidden && ' + textOf('#bot-msg') + ' === "You are changing note 1. Press Save or Cancel on it first." && ' +
+        $('#bot-note-edit') + '.value === "Changed but not saved" && ' + onIt('#bot-note-edit')));
+      await page.click('#bot-notes [data-do="cancel"]');
+      check('Cancel on the note takes that line away too, and the note has its old words', await page.eval(textOf('#bot-msg') + ' === ""') &&
+        (await cards())[0] === 'Note number 1');
+      // A note opened and left as it was holds nothing back, and neither do spaces alone in the box for a new note.
+      await page.click(card(0, 'edit'));
+      await page.type('#bot-note-edit', '  Note   number 1  ');
+      await page.type('#bot-note-new', '   ');
+      await page.click('#bot-save');
+      await page.waitFor($('#bot-editor') + '.hidden', 3000).catch(() => {});
+      check('a note opened and left as it was (or with only its spaces changed), and spaces alone in the box for a new note, hold nothing back: Save closes the editor',
+        await page.eval($('#bot-editor') + '.hidden') && (await notesOf(pal.id)).length === 29 && (await notesOf(pal.id))[0] === 'Note number 1');
+      await openEditor();
+      await page.click('#bot-save');
+      await page.waitFor($('#bot-editor') + '.hidden');
+      check('with nothing waiting, Save closes the editor, and the notes are as they were', (await notesOf(pal.id)).length === 29 &&
+        (await get('/api/state')).bots.some((b) => b.id === pal.id && b.name === 'Memory pal'));
+
+      // ---- a phone-sized window: the cards stack, and long words and web addresses wrap inside them
+      await post('/api/bots/' + pal.id + '/forget', {});
+      const LONG = 'Explain new words the first time you use them, and give an example about space, dogs or pizza. '.repeat(2).slice(0, 200).trim();
+      const ADDRESS = 'https://example.org/' + 'a'.repeat(150);
+      for (const text of ['Likes short answers', LONG, ADDRESS]) await post('/api/bots/' + pal.id + '/notes', { change: 'add', text });
+      check('(a short note, a long one and a web address are in the engine)', (await notesOf(pal.id)).length === 3 && LONG.length >= 150 && LONG.length <= 200, LONG.length);
+      await page.size(420, 760);
+      await openEditor('#head-bot');
+      await page.waitFor(count('#bot-notes .bot-note') + ' === 3');
+      await showMemory();
+      const fit = await page.eval(`(() => {
+        const card = document.querySelector('#bot-editor .modal-card');
+        const box = card.getBoundingClientRect();
+        const rows = [...document.querySelectorAll('#bot-notes .bot-note')];
+        const texts = [...document.querySelectorAll('#bot-notes .note-text')];
+        const edges = rows.map((r) => r.getBoundingClientRect());
+        return { rows: rows.length, inside: edges.every((r) => r.left >= box.left - 1 && r.right <= box.right + 1),
+          wrapped: texts.every((t) => t.scrollWidth <= t.clientWidth + 1), sideways: card.scrollWidth <= card.clientWidth + 1,
+          stacked: edges[2].top > edges[1].bottom && edges[1].top > edges[0].bottom,
+          below: rows.every((r) => r.querySelector('.note-acts').getBoundingClientRect().top >= r.querySelector('.note-text').getBoundingClientRect().bottom - 1),
+          underWords: rows.every((r) => r.querySelector('.note-acts').getBoundingClientRect().left >= r.querySelector('.note-text').getBoundingClientRect().left - 1) };
+      })()`);
+      check('on a phone the cards stack, each inside the editor, with Edit and Delete under the words, the long words and the web address wrapped and nothing wider than the card',
+        fit.rows === 3 && fit.inside && fit.wrapped && fit.sideways && fit.stacked && fit.below && fit.underWords, fit);
+      await page.click(card(1, 'delete'));
+      await askConfirm();
+      check('the question about a long note names it cut short, with three dots, so the question stays small', await page.eval(
+        textOf('#confirm-text') + ' === ' + JSON.stringify('Delete the note "' + LONG.slice(0, 77) + '..."? The bot will not read it any more.')));
+      await page.click('#confirm-cancel');
+      await page.layout('bot editor, memory, phone');
+      await page.shot('memory-phone');
+      await page.click(card(2, 'edit'));
+      const editFit = await page.eval(`(() => {
+        const card = document.querySelector('#bot-editor .modal-card').getBoundingClientRect();
+        const box = document.querySelector('#bot-note-edit');
+        const edge = box.getBoundingClientRect();
+        const buttons = [...document.querySelectorAll('#bot-notes .editing button')].map((b) => b.getBoundingClientRect());
+        return { inside: edge.left >= card.left - 1 && edge.right <= card.right + 1, same: box.scrollWidth <= box.clientWidth + 1,
+          buttons: buttons.length === 2 && buttons.every((b) => b.right <= card.right + 1 && b.left >= card.left - 1) };
+      })()`);
+      check('a note being changed fits too: its box and its Save and Cancel stay inside the card', editFit.inside && editFit.same && editFit.buttons, editFit);
+      await page.layout('bot editor, memory, phone, a note open');
+      await page.click('#bot-notes [data-do="cancel"]');
+      await closeEditor();
+      await page.size(1280, 820);
+
+      // ---- the bot and its chats go, and the roster is back to Lightning and Claude
+      await openEditor();
+      await page.click('#bot-delete');
+      await askConfirm();
+      await page.click('#confirm-ok');
+      await page.waitFor(count('#bot-list .bot-btn') + ' === 2');
+      check('the bot is gone with its chats, and its notes with it', (await get('/api/state')).bots.length === 2 &&
+        (await get('/api/chats')).chats.every((c) => c.botId !== pal.id));
+      await page.waitFor('!' + $('#btn-send') + '.classList.contains("stop")', 20000);
+      await page.click('#new-chat');
+      await page.waitFor('!' + $('#empty') + '.hidden');
+      // ---- a bot that is deleted while its editor is open: the page says so, keeps the words, and nothing breaks
+      const gone = await post('/api/bots', { name: 'Gone soon', instructions: 'Be brief.' });
+      check('(a bot with one note is made for this check)', !!gone.id &&
+        (await post('/api/bots/' + gone.id + '/notes', { change: 'add', text: 'This note will not matter' })).ok === true, gone);
+      await reload(page);
+      await page.eval('[...document.querySelectorAll("#bot-list .bot-btn")].find((b) => b.dataset.botId === ' + JSON.stringify(gone.id) + ').click()');
+      await page.waitFor(textOf('#panel-name') + ' === "Gone soon"');
+      await openEditor();
+      await page.waitFor(count('#bot-notes .bot-note') + ' === 1');
+      await post('/api/bots/' + gone.id + '/delete', {});
+      await page.type('#bot-note-new', 'Words for a bot that is gone');
+      await page.enter();
+      await page.waitFor(textOf('#bot-memory-status') + ' === "That bot no longer exists."');
+      check('a bot deleted while its editor is open: adding a note says so in red, the words stay in the box, the card stays, and the box can be used again', await page.eval(
+        $('#bot-memory-status') + '.classList.contains("err") && ' + $('#bot-note-new') + '.value === "Words for a bot that is gone" && ' +
+        count('#bot-notes .bot-note') + ' === 1 && !' + $('#bot-note-add-btn') + '.disabled'));
+      await page.escape();
+      await page.click('#bot-forget');
+      await askConfirm();
+      await page.click('#confirm-ok');
+      await page.waitFor(textOf('#bot-memory-status') + ' === "That bot no longer exists."');
+      check('and Forget all says the same, and the notes on show stay', await page.eval(
+        $('#bot-memory-status') + '.classList.contains("err") && ' + count('#bot-notes .bot-note') + ' === 1 && !' + $('#bot-forget') + '.disabled'));
+      await closeEditor();
+      await reload(page);
+      check('no errors while the notes were managed', page.errors.length === 0, page.errors);
+    }
+
     // ---- updates: this exe is newer than the stand-in's only release
     await page.click('#btn-settings');
     await page.click('#tab-updates');

@@ -17,25 +17,6 @@ bool ends_with(std::string_view text, std::string_view suffix) {
     return text.size() >= suffix.size() && text.substr(text.size() - suffix.size()) == suffix;
 }
 
-// Words the way buttons are compared: single spaces, ASCII lower case.
-std::string same_words(std::string_view text) {
-    std::string out = collapse_spaces(text);
-    for (char& c : out) {
-        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-    }
-    return out;
-}
-
-// True when there is at least one letter or digit (or any character outside ASCII) in the text: a lone quote or
-// "..." is not a button.
-bool has_words(std::string_view text) {
-    for (char c : text) {
-        const unsigned char u = static_cast<unsigned char>(c);
-        if ((u >= '0' && u <= '9') || (u >= 'A' && u <= 'Z') || (u >= 'a' && u <= 'z') || u >= 0x80) return true;
-    }
-    return false;
-}
-
 // Takes one pair of quotes off both ends: "Make it harder" becomes Make it harder. Quotes inside the words mean the
 // ends are not a pair ("a" and "b"), so those are left alone.
 std::string unquote(const std::string& text) {

@@ -23,6 +23,11 @@ bool is_space_cp(uint32_t cp);
 std::string trim(std::string_view s);
 std::string rtrim(std::string_view s);
 std::string collapse_spaces(std::string_view s);  // words joined by single spaces
+// Words the way two short texts are compared to see if they say the same: single spaces, ASCII lower case.
+std::string same_words(std::string_view text);
+// True when the text has at least one letter or digit (or any character outside ASCII) in it: a lone quote or "..." is
+// no words.
+bool has_words(std::string_view text);
 
 // ASCII case-insensitive search for needle in hay, starting at from. npos if it is not there.
 size_t find_ci(std::string_view hay, std::string_view needle, size_t from = 0);
