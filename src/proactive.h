@@ -35,6 +35,15 @@ NextList parse_next_block(std::string_view block);
 // A saved list of buttons: an array of strings.
 Json next_to_json(const NextList& list);
 
+// The starter buttons of a bot (the ones on its empty chat page), from a list a person sent or a file holds. Each text
+// is cleaned the way a next-step button is (spaces collapsed, hidden characters dropped); a blank, a text with no
+// letter or digit in it and a repeat (in any letter case) are left out. out gets the kept texts, as an array.
+// Sent from a page (lenient false) a list that is not a list of text, a text over kMaxStarterChars or more than
+// kMaxStarters texts is refused: the return value says what is wrong, and nothing is cut. Read from a file (lenient
+// true) the same things are put right instead: texts that are not text are skipped, long ones are cut, extra ones
+// are dropped. Returns "" when all is fine.
+std::string clean_starters(const Json& list, bool lenient, Json& out);
+
 // What a bot is told to be proactive, ending with how to offer next steps. Empty when its "proactive" switch is
 // off. A bot without the switch (or no bot at all) counts as on, the way a saved bot without it is read.
 std::string proactive_instructions(const Json& bot);

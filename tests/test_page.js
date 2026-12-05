@@ -13,10 +13,10 @@ const ROOT = path.join(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-// The fourteen files the page is made of. Each one is embedded in the app and listed in the build files.
+// The fifteen files the page is made of. Each one is embedded in the app and listed in the build files.
 const WEB_FILES = [
   'index.html', 'styles.css', 'effects.css', 'teams.css', 'lib.js', 'icons.js',
-  'sounds.js', 'orb.js', 'work.js', 'effects.js', 'teams.js', 'research.js', 'voice.js', 'app.js',
+  'sounds.js', 'orb.js', 'work.js', 'effects.js', 'teams.js', 'research.js', 'voice.js', 'companions.js', 'app.js',
 ];
 
 // The markup contract. Each id appears once in web/index.html, and web/app.js reads it.
@@ -26,6 +26,8 @@ const CONTRACT_IDS = [
   'soundVolumeLabel', 'consoleSettings', 'botConsoleOn', 'botConsoleFind', 'botConsoleAgent',
   'botConsoleEnv', 'botConsoleStatus', 'botConsoleNote', 'chatOrb', 'btnThink', 'btnSearch', 'modeNote',
   'voicePick', 'voiceRate', 'voiceRateLabel', 'voiceAuto', 'voiceTry', 'voiceNote',
+  'bot-companions', 'bot-companion-hint', 'bot-companion-list', 'bot-companion-status', 'bot-companion-said',
+  'bot-companion-undo', 'bot-starters', 'bot-starters-count', 'bot-starters-hint', 'bot-starters-problem',
 ];
 
 // The team rail and the team editor. Each id appears once in web/index.html. The script reads each one except the
@@ -37,7 +39,7 @@ const TEAM_IDS = [
 const TEAM_LABEL_ONLY_IDS = ['team-group', 'team-group-title', 'team-mates-title'];
 
 // The scripts at the end of the body, in the order they must load.
-const SCRIPT_ORDER = ['lib', 'icons', 'sounds', 'orb', 'work', 'effects', 'teams', 'research', 'voice', 'app']
+const SCRIPT_ORDER = ['lib', 'icons', 'sounds', 'orb', 'work', 'effects', 'teams', 'research', 'voice', 'companions', 'app']
   .map((name) => `/static/${name}.js`);
 
 // Words no web file may contain. TODO and FIXME count only as whole words, so MAX_TODOS is allowed.
@@ -325,7 +327,7 @@ test('markup contract: each id appears exactly once in web/index.html', () => {
 
 // Section ids and the note are read by the markup itself (a tab or aria-describedby names them), not by the script.
 // Test 1 still checks that each of them appears once.
-const MARKUP_ONLY_IDS = ['soundSettings', 'consoleSettings', 'botConsoleNote'];
+const MARKUP_ONLY_IDS = ['soundSettings', 'consoleSettings', 'botConsoleNote', 'bot-starters-hint'];
 
 test('markup contract: web/app.js reads each id the script needs', () => {
   const js = read('web/app.js');
@@ -375,6 +377,25 @@ test('team ids: each appears exactly once in web/index.html, and web/app.js read
     .filter((id) => !TEAM_LABEL_ONLY_IDS.includes(id))
     .filter((id) => !new RegExp(`['"\`]#?${id}['"\`]`).test(js));
   assert.ok(unread.length === 0, `web/app.js does not read these team ids: ${unread.join(', ')}`);
+});
+
+test('companions and starters: the part for a new bot starts hidden, and the starters box names its hint and its problem line', () => {
+  const html = read('web/index.html');
+  const tagOf = (id) => {
+    const found = new RegExp(`<[^>]*\\sid="${id}"[^>]*>`).exec(html);
+    assert.ok(found, `web/index.html has no element with id "${id}"`);
+    return found[0];
+  };
+  assert.match(tagOf('bot-companions'), /\shidden\b/, 'the companions start hidden (only a new bot shows them)');
+  assert.match(tagOf('bot-companion-status'), /\srole="status"/, 'which companion went in is read out');
+  assert.match(tagOf('bot-companion-undo'), /^<button\b[^>]*\stype="button"/, 'Undo is a plain button');
+  assert.match(tagOf('bot-companion-undo'), /\shidden\b/, 'Undo starts hidden: there is nothing to undo yet');
+  assert.match(tagOf('bot-starters'), /^<textarea\b/, 'the starters are typed one per line');
+  assert.match(tagOf('bot-starters'), /\saria-describedby="bot-starters-hint bot-starters-problem"/);
+  assert.match(tagOf('bot-starters-problem'), /\shidden\b/, 'no problem is shown before there is one');
+  const js = read('web/app.js');
+  assert.match(js, /body\.starters = /, 'a save sends the starters');
+  assert.match(js, /AetherCompanions/, 'the page uses web/companions.js');
 });
 
 test('team editor: the name field takes the limit that teams.js enforces, and the editor starts hidden', () => {

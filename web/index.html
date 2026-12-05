@@ -407,6 +407,14 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
       </button>
     </header>
+    <section id="bot-companions" class="modal-sec" hidden>
+      <div class="sec-head">
+        <h3>Start from a companion</h3>
+      </div>
+      <p id="bot-companion-hint" class="muted small"></p>
+      <div id="bot-companion-list" class="companions" role="group" aria-label="Companions"></div>
+      <p id="bot-companion-status" class="note ok" role="status" hidden><span id="bot-companion-said"></span> <button id="bot-companion-undo" class="act" type="button" hidden>Undo</button></p>
+    </section>
     <section class="modal-sec">
       <div class="bot-top">
         <span id="bot-preview"></span>
@@ -429,6 +437,15 @@
       <p id="bot-proactive-hint" class="muted small tick-hint">The bot does the whole job, chooses sensible defaults and tells you what it chose, and adds buttons under its replies for what to do next.</p>
       <p id="bot-instructions-hint" class="muted small">What this bot is told before every chat. Empty means plain Claude.</p>
       <textarea id="bot-instructions" rows="10" maxlength="20000" placeholder="For example: You help me revise for tests. Ask me one question at a time."></textarea>
+    </section>
+    <section class="modal-sec">
+      <div class="sec-head">
+        <h3>Starter buttons</h3>
+        <span id="bot-starters-count" class="muted small"></span>
+      </div>
+      <p id="bot-starters-hint" class="muted small">Shown on this bot's clean chat page. One per line, up to 4, 80 characters each. A line that ends with a colon, like "Review this code:", leaves the message box open for you to finish it. Empty means the usual ideas.</p>
+      <textarea id="bot-starters" rows="4" aria-describedby="bot-starters-hint bot-starters-problem" placeholder="For example: Quiz me on fractions"></textarea>
+      <p id="bot-starters-problem" class="note err" hidden></p>
     </section>
     <section class="modal-sec">
       <div class="sec-head">
@@ -527,6 +544,7 @@
 <script src="/static/teams.js"></script>
 <script src="/static/research.js"></script>
 <script src="/static/voice.js"></script>
+<script src="/static/companions.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

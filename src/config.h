@@ -44,6 +44,10 @@ inline constexpr size_t kMinTeamBots = 2;
 inline constexpr size_t kMaxTeamBots = 5;
 inline constexpr size_t kMaxTeamNameChars = 40;
 inline constexpr size_t kMaxInstructionChars = 20000;
+// The buttons a bot offers on its empty chat page (its "starters"): up to kMaxStarters, each at most kMaxStarterChars
+// long. A bot with none shows the usual three for its kind. They are as big as the next-step buttons (proactive.h).
+inline constexpr size_t kMaxStarters = 4;
+inline constexpr size_t kMaxStarterChars = 80;
 
 inline constexpr int kMaxOutputTokens = 16000;
 inline constexpr size_t kMaxImageBytes = 5 * 1024 * 1024;

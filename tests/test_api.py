@@ -763,6 +763,152 @@ class BotTests(ServerCase):
             again.close()
 
 
+class StarterTests(ServerCase):
+    """The buttons a bot offers on its empty chat page: up to 4, each up to 80 characters, put right the way the
+    next-step buttons are, and for the page only: the model is never told about them."""
+
+    def make_bot(self, **fields):
+        status, bot = self.app.post("/api/bots", fields)
+        self.assertEqual(status, 200, bot)
+        return bot
+
+    def roster(self):
+        return {b["id"]: b for b in self.app.get("/api/state")[1]["bots"]}
+
+    def starters(self, bot_id):
+        return self.roster()[bot_id]["starters"]
+
+    def update(self, bot_id, body):
+        return self.app.post("/api/bots/%s/update" % bot_id, body)
+
+    def refused(self, path, body, text):
+        status, answer = self.app.post(path, body)
+        self.assertEqual((status, answer["code"], answer["error"]), (400, "bad_request", text), repr(body)[:90])
+
+    def test_a_new_bot_has_none_and_so_do_the_built_in_ones(self):
+        bot = self.make_bot(name="Fresh")
+        self.assertEqual(bot["starters"], [])
+        self.assertEqual(self.starters(bot["id"]), [])
+        self.assertEqual(self.starters(LIGHTNING_ID), [])
+        self.assertEqual(self.starters(CLAUDE_ID), [])
+
+    def test_they_are_kept_in_order_and_put_right(self):
+        bot = self.make_bot(name="Quizzer", starters=[
+            "  Quiz   me\non space  ", "", "   ", "...", "Test me", "quiz me ON space",
+            "Explain: ", "Test   ME", "Caf\u00e9\u00a0menu\u200b"])
+        # Spaces and line breaks become one space, hidden characters go, a line with no words in it is no button, and
+        # a button that only differs in capitals or spacing is the same button once.
+        self.assertEqual(bot["starters"], ["Quiz me on space", "Test me", "Explain:", "Caf\u00e9 menu"])
+        self.assertEqual(self.starters(bot["id"]), bot["starters"])
+        # Blank and repeated lines do not count towards the four.
+        many = self.make_bot(name="Many blanks", starters=["", "A one", " ", "a ONE", "B two", "...", "C three", "D four"])
+        self.assertEqual(many["starters"], ["A one", "B two", "C three", "D four"])
+
+    def test_update_replaces_clears_and_leaves_alone(self):
+        bot = self.make_bot(name="Changer", starters=["First", "Second"])
+        status, updated = self.update(bot["id"], {"starters": ["Third", "Fourth", "Fifth"]})
+        self.assertEqual((status, updated["starters"]), (200, ["Third", "Fourth", "Fifth"]))
+        self.assertEqual(self.starters(bot["id"]), ["Third", "Fourth", "Fifth"])
+        # An edit that does not mention them leaves them alone.
+        status, updated = self.update(bot["id"], {"name": "Changer 2", "color": "amber"})
+        self.assertEqual((status, updated["name"], updated["starters"]), (200, "Changer 2", ["Third", "Fourth", "Fifth"]))
+        # An empty list clears them; the page then shows the usual buttons.
+        status, updated = self.update(bot["id"], {"starters": []})
+        self.assertEqual((status, updated["starters"]), (200, []))
+        self.assertEqual(self.starters(bot["id"]), [])
+        # The built-in bots can have their own too, and give them back.
+        self.addCleanup(self.update, LIGHTNING_ID, {"starters": []})
+        self.addCleanup(self.update, CLAUDE_ID, {"starters": []})
+        self.assertEqual(self.update(LIGHTNING_ID, {"starters": ["Be quick"]})[1]["starters"], ["Be quick"])
+        self.assertEqual(self.update(CLAUDE_ID, {"starters": ["Be careful"]})[1]["starters"], ["Be careful"])
+        self.assertEqual((self.starters(LIGHTNING_ID), self.starters(CLAUDE_ID)), (["Be quick"], ["Be careful"]))
+
+    def test_the_limits_are_exact(self):
+        path = "/api/bots"
+        eighty = "x" * 80
+        # 80 characters fit, counted as characters and not as bytes.
+        self.assertEqual(self.make_bot(name="Edge one", starters=[eighty])["starters"], [eighty])
+        accents = "\u00e9" * 80
+        self.assertEqual(self.make_bot(name="Edge two", starters=[accents])["starters"], [accents])
+        # 81 do not, and the words that go over the line are not quietly cut off.
+        self.refused(path, {"name": "Over", "starters": ["x" * 81]},
+                     "A starter button can have 80 characters at most.")
+        self.refused(path, {"name": "Over", "starters": [eighty + " more"]},
+                     "A starter button can have 80 characters at most.")
+        self.refused(path, {"name": "Over", "starters": ["\u00e9" * 81]},
+                     "A starter button can have 80 characters at most.")
+        # Four fit, a fifth different one does not, and a fifth that repeats one of them is not a fifth.
+        four = ["One", "Two", "Three", "Four"]
+        self.assertEqual(self.make_bot(name="Four", starters=four)["starters"], four)
+        self.assertEqual(self.make_bot(name="Four again", starters=four + ["FOUR ", "one"])["starters"], four)
+        self.refused(path, {"name": "Five", "starters": four + ["Five"]}, "A bot can have 4 starter buttons at most.")
+
+    def test_wrong_kinds_are_refused_with_a_plain_sentence(self):
+        bot = self.make_bot(name="Strict", starters=["Keep me"])
+        path = "/api/bots/%s/update" % bot["id"]
+        for wrong in ["Quiz me", 5, None, {"a": "b"}, True, 1.5]:
+            self.refused(path, {"starters": wrong}, "The starter buttons must be a list of text.")
+            self.refused("/api/bots", {"name": "Never made", "starters": wrong}, "The starter buttons must be a list of text.")
+        for item in [5, None, True, ["x"], {"a": "b"}, 2.5]:
+            self.refused(path, {"starters": ["Fine", item]}, "Each starter button must be text.")
+            self.refused("/api/bots", {"name": "Never made", "starters": [item]}, "Each starter button must be text.")
+        # Nothing was changed by a refused edit, and the whole edit is refused with it.
+        self.assertEqual(self.starters(bot["id"]), ["Keep me"])
+        self.refused(path, {"name": "Not saved", "starters": ["a", "b", "c", "d", "e"]},
+                     "A bot can have 4 starter buttons at most.")
+        self.assertEqual(self.roster()[bot["id"]]["name"], "Strict")
+        self.assertNotIn("Never made", [b["name"] for b in self.roster().values()])
+
+    def test_they_survive_a_restart_and_a_hand_edited_file_is_put_right(self):
+        bot = self.make_bot(name="Lasting starters", starters=["Stay", "Put"])
+        again = Server(data=self.app.data)
+        try:
+            kept = {b["id"]: b for b in again.get("/api/state")[1]["bots"]}[bot["id"]]
+            self.assertEqual(kept["starters"], ["Stay", "Put"])
+        finally:
+            again.close()
+        # A file written by hand (or by another version) is put right when it is read, never refused.
+        data = Path(tempfile.mkdtemp(dir=temp_root))
+        odd = [{"id": LIGHTNING_ID, "name": "Lightning", "color": "aqua", "starters": "not a list"},
+               {"id": CLAUDE_ID, "name": "Claude", "color": "blue"},
+               {"id": "a" * 32, "name": "Too many", "color": "rose",
+                "starters": ["A", "B", "a", "C", "D", "E", "F"]},
+               {"id": "b" * 32, "name": "Too long", "color": "rose", "starters": ["y" * 100, "short"]},
+               {"id": "c" * 32, "name": "Mixed", "color": "rose",
+                "starters": [None, 5, "  Good\none ", "", "...", ["x"], "Good ONE", "Fine"]},
+               {"id": "d" * 32, "name": "Empty", "color": "rose", "starters": []}]
+        (data / "bots.json").write_text(json.dumps({"bots": odd}), encoding="utf-8")
+        third = Server(data=data)
+        try:
+            bots = {b["id"]: b["starters"] for b in third.get("/api/state")[1]["bots"]}
+            self.assertEqual(bots[LIGHTNING_ID], [])
+            self.assertEqual(bots[CLAUDE_ID], [])
+            self.assertEqual(bots["a" * 32], ["A", "B", "C", "D"])
+            self.assertEqual(bots["b" * 32], ["y" * 80, "short"])
+            self.assertEqual(bots["c" * 32], ["Good one", "Fine"])
+            self.assertEqual(bots["d" * 32], [])
+        finally:
+            third.close()
+
+    def test_the_model_is_never_told_about_them(self):
+        own = "Ask one question at a time."
+        plain = self.make_bot(name="Plain asker", instructions=own)
+        buttons = self.make_bot(name="Button asker", instructions=own, starters=["Quiz me", "Give me a hint"])
+        for bot in (plain, buttons):
+            before = len(fake.calls)
+            chat = self.app.new_chat(botId=bot["id"])
+            self.assertEqual(self.app.ask(chat, "hello")[-1]["t"], "done")
+            system = fake.calls[before]["system"]
+            self.assertEqual(bot_part(system), built_on_lightning(bot["name"], own))
+            self.assertNotIn("Quiz me", system)
+            self.assertNotIn("Give me a hint", system)
+
+    def test_deleting_a_bot_takes_its_buttons_with_it(self):
+        bot = self.make_bot(name="Short lived", starters=["Hi"])
+        self.assertEqual(self.app.post("/api/bots/%s/delete" % bot["id"])[0], 200)
+        self.assertNotIn(bot["id"], self.roster())
+
+
 class ReplyTests(ServerCase):
     def test_a_reply_streams_and_is_saved(self):
         app = self.app
@@ -2439,7 +2585,7 @@ class AssetTests(ServerCase):
 
     def test_each_script_and_style_is_served_with_its_type(self):
         for name in ["app.js", "lib.js", "icons.js", "sounds.js", "orb.js", "work.js", "effects.js", "teams.js",
-                     "research.js", "voice.js"]:
+                     "research.js", "voice.js", "companions.js"]:
             status, headers, data = self.app.request("GET", "/static/" + name, token=False)
             self.assertEqual((status, headers["content-type"]), (200, SCRIPT_TYPE), name)
             self.assertEqual(data, (ROOT / "web" / name).read_bytes(), name + " matches web/")
@@ -2455,7 +2601,7 @@ class AssetTests(ServerCase):
         self.assertEqual(re.findall(r'<link rel="stylesheet" href="/static/([\w.]+)">', page)[:3],
                          ["styles.css", "effects.css", "teams.css"])
         self.assertEqual(re.findall(r'<script src="/static/([\w.]+)"></script>', page),
-                         ["lib.js", "icons.js", "sounds.js", "orb.js", "work.js", "effects.js", "teams.js", "research.js", "voice.js", "app.js"])
+                         ["lib.js", "icons.js", "sounds.js", "orb.js", "work.js", "effects.js", "teams.js", "research.js", "voice.js", "companions.js", "app.js"])
         self.assertLess(page.index("effects.css"), page.index("</head>"))
 
 

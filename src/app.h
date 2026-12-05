@@ -44,6 +44,7 @@ struct Assets {
     std::string teams_css;    // ... and their styles
     std::string research_js;  // the Think and Search switches, and what a reply shows besides its words
     std::string voice_js;     // Read aloud: what is said, and the Voice settings
+    std::string companions_js;  // the ready-made bots and the rules for starter buttons
 };
 
 class App {

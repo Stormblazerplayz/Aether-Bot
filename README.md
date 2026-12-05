@@ -14,6 +14,9 @@ on your own PC. One small `.exe`, written in C++, with a roster of bots you can 
 - **Proactive bots.** Every bot does the whole job, picks a sensible reading of an unclear request
   and tells you which one, and offers buttons under its reply for what to do next. It is a switch in
   the bot's editor. See [Proactive bots](#proactive-bots).
+- **Companions and starter buttons.** Twelve ready-made bots (Study Buddy, Story Maker, Code Coach and nine
+  more) fill in the New bot window for you, and any bot can have up to four starter buttons on its clean
+  chat page. See [Companions and starter buttons](#companions-and-starter-buttons).
 - **The notch.** The pill at the top of the chat shows what is going on: thinking, writing, your
   to-do list, a download, an update, a missing key, an error. Press it for details and its buttons.
 - **To-do lists.** A chat can have a list that the bot keeps for you. See [To-do lists](#to-do-lists).
@@ -55,7 +58,7 @@ Press **+** under the bots in the rail to make a bot. Choose a name, a colour an
 model and the instructions. The face and the colour follow the bot everywhere: the rail, the header,
 the chat list, the empty page and every reply.
 
-![The new bot window, with its 15 faces](docs/new-bot.jpg)
+![The new bot window: the row of companions on top, then the name, the colours and the 15 faces](docs/new-bot.jpg)
 
 | | | | | |
 |:--:|:--:|:--:|:--:|:--:|
@@ -122,6 +125,62 @@ when a wrong guess would waste a lot of work, and to try another way before it s
 - With the switch off the rules are not sent, but a reply that still ends with a `<next>` block still
   gets its buttons.
 - New bots and bots saved by an older version start **on**.
+
+### Companions and starter buttons
+
+A **companion** is a ready-made bot. The New bot window opens with a row of twelve of them at the top. Press
+one and the name, the face, the colour, the two switches, the instructions and four starter buttons are filled
+in for you. Change anything you like, then press **Create bot**.
+
+![The New bot window with its row of twelve companions, Study Buddy chosen](docs/companions.jpg)
+
+| Companion | Face | What it is for |
+|:--|:--|:--|
+| Study Buddy | Book | Quizzes you one question at a time and explains what you missed. |
+| Story Maker | Pencil | Writes stories with you and lets you choose what happens next. |
+| Code Coach | Code | Explains code, gives hints before answers, and checks your fixes. |
+| Maths Helper | Maths | Works through problems step by step and lets you try the next one. |
+| Language Partner | World | Practises a language with you and fixes mistakes kindly. |
+| Game Master | Games | Runs a text adventure where your choices matter. |
+| Science Explorer | Science | Explains how things work and suggests safe experiments. |
+| Idea Machine | Idea | Brainstorms lots of ideas, then helps you pick the best one. |
+| Music Coach | Music | Helps you practise, understand music and write songs. |
+| Art Guide | Art | Gives drawing ideas, step-by-step guides and colour tips. |
+| Goal Planner | Rocket | Turns a big goal into small steps and a simple schedule. |
+| Pet Pal | Animals | Fun facts and everyday care tips for your pet. |
+
+- **A companion only fills in the form.** Nothing is saved until you press **Create bot**. Pointing at a
+  companion (or tabbing to it) says what it is. After you press one, a line says *Filled in from Study Buddy.*
+  with an **Undo** beside it. Undo puts back what was in the form before, one step at a time (the last 20
+  steps), so a second companion never costs you what you typed first.
+- **Only for new bots.** When you edit a bot that exists, the row is hidden, so a companion can never write
+  over a bot you made. Closing the window without saving makes no bot.
+- **A taken name gets the next free number.** If you already have a Game Master, the next one is *Game
+  Master 2*, then *Game Master 3*, cut to fit 40 characters.
+- **The switches are set for each companion.** Code Coach builds on Lightning and is proactive. Science
+  Explorer, Idea Machine and Goal Planner are proactive. The other eight have both switches off, so the bot
+  is told only its own instructions. Each companion's instructions are short and plain: who it is, how it
+  works, and a handful of rules (450 to 700 characters).
+
+**Starter buttons** are the buttons on a bot's clean chat page, before the first message. Every bot can have
+up to four of its own. They are in the editor, under **Starter buttons**: one line for each button, at most 80
+characters.
+
+![The clean page of a bot with four starter buttons](docs/starter-buttons.jpg)
+
+- **Press one** and its words go into the message box, with the cursor at the end, ready to send or to
+  finish. A line that ends with a colon (*Review this function for bugs:*) leaves a space after it, so you can
+  type or paste straight on. Nothing is sent until you press Send.
+- **None of your own** means the usual idea cards for that bot, as before. Lightning, Claude and every bot
+  made before this version show them.
+- **The box counts as you type** (*3 of 4*) and says what is wrong in plain words: more than four lines, or a
+  line over 80 characters. While something is wrong, the editor does not save and takes you back to the box.
+  Empty lines, repeats (even in other letters or spacing) and lines with no letters or digits are left out and
+  do not count.
+- **They are for the page only.** The buttons are never sent to the bot, so they cost nothing in a chat. They
+  are shown as plain text, so a line cannot slip markup into the page. They are saved with the bot as
+  `starters`. The local server refuses a bad list with a sentence; a file edited by hand is put right when it
+  is read (cut to 80 characters, the first four kept) instead of being thrown away.
 
 ## The notch
 
@@ -460,15 +519,16 @@ node tests/ui_probe.js
 
 The first builds Aether, then runs the C++ tests, the Node tests and the API tests. It also builds a second
 copy numbered 99.0.0 (`build-new\`), which the update tests install over a copy of the first one. To run
-only the Node tests, use this command (all ten files):
+only the Node tests, use this command (all eleven files):
 
 ```powershell
-node --test tests/test_markdown.js tests/test_icons.js tests/test_page.js tests/test_work.js tests/test_sounds.js tests/test_orb.js tests/test_effects.js tests/test_teams.js tests/test_research.js tests/test_voice.js
+node --test tests/test_markdown.js tests/test_icons.js tests/test_page.js tests/test_work.js tests/test_sounds.js tests/test_orb.js tests/test_effects.js tests/test_teams.js tests/test_research.js tests/test_voice.js tests/test_companions.js
 ```
 
 The second command drives the real window off-screen against the stand-ins, checks every screen and state
 (first run, chats, Stop, errors, to-do lists, bots and their faces, next-step buttons, Think and Search, Read aloud,
-Local AI, updates, teams and their chats, narrow windows and more) and saves pictures to `screenshots\`.
+companions and starter buttons, Local AI, updates, teams and their chats, narrow windows and more) and saves
+pictures to `screenshots\`.
 
 Add `--new-exe build-new\Release\Aether.exe` (the 99.0.0 copy that `build.ps1 -Test` makes) to also go
 through an update that works: the download in the notch, the "ready" notice and the restart question.
@@ -511,8 +571,8 @@ You do not need these. The tests use them to point Aether at stand-ins.
 
 | Folder | What is in it |
 |:--|:--|
-| `src/` | The app: window, local server, Claude and Ollama clients, to-do lists, next-step buttons, the work timer (`work`), bot tools (`tools`), notices and reminders (`notify`, `reminders`), the Console agent (`console`), teams (`team`), updater, storage |
-| `web/` | The screen: `index.html`, `styles.css` and `effects.css` (the look and the rail motions), `app.js` (the screen's logic), `teams.js` and `teams.css` (the team list and editor), `work.js` (the timer slider and ETA), `research.js` (the Think and Search switches and the checks on what they show), `voice.js` (what Read aloud says, how it is cut up, the saved voice settings), `sounds.js` (the sounds), `orb.js` (the orb), `effects.js` (the rail motions), `icons.js` (the 15 bot faces) and `lib.js` (Markdown and helpers), built into the exe |
+| `src/` | The app: window, local server, Claude and Ollama clients, to-do lists, next-step buttons and bot starter buttons, the work timer (`work`), bot tools (`tools`), notices and reminders (`notify`, `reminders`), the Console agent (`console`), teams (`team`), updater, storage |
+| `web/` | The screen: `index.html`, `styles.css` and `effects.css` (the look and the rail motions), `app.js` (the screen's logic), `teams.js` and `teams.css` (the team list and editor), `work.js` (the timer slider and ETA), `research.js` (the Think and Search switches and the checks on what they show), `voice.js` (what Read aloud says, how it is cut up, the saved voice settings), `companions.js` (the twelve companions, how a free name is chosen, how starter lines are checked), `sounds.js` (the sounds), `orb.js` (the orb), `effects.js` (the rail motions), `icons.js` (the 15 bot faces) and `lib.js` (Markdown and helpers), built into the exe |
 | `presets/` | Lightning's instructions, which every bot builds on unless you switch that off |
 | `res/`, `tools/` | The app icon (`aether.ico`, drawn by `tools/make_icon.py` from the numbers in `tools/logo_svg.py`) and Windows resources |
 | `third_party/` | Microsoft's WebView2 loader and its licence |

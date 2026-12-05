@@ -68,6 +68,7 @@
   const TEAMS = window.AetherTeams; // the team rules the server also has: the limits and the form checks, web/teams.js
   const R = window.AetherResearch; // Think and Search: what a reply shows besides its words, and the switches, web/research.js
   const V = window.AetherVoice; // Read aloud: what is said, and the Voice settings, web/voice.js (the page works without it)
+  const CO = window.AetherCompanions; // ready-made bots to start from, and the rules for starter buttons, web/companions.js
   const WORK_KEY = 'aether.work.v1'; // the slider's position: 0 is Off, 1 to 480 minutes, 481 Continuous
   const RESEARCH_KEY = 'aether.research.v1'; // the Think and Search switches, as {"think":false,"search":false}
   const VOICE_KEY = 'aether.voice.v1'; // the Voice settings, as {"voice":"","rate":1,"auto":false}
@@ -610,10 +611,37 @@
     syncOrb();
   }
 
+  // Puts words into the message box for the person to send or to finish, with the caret at the end.
+  function fillInput(text) {
+    const input = $('#input');
+    input.value = text;
+    autosize();
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  }
+
+  // The cards on a clean page: the bot's own starter buttons when it has some, else the usual ideas for its kind.
   function renderSuggestions(bot) {
     const box = $('#suggest');
     box.textContent = '';
-    for (const pair of SUGGESTIONS[bot.builtin] || SUGGESTIONS.other) {
+    const own = (Array.isArray(bot.starters) ? bot.starters : [])
+      .filter((text) => typeof text === 'string' && text.trim() !== '').slice(0, CO.MAX_STARTERS);
+    for (const text of own) {
+      const button = el('button', 'sug sug-own');
+      button.type = 'button';
+      const chip = el('span', 'sug-icon');
+      chip.innerHTML = icon('next');
+      button.appendChild(chip);
+      button.appendChild(el('span', 'sug-text', text));
+      button.addEventListener('click', () => fillInput(CO.starterText(text)));
+      box.appendChild(button);
+    }
+    if (own.length) {
+      box.dataset.count = String(own.length);
+      return;
+    }
+    const usual = SUGGESTIONS[bot.builtin] || SUGGESTIONS.other;
+    for (const pair of usual) {
       const button = el('button', 'sug');
       button.type = 'button';
       const chip = el('span', 'sug-icon');
@@ -621,15 +649,10 @@
       button.appendChild(chip);
       button.appendChild(el('strong', '', pair[0]));
       button.appendChild(document.createTextNode(pair[1]));
-      button.addEventListener('click', () => {
-        const input = $('#input');
-        input.value = pair[1];
-        autosize();
-        input.focus();
-        input.setSelectionRange(input.value.length, input.value.length);
-      });
+      button.addEventListener('click', () => fillInput(pair[1]));
       box.appendChild(button);
     }
+    box.dataset.count = String(usual.length);
   }
 
   function renderChips() {
@@ -2848,6 +2871,9 @@
     $('#bot-lightning-hint').hidden = isBase;
     updateLightningHint();
     $('#bot-proactive').checked = bot ? isProactive(bot) : true; // every bot, Lightning too, can be proactive
+    $('#bot-starters').value = bot && Array.isArray(bot.starters) ? bot.starters.join('\n') : '';
+    updateStarterNote();
+    startCompanions(!bot);
     setNote('#bot-msg', '');
     loadConsoleControls(bot || null);
     renderBotNotes(bot || null);
@@ -2862,6 +2888,104 @@
     $('#bot-editor').hidden = true;
     state.editing = null;
     $('#input').focus();
+  }
+
+  // ---- Companions: ready-made bots to start a new bot from (web/companions.js), and the box of starter buttons
+  const COMPANION_HINT = 'Pick one to fill in the name, face, instructions and starter buttons. You can change anything afterwards.';
+  let companionUndo = []; // the form as it was before each companion went in, newest last
+
+  // One pill for each companion, drawn once: its face in its own colour, and its name. Pointing at one says what it is.
+  function renderCompanions() {
+    const box = $('#bot-companion-list');
+    box.textContent = '';
+    for (const preset of CO.PRESETS) {
+      const pill = el('button', 'companion');
+      pill.type = 'button';
+      pill.dataset.companion = preset.id;
+      pill.setAttribute('aria-label', preset.name + ': ' + preset.tagline);
+      pill.appendChild(avatar({ icon: preset.icon, color: preset.color }));
+      pill.appendChild(el('span', '', preset.name));
+      const say = () => { $('#bot-companion-hint').textContent = preset.name + ': ' + preset.tagline; };
+      const rest = () => { $('#bot-companion-hint').textContent = COMPANION_HINT; };
+      pill.addEventListener('mouseenter', say);
+      pill.addEventListener('focus', say);
+      pill.addEventListener('mouseleave', () => { if (document.activeElement !== pill) rest(); });
+      pill.addEventListener('blur', rest);
+      pill.addEventListener('click', () => useCompanion(preset.id));
+      box.appendChild(pill);
+    }
+  }
+
+  // Only a new bot starts from a companion; the editor of a bot that exists does not offer them.
+  function startCompanions(isNew) {
+    companionUndo = [];
+    $('#bot-companions').hidden = !isNew;
+    $('#bot-companion-hint').textContent = COMPANION_HINT;
+    paintCompanions('', '');
+  }
+
+  // Lights the pill of the companion that was put in, says so, and shows Undo while there is a step to go back.
+  function paintCompanions(onId, said) {
+    for (const pill of document.querySelectorAll('#bot-companion-list .companion')) {
+      pill.classList.toggle('on', pill.dataset.companion === onId);
+    }
+    $('#bot-companion-said').textContent = said;
+    $('#bot-companion-status').hidden = !said;
+    $('#bot-companion-undo').hidden = companionUndo.length === 0;
+  }
+
+  // What a companion fills in, as the form holds it now (the starters as the text of their box).
+  function formFields() {
+    return {
+      name: $('#bot-name').value, color: state.editing.color, icon: state.editing.icon,
+      lightning: $('#bot-lightning').checked, proactive: $('#bot-proactive').checked,
+      instructions: $('#bot-instructions').value, starters: $('#bot-starters').value,
+    };
+  }
+
+  function putInForm(fields) {
+    $('#bot-name').value = fields.name;
+    state.editing.color = fields.color;
+    state.editing.icon = fields.icon;
+    $('#bot-lightning').checked = fields.lightning;
+    $('#bot-proactive').checked = fields.proactive;
+    $('#bot-instructions').value = fields.instructions;
+    $('#bot-starters').value = fields.starters;
+    updateLightningHint();
+    updateStarterNote();
+    updateEditorPreview();
+  }
+
+  // Puts a companion into the form. What was there is kept first, so Undo gives it back (also after a second companion).
+  function useCompanion(id) {
+    const preset = CO.byId(id);
+    if (!preset || !state.editing || state.editing.id) return;
+    companionUndo.push(formFields());
+    if (companionUndo.length > 20) companionUndo.shift();
+    const fields = CO.fieldsOf(preset, state.bots.map((bot) => bot.name));
+    putInForm(Object.assign(fields, { starters: fields.starters.join('\n') }));
+    paintCompanions(preset.id, 'Filled in from ' + preset.name + '.');
+    setNote('#bot-msg', '');
+  }
+
+  function undoCompanion() {
+    const before = companionUndo.pop();
+    if (!before || !state.editing) return;
+    putInForm(before);
+    paintCompanions('', companionUndo.length ? 'Went back one step.' : 'Back to what you had.');
+    setNote('#bot-msg', '');
+  }
+
+  // The box of starter buttons: how many will be kept, or what is wrong with the lines. Gives the result back.
+  function updateStarterNote() {
+    const box = $('#bot-starters');
+    const typed = CO.startersFrom(box.value);
+    $('#bot-starters-count').textContent = typed.list.length + ' of ' + CO.MAX_STARTERS;
+    const problem = $('#bot-starters-problem');
+    problem.hidden = !typed.problem;
+    problem.textContent = typed.problem;
+    box.setAttribute('aria-invalid', typed.problem ? 'true' : 'false');
+    return typed;
   }
 
   // ---- Lightning on the Claude Console (in the bot editor)
@@ -3047,6 +3171,13 @@
       $('#bot-name').focus();
       return;
     }
+    const starters = CO.startersFrom($('#bot-starters').value);
+    if (starters.problem) {
+      setNote('#bot-msg', starters.problem, 'err');
+      $('#bot-starters').focus();
+      return;
+    }
+    body.starters = starters.list;
     // The Console settings go with every save, new bots too. With the switch on, both choices must be made first.
     const consoleSent = consoleBody();
     if (consoleSent) body.consoleAgent = consoleSent;
@@ -4118,6 +4249,9 @@
       }
     });
     $('#bot-instructions').addEventListener('input', updateEditorPreview);
+    $('#bot-starters').addEventListener('input', updateStarterNote);
+    renderCompanions();
+    $('#bot-companion-undo').addEventListener('click', undoCompanion);
     $('#bot-lightning').addEventListener('change', updateLightningHint);
     $('#bot-restore').addEventListener('click', () => {
       $('#bot-instructions').value = botById(state.editing.id).defaultInstructions;

@@ -12,6 +12,7 @@
 #include "config.h"
 #include "console.h"
 #include "messages.h"
+#include "proactive.h"
 #include "team.h"
 #include "todos.h"
 #include "tools.h"
@@ -197,6 +198,12 @@ std::string apply_bot_fields(const Json& body, Json& bot) {
             return "Instructions must be text, up to " + std::to_string(config::kMaxInstructionChars) + " characters.";
         }
     }
+    if (const Json* v = body.find("starters")) {
+        Json starters;
+        const std::string problem = clean_starters(*v, false, starters);
+        if (!problem.empty()) return problem;
+        bot.set("starters", std::move(starters));
+    }
     if (const Json* v = body.find("consoleAgent")) {
         if (!v->is_object()) return "The Console settings must be an object.";
         Json agent = bot.at("consoleAgent");
@@ -302,6 +309,7 @@ void App::handle(const HttpRequest& req, HttpResponse& res) {
                 else if (name == "teams.css") res.send(200, kStyle, assets_.teams_css);
                 else if (name == "research.js") res.send(200, kScript, assets_.research_js);
                 else if (name == "voice.js") res.send(200, kScript, assets_.voice_js);
+                else if (name == "companions.js") res.send(200, kScript, assets_.companions_js);
                 else not_found(res);
             } else if (path.rfind("/api/", 0) == 0) {
                 if (!allowed(req, res, true)) return;
@@ -464,6 +472,7 @@ void App::create_bot(HttpResponse& res, const Json& body) {
     bot.set("lightning", true);  // a new bot builds on Lightning unless it says otherwise
     bot.set("proactive", true);  // and works ahead of the person unless it says otherwise
     bot.set("instructions", "");
+    bot.set("starters", Json::array());  // none: the empty page shows the usual buttons
     bot.set("consoleAgent", console_defaults());
     Json fields = body;
     if (!fields.find("name")) fields.set("name", Json());
@@ -471,7 +480,7 @@ void App::create_bot(HttpResponse& res, const Json& body) {
     if (!problem.empty()) return send_error(res, 400, problem, "bad_request");
     Json created = store_.create_bot(bot.get_str("name"), bot.get_str("color"), bot.get_str("icon"),
                                      bot.get_str("model"), bot.at("lightning").boolean(),
-                                     bot.at("proactive").boolean(), bot.at("instructions"));
+                                     bot.at("proactive").boolean(), bot.at("instructions"), bot.at("starters"));
     // The store makes the bot with the Console off; the settings the page sent are saved once the bot exists.
     if (body.find("consoleAgent")) {
         const Json agent = bot.at("consoleAgent");

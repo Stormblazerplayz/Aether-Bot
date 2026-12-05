@@ -1548,6 +1548,343 @@ async function main() {
     await page.waitFor(count('.chat-item') + ' === ' + (before - 1));
     check('deleting the open chat empties the page', await page.eval($('#thread') + '.hidden'));
 
+    // ---- Companions: twelve ready-made bots to start a new bot from, and a bot's own starter buttons on its clean page
+    {
+      // id, name, face, colour, builds on Lightning, proactive, first starter, characters in its instructions
+      const COMPANIONS = [
+        ['study-buddy', 'Study Buddy', 'book', 'blue', false, false, 'Quiz me on fractions', 598],
+        ['story-maker', 'Story Maker', 'pencil', 'violet', false, false, 'Start a story about a dragon who is afraid of fire', 616],
+        ['code-coach', 'Code Coach', 'code', 'aqua', true, true, 'Review this function for bugs:', 637],
+        ['maths-helper', 'Maths Helper', 'maths', 'amber', false, false, 'Teach me long division', 559],
+        ['language-partner', 'Language Partner', 'globe', 'green', false, false, 'Let us practise Spanish', 619],
+        ['game-master', 'Game Master', 'game', 'rose', false, false, 'Start a space station adventure', 694],
+        ['science-explorer', 'Science Explorer', 'flask', 'aqua', false, true, 'Why is the sky blue?', 628],
+        ['idea-machine', 'Idea Machine', 'bulb', 'amber', false, true, 'Ten ideas for a weekend project', 453],
+        ['music-coach', 'Music Coach', 'music', 'violet', false, false, 'Plan a 10 minute piano practice', 568],
+        ['art-guide', 'Art Guide', 'palette', 'rose', false, false, 'How do I draw a dragon, step by step?', 567],
+        ['goal-planner', 'Goal Planner', 'rocket', 'blue', false, true, 'Help me learn to skateboard in a month', 571],
+        ['pet-pal', 'Pet Pal', 'paw', 'green', false, false, 'How do I teach my dog to sit?', 483],
+      ];
+      const STUDY_STARTERS = ['Quiz me on fractions', 'Help me revise for a science test', 'Explain photosynthesis, then test me',
+        'Make flashcards from these notes:'];
+      const GAME_STARTERS = ['Start a space station adventure', 'I want to be a detective in a spooky mansion', 'Run a fantasy quest for me',
+        'Give me a quick puzzle room to escape from'];
+      const USUAL_IDEAS = ['Say hello', 'Ask a question', 'Give me a task'];
+      const COMPANION_HINT = 'Pick one to fill in the name, face, instructions and starter buttons. You can change anything afterwards.';
+      const GAME_SAYS = 'Game Master: Runs a text adventure where your choices matter.';
+      const ART_SAYS = 'Art Guide: Gives drawing ideas, step-by-step guides and colour tips.';
+      const TOO_MANY = 'A bot can have 4 starter buttons at most.';
+
+      // The editor's form as one string (the same order each time), what a companion fills in.
+      const formNow = `(() => {
+        const picked = (selector, key) => { const e = document.querySelector(selector); return e ? e.dataset[key] : null; };
+        return JSON.stringify({
+          name: document.querySelector('#bot-name').value,
+          color: picked('#bot-colors .swatch[aria-checked="true"]', 'color'),
+          icon: picked('#bot-icons .icon-opt[aria-checked="true"]', 'icon'),
+          lightning: document.querySelector('#bot-lightning').checked,
+          proactive: document.querySelector('#bot-proactive').checked,
+          instructions: document.querySelector('#bot-instructions').value,
+          starters: document.querySelector('#bot-starters').value,
+        });
+      })()`;
+      const formOf = (name, color, icon, lightning, proactive, instructions, starters) =>
+        JSON.stringify({ name, color, icon, lightning, proactive, instructions, starters });
+      const pill = (id) => $('#bot-companion-list .companion[data-companion="' + id + '"]');
+      // Text into a box the way typing leaves it (the page hears an "input" event).
+      const fill = (selector, text) => page.eval('(() => { const e = ' + $(selector) + '; e.value = ' + JSON.stringify(text) +
+        '; e.dispatchEvent(new Event("input", { bubbles: true })); })()');
+      const quiet = () => page.eval(
+        textOf('#bot-companion-hint') + ' === ' + JSON.stringify(COMPANION_HINT) + ' && ' + count('#bot-companion-list .companion.on') + ' === 0 && ' +
+        $('#bot-companion-status') + '.hidden && ' + $('#bot-companion-undo') + '.hidden');
+      const startersNow = () => page.eval(
+        '[' + textOf('#bot-starters-count') + ', ' + $('#bot-starters-problem') + '.hidden, ' + $('#bot-starters-problem') + '.textContent, ' +
+        $('#bot-starters') + '.getAttribute("aria-invalid")].join("|")');
+      const roster = async () => (await get('/api/state')).bots;
+
+      // ---- the editor of a new bot
+      await page.waitFor($('#toast') + '.hidden', 6000);
+      await page.click('#new-bot');
+      await page.waitFor('!' + $('#bot-editor') + '.hidden');
+      await sleep(450); // the card finishes sliding in
+      const want = JSON.stringify(COMPANIONS.map((row) => ({ id: row[0], name: row[1], color: row[3] })));
+      check('a new bot\'s editor offers twelve companions, in order, each a button with its own face in its own colour and its own name', await page.eval(
+        '(() => { const want = ' + want + '; const pills = [...document.querySelectorAll("#bot-companion-list .companion")];' +
+        ' return !' + $('#bot-companions') + '.hidden && pills.length === 12 && pills.every((p, i) => p.tagName === "BUTTON" && p.type === "button" && ' +
+        'p.dataset.companion === want[i].id && p.lastElementChild.textContent === want[i].name && ' +
+        'p.querySelector(".avatar")?.className.includes("c-" + want[i].color) && p.getAttribute("aria-label")?.startsWith(want[i].name + ": ")) && ' +
+        'new Set(pills.map((p) => p.querySelector(".avatar svg")?.innerHTML)).size === 12; })()'));
+      check('the group is named, and the message line is a status for screen readers', await page.eval(
+        $('#bot-companion-list') + '.getAttribute("role") === "group" && ' + $('#bot-companion-list') + '.getAttribute("aria-label") === "Companions" && ' +
+        $('#bot-companion-status') + '.getAttribute("role") === "status"'));
+      check('the section starts quiet: the usual line, nothing lit, no message and no Undo', await quiet());
+      check('the box of starter buttons starts empty, and says "0 of 4"', await page.eval(
+        $('#bot-starters') + '.value === "" && ' + textOf('#bot-starters-count') + ' === "0 of 4" && ' + $('#bot-starters-problem') + '.hidden'));
+
+      // pointing at a companion (a real mouse move) or focusing it says what it is
+      const centre = await page.eval('(() => { const r = ' + pill('game-master') + '.getBoundingClientRect();' +
+        ' return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()');
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: centre[0], y: centre[1] });
+      check('pointing at a companion says what it is', await page.eval(textOf('#bot-companion-hint') + ' === ' + JSON.stringify(GAME_SAYS)));
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 4, y: 4 });
+      check('and moving away puts the usual line back', await page.eval(textOf('#bot-companion-hint') + ' === ' + JSON.stringify(COMPANION_HINT)));
+      await page.eval(pill('art-guide') + '.focus()');
+      check('focusing one with the keyboard says the same', await page.eval(textOf('#bot-companion-hint') + ' === ' + JSON.stringify(ART_SAYS)));
+      await page.eval(pill('art-guide') + '.blur()');
+      check('and leaving it puts the usual line back', await page.eval(textOf('#bot-companion-hint') + ' === ' + JSON.stringify(COMPANION_HINT)));
+
+      // a companion replaces the whole form, and Undo gives back exactly what was typed
+      await page.type('#bot-name', 'Mine');
+      await page.click('#bot-colors .swatch[data-color="amber"]');
+      await page.click('#bot-icons .icon-opt[data-icon="bulb"]');
+      // both switches stay as a new bot starts them (on), so every companion that turns one off has to change it, and Undo has to put it back
+      await fill('#bot-instructions', 'My own words.');
+      await fill('#bot-starters', 'My first button');
+      const mine = formOf('Mine', 'amber', 'bulb', true, true, 'My own words.', 'My first button');
+      check('before a companion goes in, the form holds what was typed', (await page.eval(formNow)) === mine, await page.eval(formNow));
+      await page.click('#bot-companion-list .companion[data-companion="study-buddy"]');
+      const study = JSON.parse(await page.eval(formNow));
+      check('Study Buddy fills in the name, the blue book face, both switches (off) and the four starter buttons', JSON.stringify(Object.assign({}, study, { instructions: '' })) ===
+        formOf('Study Buddy', 'blue', 'book', false, false, '', STUDY_STARTERS.join('\n')), study);
+      check('and its instructions: nine lines, 598 characters, in its own words', study.instructions.startsWith('You are a friendly study buddy.') &&
+        study.instructions.includes('Quiz me one question at a time.') && study.instructions.length === 598 && study.instructions.split('\n').length === 9, study.instructions.length);
+      check('it is lit, and the page says what it did, with a way back', await page.eval(
+        count('#bot-companion-list .companion.on') + ' === 1 && ' + pill('study-buddy') + '.classList.contains("on") && !' + $('#bot-companion-status') + '.hidden && ' +
+        textOf('#bot-companion-said') + ' === "Filled in from Study Buddy." && !' + $('#bot-companion-undo') + '.hidden && ' + textOf('#bot-companion-undo') + ' === "Undo"'));
+      check('the preview and the tiles follow: the book, in blue', await page.eval(
+        $('#bot-preview .avatar') + '.className.includes("c-blue") && ' + $('#bot-preview .avatar svg') + '.innerHTML === ' +
+        $('#bot-icons .icon-opt[data-icon="book"] svg') + '.innerHTML && ' + count('#bot-icons .icon-opt.on') + ' === 1 && ' + count('#bot-colors .swatch.on') + ' === 1'));
+      check('the box counts its buttons: 4 of 4, and nothing is wrong', (await startersNow()) === '4 of 4|true||false');
+      check('without Lightning the line above the instructions says what the bot is told', await page.eval(
+        textOf('#bot-instructions-hint') + '.startsWith("What this bot is told")'));
+      await page.layout('new bot editor, a companion chosen');
+      await page.shot('companions-editor');
+      await page.eval($('#bot-starters') + '.scrollIntoView({ block: "center" })');
+      await page.shot('companions-starters');
+      await page.eval($('#bot-editor .modal-card') + '.scrollTop = 0');
+
+      await page.click('#bot-companion-undo');
+      check('Undo gives back what was typed, switches and all', (await page.eval(formNow)) === mine, await page.eval(formNow));
+      check('and says so, with nothing lit and no more Undo', await page.eval(
+        textOf('#bot-companion-said') + ' === "Back to what you had." && ' + count('#bot-companion-list .companion.on') + ' === 0 && ' + $('#bot-companion-undo') + '.hidden'));
+      check('the counter and the preview went back too: 1 of 4, the bulb, in amber', (await startersNow()) === '1 of 4|true||false' && await page.eval(
+        $('#bot-preview .avatar') + '.className.includes("c-amber") && ' + $('#bot-icons .icon-opt[aria-checked="true"]') + '.dataset.icon === "bulb"'));
+
+      // two companions in a row, then back one step at a time
+      await page.click('#bot-companion-list .companion[data-companion="story-maker"]');
+      await page.click('#bot-companion-list .companion[data-companion="code-coach"]');
+      const coach = JSON.parse(await page.eval(formNow));
+      check('a second companion replaces the first: Code Coach builds on Lightning and is proactive, in aqua, with the code face', coach.name === 'Code Coach' &&
+        coach.color === 'aqua' && coach.icon === 'code' && coach.lightning === true && coach.proactive === true && coach.instructions.length === 637 &&
+        coach.starters.split('\n')[0] === 'Review this function for bugs:' && await page.eval(
+        count('#bot-companion-list .companion.on') + ' === 1 && ' + pill('code-coach') + '.classList.contains("on") && ' +
+        textOf('#bot-companion-said') + ' === "Filled in from Code Coach." && ' +
+        textOf('#bot-instructions-hint') + '.startsWith("Added after Lightning")'), coach);
+      await page.click('#bot-companion-undo');
+      const story = JSON.parse(await page.eval(formNow));
+      check('Undo goes back one step, to Story Maker', story.name === 'Story Maker' && story.icon === 'pencil' && story.color === 'violet' &&
+        story.lightning === false && await page.eval(
+        textOf('#bot-companion-said') + ' === "Went back one step." && !' + $('#bot-companion-undo') + '.hidden && ' + count('#bot-companion-list .companion.on') + ' === 0'), story);
+      await page.click('#bot-companion-undo');
+      check('and once more, to what was typed, with no more Undo', (await page.eval(formNow)) === mine && await page.eval(
+        textOf('#bot-companion-said') + ' === "Back to what you had." && ' + $('#bot-companion-undo') + '.hidden'));
+
+      // the keyboard: focus a companion and press Enter
+      await page.eval(pill('art-guide') + '.focus()');
+      await page.enter();
+      const art = JSON.parse(await page.eval(formNow));
+      check('a companion can be chosen with the keyboard: focus Art Guide and press Enter', art.name === 'Art Guide' && art.icon === 'palette' &&
+        art.color === 'rose' && art.instructions.length === 567 && await page.eval($('#bot-editor') + '.hidden === false'), art);
+      await page.eval(pill('art-guide') + '.blur()');
+      await page.click('#bot-companion-undo');
+      check('and Undo works after it', (await page.eval(formNow)) === mine);
+
+      // Undo keeps the last 20 steps: after 22 companions, 20 Undos reach the second one, and then there is no more Undo
+      for (let at = 0; at < 22; at++) await page.click('#bot-companion-list .companion[data-companion="' + COMPANIONS[at % 12][0] + '"]');
+      let undone = 0;
+      while (undone < 25 && await page.eval('!' + $('#bot-companion-undo') + '.hidden')) {
+        await page.click('#bot-companion-undo');
+        undone++;
+      }
+      const reached = JSON.parse(await page.eval(formNow));
+      check('Undo goes back 20 steps and no further: after 22 companions, 20 Undos reach the second one, Story Maker', undone === 20 && reached.name === 'Story Maker', [undone, reached.name]);
+
+      // the box of starter buttons: typed by hand, counted, and every problem named before anything is sent
+      await page.type('#bot-starters', 'Quiz me on space');
+      await page.enter();
+      await page.send('Input.insertText', { text: 'Explain gravity' });
+      check('typing in the box by hand, with a line break, counts two buttons', (await page.eval($('#bot-starters') + '.value')) === 'Quiz me on space\nExplain gravity' &&
+        (await startersNow()) === '2 of 4|true||false');
+      await fill('#bot-starters', 'a\n\n   \nA\n...\nb');
+      check('empty lines, lines with no words and repeats are not counted: a, A and ... leave just a and b', (await startersNow()) === '2 of 4|true||false');
+      await fill('#bot-starters', 'y'.repeat(80));
+      check('a line of exactly 80 characters is fine', (await startersNow()) === '1 of 4|true||false');
+      await fill('#bot-starters', 'Quiz me\n' + 'x'.repeat(81));
+      check('a line of 81 characters is a problem, named by its line, and the box is marked', (await startersNow()) ===
+        '1 of 4|false|Line 2 has 81 characters. A starter button can have 80 at most.|true');
+      await fill('#bot-starters', 'a\nb\nc\nd\ne');
+      check('a fifth button is a problem the page names, and the box is marked', (await startersNow()) === '4 of 4|false|' + TOO_MANY + '|true');
+      // a click from the probe does not move focus, so put it somewhere else first: the page itself must bring it back to the box
+      await page.eval($('#bot-name') + '.focus()');
+      check('the cursor is in the name box before Create bot is pressed', await page.eval('document.activeElement.id === "bot-name"'));
+      await page.click('#bot-save');
+      check('Create bot is blocked by it: the editor stays open, says why, and puts the cursor in the box', await page.eval(
+        '!' + $('#bot-editor') + '.hidden && ' + textOf('#bot-msg') + ' === ' + JSON.stringify(TOO_MANY) + ' && document.activeElement.id === "bot-starters"') &&
+        (await roster()).length === 2);
+      await page.click('#bot-companion-list .companion[data-companion="game-master"]');
+      check('a companion puts the box right: the problem line goes, and the note says 4 of 4', (await startersNow()) === '4 of 4|true||false' &&
+        (await page.eval(textOf('#bot-msg') + '.trim()')) === '');
+
+      // saving a bot made from a companion: the engine keeps it as the form showed it
+      await page.click('#bot-save');
+      await page.waitFor(count('#bot-list .bot-btn') + ' === 3');
+      await settleIntro(page);
+      const master = (await roster()).find((b) => b.name === 'Game Master');
+      check('Game Master is saved as the form showed it: the game face, rose, both switches off, four starters and all 694 characters', !!master &&
+        master.icon === 'game' && master.color === 'rose' && master.lightning === false && master.proactive === false &&
+        JSON.stringify(master.starters) === JSON.stringify(GAME_STARTERS) && master.instructions.length === 694 &&
+        master.instructions.startsWith('You are a game master running a text adventure for me. I am the hero.'), master);
+
+      // every companion, as the page makes it, is accepted by the engine and kept exactly
+      const made = await page.eval(`(async () => {
+        const headers = { 'Content-Type': 'application/json', 'X-Aether-Token': document.querySelector('meta[name=aether-token]').content };
+        const names = [...document.querySelectorAll('#bot-list .bot-btn')].map((b) => b.dataset.name);
+        const out = [];
+        for (const preset of AetherCompanions.PRESETS) {
+          const fields = AetherCompanions.fieldsOf(preset, names);
+          const reply = await fetch('/api/bots', { method: 'POST', headers, body: JSON.stringify(Object.assign({ model: 'claude-sonnet-5-5' }, fields)) });
+          const bot = await reply.json();
+          out.push({ ok: reply.ok, bot });
+          names.push(fields.name);
+        }
+        return out;
+      })()`);
+      check('the engine accepts all twelve companions as they are', made.length === 12 && made.every((m) => m.ok), made.map((m) => m.ok || m.bot.error));
+      const odd = COMPANIONS.filter((row, at) => {
+        const bot = made[at] && made[at].bot;
+        const name = row[0] === 'game-master' ? 'Game Master 2' : row[1]; // the first Game Master is taken
+        return !(bot && bot.name === name && bot.icon === row[2] && bot.color === row[3] && bot.lightning === row[4] && bot.proactive === row[5] &&
+          bot.starters.length === 4 && bot.starters[0] === row[6] && bot.instructions.length === row[7]);
+      }).map((row) => row[0]);
+      check('and keeps each one exactly: face, colour, both switches, four starters and every character of its instructions; a taken name gets a number', odd.length === 0, odd);
+      check('every companion has four starter buttons, none longer than 80 characters and none with spaces round it', made.every((m) => m.bot.starters.length === 4 &&
+        m.bot.starters.every((s) => [...s].length <= 80 && s === s.trim())));
+      check('the twelve are saved with the others, fifteen bots in all', (await roster()).length === 15);
+      for (const item of made) await post('/api/bots/' + item.bot.id + '/delete', {});
+      check('and they are deleted again, three bots left', (await roster()).length === 3);
+
+      // the bot's clean page shows its own starter buttons
+      await page.click('#new-chat');
+      await page.waitFor('!' + $('#empty') + '.hidden');
+      await sleep(700); // the cards finish their entrance
+      check('the clean page of a bot with starter buttons shows exactly its own, in order, and none of the usual ideas', await page.eval(
+        '(() => { const chips = [...document.querySelectorAll("#suggest .sug")]; return chips.length === 4 && chips.every((c) => c.classList.contains("sug-own") && ' +
+        'c.tagName === "BUTTON" && c.type === "button" && !!c.querySelector(".sug-icon svg")) && ' +
+        'chips.map((c) => c.querySelector(".sug-text").textContent).join("|") === ' + JSON.stringify(GAME_STARTERS.join('|')) + ' && ' +
+        $('#suggest') + '.dataset.count === "4" && ' + count('#suggest strong') + ' === 0; })()'));
+      const spots = await page.eval('[...document.querySelectorAll("#suggest .sug")].map((c) => { const r = c.getBoundingClientRect();' +
+        ' return [Math.round(r.left), Math.round(r.top), Math.round(r.width)]; })');
+      check('four buttons sit in two rows of two, side by side and as wide as each other', spots.length === 4 && spots[0][1] === spots[1][1] &&
+        spots[2][1] === spots[3][1] && spots[2][1] > spots[0][1] && spots[1][0] > spots[0][0] && spots[2][0] === spots[0][0] &&
+        Math.abs(spots[0][2] - spots[1][2]) <= 1 && Math.abs(spots[2][2] - spots[3][2]) <= 1, spots);
+      await page.layout('clean page, four starter buttons');
+      await page.shot('starter-chips');
+      const asked = (await calls()).length;
+      // a real press puts the focus on the button first (page.click does not), so the page has to take it back from there
+      await page.eval($('#suggest .sug:nth-child(1)') + '.focus()');
+      await page.click('#suggest .sug:nth-child(1)');
+      check('pressing one puts its words in the message box and the cursor there, and sends nothing yet', await page.eval(
+        $('#input') + '.value === ' + JSON.stringify(GAME_STARTERS[0]) + ' && document.activeElement.id === "input" && ' + $('#input') + '.selectionStart === ' +
+        GAME_STARTERS[0].length + ' && !' + $('#empty') + '.hidden') && (await calls()).length === asked);
+      await page.enter();
+      await settle(page);
+      const first = (await calls()).pop();
+      check('sending it sends those words, and the bot is told its instructions and none of its starter buttons', first.text === GAME_STARTERS[0] &&
+        first.system.startsWith(master.instructions) && GAME_STARTERS.every((s) => !first.system.includes(s)), first.system.slice(0, 200));
+      check('the switches took effect: no Lightning text first, and no rules for being proactive', !first.system.startsWith(LIGHTNING) && !first.system.includes('Be proactive:'));
+
+      // changing the starter buttons of a bot that exists
+      await page.click('#panel-edit');
+      await page.waitFor('!' + $('#bot-editor') + '.hidden');
+      check('the editor of a bot that exists has no companions, and shows its own four starters', await page.eval(
+        $('#bot-companions') + '.hidden && ' + $('#bot-starters') + '.value === ' + JSON.stringify(GAME_STARTERS.join('\n')) + ' && ' + textOf('#bot-starters-count') + ' === "4 of 4"'));
+      await fill('#bot-starters', 'Quiz me on space\nReview this code:\nquiz   ME on SPACE\n\n...');
+      check('a repeat in other letters and spacing, an empty line and a line with no words are left out: 2 of 4', (await startersNow()) === '2 of 4|true||false');
+      await page.click('#bot-save');
+      await page.waitFor($('#bot-editor') + '.hidden');
+      check('saving keeps the two, in order, cleaned', JSON.stringify((await roster()).find((b) => b.name === 'Game Master').starters) ===
+        JSON.stringify(['Quiz me on space', 'Review this code:']));
+      await page.click('#new-chat');
+      await page.waitFor('!' + $('#empty') + '.hidden');
+      await sleep(700);
+      check('and the clean page shows just those two, in order', await page.eval(
+        '(() => { const chips = [...document.querySelectorAll("#suggest .sug")]; return chips.length === 2 && chips.every((c) => c.classList.contains("sug-own")) && ' +
+        'chips.map((c) => c.querySelector(".sug-text").textContent).join("|") === "Quiz me on space|Review this code:" && ' + $('#suggest') + '.dataset.count === "2"; })()'));
+      const pair = await page.eval('[...document.querySelectorAll("#suggest .sug")].map((c) => { const r = c.getBoundingClientRect();' +
+        ' return [Math.round(r.left), Math.round(r.top), Math.round(r.width)]; })');
+      check('two buttons sit side by side, as wide as each other', pair.length === 2 && pair[0][1] === pair[1][1] && pair[1][0] > pair[0][0] &&
+        Math.abs(pair[0][2] - pair[1][2]) <= 1, pair);
+      await page.click('#suggest .sug:nth-child(2)');
+      check('a starter that ends with a colon leaves a space after it, with the cursor at the end, ready to finish', await page.eval(
+        $('#input') + '.value === "Review this code: " && ' + $('#input') + '.selectionStart === 18 && ' + $('#input') + '.selectionEnd === 18 && document.activeElement.id === "input"'));
+      await fill('#input', '');
+      await page.click('#panel-edit');
+      await page.waitFor('!' + $('#bot-editor') + '.hidden');
+      await fill('#bot-starters', '');
+      check('an empty box counts "0 of 4" and says nothing is wrong', (await startersNow()) === '0 of 4|true||false');
+      await page.click('#bot-save');
+      await page.waitFor($('#bot-editor') + '.hidden');
+      check('emptied, the bot keeps none', (await roster()).find((b) => b.name === 'Game Master').starters.length === 0);
+      check('and its clean page is back to the usual ideas, none of them its own', await page.eval(
+        '(() => { const cards = [...document.querySelectorAll("#suggest .sug")]; return cards.length === 3 && cards.every((c) => !c.classList.contains("sug-own")) && ' +
+        'cards.map((c) => c.querySelector("strong").textContent).join("|") === ' + JSON.stringify(USUAL_IDEAS.join('|')) + '; })()'));
+
+      // the next new bot: a companion's name is made free, and the section starts quiet again
+      await page.click('#new-bot');
+      await page.waitFor('!' + $('#bot-editor') + '.hidden');
+      check('a new editor starts quiet again, with no message left from the last one', await quiet() && !(await page.eval($('#bot-companions') + '.hidden')) &&
+        (await page.eval($('#bot-starters') + '.value')) === '');
+      await page.click('#bot-companion-list .companion[data-companion="game-master"]');
+      check('a companion whose name is taken gets the next free number: Game Master 2', (await page.eval($('#bot-name') + '.value')) === 'Game Master 2');
+      await page.click('#bot-companion-list .companion[data-companion="pet-pal"]');
+      check('a companion whose name is free keeps it: Pet Pal', (await page.eval($('#bot-name') + '.value')) === 'Pet Pal');
+      await page.click('#bot-editor [data-close]');
+      await page.waitFor($('#bot-editor') + '.hidden');
+      check('closing the editor without saving makes no bot', (await roster()).length === 3);
+
+      // a phone-sized window: the companions wrap, and nothing sticks out sideways
+      await page.size(420, 760);
+      await page.click('#new-bot');
+      await page.waitFor('!' + $('#bot-editor') + '.hidden');
+      await sleep(450);
+      check('an editor opened after a companion was left unsaved starts empty: no name, no instructions, no starter buttons', await page.eval(
+        $('#bot-name') + '.value === "" && ' + $('#bot-instructions') + '.value === "" && ' + $('#bot-starters') + '.value === "" && ' +
+        textOf('#bot-starters-count') + ' === "0 of 4" && ' + $('#bot-starters-problem') + '.hidden'));
+      const rows = await page.eval('(() => { const card = document.querySelector("#bot-editor .modal-card").getBoundingClientRect();' +
+        ' const pills = [...document.querySelectorAll("#bot-companion-list .companion")].map((p) => p.getBoundingClientRect());' +
+        ' return { rows: new Set(pills.map((r) => Math.round(r.top))).size, inside: pills.every((r) => r.left >= card.left - 1 && r.right <= card.right + 1), ' +
+        'wide: Math.max(...pills.map((r) => r.width)) }; })()');
+      check('on a phone the twelve companions wrap into rows and stay inside the card', rows.rows >= 4 && rows.inside && rows.wide < 360, rows);
+      await page.layout('new bot editor, phone, companions');
+      await page.shot('companions-phone');
+      await page.click('#bot-editor [data-close]');
+      await page.waitFor($('#bot-editor') + '.hidden');
+      await page.size(1280, 820);
+
+      // Game Master goes: its two chats with it, and the roster is back to two bots
+      await page.click('#panel-edit');
+      await page.waitFor('!' + $('#bot-editor') + '.hidden');
+      await page.click('#bot-delete');
+      await page.click('#confirm-ok');
+      await page.waitFor(count('#bot-list .bot-btn') + ' === 2');
+      check('Game Master and its chats are gone, and only Lightning and Claude are left', (await roster()).length === 2 &&
+        (await get('/api/chats')).chats.every((c) => c.title !== GAME_STARTERS[0]));
+      await page.waitFor('!' + $('#btn-send') + '.classList.contains("stop")', 20000);
+      await page.click('#new-chat');
+      await page.waitFor('!' + $('#empty') + '.hidden');
+    }
+
+
     // ---- updates: this exe is newer than the stand-in's only release
     await page.click('#btn-settings');
     await page.click('#tab-updates');

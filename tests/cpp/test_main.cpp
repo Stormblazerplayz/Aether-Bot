@@ -419,6 +419,53 @@ static void test_bots(const fs::path& dir) {
     // The Lightning switch is not read from the proactive one, nor the other way round.
     CHECK(roster.items()[2].at("lightning").boolean() && roster.items()[3].at("lightning").boolean());
 
+    // Starter buttons. A new bot has none; the list it is made with, or given later, is kept across a restart; a
+    // hand-edited file is put right when it is read (texts cleaned, repeats and extras dropped), never refused.
+    for (const Json& bot : roster.items()) CHECK(bot.at("starters").is_array() && bot.at("starters").size() == 0);
+    {
+        Json two = Json::array();
+        two.push("Quiz me on fractions");
+        two.push("Explain photosynthesis, then test me");
+        Json quizzer = store.create_bot("Quizzer", "blue", "book", "claude-haiku-5-5", false, true, Json("Quiz me."), two);
+        CHECK(quizzer.at("starters").is_array() && quizzer.at("starters").size() == 2);
+        CHECK(quizzer.at("starters").items()[1].str() == "Explain photosynthesis, then test me");
+        Json plain_bot = store.create_bot("Quiet", "blue", "book", "claude-haiku-5-5", false, true, Json());
+        CHECK(plain_bot.at("starters").is_array() && plain_bot.at("starters").size() == 0);
+        store.update_bot(quizzer.get_str("id"), [](Json& b) {
+            Json one = Json::array();
+            one.push("Only one now");
+            b.set("starters", one);
+        });
+        {
+            Store again(dir);
+            const Json back = again.find_bot(quizzer.get_str("id"))->at("starters");
+            CHECK(back.is_array() && back.size() == 1 && back.items()[0].str() == "Only one now");
+            CHECK(again.find_bot(plain_bot.get_str("id"))->at("starters").size() == 0);
+        }
+        store.delete_bot(quizzer.get_str("id"));
+        store.delete_bot(plain_bot.get_str("id"));
+    }
+    write_file_atomic(
+        dir / "bots.json",
+        R"({"bots":[{"id":"00000000000000000000000000000001","name":"Lightning"},)"
+        R"({"id":"0000000000000000000000000000000a","name":"Old"},)"
+        R"({"id":"0000000000000000000000000000000b","name":"Odd","starters":"nope"},)"
+        R"({"id":"0000000000000000000000000000000c","name":"Object","starters":{"a":"b"}},)"
+        R"({"id":"0000000000000000000000000000000d","name":"Messy","starters":[1,"  Hello   there ","hello there","","...","One","Two","Three","Four"]},)"
+        R"({"id":"0000000000000000000000000000000e","name":"Long","starters":[")" + std::string(100, 'x') + R"("]}]})");
+    roster = store.bots();
+    CHECK(roster.size() == 6);
+    for (const Json& bot : roster.items()) CHECK(bot.at("starters").is_array());
+    CHECK(roster.items()[0].at("starters").size() == 0);  // none saved
+    CHECK(roster.items()[1].at("starters").size() == 0);  // saved before starters existed
+    CHECK(roster.items()[2].at("starters").size() == 0);  // not a list
+    CHECK(roster.items()[3].at("starters").size() == 0);  // not a list
+    CHECK(roster.items()[4].at("starters").size() == 4);
+    CHECK(roster.items()[4].at("starters").size() == 4 && roster.items()[4].at("starters").items()[0].str() == "Hello there");
+    CHECK(roster.items()[4].at("starters").size() == 4 && roster.items()[4].at("starters").items()[1].str() == "One");
+    CHECK(roster.items()[4].at("starters").size() == 4 && roster.items()[4].at("starters").items()[3].str() == "Three");  // "Four" is one too many
+    CHECK(roster.items()[5].at("starters").size() == 1 && roster.items()[5].at("starters").items()[0].str() == std::string(80, 'x'));
+
     // A damaged file is kept aside, not overwritten.
     write_file_atomic(dir / "bots.json", "{oops");
     CHECK(store.bots().size() == 2);
@@ -1223,6 +1270,91 @@ static void test_proactive() {
     CHECK(left.find("Show me an example") == std::string::npos && left.find("Never mention the block") != std::string::npos);
 }
 
+// ---------------------------------------------------------------- starter buttons
+
+static void test_starters() {
+    auto list = [](std::initializer_list<Json> items) {
+        Json out = Json::array();
+        for (const Json& item : items) out.push(item);
+        return out;
+    };
+    auto texts = [](const Json& out) {
+        std::vector<std::string> kept;
+        for (const Json& item : out.items()) kept.push_back(item.str());
+        return kept;
+    };
+    using Texts = std::vector<std::string>;
+    Json out;
+    CHECK(config::kMaxStarters == 4 && config::kMaxStarterChars == 80);
+
+    // A clean list is kept as it is, in its order.
+    CHECK(clean_starters(list({"Quiz me on fractions", "Explain photosynthesis, then test me"}), false, out).empty());
+    CHECK(out.is_array() && texts(out) == Texts({"Quiz me on fractions", "Explain photosynthesis, then test me"}));
+    // No starters is fine, and always gives an array.
+    CHECK(clean_starters(list({}), false, out).empty() && out.is_array() && out.size() == 0);
+    // Spaces collapse, the ends are trimmed; a colon at the end stays, the space after it does not.
+    CHECK(clean_starters(list({"  Quiz   me\t on  fractions  "}), false, out).empty() && texts(out) == Texts({"Quiz me on fractions"}));
+    CHECK(clean_starters(list({"Make flashcards from these notes: "}), false, out).empty() &&
+          texts(out) == Texts({"Make flashcards from these notes:"}));
+    // Blanks and texts with no letter or digit are left out, with no complaint.
+    CHECK(clean_starters(list({"", "   ", "...", "?", "ok"}), false, out).empty() && texts(out) == Texts({"ok"}));
+    // A repeat (in any letter case, with any spacing) is left out.
+    CHECK(clean_starters(list({"Same", "same ", "SAME", "Other", "s a m e", "Same  "}), false, out).empty() &&
+          texts(out) == Texts({"Same", "Other", "s a m e"}));
+    // Hidden characters never reach a button.
+    CHECK(clean_starters(list({"a\xE2\x80\xAE" "b\x1b", "c\xE2\x80\x8B" "d"}), false, out).empty() && texts(out) == Texts({"ab", "cd"}));
+
+    // Four fit; a fifth is refused, and says how many there can be. A repeat or a blank is not counted.
+    CHECK(clean_starters(list({"a1", "a2", "a3", "a4"}), false, out).empty() && out.size() == 4);
+    CHECK(clean_starters(list({"a1", "a2", "a3", "a4", "a5"}), false, out) == "A bot can have 4 starter buttons at most.");
+    CHECK(clean_starters(list({"a1", "a2", "a3", "a4", "A1"}), false, out).empty() && out.size() == 4);
+    CHECK(clean_starters(list({"a1", "a2", "a3", "a4", "  ", "..."}), false, out).empty() && out.size() == 4);
+    CHECK(clean_starters(list({"a1", "", "a2", "a1", "a3", "a4"}), false, out).empty() && texts(out) == Texts({"a1", "a2", "a3", "a4"}));
+
+    // 80 characters fit, 81 are refused, and nothing is cut. The count is of characters, not bytes.
+    CHECK(clean_starters(list({std::string(80, 'x')}), false, out).empty() && texts(out) == Texts({std::string(80, 'x')}));
+    CHECK(clean_starters(list({std::string(81, 'x')}), false, out) == "A starter button can have 80 characters at most.");
+    CHECK(out.size() == 0);  // a refused list leaves nothing behind
+    std::string accents_80;
+    for (int i = 0; i < 80; ++i) accents_80 += "\xC3\xA9";
+    CHECK(clean_starters(list({accents_80}), false, out).empty() && out.size() == 1 && utf8_count(out.items()[0].str()) == 80);
+    CHECK(clean_starters(list({accents_80 + "\xC3\xA9"}), false, out) == "A starter button can have 80 characters at most.");
+    // Spaces that are cleaned away do not count toward the 80.
+    CHECK(clean_starters(list({std::string(77, 'x') + "      " + "yy"}), false, out).empty() &&
+          out.items()[0].str() == std::string(77, 'x') + " yy" && utf8_count(out.items()[0].str()) == 80);
+    CHECK(clean_starters(list({std::string(78, 'x') + "      " + "yy"}), false, out) == "A starter button can have 80 characters at most.");  // 81 once cleaned
+    CHECK(clean_starters(list({std::string(80, 'x') + "     "}), false, out).empty() && texts(out) == Texts({std::string(80, 'x')}));
+    // Words after the 80th character are not quietly cut off: a text that runs over is refused, even when the
+    // 80th character ends a word and the next word comes after a space.
+    CHECK(clean_starters(list({std::string(80, 'x') + " more"}), false, out) == "A starter button can have 80 characters at most.");
+    CHECK(clean_starters(list({std::string(79, 'x') + " y"}), false, out) == "A starter button can have 80 characters at most.");
+    CHECK(clean_starters(list({std::string(78, 'x') + " y"}), false, out).empty() && utf8_count(out.items()[0].str()) == 80);
+
+    // What cannot be a list of text is refused.
+    CHECK(clean_starters(list({1}), false, out) == "Each starter button must be text.");
+    CHECK(clean_starters(list({"ok", Json()}), false, out) == "Each starter button must be text.");
+    CHECK(clean_starters(list({"ok", true}), false, out) == "Each starter button must be text.");
+    CHECK(clean_starters(Json("Quiz me"), false, out) == "The starter buttons must be a list of text.");
+    CHECK(clean_starters(Json(), false, out) == "The starter buttons must be a list of text.");
+    CHECK(clean_starters(Json::object(), false, out) == "The starter buttons must be a list of text.");
+    CHECK(clean_starters(Json(5), false, out) == "The starter buttons must be a list of text.");
+    CHECK(out.is_array() && out.size() == 0);
+
+    // Read from a file, the same things are put right, not refused.
+    CHECK(clean_starters(Json("Quiz me"), true, out).empty() && out.is_array() && out.size() == 0);
+    CHECK(clean_starters(Json(), true, out).empty() && out.size() == 0);
+    CHECK(clean_starters(list({1, "a", Json(), "b", true}), true, out).empty() && texts(out) == Texts({"a", "b"}));
+    CHECK(clean_starters(list({std::string(100, 'x')}), true, out).empty() && texts(out) == Texts({std::string(80, 'x')}));
+    CHECK(clean_starters(list({"a1", "a2", "a3", "a4", "a5", "a6"}), true, out).empty() && texts(out) == Texts({"a1", "a2", "a3", "a4"}));
+    CHECK(clean_starters(list({"  Hello   there ", "hello there", "", "...", "One"}), true, out).empty() && texts(out) == Texts({"Hello there", "One"}));
+    // Two long texts that only differ after the 80th character are the same button once cut.
+    CHECK(clean_starters(list({std::string(80, 'x') + "1", std::string(80, 'x') + "2"}), true, out).empty() && out.size() == 1);
+    std::string accents_100;
+    for (int i = 0; i < 100; ++i) accents_100 += "\xC3\xA9";
+    CHECK(clean_starters(list({accents_100}), true, out).empty() && out.size() == 1 && out.items()[0].str().size() == 160 &&
+          utf8_count(out.items()[0].str()) == 80);  // cut between whole characters
+}
+
 // ---------------------------------------------------------------- Local AI
 
 static void test_local_rules() {
@@ -1515,6 +1647,7 @@ int main() {
     test_tag_filter();
     test_both_filters();
     test_proactive();
+    test_starters();
     test_local_rules();
     test_local_http_pieces();
     test_clean_line();

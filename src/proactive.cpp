@@ -1,5 +1,6 @@
 #include "proactive.h"
 
+#include <limits>
 #include <set>
 #include <utility>
 
@@ -119,6 +120,34 @@ Json next_to_json(const NextList& list) {
     Json out = Json::array();
     for (const std::string& text : list) out.push(text);
     return out;
+}
+
+std::string clean_starters(const Json& list, bool lenient, Json& out) {
+    out = Json::array();
+    if (!list.is_array()) return lenient ? std::string() : "The starter buttons must be a list of text.";
+    std::set<std::string> seen;
+    for (const Json& item : list.items()) {
+        if (!item.is_string()) {
+            if (lenient) continue;
+            return "Each starter button must be text.";
+        }
+        // Read whole, with nothing cut yet, so a text that is too long can be told from one that fits.
+        std::string text = clean_line(item.str(), std::numeric_limits<size_t>::max());
+        if (!has_words(text)) continue;
+        if (utf8_count(text) > config::kMaxStarterChars) {
+            if (!lenient) {
+                return "A starter button can have " + std::to_string(config::kMaxStarterChars) + " characters at most.";
+            }
+            text = clean_line(text, config::kMaxStarterChars);
+        }
+        if (!seen.insert(same_words(text)).second) continue;
+        if (out.size() >= config::kMaxStarters) {
+            if (lenient) break;
+            return "A bot can have " + std::to_string(config::kMaxStarters) + " starter buttons at most.";
+        }
+        out.push(text);
+    }
+    return {};
 }
 
 std::string proactive_instructions(const Json& bot) {
