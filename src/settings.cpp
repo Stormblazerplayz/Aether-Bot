@@ -3,6 +3,7 @@
 #include <exception>
 #include <utility>
 
+#include "config.h"
 #include "messages.h"
 #include "util.h"
 
@@ -107,6 +108,62 @@ bool apply_tool_settings(const Json& patch, ToolSettings& settings, std::string&
     return true;
 }
 
+Json console_default_json(const ConsoleDefault& value) {
+    Json out = Json::object();
+    out.set("allBots", value.all_bots);
+    out.set("agentId", value.agent_id);
+    out.set("environmentId", value.environment_id);
+    out.set("agentName", value.agent_name);
+    return out;
+}
+
+ConsoleDefault console_default_from_json(const Json& value) {
+    ConsoleDefault out;
+    if (!value.is_object()) return out;
+    out.agent_id = clean_line(value.get_str("agentId"), config::kConsoleIdChars);
+    out.environment_id = clean_line(value.get_str("environmentId"), config::kConsoleIdChars);
+    out.agent_name = clean_line(value.get_str("agentName"), config::kAgentNameChars);
+    std::string problem;
+    out.all_bots = value.at("allBots").boolean() && valid_console_ids(out.agent_id, out.environment_id, problem);
+    return out;
+}
+
+bool apply_console_default(const Json& patch, ConsoleDefault& value, std::string& problem) {
+    if (!patch.is_object()) {
+        problem = "The settings must be an object.";
+        return false;
+    }
+    ConsoleDefault next = value;
+    if (const Json* v = patch.find("allBots")) {
+        if (!v->is_bool()) {
+            problem = "The \"allBots\" setting must be on or off.";
+            return false;
+        }
+        next.all_bots = v->boolean();
+    }
+    const std::pair<const char*, std::string*> texts[] = {
+        {"agentId", &next.agent_id}, {"environmentId", &next.environment_id}, {"agentName", &next.agent_name}};
+    for (const auto& [key, field] : texts) {
+        const Json* v = patch.find(key);
+        if (!v) continue;
+        if (!v->is_string()) {
+            problem = std::string("The \"") + key + "\" setting must be text.";
+            return false;
+        }
+        const bool name = std::string(key) == "agentName";
+        const size_t limit = name ? config::kAgentNameChars : config::kConsoleIdChars;
+        if (utf8_count(collapse_spaces(v->str())) > limit) {
+            problem = name ? "That agent name is too long." : "That id is too long.";
+            return false;
+        }
+        *field = clean_line(v->str(), limit);
+    }
+    if (next.all_bots && !valid_console_ids(next.agent_id, next.environment_id, problem)) return false;
+    problem.clear();
+    value = next;
+    return true;
+}
+
 ToolSettings Settings::tools() const {
     std::lock_guard<std::mutex> guard(lock_);
     std::string text;
@@ -130,6 +187,32 @@ bool Settings::update_tools(const Json& patch, ToolSettings& result, std::string
         return false;
     }
     result = settings;
+    return true;
+}
+
+ConsoleDefault Settings::console_default() const {
+    std::lock_guard<std::mutex> guard(lock_);
+    std::string text;
+    Json file;
+    if (!read_file(file_, text) || !Json::parse(text, file)) return ConsoleDefault();
+    return console_default_from_json(file.at("console"));
+}
+
+bool Settings::update_console_default(const Json& patch, ConsoleDefault& result, std::string& problem) {
+    std::lock_guard<std::mutex> guard(lock_);
+    std::string text;
+    Json file;
+    if (!read_file(file_, text) || !Json::parse(text, file) || !file.is_object()) file = Json::object();
+    ConsoleDefault value = console_default_from_json(file.at("console"));
+    if (!apply_console_default(patch, value, problem)) return false;
+    file.set("console", console_default_json(value));
+    try {
+        write_file_atomic(file_, file.dump());
+    } catch (const std::exception&) {
+        problem = "The settings could not be saved on this PC.";
+        return false;
+    }
+    result = value;
     return true;
 }
 

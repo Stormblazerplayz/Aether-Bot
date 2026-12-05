@@ -2399,6 +2399,56 @@ async function main() {
     await page.eval($('#toolsSettings') + '.scrollIntoView({block: "start"})');
     await page.shot('settings-tools');
 
+    // ---- All bots answer through the Console agent (Settings, Console): the switch, what is saved, and what the page shows
+    await page.click('#btn-settings');
+    await page.click('#tab-console');
+    await page.waitFor('!' + $('#consolePane') + '.hidden');
+    check('the Console tab starts with the switch off, and says every bot answers the usual way', await page.eval(
+      $('#allBotsOn') + '.checked === false && ' + $('#allBotsFind') + '.disabled && ' + $('#allBotsAgent') + '.disabled && ' +
+      textOf('#allBotsSummary') + ' === "Off. Each bot answers the way it always did: through Claude with its own model, unless the bot has its own Console agent."'));
+    await page.click('#allBotsOn');
+    check('with the switch on, Find and both choices work', await page.eval(
+      '!' + $('#allBotsFind') + '.disabled && !' + $('#allBotsAgent') + '.disabled && !' + $('#allBotsEnv') + '.disabled'));
+    await page.click('#allBotsSave');
+    check('on with nothing chosen is refused on the page, and nothing is saved', await page.eval(
+      textOf('#allBotsStatus') + ' === "Press Find, then pick an agent and an environment."'),
+      await page.eval(textOf('#allBotsStatus')));
+    const stillOff = await get('/api/console/default');
+    check('the refused save did not change the saved choice', stillOff.allBots === false, stillOff);
+    // The form still holds what was typed and not saved, and the page keeps that on a new open. So the page is loaded
+    // again first, and the choice that is saved is what the form shows.
+    await reload(page);
+    await post('/api/console/default', { allBots: true, agentId: 'agent_011CZxLightning', environmentId: 'env_011CZxCloud',
+      agentName: 'Lightning' });
+    await page.click('#btn-settings');
+    await page.click('#tab-console');
+    await page.waitFor($('#allBotsOn') + '.checked', 8000);
+    check('a saved choice shows on the next open, with its name', await page.eval(
+      textOf('#allBotsSummary') + ' === "On. Every bot answers through Lightning, except a team chat and a model on this PC."'),
+      await page.eval(textOf('#allBotsSummary')));
+    await page.layout('settings, console');
+    await page.eval($('#consolePane') + '.scrollIntoView({block: "start"})');
+    await page.shot('settings-console');
+    await page.click('#settings [data-close]');
+    await page.waitFor('' + $('#settings') + '.hidden');
+    check('the header names the Console agent that answers this chat', await page.eval(
+      textOf('#head-sub') + '.includes("Console: Lightning")'), await page.eval(textOf('#head-sub')));
+    check('Think and Search show as not for Console bots', await page.eval(
+      $('#btnThink') + '.getAttribute("aria-disabled") === "true" && ' + $('#btnSearch') + '.getAttribute("aria-disabled") === "true"'));
+    await page.click('#btn-settings');
+    await page.click('#tab-console');
+    await page.waitFor($('#allBotsOn') + '.checked', 8000);
+    await page.click('#allBotsOn');
+    await page.click('#allBotsSave');
+    await page.waitFor(textOf('#allBotsStatus') + ' === "Saved. Every bot answers the usual way again."', 8000);
+    check('switched off, the saved choice is off and the summary says so', await page.eval(
+      textOf('#allBotsSummary') + ' === "Off. Each bot answers the way it always did: through Claude with its own model, unless the bot has its own Console agent."'));
+    await page.click('#settings [data-close]');
+    await page.waitFor('' + $('#settings') + '.hidden');
+    check('the header goes back to the Claude model, and Think and Search are usable again', await page.eval(
+      textOf('#head-sub') + '.includes("Console:") === false && ' + $('#btnThink') + '.getAttribute("aria-disabled") === "false"'),
+      await page.eval(textOf('#head-sub')));
+
     // ---- Sound in Settings: the volume shows as a percentage, and the switch is kept
     await page.eval('(() => { const s = ' + $('#soundVolume') + '; s.value = "30";' +
       ' s.dispatchEvent(new Event("input", {bubbles: true}));' +

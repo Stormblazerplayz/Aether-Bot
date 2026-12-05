@@ -5,6 +5,7 @@ as the Messages API, so the AETHER_API_BASE override is the only hook these test
 Run from the project folder:  python -m unittest discover -s tests -t . -v
 AETHER_EXE picks the exe (default build\\Release\\Aether.exe). Nothing leaves this PC.
 """
+import base64
 import http.client
 import json
 import os
@@ -46,8 +47,10 @@ def tearDownModule():
 class App:
     """One Aether.exe --serve with its own data folder, talking to the fake Console."""
 
-    def __init__(self):
-        self.data = Path(tempfile.mkdtemp(dir=temp_root))
+    def __init__(self, data=None):
+        """data: an existing data folder to start on again (a restart); a new one when None."""
+        self.data = Path(data) if data else Path(tempfile.mkdtemp(dir=temp_root))
+        (self.data / "run.json").unlink(missing_ok=True)  # the last run's address must not be mistaken for this one's
         # Updates stay off, whatever the shell has set (the API tests do the same).
         env = {k: v for k, v in os.environ.items() if not k.startswith("AETHER_UPDATE")}
         env["AETHER_API_BASE"] = fake.url
@@ -190,6 +193,223 @@ class ConsoleTests(unittest.TestCase):
         self.assertEqual([c["texts"] for c in posted], [["first"], ["second"]])
         self.assertEqual(len({c["session"] for c in posted}), 1)
         self.assertEqual({c["keyLen"] for c in calls}, {len(KEY)})  # the saved key, and only it, is sent
+
+
+PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+)
+SECOND_AGENT = {"id": "agent_011CZxSecond", "name": "Second", "archived_at": None}
+DEFAULT_OFF = {"allBots": False, "agentId": "", "environmentId": "", "agentName": ""}
+DEFAULT_ON = {"allBots": True, "agentId": LIVE_AGENT["id"], "environmentId": LIVE_ENVIRONMENT["id"],
+              "agentName": LIVE_AGENT["name"]}
+
+
+class AllBotsTests(unittest.TestCase):
+    """The Console agent that answers every bot (Settings, Console): the saved choice, which chats it answers, and the
+    briefing that tells the agent who the bot is. Each test starts from a fresh data folder."""
+
+    def setUp(self):
+        self.app = App()
+        self.addCleanup(self.app.close)
+        status, body = self.app.call("POST", "/api/key", {"key": KEY})
+        assert status == 200, body
+        fake.console_agents[:] = [dict(a) for a in CONSOLE_AGENTS] + [dict(SECOND_AGENT)]
+        self.addCleanup(lambda: fake.console_agents.__setitem__(slice(None), [dict(a) for a in CONSOLE_AGENTS]))
+
+    def default(self, **fields):
+        status, body = self.app.call("POST", "/api/console/default", fields)
+        return status, body
+
+    def switch_on(self, agent=LIVE_AGENT):
+        status, body = self.default(allBots=True, agentId=agent["id"], environmentId=LIVE_ENVIRONMENT["id"],
+                                    agentName=agent["name"])
+        self.assertEqual(status, 200, body)
+
+    def bot(self, name="Nova", **fields):
+        status, bot = self.app.call("POST", "/api/bots", dict({"name": name, "instructions": "Always rhyme."}, **fields))
+        self.assertEqual(status, 200, bot)
+        return bot["id"]
+
+    def note(self, bot_id, text):
+        status, body = self.app.call("POST", "/api/bots/%s/notes" % bot_id, {"change": "add", "text": text})
+        self.assertEqual(status, 200, body)
+
+    def say(self, chat, text):
+        """Sends a message. Returns (reply text, the Console calls it made)."""
+        mark = fake.console_mark()
+        status, events = self.app.send(chat, text)
+        self.assertEqual(status, 200, events)
+        self.assertEqual(events[-1]["t"], "done", events)
+        return text_of(events), fake.console_since(mark)
+
+    @staticmethod
+    def posts(calls):
+        return [c for c in calls if c["method"] == "POST" and c["path"].endswith("/events")]
+
+    def test_it_starts_off_and_the_page_is_told(self):
+        self.assertEqual(self.app.call("GET", "/api/console/default"), (200, DEFAULT_OFF))
+        status, state = self.app.call("GET", "/api/state")
+        self.assertEqual((status, state["consoleDefault"]), (200, DEFAULT_OFF))
+
+    def test_the_choice_is_checked_and_kept(self):
+        reasons = [
+            ({"allBots": True}, "Choose an agent first."),
+            ({"allBots": True, "agentId": "agent_x"}, "Choose an environment first."),
+            ({"allBots": True, "agentId": "env_x", "environmentId": "env_y"},
+             "An agent id starts with agent_, then letters, digits, - or _ (up to 100 of them)."),
+            ({"allBots": True, "agentId": "agent_x", "environmentId": "env bad"},
+             "An environment id starts with env_, then letters, digits, - or _ (up to 100 of them)."),
+            ({"allBots": "yes"}, 'The "allBots" setting must be on or off.'),
+            ({"agentName": 5}, 'The "agentName" setting must be text.'),
+            ({"agentName": "n" * 61}, "That agent name is too long."),
+        ]
+        for patch, why in reasons:
+            status, body = self.default(**patch)
+            self.assertEqual((status, body["error"]), (400, why), patch)
+        self.assertEqual(self.app.call("GET", "/api/console/default"), (200, DEFAULT_OFF))  # nothing was saved
+        self.switch_on()
+        self.assertEqual(self.app.call("GET", "/api/console/default"), (200, DEFAULT_ON))
+        self.assertEqual(self.app.call("GET", "/api/state")[1]["consoleDefault"], DEFAULT_ON)
+        status, body = self.default(allBots=False)  # off keeps the agent for next time
+        self.assertEqual((status, body["allBots"], body["agentId"]), (200, False, LIVE_AGENT["id"]))
+
+    def test_the_choice_is_still_there_after_a_restart(self):
+        self.switch_on()
+        data = self.app.data
+        self.app.close()
+        again = App(data)
+        self.addCleanup(again.close)
+        status, key = again.call("GET", "/api/state")
+        self.assertEqual((status, key["consoleDefault"]), (200, DEFAULT_ON))
+        self.assertEqual(again.call("GET", "/api/console/default"), (200, DEFAULT_ON))
+
+    def test_with_it_off_a_bot_answers_through_claude_not_the_console(self):
+        chat = new_chat(self.app, self.bot())
+        reply, calls = self.say(chat, "hello")
+        self.assertEqual((reply, calls), ("You said: hello.", []))
+
+    def test_with_it_on_any_bot_answers_through_the_agent_and_is_briefed_once(self):
+        self.switch_on()
+        nova = self.bot()
+        self.note(nova, "likes cats")
+        chat = new_chat(self.app, nova)
+        sessions = fake.sessions_made
+        reply, calls = self.say(chat, "hi")
+        self.assertEqual(reply, "You said: hi.")  # the agent answers the person's words, not the briefing
+        created = [c for c in calls if c["method"] == "POST" and c["path"] == "/v1/sessions"]
+        self.assertEqual([(c["agent"], c["environment"]) for c in created], [(LIVE_AGENT["id"], LIVE_ENVIRONMENT["id"])])
+        post = self.posts(calls)
+        self.assertEqual([c["texts"] for c in post], [["hi"]])
+        self.assertEqual(len(post[0]["briefings"]), 1)
+        briefing = post[0]["briefings"][0]
+        self.assertIn("the bot called Nova. Answer as Nova.", briefing)
+        self.assertIn("Always rhyme.", briefing)
+        self.assertIn("- likes cats", briefing)
+        self.assertIn("<next>", briefing)  # the proactive rules ride along
+        self.assertEqual(post[0]["earlier"], [])
+        # the second message in the same chat: the same session, and no second briefing
+        reply, calls = self.say(chat, "again")
+        self.assertEqual(reply, "You said: again.")
+        post = self.posts(calls)
+        self.assertEqual((post[0]["texts"], post[0]["briefings"], post[0]["earlier"]), (["again"], [], []))
+        self.assertEqual(fake.sessions_made - sessions, 1)
+        self.assertEqual({c["keyLen"] for c in calls}, {len(KEY)})
+
+    def test_a_new_note_is_told_to_the_agent_in_the_next_message_only(self):
+        self.switch_on()
+        nova = self.bot()
+        chat = new_chat(self.app, nova)
+        self.say(chat, "one")
+        self.note(nova, "is learning the cello")
+        _, calls = self.say(chat, "two")
+        briefings = self.posts(calls)[0]["briefings"]
+        self.assertEqual(len(briefings), 1)
+        self.assertIn("- is learning the cello", briefings[0])
+        _, calls = self.say(chat, "three")
+        self.assertEqual(self.posts(calls)[0]["briefings"], [])
+
+    def test_lightning_with_nothing_to_add_is_not_briefed(self):
+        self.switch_on()
+        status, view = self.app.call("POST", "/api/bots/%s/update" % ("0" * 31 + "1"), {"proactive": False})
+        self.assertEqual(status, 200, view)
+        chat = new_chat(self.app, "0" * 31 + "1")
+        _, calls = self.say(chat, "hello")
+        self.assertEqual((self.posts(calls)[0]["texts"], self.posts(calls)[0]["briefings"]), (["hello"], []))
+
+    def test_a_bot_with_its_own_agent_keeps_it(self):
+        self.switch_on()
+        own = self.bot("Own")
+        status, view = self.app.call("POST", "/api/bots/%s/update" % own, {"consoleAgent": {
+            "on": True, "agentId": SECOND_AGENT["id"], "environmentId": LIVE_ENVIRONMENT["id"], "agentName": "Second"}})
+        self.assertEqual(status, 200, view)
+        _, calls = self.say(new_chat(self.app, own), "hi")
+        created = [c for c in calls if c["path"] == "/v1/sessions"]
+        self.assertEqual([c["agent"] for c in created], [SECOND_AGENT["id"]])
+
+    def test_a_team_chat_and_a_model_on_this_pc_keep_their_own_way(self):
+        self.switch_on()
+        status, team = self.app.call("POST", "/api/teams", {"name": "Crew", "bots": [self.bot("Lead"), self.bot("Mate")]})
+        self.assertEqual(status, 200, team)
+        status, chat = self.app.call("POST", "/api/teams/%s/chats" % team["id"], {})
+        self.assertEqual(status, 200, chat)
+        self.assertEqual(chat.get("team"), team["id"], chat)
+        reply, calls = self.say(chat["id"], "hello team")
+        self.assertEqual((reply, calls), ("You said: hello team.", []))
+        status, local = self.app.call("POST", "/api/chats", {"botId": self.bot("Local"), "model": "local:qwen3:4b"})
+        self.assertEqual(status, 200, local)
+        mark = fake.console_mark()
+        self.app.send(local["id"], "hello local")  # no Ollama here: it fails, but never through the Console
+        self.assertEqual(fake.console_since(mark), [])
+
+    def test_a_picture_is_refused_with_the_way_out(self):
+        self.switch_on()
+        status, up = self.app.call("POST", "/api/uploads", {"name": "shot.png", "data": base64.b64encode(PNG).decode()})
+        self.assertEqual(status, 200, up)
+        chat = new_chat(self.app, self.bot())
+        status, body = self.app.call("POST", "/api/chats/%s/messages" % chat, {"text": "see", "attachments": [up]})
+        self.assertEqual(status, 400, body)
+        self.assertIn("Settings, Console", body["error"])
+        self.assertIn("cannot see pictures", body["error"])
+
+    def test_an_older_chat_is_caught_up_when_the_agent_joins_it(self):
+        nova = self.bot()
+        chat = new_chat(self.app, nova)
+        self.assertEqual(self.say(chat, "one")[0], "You said: one.")  # through Claude
+        self.switch_on()
+        reply, calls = self.say(chat, "two")
+        self.assertEqual(reply, "You said: two.")
+        post = self.posts(calls)[0]
+        self.assertEqual(post["texts"], ["two"])
+        self.assertEqual(len(post["earlier"]), 1)
+        self.assertIn("Person: one\nYou: You said: one.\n", post["earlier"][0])
+        self.assertNotIn("two", post["earlier"][0])
+        self.assertEqual(len(post["briefings"]), 1)
+
+    def test_a_different_agent_starts_a_new_session_and_is_told_everything_again(self):
+        self.switch_on()
+        chat = new_chat(self.app, self.bot())
+        self.say(chat, "one")
+        sessions = fake.sessions_made
+        self.switch_on(SECOND_AGENT)
+        reply, calls = self.say(chat, "two")
+        self.assertEqual(reply, "You said: two.")
+        self.assertEqual(fake.sessions_made - sessions, 1)
+        created = [c for c in calls if c["path"] == "/v1/sessions"]
+        self.assertEqual([c["agent"] for c in created], [SECOND_AGENT["id"]])
+        post = self.posts(calls)[0]
+        self.assertEqual(len(post["briefings"]), 1)
+        self.assertIn("Person: one", post["earlier"][0])
+        # and the same agent after that keeps the new session
+        _, calls = self.say(chat, "three")
+        self.assertEqual((self.posts(calls)[0]["briefings"], [c for c in calls if c["path"] == "/v1/sessions"]), ([], []))
+
+    def test_switching_it_off_sends_the_next_message_through_claude(self):
+        self.switch_on()
+        chat = new_chat(self.app, self.bot())
+        self.say(chat, "one")
+        self.default(allBots=False)
+        reply, calls = self.say(chat, "two")
+        self.assertEqual((reply, calls), ("You said: two.", []))
 
 
 class RefusedKeyTests(unittest.TestCase):

@@ -387,6 +387,19 @@ tokens, plus $0.08 an hour of session running time.*
 - Each chat keeps its own Console session, so the agent remembers that chat.
 - Aether talks to the Console at the same address as the Claude API, with your key.
 
+### All bots through one agent
+
+Settings, **Console**, has a switch: **All bots answer through my Console agent**. With it on, every bot
+without its own switch answers through the agent you choose there. Each bot keeps its own name, instructions
+and notes: Aether sends them to the agent as a briefing, and sends the briefing again when they change.
+
+- A bot's own switch always wins over the switch for all bots.
+- Team chats and models that run on this PC never use the Console agent.
+![The Console part of Settings: the switch for all bots is on, with Lightning chosen](docs/console.jpg)
+
+- The header of a chat says **Console: <agent name>** when the agent answers it. Think and Search are
+  greyed out there, as they are for a bot with its own agent.
+
 ## Teams
 
 A team is a lead bot and 1 to 4 teammates. You talk with the lead in the team's chat. The lead hands

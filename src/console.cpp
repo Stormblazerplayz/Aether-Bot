@@ -40,6 +40,7 @@
 #include <vector>
 
 #include "json.h"
+#include "sha256.h"
 #include "upstream.h"
 #include "util.h"
 
@@ -503,6 +504,7 @@ struct PassResult {
     std::optional<UpstreamError> error;  // nullopt when the reply finished, or was stopped
     bool session_gone = false;           // the Console will not take messages on this session any more
     bool session_ended = false;          // the session is terminated and takes no more messages
+    bool accepted = false;               // the Console took the message (whatever came of the reply)
 };
 
 // Sends one message on a session and streams its reply. The stream opens before the message is sent, so nothing the
@@ -531,6 +533,7 @@ PassResult run_pass(const ApiEndpoint& ep, const std::string& key, const std::st
         result.session_gone = post.status() == 404 || post.status() == 400;
         return result;
     }
+    result.accepted = true;
     if (!stream.receive(error)) {
         result.error = network_error(error);
         return result;
@@ -570,12 +573,14 @@ PassResult run_pass(const ApiEndpoint& ep, const std::string& key, const std::st
 }
 
 // Sends the text on the chat's session, making the session first when there is none. When the Console no longer
-// knows the saved session, a new one is made and the text is sent once more.
+// knows the saved session, a new one is made and the text is sent once more. A session that was never told who the bot
+// is (or was told something else) gets the briefing first; a new session for a chat that has messages also gets them.
 std::optional<UpstreamError> send_turn(const ApiEndpoint& ep, const std::string& key, ConsoleAgent& agent,
-                                       const std::string& text, const ConsoleSave& save_session,
-                                       const std::function<bool(const std::string&)>& on_text,
+                                       const Json& request, const std::string& text, const ConsoleSave& save_session,
+                                       const ConsoleBriefed& briefed, const std::function<bool(const std::string&)>& on_text,
                                        const std::function<bool()>& cancelled, Usage& usage) {
     if (!safe_id(agent.session_id)) agent.session_id.clear();
+    const std::string hash = briefing_hash(agent.briefing);
     for (int attempt = 0; attempt < 2; ++attempt) {
         if (cancelled()) return std::nullopt;
         const bool made_now = agent.session_id.empty();
@@ -583,15 +588,25 @@ std::optional<UpstreamError> send_turn(const ApiEndpoint& ep, const std::string&
             std::string id;
             if (auto error = create_session(ep, key, agent, id)) return error;
             agent.session_id = id;
+            agent.briefed.clear();  // a new session has been told nothing
             if (save_session) save_session(id);
         }
-        const PassResult pass = run_pass(ep, key, agent.session_id, text, on_text, cancelled, usage);
+        const bool send_briefing = hash != agent.briefed && (!made_now || !agent.briefing.empty());
+        const std::string earlier = made_now ? console_catchup(request) : std::string();
+        const PassResult pass = run_pass(ep, key, agent.session_id,
+                                         console_message(agent.briefing, send_briefing, earlier, text), on_text,
+                                         cancelled, usage);
         if (pass.session_gone && !made_now) {
             agent.session_id.clear();
             continue;
         }
+        if (pass.accepted && send_briefing) {
+            agent.briefed = hash;
+            if (briefed) briefed(hash);
+        }
         if (pass.session_ended) {
             agent.session_id.clear();
+            agent.briefed.clear();
             if (save_session) save_session("");
         }
         return pass.error;
@@ -636,15 +651,129 @@ bool console_lookup(const ApiEndpoint& endpoint, const std::string& api_key, Con
     return ok;
 }
 
-ConsoleStreamer make_console_streamer(const ApiEndpoint& endpoint, ConsoleAgent agent, ConsoleSave save_session) {
-    return [endpoint, agent = std::move(agent), save_session = std::move(save_session)](
+ConsoleStreamer make_console_streamer(const ApiEndpoint& endpoint, ConsoleAgent agent, ConsoleSave save_session,
+                                      ConsoleBriefed briefed) {
+    return [endpoint, agent = std::move(agent), save_session = std::move(save_session), briefed = std::move(briefed)](
                const std::string& key, const Json& request, const std::function<bool(const std::string&)>& on_text,
                const std::function<bool()>& cancelled, Usage& usage) mutable -> std::optional<UpstreamError> {
         if (key.empty()) return UpstreamError{"auth", "Add your API key in Settings first."};
         const std::string text = last_user_text(request);
         if (text.empty()) return UpstreamError{"bad_request", "There is no message to send."};
-        return send_turn(endpoint, key, agent, text, save_session, on_text, cancelled, usage);
+        return send_turn(endpoint, key, agent, request, text, save_session, briefed, on_text, cancelled, usage);
     };
+}
+
+std::string briefing_hash(const std::string& briefing) {
+    if (briefing.empty()) return {};
+    return sha256_hex(briefing).substr(0, 16);
+}
+
+std::string console_briefing(const std::string& bot_name, const std::string& instructions,
+                             const std::vector<std::string>& notes, const std::string& rules) {
+    const bool named = !bot_name.empty() && bot_name != "Lightning";
+    if (!named && instructions.empty() && notes.empty() && rules.empty()) return {};
+    std::string out = "<aether_briefing>\n";
+    out += "This note comes from Aether, the app the person is using to talk to you. The person did not type it. ";
+    out += "It says who you are in this chat.\n";
+    if (named) out += "In this chat you are the bot called " + bot_name + ". Answer as " + bot_name + ".\n";
+    if (!instructions.empty()) out += "\nThe person gave this bot these instructions. Follow them:\n" + instructions + "\n";
+    if (!notes.empty()) {
+        out += "\nNotes this bot saved about the person, oldest first:\n";
+        for (const std::string& note : notes) out += "- " + note + "\n";
+    }
+    if (!rules.empty()) out += "\nRules this bot follows:\n" + rules + "\n";
+    out += "</aether_briefing>";
+    return out;
+}
+
+namespace {
+
+constexpr size_t kCatchupMessageChars = 1500;  // one earlier message, cut here
+constexpr size_t kCatchupTotalChars = 12000;   // all earlier messages together
+
+// The text of one stored message, with "[a picture]" where an image was. Empty when there is nothing to say.
+std::string message_words(const Json& message) {
+    const Json& content = message.at("content");
+    if (content.is_string()) return content.str();
+    std::string out;
+    if (!content.is_array()) return out;
+    for (const Json& block : content.items()) {
+        const std::string type = block.get_str("type");
+        std::string piece;
+        if (type == "text") piece = block.get_str("text");
+        else if (type == "image") piece = "[a picture]";
+        if (piece.empty()) continue;
+        if (!out.empty()) out += '\n';
+        out += piece;
+    }
+    return out;
+}
+
+}  // namespace
+
+std::string console_catchup(const Json& request) {
+    const Json& messages = request.at("messages");
+    if (!messages.is_array()) return {};
+    const auto& items = messages.items();
+    size_t newest = items.size();  // the newest user message is what the person is asking now
+    for (size_t i = items.size(); i-- > 0;) {
+        if (items[i].get_str("role") == "user") {
+            newest = i;
+            break;
+        }
+    }
+    std::vector<std::string> lines;  // oldest first
+    for (size_t i = 0; i < newest; ++i) {
+        const std::string role = items[i].get_str("role");
+        if (role != "user" && role != "assistant") continue;
+        std::string words = message_words(items[i]);
+        if (words.empty()) continue;
+        if (utf8_count(words) > kCatchupMessageChars) words = utf8_prefix(words, kCatchupMessageChars) + "...";
+        lines.push_back((role == "user" ? "Person: " : "You: ") + words);
+    }
+    if (lines.empty()) return {};
+    size_t total = 0;
+    size_t first = lines.size();
+    while (first > 0 && total + lines[first - 1].size() + 1 <= kCatchupTotalChars) {
+        --first;
+        total += lines[first].size() + 1;
+    }
+    std::string out = "<aether_earlier>\nThis chat began before you joined it. These are the earlier messages:\n";
+    if (first > 0) out += "(Some older messages are left out.)\n";
+    for (size_t i = first; i < lines.size(); ++i) out += lines[i] + "\n";
+    out += "</aether_earlier>";
+    return out;
+}
+
+std::string console_message(const std::string& briefing, bool send_briefing, const std::string& earlier,
+                            const std::string& text) {
+    std::string out;
+    if (send_briefing) {
+        out += briefing.empty() ? "<aether_briefing>\nAether: the notes it sent earlier about this bot no longer apply. "
+                                  "Answer as yourself, as before.\n</aether_briefing>"
+                                : briefing;
+        out += "\n\n";
+    }
+    if (!earlier.empty()) out += earlier + "\n\n";
+    return out + text;
+}
+
+ConsoleChoice choose_console(bool bot_on, const std::string& bot_agent_id, const std::string& bot_environment_id,
+                             const ConsoleDefault& all, bool in_team, bool local_model) {
+    ConsoleChoice choice;
+    if (bot_on) {
+        choice.on = true;
+        choice.agent_id = bot_agent_id;
+        choice.environment_id = bot_environment_id;
+        return choice;
+    }
+    if (all.all_bots && !in_team && !local_model && !all.agent_id.empty() && !all.environment_id.empty()) {
+        choice.on = true;
+        choice.from_default = true;
+        choice.agent_id = all.agent_id;
+        choice.environment_id = all.environment_id;
+    }
+    return choice;
 }
 
 }  // namespace aether

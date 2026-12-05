@@ -46,6 +46,7 @@ struct Assets {
     std::string voice_js;     // Read aloud: what is said, and the Voice settings
     std::string companions_js;  // the ready-made bots and the rules for starter buttons
     std::string memory_js;      // the rules for a bot's notes, as the page checks them while a person types
+    std::string agent_js;       // the Console agent for every bot: what the page suggests, and which chats it answers
 };
 
 class App {
@@ -77,6 +78,7 @@ private:
     void save_key(HttpResponse& res, const Json& body);
     void test_key(HttpResponse& res, const Json& body);
     void save_tools(HttpResponse& res, const Json& body);
+    void save_console_default(HttpResponse& res, const Json& body);
     void find_console(HttpResponse& res);
     void create_bot(HttpResponse& res, const Json& body);
     void bot_action(HttpResponse& res, const std::string& bot_id, const std::string& action, const Json& body);

@@ -69,6 +69,7 @@ struct TurnOptions {
     // PC. The app fills these in, so the engine never reaches into the app.
     Streamer claude_stream;                               // a teammate on Claude
     Streamer local_stream;                                // a teammate on a model on this PC
+    ConsoleDefault console_default;                       // the Console agent that answers every bot, when switched on
     std::function<std::optional<std::string>()> get_key;  // the saved key (nothing if none); throws if unreadable
 };
 

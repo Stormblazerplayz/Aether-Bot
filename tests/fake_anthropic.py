@@ -449,6 +449,8 @@ class FakeAnthropic:
         self.next_seen = set()
         self.sessions = {}  # Managed Agents session id -> its event log, attached streams and turn state
         self.sessions_made = 0
+        self.console_agents = [dict(a) for a in CONSOLE_AGENTS]  # a test may add or archive one
+        self.console_environments = [dict(e) for e in CONSOLE_ENVIRONMENTS]
         self.console_calls = []  # every Managed Agents call: method, path, key length and headers, never the key
         self.console_cond = threading.Condition()
         self.hold = threading.Event()
@@ -892,9 +894,9 @@ class FakeAnthropic:
             return self._plain_error(
                 handler, 400, "invalid_request_error", "anthropic-version or beta header is wrong")
         if method == "GET" and url.path == "/v1/agents":
-            return handler._json(200, {"data": CONSOLE_AGENTS, "has_more": False, "next_page": None})
+            return handler._json(200, {"data": self.console_agents, "has_more": False, "next_page": None})
         if method == "GET" and url.path == "/v1/environments":
-            return handler._json(200, {"data": CONSOLE_ENVIRONMENTS, "has_more": False, "next_page": None})
+            return handler._json(200, {"data": self.console_environments, "has_more": False, "next_page": None})
         if method == "POST" and url.path == "/v1/sessions":
             return self._console_create(handler, body, call)
         if method == "POST" and len(parts) == 5 and parts[2] == "sessions" and parts[4] == "events":
@@ -921,9 +923,9 @@ class FakeAnthropic:
             return self._plain_error(handler, 400, "invalid_request_error", "the body is not a JSON object")
         agent, environment = request.get("agent"), request.get("environment_id")
         call.update(agent=agent, environment=environment)
-        if not any(a["id"] == agent and a["archived_at"] is None for a in CONSOLE_AGENTS):
+        if not any(a["id"] == agent and a["archived_at"] is None for a in self.console_agents):
             return self._plain_error(handler, 404, "not_found_error", "agent: not found")
-        if not any(e["id"] == environment and e["archived_at"] is None for e in CONSOLE_ENVIRONMENTS):
+        if not any(e["id"] == environment and e["archived_at"] is None for e in self.console_environments):
             return self._plain_error(handler, 404, "not_found_error", "environment: not found")
         with self.console_cond:
             self.sessions_made += 1
@@ -942,16 +944,25 @@ class FakeAnthropic:
         events = request.get("events") if request else None
         if not isinstance(events, list) or not events or not all(isinstance(e, dict) for e in events):
             return self._plain_error(handler, 400, "invalid_request_error", "events: at least one event is required")
-        texts = []
+        texts, briefings, earlier = [], [], []
         for event in events:
             if event.get("type") == "user.interrupt":
                 with self.console_cond:
                     sess["interrupted"] = True
             elif event.get("type") == "user.message":
                 text = "".join(b.get("text", "") for b in event.get("content") or [] if b.get("type") == "text")
+                # Aether may put a briefing (who the bot is) and the earlier messages before what the person wrote.
+                # The reply answers only the person's words; the other two are kept for the tests to look at.
+                for tag, found in (("aether_briefing", briefings), ("aether_earlier", earlier)):
+                    opening, closing = "<%s>" % tag, "</%s>" % tag
+                    if text.startswith(opening) and closing in text:
+                        stop = text.index(closing) + len(closing)
+                        found.append(text[:stop])
+                        text = text[stop:].lstrip("\n")
                 texts.append(text)
                 threading.Thread(target=self._console_turn, args=(sid, text), daemon=True).start()
-        call.update(session=sid, events=[e.get("type") for e in events], texts=texts)
+        call.update(session=sid, events=[e.get("type") for e in events], texts=texts, briefings=briefings,
+                    earlier=earlier)
         return handler._json(200, {"events": events})
 
     def _console_next(self, sid):

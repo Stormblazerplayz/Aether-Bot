@@ -333,6 +333,7 @@ void App::handle(const HttpRequest& req, HttpResponse& res) {
                 else if (name == "voice.js") res.send(200, kScript, assets_.voice_js);
                 else if (name == "companions.js") res.send(200, kScript, assets_.companions_js);
                 else if (name == "memory.js") res.send(200, kScript, assets_.memory_js);
+                else if (name == "agent.js") res.send(200, kScript, assets_.agent_js);
                 else not_found(res);
             } else if (path.rfind("/api/", 0) == 0) {
                 if (!allowed(req, res, true)) return;
@@ -398,6 +399,7 @@ Json App::state() {
     body.set("colors", std::move(colors));
     body.set("icons", std::move(icons));
     body.set("update", updater_.status());
+    body.set("consoleDefault", console_default_json(settings_.console_default()));
     return body;
 }
 
@@ -417,6 +419,7 @@ void App::api_get(const HttpRequest& req, HttpResponse& res) {
     if (path == "/api/notices") return send_json(res, 200, notifier_.since(after_from_query(req.query)));
     if (path == "/api/reminders") return send_json(res, 200, reminders_.list());
     if (path == "/api/console/lookup") return find_console(res);
+    if (path == "/api/console/default") return send_json(res, 200, console_default_json(settings_.console_default()));
     if (path == "/api/teams") {
         Json body = Json::object();
         body.set("teams", store_.teams());
@@ -483,6 +486,7 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
     }
     if (path == "/api/key/test") return test_key(res, body);
     if (path == "/api/tools") return save_tools(res, body);
+    if (path == "/api/console/default") return save_console_default(res, body);
     if (path == "/api/bots") return create_bot(res, body);
     if (path == "/api/chats") return create_chat(res, body);
     if (path == "/api/teams") return create_team(res, body);
@@ -801,6 +805,14 @@ void App::save_tools(HttpResponse& res, const Json& body) {
     send_json(res, 200, tool_settings_json(saved));
 }
 
+// The Console agent that answers every bot, when the person switched that on.
+void App::save_console_default(HttpResponse& res, const Json& body) {
+    ConsoleDefault saved;
+    std::string problem;
+    if (!settings_.update_console_default(body, saved, problem)) return send_error(res, 400, problem, "bad_request");
+    send_json(res, 200, console_default_json(saved));
+}
+
 // The agents and environments this key can use, for the Lightning settings to choose from.
 void App::find_console(HttpResponse& res) {
     std::optional<std::string> key;
@@ -848,6 +860,7 @@ TurnOptions App::turn_options() {
     TurnOptions options;
     options.minute_ms = minute_ms_;
     options.tools = settings_.tools();
+    options.console_default = settings_.console_default();
     options.notifier = &notifier_;
     options.reminders = &reminders_;
     // A teammate answers the same way the lead does: Claude with the saved key, or a model on this PC.
@@ -869,14 +882,28 @@ TurnOptions App::turn_options() {
 // Claude and a model on this PC are asked in the same way; only the place differs.
 Streamer App::streamer_for(const Turn& turn, const std::string& chat_id) {
     if (turn.console) {
-        ConsoleSave save = [this, chat_id](const std::string& session_id) {
+        // The session belongs to the agent that made it: the chat remembers which, so another agent starts afresh. A new
+        // session has been told nothing yet, so the briefing it was last given is forgotten with the old one.
+        const std::string made_for = turn.console_agent.agent_id + "|" + turn.console_agent.environment_id;
+        ConsoleSave save = [this, chat_id, made_for](const std::string& session_id) {
             try {
-                store_.mutate_chat(chat_id, [&](Json& chat) { chat.set("consoleSession", session_id); });
+                store_.mutate_chat(chat_id, [&](Json& chat) {
+                    chat.set("consoleSession", session_id);
+                    chat.set("consoleFor", session_id.empty() ? std::string() : made_for);
+                    chat.set("consoleBriefing", "");
+                });
             } catch (const std::exception&) {
                 // The chat was deleted while the reply was being written, so there is no session to keep.
             }
         };
-        return make_console_streamer(upstream_.endpoint(), turn.console_agent, std::move(save));
+        ConsoleBriefed briefed = [this, chat_id](const std::string& hash) {
+            try {
+                store_.mutate_chat(chat_id, [&](Json& chat) { chat.set("consoleBriefing", hash); });
+            } catch (const std::exception&) {
+                // The chat was deleted while the reply was being written.
+            }
+        };
+        return make_console_streamer(upstream_.endpoint(), turn.console_agent, std::move(save), std::move(briefed));
     }
     return [this, local = turn.local](const std::string& key, const Json& request,
                                       const std::function<bool(const std::string&)>& on_text,

@@ -1,12 +1,13 @@
 // App-wide settings the server has to enforce, kept in settings.json in the data folder.
 //
-// Today that is what the bots' tools may do. Looks and sounds are the page's own business and live in the page.
+// That is what the bots' tools may do, and whether every bot answers through one Console agent. Looks and sounds are the page's own business and live in the page.
 #pragma once
 
 #include <filesystem>
 #include <mutex>
 #include <string>
 
+#include "console.h"
 #include "json.h"
 
 namespace aether {
@@ -35,6 +36,17 @@ ToolSettings tool_settings_from_json(const Json& value);
 // the wrong kind or out of range, or when the tests are switched on without a command; settings is not changed then.
 bool apply_tool_settings(const Json& patch, ToolSettings& settings, std::string& problem);
 
+// For the page: {allBots, agentId, environmentId, agentName}.
+Json console_default_json(const ConsoleDefault& value);
+
+// Saved settings, tidied: wrong types fall back to the defaults, the ids and name are cleaned, and "all bots" stays
+// off unless both ids are acceptable.
+ConsoleDefault console_default_from_json(const Json& value);
+
+// Applies the fields the page sent (any of them may be missing). False, with the reason, when a field is the wrong
+// kind or too long, or when "all bots" is switched on without a good agent and environment; value is not changed then.
+bool apply_console_default(const Json& patch, ConsoleDefault& value, std::string& problem);
+
 class Settings {
 public:
     explicit Settings(std::filesystem::path file) : file_(std::move(file)) {}
@@ -43,6 +55,9 @@ public:
     // Validates, saves, and returns the new settings in result. False, with the reason, when the page's fields are
     // not acceptable (nothing is saved then).
     bool update_tools(const Json& patch, ToolSettings& result, std::string& problem);
+
+    ConsoleDefault console_default() const;
+    bool update_console_default(const Json& patch, ConsoleDefault& result, std::string& problem);
 
 private:
     std::filesystem::path file_;

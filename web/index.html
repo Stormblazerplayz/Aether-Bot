@@ -293,6 +293,7 @@
       <button id="tab-claude" class="tab on" type="button" role="tab" aria-selected="true" aria-controls="pane-claude" data-tab="claude">Claude key</button>
       <button id="tab-local" class="tab" type="button" role="tab" aria-selected="false" aria-controls="pane-local" data-tab="local">Local AI</button>
       <button id="tab-tools" class="tab" type="button" role="tab" aria-selected="false" aria-controls="toolsSettings" data-tab="tools">Bot tools</button>
+      <button id="tab-console" class="tab" type="button" role="tab" aria-selected="false" aria-controls="consolePane" data-tab="console">Console</button>
       <button id="tab-sound" class="tab" type="button" role="tab" aria-selected="false" aria-controls="soundSettings" data-tab="sound">Sound</button>
       <button id="tab-updates" class="tab" type="button" role="tab" aria-selected="false" aria-controls="pane-updates" data-tab="updates">Updates<span id="tab-dot" class="tab-dot" hidden></span></button>
     </div>
@@ -360,6 +361,39 @@
       </div>
       <label class="tick"><input id="update-auto" type="checkbox"><span>Look for updates by itself</span></label>
       <p id="update-notes" class="notes small" hidden></p>
+    </section>
+
+    <section id="consolePane" class="pane" role="tabpanel" aria-labelledby="tab-console" hidden>
+      <div class="sec-head">
+        <h3>Claude Console agent</h3>
+      </div>
+      <p class="muted">
+        Every bot answers through this agent. Each bot keeps its own name, instructions and notes: they go to the agent as a briefing.
+        A bot with its own Console switch keeps that one. Team chats and models on this PC do not use it.
+      </p>
+      <label class="tick" for="allBotsOn">
+        <input id="allBotsOn" type="checkbox">
+        <span>All bots answer through my Console agent</span>
+      </label>
+      <p id="allBotsSummary" class="muted small" aria-live="polite"></p>
+      <div class="field-row">
+        <button id="allBotsFind" class="btn ghost" type="button" disabled>Find my agents</button>
+      </div>
+      <label class="field" for="allBotsAgent">
+        Agent
+        <select id="allBotsAgent" disabled></select>
+      </label>
+      <label class="field" for="allBotsEnv">
+        Environment
+        <select id="allBotsEnv" disabled></select>
+      </label>
+      <div class="field-row">
+        <button id="allBotsSave" class="btn" type="button">Save Console choice</button>
+      </div>
+      <p id="allBotsStatus" class="note status-line" role="status" aria-live="polite"></p>
+      <p class="muted small">
+        Console agents are billed at list prices: model tokens, plus $0.08 an hour of session running time.
+      </p>
     </section>
 
     <section id="toolsSettings" class="pane" role="tabpanel" aria-labelledby="tab-tools" hidden>
@@ -605,6 +639,7 @@
 <script src="/static/voice.js"></script>
 <script src="/static/companions.js"></script>
 <script src="/static/memory.js"></script>
+<script src="/static/agent.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

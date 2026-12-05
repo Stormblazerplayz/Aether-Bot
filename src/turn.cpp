@@ -690,20 +690,30 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
     if (!config::is_any_model(model)) model = bot ? bot->get_str("model") : config::kDefaultModel;
     const std::filesystem::path workspace = store.chat_workspace(chat_id);  // throws NotFound
 
-    // A bot built on the Console answers through its agent there, with the saved key and no Aether tools.
-    bool console_on = false;
+    // A bot built on the Console answers through its agent there, with the saved key and no Aether tools. So does any bot
+    // when the person switched on "all bots" in Settings, except in a team chat and on a model that runs on this PC.
+    // The chat's session is kept only for the agent that made it: a different agent starts a new one.
+    const Json no_console = Json::object();
+    const Json& on_console = bot ? bot->at("consoleAgent") : no_console;
+    const ConsoleChoice choice = choose_console(on_console.at("on").boolean(), on_console.get_str("agentId"),
+                                                on_console.get_str("environmentId"), options.console_default,
+                                                !team_id.empty(), config::is_local_model(model));
+    const bool console_on = choice.on;
     ConsoleAgent console_agent;
-    if (bot) {
-        const Json& on_console = bot->at("consoleAgent");
-        console_on = on_console.at("on").boolean();
-        if (console_on) {
-            console_agent.agent_id = on_console.get_str("agentId");
-            console_agent.environment_id = on_console.get_str("environmentId");
+    if (console_on) {
+        console_agent.agent_id = choice.agent_id;
+        console_agent.environment_id = choice.environment_id;
+        const std::string made_for = first_look.get_str("consoleFor");
+        if (made_for.empty() || made_for == choice.agent_id + "|" + choice.environment_id) {
             console_agent.session_id = first_look.get_str("consoleSession");
         }
     }
     if (console_on && attachments.size() > 0) {
-        throw TurnError{400, "A bot on the Console cannot see pictures yet. Remove the picture.", "bad_request"};
+        throw TurnError{400, choice.from_default
+                                 ? "Your Console agent answers every bot (Settings, Console) and cannot see pictures yet. "
+                                   "Remove the picture."
+                                 : "A bot on the Console cannot see pictures yet. Remove the picture.",
+                        "bad_request"};
     }
     const bool local = config::is_local_model(model) && !console_on;
     // A team's lead always has tools on, so its hand_off blocks run. Other tools still follow Settings.
@@ -845,6 +855,14 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
     turn.bot_name = bot ? bot->get_str("name") : std::string();
     turn.intro = intro;
     turn.console = console_on;
+    if (console_on && bot) {
+        // The agent is told who the bot is: its own instructions (Lightning's built-in text stays out, as the agent is
+        // Lightning), its notes and its rules. Sent with the session's first message and again when any of it changes.
+        const std::string own = bot->at("instructions").is_string() ? trim(bot->at("instructions").str()) : std::string();
+        console_agent.briefing = console_briefing(bot->get_str("name"), own == trim(lightning) ? std::string() : own,
+                                                  notes, proactive_instructions(*bot));
+        console_agent.briefed = first_look.get_str("consoleBriefing");
+    }
     turn.console_agent = console_agent;
     turn.tools_on = tools_on;
     turn.think = think;

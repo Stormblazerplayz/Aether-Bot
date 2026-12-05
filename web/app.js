@@ -69,6 +69,7 @@
   const R = window.AetherResearch; // Think and Search: what a reply shows besides its words, and the switches, web/research.js
   const V = window.AetherVoice; // Read aloud: what is said, and the Voice settings, web/voice.js (the page works without it)
   const CO = window.AetherCompanions; // ready-made bots to start from, and the rules for starter buttons, web/companions.js
+  const AA = window.AetherAgent; // the Console choice for every bot: its rules and sentences, web/agent.js
   const ME = window.AetherMemory; // the rules and the sentences for a bot's notes, as the engine has them, web/memory.js
   const WORK_KEY = 'aether.work.v1'; // the slider's position: 0 is Off, 1 to 480 minutes, 481 Continuous
   const RESEARCH_KEY = 'aether.research.v1'; // the Think and Search switches, as {"think":false,"search":false}
@@ -104,6 +105,7 @@
     colors: [],
     icons: [],
     bots: [],
+    consoleDefault: AA.normalize(null), // the Console agent for every bot, as the engine keeps it (Settings, Console)
     botId: LIGHTNING_ID,
     chats: [],
     chat: null,
@@ -585,7 +587,7 @@
     // A team shows its lead; a chat of the team shows the team's name first, so the team is always named.
     let sub = chat ? bot.name : 'New chat';
     if (team) sub = (chat ? team.name + ' · ' : '') + TEAMS.teamLabel(team, botOf);
-    $('#head-sub').textContent = sub + ' · ' + shortModel(selectedModel());
+    $('#head-sub').textContent = sub + ' · ' + headModel(bot, team);
     const editLabel = team ? 'Edit this team' : 'Edit this bot';
     for (const sel of ['#head-bot', '#panel-edit']) {
       $(sel).setAttribute('aria-label', editLabel);
@@ -2000,7 +2002,8 @@
   function researchKind() {
     if (!state.bots.length) return '';
     const bot = currentBot();
-    if (bot && bot.consoleAgent && bot.consoleAgent.on === true) return 'console';
+    const route = AA.routeFor(state.consoleDefault, bot, { team: !!currentTeam(), local: isLocalModel(selectedModel()) });
+    if (route) return 'console';
     return isLocalModel(selectedModel()) ? 'local' : '';
   }
 
@@ -2336,6 +2339,7 @@
     loadTools(); // the bot tools and sound panes load on every open, so they show what is saved now
     loadSound();
     loadVoicePane();
+    loadAllBots();
     setTimeout(() => {
       if (state.tab === 'claude' && !$('#settings').hidden) $('#key-input').focus();
     }, 30);
@@ -2488,6 +2492,129 @@
       setNote('#toolsStatus', err.message, 'err');
     } finally {
       f.save.disabled = false;
+    }
+  }
+
+  // ---- the Console agent for every bot (Settings, Console)
+  let allLookup = null; // the agents and environments from the last Find, or null before one
+  let allLooking = false; // a Find is on its way
+  let allBotsDirty = false; // the form has changes that are not saved yet
+  let allBotsEdits = 0; // counts the changes, so a save does not overwrite a change made while it was on its way
+
+  // The Console agent that answers the open chat, as the engine picks it: the bot's own, else the one for all bots.
+  function headModel(bot, team) {
+    const route = team ? '' : AA.routeFor(state.consoleDefault, bot, { local: isLocalModel(selectedModel()) });
+    if (route) return 'Console: ' + AA.label(route === 'bot' ? bot.consoleAgent : state.consoleDefault);
+    return shortModel(selectedModel());
+  }
+
+  // The words under the switch and the state of its controls: Find and the two choices work only while it is on.
+  function paintAllBots() {
+    if (!$('#allBotsOn')) return;
+    $('#allBotsSummary').textContent = AA.summary(state.consoleDefault);
+    const enabled = $('#allBotsOn').checked;
+    $('#allBotsFind').disabled = !enabled || allLooking;
+    $('#allBotsAgent').disabled = !enabled;
+    $('#allBotsEnv').disabled = !enabled;
+  }
+
+  // The header and the research switches show what answers the open chat. Called whenever the saved choice changes.
+  function refreshConsoleView() {
+    if (state.bots.length) setChrome();
+    paintResearch();
+  }
+
+  // Shows a choice in the form. The saved ids are always offered, so they can be seen before any Find.
+  function fillAllBots(saved) {
+    state.consoleDefault = saved;
+    $('#allBotsOn').checked = saved.allBots;
+    const agents = allLookup ? allLookup.agents : [];
+    const envs = allLookup ? allLookup.environments : [];
+    fillConsoleSelect($('#allBotsAgent'), agents, [saved.agentId], saved.agentId, 'Choose an agent');
+    fillConsoleSelect($('#allBotsEnv'), envs, [saved.environmentId], saved.environmentId, 'Choose an environment');
+    allBotsDirty = false;
+    paintAllBots();
+    refreshConsoleView();
+  }
+
+  // Loads the saved choice into the form on every open. A form with changes that are not saved yet is left as it is.
+  async function loadAllBots() {
+    if (allBotsDirty || !$('#allBotsOn')) return;
+    allLookup = null; // a Find is for the key that made it, so the next open starts without one
+    setNote('#allBotsStatus', '');
+    try {
+      const saved = AA.normalize(await api('/api/console/default'));
+      if (!allBotsDirty) fillAllBots(saved);
+    } catch (err) {
+      setNote('#allBotsStatus', err.message, 'err');
+    }
+  }
+
+  // A change to the form. It is not saved yet, and the message about the last save no longer applies.
+  function onAllBotsEdit() {
+    allBotsDirty = true;
+    allBotsEdits += 1;
+    paintAllBots();
+    setNote('#allBotsStatus', '');
+  }
+
+  // Asks the Console which agents and environments this key can use, and suggests Lightning and the only environment.
+  async function findAllBots() {
+    const agent = $('#allBotsAgent');
+    const env = $('#allBotsEnv');
+    if (allLooking) return;
+    allLooking = true;
+    paintAllBots();
+    setNote('#allBotsStatus', AA.TEXT.looking);
+    try {
+      const data = (await api('/api/console/lookup')) || {};
+      const agents = Array.isArray(data.agents) ? data.agents : [];
+      const envs = Array.isArray(data.environments) ? data.environments : [];
+      allLookup = { agents: agents, environments: envs };
+      fillConsoleSelect(agent, agents, [state.consoleDefault.agentId], agent.value, 'Choose an agent');
+      fillConsoleSelect(env, envs, [state.consoleDefault.environmentId], env.value, 'Choose an environment');
+      agent.value = agent.value || AA.pickAgent(agents);
+      env.value = AA.pickEnvironment(envs, env.value);
+      if (agents.length && envs.length) {
+        onAllBotsEdit();
+        setNote('#allBotsStatus', AA.TEXT.found, 'ok');
+      } else {
+        setNote('#allBotsStatus', AA.TEXT.noneFound, 'err');
+      }
+    } catch (err) {
+      setNote('#allBotsStatus', err.message, 'err');
+    } finally {
+      allLooking = false;
+      paintAllBots();
+    }
+  }
+
+  // Saves the switch with the chosen agent and environment. Off needs no ids; on needs both.
+  async function saveAllBots() {
+    const on = $('#allBotsOn').checked;
+    const agent = $('#allBotsAgent');
+    const env = $('#allBotsEnv');
+    if (on && (!agent.value || !env.value)) {
+      setNote('#allBotsStatus', AA.TEXT.needAgent, 'err');
+      return;
+    }
+    const body = AA.body(on, agent.value, env.value, allLookup ? allLookup.agents : [], state.consoleDefault);
+    const sentAt = allBotsEdits;
+    $('#allBotsSave').disabled = true;
+    setNote('#allBotsStatus', 'Saving...');
+    try {
+      const saved = AA.normalize(await api('/api/console/default', 'POST', body));
+      if (sentAt === allBotsEdits) {
+        fillAllBots(saved);
+      } else {
+        state.consoleDefault = saved; // the form has newer changes: they stay, only the saved choice moves on
+        refreshConsoleView();
+      }
+      setNote('#allBotsStatus', saved.allBots ? AA.TEXT.saved : AA.TEXT.savedOff, 'ok');
+    } catch (err) {
+      setNote('#allBotsStatus', err.message, 'err');
+    } finally {
+      $('#allBotsSave').disabled = false;
     }
   }
 
@@ -3157,6 +3284,9 @@
     fillConsoleSelect(env, [], [consoleSaved.environmentId], consoleSaved.environmentId, 'Choose an environment');
     setNote('#botConsoleStatus', '');
     syncConsoleControls();
+    if (!on.checked && AA.routeFor(state.consoleDefault, bot, {}) === 'default') {
+      setNote('#botConsoleStatus', 'Every bot answers through ' + AA.label(state.consoleDefault) + ' now. Turn this on to give this bot its own agent instead.', 'ok');
+    }
   }
 
   // Asks the Console which agents and environments this key can use, and fills the two choices with them.
@@ -4966,6 +5096,10 @@
     listen('#toolsSettings', 'input', onToolsEdit);
     listen('#toolsSettings', 'change', onToolsEdit);
     listen('#toolsSave', 'click', saveTools);
+    listen('#consolePane', 'input', onAllBotsEdit);
+    listen('#consolePane', 'change', onAllBotsEdit);
+    listen('#allBotsFind', 'click', findAllBots);
+    listen('#allBotsSave', 'click', saveAllBots);
     listen('#soundOn', 'change', onSoundSwitch);
     listen('#soundVolume', 'input', onSoundVolume);
     listen('#soundVolume', 'change', onSoundVolumeDone);
@@ -5031,6 +5165,7 @@
       state.icons = info.icons;
       state.bots = info.bots;
       state.teams = info.teams || [];
+      state.consoleDefault = AA.normalize(info.consoleDefault);
       $('#about').textContent = 'Aether ' + info.version;
       state.update = info.update;
       fillModels();
