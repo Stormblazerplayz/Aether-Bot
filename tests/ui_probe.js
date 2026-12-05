@@ -679,10 +679,21 @@ async function main() {
     await page.size(1280, 820);
     await sleep(600);
     const chatId = (await get('/api/chats')).chats[0].id;
+    // The page shows a change at once and saves it a moment later, so the saved list is read until it matches (4 s at most).
+    const waitSaved = async (ok) => {
+      let todos = [];
+      for (let i = 0; i < 40; i++) {
+        todos = (await get('/api/chats/' + chatId)).todos;
+        if (ok(todos)) break;
+        await sleep(100);
+      }
+      return todos;
+    };
     await page.click('#todo-list .todo-item:nth-child(1) .todo-check');
     await page.waitFor(count('#todo-list .todo-item.done') + ' === 2');
     await sleep(300);
-    check('ticking a task is saved', (await get('/api/chats/' + chatId)).todos.filter((t) => t.done).length === 2);
+    const ticked = await waitSaved((list) => list.filter((t) => t.done).length === 2);
+    check('ticking a task is saved', ticked.filter((t) => t.done).length === 2, ticked);
     await page.type('#todo-input', 'Buy snacks');
     await page.enter();
     await page.waitFor(count('#todo-list .todo-item') + ' === 4');
@@ -702,7 +713,8 @@ async function main() {
     await page.waitFor(count('#todo-list .todo-item') + ' === 1');
     check('Clear done keeps only what is still open', await page.eval(
       textOf('#todo-list .todo-item .todo-text') + ' === "Pick a colour"'));
-    check('the saved list matches the screen', (await get('/api/chats/' + chatId)).todos.map((t) => t.text).join() === 'Pick a colour');
+    const cleared = await waitSaved((list) => list.map((t) => t.text).join() === 'Pick a colour');
+    check('the saved list matches the screen', cleared.map((t) => t.text).join() === 'Pick a colour', cleared);
     await page.escape();
     await sleep(400);
     check('Escape closes the panel', await page.eval($('#todo-panel') + '.getAttribute("aria-hidden") === "true"'));

@@ -594,6 +594,101 @@ static void check_regenerate(Store& store) {
     CHECK(store.get_chat(chat).at("todos").size() == 0);
 }
 
+// Writes its words, then waits as a model does until the turn lets it go (Stop). It never finishes on its own, so the
+// turn always sees the Stop before the reply ends. The wait is bounded, so a broken test fails instead of hanging.
+static Streamer writes_then_waits(const std::string& words) {
+    return [words](const std::string&, const Json&, const std::function<bool(const std::string&)>& on_text,
+                   const std::function<bool()>& cancelled, Usage&) -> std::optional<UpstreamError> {
+        for (const char c : words) {
+            if (!on_text(std::string(1, c))) break;
+        }
+        for (int waited = 0; waited < 5000 && !cancelled(); ++waited) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return std::nullopt;
+    };
+}
+
+// Runs a turn whose reply is cut off by Stop. Stop is pressed from the event sink once the visible text ends with
+// `shown`, so Stop always comes after those words have been shown. The test has no timing to race.
+static std::vector<Json> run_until_shown(Store& store, ActiveStreams& active, const Streamer& stream, const Turn& turn,
+                                         const TurnOptions& options, const std::string& shown) {
+    std::vector<Json> events;
+    std::string seen;
+    run_turn(store, active, stream, turn, options, [&events, &seen, &turn, &shown](const Json& event) {
+        events.push_back(event);
+        if (event.get_str("t") == "delta") {
+            seen += event.get_str("text");
+            if (seen.size() >= shown.size() && seen.compare(seen.size() - shown.size(), shown.size(), shown) == 0) {
+                turn.cancel->store(true);
+            }
+        }
+        return true;
+    });
+    return events;
+}
+
+// The buttons of a reply. A reply with two finished <next> blocks keeps the last one's lines. A reply that is stopped
+// keeps no buttons, and a block it never finished does not change its words.
+static void check_next_choice(Store& store) {
+    const std::string bot = make_bot(store);
+    ActiveStreams active;
+    int64_t clock = 1000;
+    Notifier notifier;
+    const TurnOptions options = options_for(clock, notifier);
+
+    const std::string chat = make_chat(store, bot);
+    Script script;
+    script.replies = {"First part.\n<next>\n- Not this one\n</next>\nSecond part.\n<next>\n- Show me an example\n"
+                      "- Make it harder\n</next>\n"};
+    const Streamer stream = scripted(script);
+    const Turn turn =
+        start_turn(store, active, kWithKey, kLocalReady, "", chat, body_of("{\"text\": \"Two blocks\"}"), options);
+    run_collect(store, active, stream, turn, options);
+    const std::vector<Json> stored = messages_of(store, chat);
+    CHECK(stored.size() == 2);
+    if (stored.size() == 2) {
+        const Json* next = stored[1].find("next");
+        CHECK(next != nullptr && next->size() == 2);
+        if (next != nullptr && next->size() == 2) {
+            CHECK(next->items()[0].str() == "Show me an example");
+            CHECK(next->items()[1].str() == "Make it harder");
+        }
+        CHECK(stored[1].get_str("text").find('<') == std::string::npos);
+    }
+
+    // Stop comes after the words, with a block still open: no buttons are saved and the words stay as they are
+    const std::string stopped_chat = make_chat(store, bot);
+    const Turn halted = start_turn(store, active, kWithKey, kLocalReady, "", stopped_chat,
+                                   body_of("{\"text\": \"Stop in a block\"}"), options);
+    const std::vector<Json> events =
+        run_until_shown(store, active, writes_then_waits("Start\n<next>\n- Never shown"), halted, options, "Start\n");
+    CHECK(of_kind(events, "stopped").size() == 1);
+    const std::vector<Json> kept = messages_of(store, stopped_chat);
+    CHECK(kept.size() == 2);
+    if (kept.size() == 2) {
+        CHECK(kept[1].at("stopped").boolean());
+        CHECK(kept[1].find("next") == nullptr);
+        CHECK(kept[1].get_str("text") == "Start\n");
+    }
+
+    // Stop comes after a block that was closed: a stopped reply is offered no choices, so none is saved
+    const std::string closed_chat = make_chat(store, bot);
+    const Turn closed = start_turn(store, active, kWithKey, kLocalReady, "", closed_chat,
+                                   body_of("{\"text\": \"Stop after a block\"}"), options);
+    const std::vector<Json> closed_events =
+        run_until_shown(store, active, writes_then_waits("Ready.\n<next>\n- Never shown\n</next>\nMore"), closed,
+                        options, "Ready.\nMore");
+    CHECK(of_kind(closed_events, "stopped").size() == 1);
+    const std::vector<Json> closed_kept = messages_of(store, closed_chat);
+    CHECK(closed_kept.size() == 2);
+    if (closed_kept.size() == 2) {
+        CHECK(closed_kept[1].at("stopped").boolean());
+        CHECK(closed_kept[1].find("next") == nullptr);
+        CHECK(closed_kept[1].get_str("text") == "Ready.\nMore");
+    }
+}
+
 void test_engine() {
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / ("aether-test-engine-" + new_id());
     std::filesystem::create_directories(dir);
@@ -608,6 +703,7 @@ void test_engine() {
         check_timed_runs(store);
         check_stop(store);
         check_regenerate(store);
+        check_next_choice(store);
     }
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
