@@ -2887,7 +2887,7 @@ class AssetTests(ServerCase):
 
     def test_each_script_and_style_is_served_with_its_type(self):
         for name in ["app.js", "lib.js", "icons.js", "sounds.js", "orb.js", "work.js", "effects.js", "teams.js",
-                     "research.js", "voice.js", "companions.js", "memory.js", "agent.js"]:
+                     "research.js", "voice.js", "companions.js", "memory.js", "agent.js", "demos.js", "share.js"]:
             status, headers, data = self.app.request("GET", "/static/" + name, token=False)
             self.assertEqual((status, headers["content-type"]), (200, SCRIPT_TYPE), name)
             self.assertEqual(data, (ROOT / "web" / name).read_bytes(), name + " matches web/")
@@ -2903,7 +2903,7 @@ class AssetTests(ServerCase):
         self.assertEqual(re.findall(r'<link rel="stylesheet" href="/static/([\w.]+)">', page)[:3],
                          ["styles.css", "effects.css", "teams.css"])
         self.assertEqual(re.findall(r'<script src="/static/([\w.]+)"></script>', page),
-                         ["lib.js", "icons.js", "sounds.js", "orb.js", "work.js", "effects.js", "teams.js", "research.js", "voice.js", "companions.js", "memory.js", "agent.js", "app.js"])
+                         ["lib.js", "icons.js", "sounds.js", "orb.js", "work.js", "effects.js", "teams.js", "research.js", "voice.js", "companions.js", "memory.js", "agent.js", "demos.js", "share.js", "app.js"])
         self.assertLess(page.index("effects.css"), page.index("</head>"))
 
 

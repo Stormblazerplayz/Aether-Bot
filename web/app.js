@@ -69,6 +69,8 @@
   const R = window.AetherResearch; // Think and Search: what a reply shows besides its words, and the switches, web/research.js
   const V = window.AetherVoice; // Read aloud: what is said, and the Voice settings, web/voice.js (the page works without it)
   const CO = window.AetherCompanions; // ready-made bots to start from, and the rules for starter buttons, web/companions.js
+  const DM = window.AetherDemos; // the fixed example conversations on the empty page (read-only), web/demos.js
+  const SH = window.AetherShare; // a bot as a file, and a file read back into the editor, web/share.js
   const AA = window.AetherAgent; // the Console choice for every bot: its rules and sentences, web/agent.js
   const ME = window.AetherMemory; // the rules and the sentences for a bot's notes, as the engine has them, web/memory.js
   const WORK_KEY = 'aether.work.v1'; // the slider's position: 0 is Off, 1 to 480 minutes, 481 Continuous
@@ -3103,6 +3105,8 @@
     $('#bot-starters').value = bot && Array.isArray(bot.starters) ? bot.starters.join('\n') : '';
     updateStarterNote();
     startCompanions(!bot);
+    $('#bot-export').hidden = !bot || !!bot.builtin; // a saved bot of your own can be written to a file
+    $('#bot-import').hidden = !!bot; // a new bot can be filled in from a file
     setNote('#bot-msg', '');
     loadConsoleControls(bot || null);
     startMemory(bot || null);
@@ -3117,6 +3121,118 @@
     $('#bot-editor').hidden = true;
     state.editing = null;
     $('#input').focus();
+  }
+
+  // ---- Demos: fixed example conversations on the empty page (web/demos.js). Read-only: nothing is sent or saved.
+  let demoOpen = null; // the id of the example in the viewer, or null
+
+  // One card for each example: its icon, its name and what it shows. Drawn once, when the page starts.
+  function renderDemoCards() {
+    const box = $('#demo-cards');
+    box.textContent = '';
+    for (const demo of DM.list()) {
+      const card = el('button', 'demo-card');
+      card.type = 'button';
+      card.dataset.demo = demo.id;
+      const face = el('span', 'demo-card-icon');
+      face.innerHTML = icon(demo.icon);
+      card.appendChild(face);
+      card.appendChild(el('strong', 'demo-card-title', demo.title));
+      card.appendChild(el('span', 'demo-card-tag', demo.tagline));
+      card.appendChild(el('span', 'demo-card-go', demo.team ? 'Watch the team' : 'Watch the example'));
+      card.addEventListener('click', () => openDemo(demo.id));
+      box.appendChild(card);
+    }
+  }
+
+  // Shows one example as a conversation: the person's words on one side, each bot's words under its name.
+  function openDemo(id) {
+    const demo = DM.byId(id);
+    if (!demo) return;
+    demoOpen = demo.id;
+    $('#demo-title').textContent = demo.title;
+    const log = $('#demo-log');
+    log.textContent = '';
+    for (const line of demo.lines) {
+      const row = el('div', 'demo-line ' + (line.from === 'you' ? 'from-you' : 'from-bot'));
+      if (line.from === 'bot') row.appendChild(el('span', 'demo-who', line.who));
+      row.appendChild(el('p', 'demo-text', line.text));
+      log.appendChild(row);
+    }
+    $('#demo-make').textContent = demo.team ? 'Make a team like this' : 'Make a bot like this';
+    $('#demo-viewer').hidden = false;
+    log.scrollTop = 0;
+    $('#demo-viewer .modal-card').scrollTop = 0;
+    $('#demo-close').focus();
+  }
+
+  function closeDemo() {
+    $('#demo-viewer').hidden = true;
+    demoOpen = null;
+    $('#input').focus();
+  }
+
+  // A bot example opens a new bot with its ready-made companion filled in; a team example opens the team editor.
+  function makeFromDemo() {
+    const demo = demoOpen ? DM.byId(demoOpen) : null;
+    closeDemo();
+    if (!demo) return;
+    if (demo.team) {
+      openTeamEditor(null);
+      return;
+    }
+    openBotEditor(null);
+    useCompanion(demo.companion);
+  }
+
+  // ---- Share a bot: the bot is written to a file, or a file fills in a new bot's form (nothing is saved until Save).
+  function exportBotFile() {
+    const bot = botById(state.editing.id);
+    if (!bot) return;
+    const text = SH.fileText(bot);
+    if (!text) return;
+    const base = bot.name.replace(/[^A-Za-z0-9 _-]+/g, '').trim().replace(/ +/g, '-') || 'bot';
+    const fileName = base + '.aether-bot.json';
+    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    const link = el('a');
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setNote('#bot-msg', 'Saved the bot to a file: ' + fileName + '. It holds no key, chats or notes.', 'ok');
+  }
+
+  // Reads the chosen file and fills in the form. Any problem is said under the form, and the form is left as it was.
+  async function importBotFile(file) {
+    if (!file) return;
+    if (file.size > SH.MAX_FILE) {
+      setNote('#bot-msg', 'This file is too big to be a bot.', 'err');
+      return;
+    }
+    let text;
+    try {
+      text = await file.text();
+    } catch (err) {
+      setNote('#bot-msg', 'The file could not be read.', 'err');
+      return;
+    }
+    const read = SH.importText(text, state.colors, state.icons, state.bots.map((b) => b.name));
+    if (!read.ok) {
+      setNote('#bot-msg', read.problem, 'err');
+      return;
+    }
+    const fields = read.fields;
+    companionUndo.push(formFields());
+    if (companionUndo.length > 20) companionUndo.shift();
+    putInForm(Object.assign(formFields(), {
+      name: fields.name, color: fields.color, icon: fields.icon, instructions: fields.instructions,
+      starters: fields.starters.join('\n'), proactive: fields.proactive, lightning: fields.lightning,
+    }));
+    if (fields.model) setSelectValue($('#bot-model'), fields.model);
+    setNote('#bot-msg', '');
+    paintCompanions('', 'Filled in from the file ' + file.name + '. Press Save to add the bot.');
   }
 
   // ---- Companions: ready-made bots to start a new bot from (web/companions.js), and the box of starter buttons
@@ -5059,6 +5175,19 @@
     $('#bot-instructions').addEventListener('input', updateEditorPreview);
     $('#bot-starters').addEventListener('input', updateStarterNote);
     renderCompanions();
+    renderDemoCards();
+    $('#demo-close').addEventListener('click', closeDemo);
+    $('#demo-make').addEventListener('click', makeFromDemo);
+    $('#bot-export').addEventListener('click', exportBotFile);
+    $('#bot-import').addEventListener('click', () => $('#bot-import-file').click());
+    $('#bot-import-file').addEventListener('change', (event) => {
+      const file = event.target.files && event.target.files[0];
+      event.target.value = ''; // the same file can be picked again later
+      importBotFile(file);
+    });
+    $('#demo-viewer').addEventListener('click', (event) => {
+      if (event.target.id === 'demo-viewer' || event.target.closest('[data-close]')) closeDemo();
+    });
     $('#bot-companion-undo').addEventListener('click', undoCompanion);
     $('#bot-lightning').addEventListener('change', updateLightningHint);
     $('#bot-restore').addEventListener('click', () => {
@@ -5128,6 +5257,8 @@
         closeBotEditor();
       } else if (!$('#team-editor').hidden) {
         closeTeamEditor();
+      } else if (!$('#demo-viewer').hidden) {
+        closeDemo();
       } else if (!$('#settings').hidden) {
         closeSettings();
       } else if (state.notch.open) {

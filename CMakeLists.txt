@@ -55,6 +55,8 @@ set(AETHER_EMBEDDED
   ${CMAKE_CURRENT_SOURCE_DIR}/web/companions.js
   ${CMAKE_CURRENT_SOURCE_DIR}/web/memory.js
   ${CMAKE_CURRENT_SOURCE_DIR}/web/agent.js
+  ${CMAKE_CURRENT_SOURCE_DIR}/web/demos.js
+  ${CMAKE_CURRENT_SOURCE_DIR}/web/share.js
   ${CMAKE_CURRENT_SOURCE_DIR}/presets/lightning.txt
   ${CMAKE_CURRENT_SOURCE_DIR}/third_party/WebView2Loader.dll
   ${CMAKE_CURRENT_SOURCE_DIR}/res/aether.ico

@@ -21,6 +21,8 @@ IDR_VOICEJS    RCDATA "../web/voice.js"
 IDR_COMPANIONSJS RCDATA "../web/companions.js"
 IDR_MEMORYJS   RCDATA "../web/memory.js"
 IDR_AGENTJS    RCDATA "../web/agent.js"
+IDR_DEMOSJS    RCDATA "../web/demos.js"
+IDR_SHAREJS    RCDATA "../web/share.js"
 IDR_LIGHTNING  RCDATA "../presets/lightning.txt"
 IDR_LOADER     RCDATA "../third_party/WebView2Loader.dll"
 

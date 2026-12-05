@@ -47,6 +47,8 @@ struct Assets {
     std::string companions_js;  // the ready-made bots and the rules for starter buttons
     std::string memory_js;      // the rules for a bot's notes, as the page checks them while a person types
     std::string agent_js;       // the Console agent for every bot: what the page suggests, and which chats it answers
+    std::string demos_js;       // the fixed example conversations on the empty page (read-only, nothing is sent)
+    std::string share_js;       // a bot as a file, and a file read back into the bot editor (never keys or chats)
 };
 
 class App {

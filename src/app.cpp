@@ -334,6 +334,8 @@ void App::handle(const HttpRequest& req, HttpResponse& res) {
                 else if (name == "companions.js") res.send(200, kScript, assets_.companions_js);
                 else if (name == "memory.js") res.send(200, kScript, assets_.memory_js);
                 else if (name == "agent.js") res.send(200, kScript, assets_.agent_js);
+                else if (name == "demos.js") res.send(200, kScript, assets_.demos_js);
+                else if (name == "share.js") res.send(200, kScript, assets_.share_js);
                 else not_found(res);
             } else if (path.rfind("/api/", 0) == 0) {
                 if (!allowed(req, res, true)) return;

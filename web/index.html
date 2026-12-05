@@ -162,6 +162,11 @@
         <p id="hero-sub">Chat with Claude using your own API key.</p>
       </div>
       <div id="suggest" class="suggest"></div>
+      <section id="demo-gallery" class="demo-gallery" aria-labelledby="demo-gallery-title">
+        <h3 id="demo-gallery-title">See examples</h3>
+        <p class="muted small">Fixed example chats. Nothing is sent to Claude and nothing is saved.</p>
+        <div id="demo-cards" class="demo-cards"></div>
+      </section>
     </section>
 
     <section id="thread" class="thread" aria-live="polite" hidden></section>
@@ -574,6 +579,9 @@
     </section>
     <footer class="modal-foot">
       <button id="bot-delete" class="btn ghost danger" type="button">Delete bot</button>
+      <button id="bot-export" class="btn ghost" type="button" hidden>Export bot</button>
+      <button id="bot-import" class="btn ghost" type="button" hidden>Import a bot file</button>
+      <input id="bot-import-file" type="file" accept=".json,application/json" hidden>
       <p id="bot-msg" class="note" role="status"></p>
       <button class="btn ghost" type="button" data-close>Cancel</button>
       <button id="bot-save" class="btn" type="button">Save</button>
@@ -616,6 +624,22 @@
   </div>
 </div>
 
+<div id="demo-viewer" class="modal" hidden>
+  <div class="modal-card wide glass" role="dialog" aria-modal="true" aria-labelledby="demo-title">
+    <header class="modal-head">
+      <h2 id="demo-title">Example</h2>
+      <button class="icon-btn" type="button" data-close aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
+    <p id="demo-banner" class="demo-banner">This is an example. Nothing is sent to Claude and nothing is saved.</p>
+    <div id="demo-log" class="demo-log" role="log" aria-label="Example conversation"></div>
+    <div class="modal-foot">
+      <button id="demo-make" class="btn" type="button">Make one like this</button>
+      <button id="demo-close" class="btn ghost" type="button">Close</button>
+    </div>
+  </div>
+</div>
 <div id="confirm" class="modal" hidden>
   <div class="modal-card small glass" role="alertdialog" aria-modal="true" aria-labelledby="confirm-text">
     <p id="confirm-text"></p>
@@ -640,6 +664,8 @@
 <script src="/static/companions.js"></script>
 <script src="/static/memory.js"></script>
 <script src="/static/agent.js"></script>
+<script src="/static/demos.js"></script>
+<script src="/static/share.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

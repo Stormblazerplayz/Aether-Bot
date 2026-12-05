@@ -2449,6 +2449,109 @@ async function main() {
       textOf('#head-sub') + '.includes("Console:") === false && ' + $('#btnThink') + '.getAttribute("aria-disabled") === "false"'),
       await page.eval(textOf('#head-sub')));
 
+    // ---- Demos: three read-only examples on the empty page. Watching one sends and saves nothing. "Make" opens a new bot
+    // or team editor with the example's companion filled in, and nothing is saved until the person saves it.
+    await page.click('#new-chat');
+    await page.waitFor($('#empty') + '.hidden === false');
+    check('the empty page shows three examples, named as their cards say', await page.eval(
+      count('#demo-cards .demo-card') + ' === 3 && [...document.querySelectorAll("#demo-cards .demo-card-title")]' +
+      '.map((e) => e.textContent).join("|") === "Homework helper|Day planner|Game team project"'));
+    const chatsBefore = (await get('/api/chats')).chats.length;
+    const botsBefore = (await get('/api/state')).bots.length;
+    await page.click('#demo-cards [data-demo="homework"]');
+    await page.waitFor('!' + $('#demo-viewer') + '.hidden', 5000);
+    check('watching an example shows it as a read-only conversation with its banner', await page.eval(
+      textOf('#demo-title') + ' === "Homework helper" && ' + count('#demo-log .demo-line') + ' === 8 && ' +
+      count('#demo-log .from-you') + ' === 4 && ' + count('#demo-log .from-bot') + ' === 4 && ' +
+      textOf('#demo-banner') + ' === "This is an example. Nothing is sent to Claude and nothing is saved." && ' +
+      textOf('#demo-log .demo-who') + ' === "Study Buddy" && ' + textOf('#demo-make') + ' === "Make a bot like this"'),
+      await page.eval(textOf('#demo-title') + ' + " / " + ' + count('#demo-log .demo-line')));
+    check('watching an example creates no chat and no bot', (await get('/api/chats')).chats.length === chatsBefore &&
+      (await get('/api/state')).bots.length === botsBefore);
+    await page.layout('demo viewer');
+    await page.shot('demo-homework');
+    await page.click('#demo-make');
+    await page.waitFor('!' + $('#bot-editor') + '.hidden');
+    check('"Make a bot like this" opens a new bot filled in from its companion', await page.eval(
+      $('#demo-viewer') + '.hidden && ' + $('#bot-title') + '.textContent === "New bot" && ' +
+      $('#bot-name') + '.value.startsWith("Study Buddy")'), await page.eval($('#bot-name') + '.value'));
+    check('the example bot is not saved until the person saves it', (await get('/api/state')).bots.length === botsBefore);
+    await page.click('#bot-editor [data-close]');
+    await page.waitFor($('#bot-editor') + '.hidden');
+    await page.click('#demo-cards [data-demo="planner"]');
+    await page.waitFor('!' + $('#demo-viewer') + '.hidden', 5000);
+    check('the planner example has eight lines and its bot is Goal Planner', await page.eval(
+      count('#demo-log .demo-line') + ' === 8 && ' + textOf('#demo-log .demo-who') + ' === "Goal Planner"'));
+    await page.escape();
+    await page.waitFor($('#demo-viewer') + '.hidden');
+    check('Escape closes an example', await page.eval($('#demo-viewer') + '.hidden === true'));
+    const teamsBefore = (await get('/api/state')).teams.length;
+    await page.click('#demo-cards [data-demo="game-team"]');
+    await page.waitFor('!' + $('#demo-viewer') + '.hidden', 5000);
+    check('the team example has seven lines from three named bots, in the order they speak', await page.eval(
+      count('#demo-log .demo-line') + ' === 7 && [...new Set([...document.querySelectorAll("#demo-log .demo-who")]' +
+      '.map((e) => e.textContent))].join("|") === "Game Master|Art Guide|Code Coach" && ' +
+      textOf('#demo-make') + ' === "Make a team like this"'));
+    await page.shot('demo-team');
+    await page.click('#demo-make');
+    await page.waitFor('!' + $('#team-editor') + '.hidden');
+    check('"Make a team like this" opens the team editor, and no team is saved yet', (await get('/api/state')).teams.length === teamsBefore &&
+      await page.eval($('#demo-viewer') + '.hidden'));
+    await page.click('#team-editor [data-close]');
+    await page.waitFor($('#team-editor') + '.hidden');
+    await page.click('#new-chat');
+    await page.waitFor($('#empty') + '.hidden === false');
+    await page.layout('examples on the empty page');
+    await page.shot('demo-gallery');
+
+    // ---- Share a bot: a file fills in a new bot's form (nothing is saved until Save); a saved bot is written to a file that
+    // holds its own words and no key, chat, note or team
+    const pickFile = (text, fileName) => page.eval(
+      '(() => { const dt = new DataTransfer(); dt.items.add(new File([' + JSON.stringify(text) + '], ' +
+      JSON.stringify(fileName) + ', { type: "application/json" })); const input = document.querySelector("#bot-import-file");' +
+      ' input.files = dt.files; input.dispatchEvent(new Event("change")); return true; })()');
+    await page.click('#new-bot');
+    await page.waitFor('!' + $('#bot-editor') + '.hidden');
+    check('a new bot can be filled in from a file, and cannot be exported yet', await page.eval(
+      '!' + $('#bot-import') + '.hidden && ' + $('#bot-export') + '.hidden'));
+    const botsBeforeShare = (await get('/api/state')).bots.length;
+    await pickFile(JSON.stringify({ format: 'aether-bot', version: 1, bot: { name: 'Probe Shared Bot', color: 'violet',
+      icon: 'book', instructions: 'Be kind to the reader.', starters: ['Say hi'], proactive: false, lightning: false } }),
+      'Shared.aether-bot.json');
+    await page.waitFor($('#bot-name') + '.value === "Probe Shared Bot"', 5000);
+    check('the file fills in the name, colour, icon, instructions and starter buttons', await page.eval(
+      $('#bot-instructions') + '.value === "Be kind to the reader." && ' + $('#bot-starters') + '.value === "Say hi" && ' +
+      $('#bot-editor') + '.hidden === false && ' + textOf('#bot-companion-said') +
+      '.includes("Filled in from the file Shared.aether-bot.json")'), await page.eval(textOf('#bot-companion-said')));
+    check('the file is not saved until Save is pressed', (await get('/api/state')).bots.length === botsBeforeShare);
+    await pickFile(JSON.stringify({ format: 'aether-bot', version: 1, bot: { name: 'Other', color: 'pink', icon: 'bolt',
+      instructions: '', starters: [], proactive: false, lightning: false } }), 'Bad.aether-bot.json');
+    await page.waitFor(textOf('#bot-msg') + ' !== ""', 5000);
+    check('a file with a colour Aether does not have is refused, and the form keeps what it had', await page.eval(
+      textOf('#bot-msg') + ' === "The colour \\"pink\\" is not one Aether has." && ' + $('#bot-name') + '.value === "Probe Shared Bot"'),
+      await page.eval(textOf('#bot-msg')));
+    await page.click('#bot-save');
+    await page.waitFor($('#bot-editor') + '.hidden');
+    const savedShared = (await get('/api/state')).bots.find((b) => b.name === 'Probe Shared Bot');
+    check('Save adds the imported bot, with its instructions and starter buttons', (await get('/api/state')).bots.length === botsBeforeShare + 1 &&
+      !!savedShared && savedShared.instructions === 'Be kind to the reader.' && savedShared.starters.join() === 'Say hi',
+      savedShared);
+    await page.click('#panel-edit');
+    await page.waitFor('!' + $('#bot-editor') + '.hidden');
+    check('a saved bot of your own can be exported, and cannot be imported over', await page.eval(
+      '!' + $('#bot-export') + '.hidden && ' + $('#bot-import') + '.hidden'));
+    await page.eval('(() => { window.__exported = null; const real = URL.createObjectURL.bind(URL); ' +
+      'URL.createObjectURL = (blob) => { blob.text().then((t) => { window.__exported = t; }); return real(blob); }; return true; })()');
+    await page.click('#bot-export');
+    await page.waitFor('window.__exported !== null', 5000);
+    const exported = await page.eval('window.__exported');
+    const shared = JSON.parse(exported);
+    check('the export holds the bot\'s own words and no key, chat, note or team', shared.format === 'aether-bot' &&
+      shared.version === 1 && shared.bot.name === 'Probe Shared Bot' && shared.bot.instructions === 'Be kind to the reader.' &&
+      !/sk-ant|apiKey|"chats"|"memory"|"consoleAgent"|"teams"|"teamId"/.test(exported), exported.slice(0, 200));
+    await page.click('#bot-editor [data-close]');
+    await page.waitFor($('#bot-editor') + '.hidden');
+
     // ---- Sound in Settings: the volume shows as a percentage, and the switch is kept
     await page.eval('(() => { const s = ' + $('#soundVolume') + '; s.value = "30";' +
       ' s.dispatchEvent(new Event("input", {bubbles: true}));' +
@@ -2943,10 +3046,11 @@ async function main() {
     check('no errors in the page', page.errors.length === 0, page.errors);
 
     // ---- everything comes back after a restart; Ollama is gone, and a newer (broken) release is on offer
+    const botsAtRestart = await page.eval(count('#bot-list .bot-btn'));
     await stop(app);
     app = await launch(data, env({ AETHER_OLLAMA_BASE: 'http://127.0.0.1:' + (await freePort()), AETHER_UPDATE_BASE: newer.url }), '1200x760');
     page = app.page;
-    await page.waitFor(count('#bot-list .bot-btn') + ' === 2 && ' + count('#thread .msg') + ' > 0');
+    await page.waitFor(count('#bot-list .bot-btn') + ' === ' + botsAtRestart + ' && ' + count('#thread .msg') + ' > 0');
     check('chats, bots and the key survive a restart', await page.eval(
       $('#key-status') + '.classList.contains("ok") && ' + count('.chat-item') + ' >= 1'));
     check('the chat that was open is open again, on its local model', await page.eval($('#model-select') + '.value === "local:qwen3:4b"'));
