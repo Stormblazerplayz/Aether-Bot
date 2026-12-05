@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <charconv>
+#include <map>
+#include <utility>
 
 #include "util.h"
 
@@ -237,6 +239,16 @@ std::optional<UpstreamError> Upstream::stream(const std::string& api_key, Json b
         SseParser parser;
         std::optional<UpstreamError> failure;
         bool finished = false, stopped = false;
+        // The blocks of the reply that are open, by index. The words of a web search stream in as pieces of JSON, so
+        // they are collected until their block ends.
+        struct OpenBlock {
+            bool search = false;
+            std::string input;
+        };
+        std::map<long long, OpenBlock> open;
+        bool had_text = false;       // some text has been sent on
+        bool new_paragraph = false;  // text that follows a search starts on a new paragraph
+        char last_char = 0;
         const auto on_event = [&](const std::string&, const std::string& data) {
             if (failure || stopped || finished) return;
             Json j;
@@ -244,12 +256,57 @@ std::optional<UpstreamError> Upstream::stream(const std::string& api_key, Json b
             std::string type = j.get_str("type");
             if (type == "message_start") {
                 usage.input_tokens = j.at("message").at("usage").at("input_tokens").integer(-1);
+            } else if (type == "content_block_start") {
+                const Json& block = j.at("content_block");
+                const std::string kind = block.get_str("type");
+                OpenBlock& entry = open[j.at("index").integer(-1)];
+                entry.search = kind == "server_tool_use" && block.get_str("name") == "web_search";
+                if (kind == "server_tool_use" || kind == "web_search_tool_result") new_paragraph = had_text;
+                if (kind == "web_search_tool_result" && usage.on_sources && block.at("content").is_array()) {
+                    // A failed search has an error object here instead of a list: it finds nothing.
+                    std::vector<Source> found;
+                    for (const Json& item : block.at("content").items()) {
+                        if (item.get_str("type") != "web_search_result" || item.get_str("url").empty()) continue;
+                        found.push_back(Source{item.get_str("url"), item.get_str("title"), false});
+                    }
+                    if (!found.empty()) usage.on_sources(found);
+                }
             } else if (type == "content_block_delta") {
                 const Json& delta = j.at("delta");
-                if (delta.get_str("type") == "text_delta") {
+                const std::string kind = delta.get_str("type");
+                if (kind == "text_delta") {
                     std::string text = delta.get_str("text");
-                    if (!text.empty() && !on_text(text)) stopped = true;
+                    if (text.empty()) return;
+                    if (new_paragraph && last_char != '\n' && text.front() != '\n') text.insert(0, "\n\n");
+                    new_paragraph = false;
+                    had_text = true;
+                    last_char = text.back();
+                    if (!on_text(text)) stopped = true;
+                } else if (kind == "thinking_delta") {
+                    std::string text = delta.get_str("thinking");
+                    if (!text.empty() && usage.on_thought) usage.on_thought(text);
+                } else if (kind == "input_json_delta") {
+                    const auto it = open.find(j.at("index").integer(-1));
+                    if (it != open.end() && it->second.search && it->second.input.size() < 8192) {
+                        it->second.input += delta.get_str("partial_json");
+                    }
+                } else if (kind == "citations_delta") {
+                    const Json& citation = delta.at("citation");
+                    if (usage.on_sources && !citation.get_str("url").empty()) {
+                        usage.on_sources({Source{citation.get_str("url"), citation.get_str("title"), true}});
+                    }
                 }
+            } else if (type == "content_block_stop") {
+                const auto it = open.find(j.at("index").integer(-1));
+                if (it == open.end()) return;
+                if (it->second.search && usage.on_search) {
+                    Json input;
+                    if (Json::parse(it->second.input, input)) {
+                        const std::string query = input.get_str("query");
+                        if (!query.empty()) usage.on_search(query);
+                    }
+                }
+                open.erase(it);
             } else if (type == "message_delta") {
                 std::string reason = j.at("delta").get_str("stop_reason");
                 if (!reason.empty()) usage.stop_reason = reason;

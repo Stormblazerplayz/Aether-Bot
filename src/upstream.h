@@ -9,6 +9,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 #include "json.h"
 
@@ -19,10 +21,22 @@ struct UpstreamError {
     std::string message;
 };
 
+// A page the bot found on the web, or cited in its answer.
+struct Source {
+    std::string url;
+    std::string title;
+    bool cited = false;  // the answer points at it (not only found by the search)
+};
+
+// What a request reports besides its text. The callbacks are set by the caller before the request and are called on
+// the request's thread, in the order things arrive. A request that has none of them set simply skips that part.
 struct Usage {
     std::string stop_reason;
     long long input_tokens = -1;  // -1: not reported
     long long output_tokens = -1;
+    std::function<void(const std::string&)> on_thought;            // a piece of the thinking summary
+    std::function<void(const std::string&)> on_search;             // the words of one web search the model made
+    std::function<void(const std::vector<Source>&)> on_sources;    // pages a search found, or the answer cites
 };
 
 struct ApiEndpoint {
@@ -54,9 +68,14 @@ class Upstream {
 public:
     explicit Upstream(ApiEndpoint endpoint = {}) : endpoint_(std::move(endpoint)) {}
 
+    // Where the Messages API is (a stand-in on this PC in tests). The Console's agents are reached the same way.
+    const ApiEndpoint& endpoint() const { return endpoint_; }
+
     // Streams a reply. body is the request without "stream". on_text receives each piece and
     // returns false to stop. cancelled() is checked between reads and while waiting to retry.
-    // Returns nothing on success (or when stopped).
+    // Returns nothing on success (or when stopped). Text from different blocks (before and after a web search)
+    // arrives as one text, with a blank line between. The thinking summary, the web searches the model made and the
+    // pages they found go to the callbacks in usage, when those are set (see Usage).
     std::optional<UpstreamError> stream(const std::string& api_key, Json body,
                                         const std::function<bool(const std::string&)>& on_text,
                                         const std::function<bool()>& cancelled, Usage& usage) const;

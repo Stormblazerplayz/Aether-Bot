@@ -5,7 +5,9 @@
 // cannot read it, and cross-site requests are refused.
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -13,10 +15,16 @@
 
 #include "http.h"
 #include "json.h"
+#include "local_ai.h"
+#include "notify.h"
+#include "reminders.h"
+#include "settings.h"
 #include "store.h"
 #include "turn.h"
+#include "updater.h"
 #include "upstream.h"
 #include "vault.h"
+#include "work.h"
 
 namespace aether {
 
@@ -25,15 +33,39 @@ struct Assets {
     std::string styles_css;
     std::string app_js;
     std::string lib_js;
-    std::string lightning;  // the Lightning instructions
+    std::string icons_js;     // the bot icons (drawn in the browser)
+    std::string lightning;    // the Lightning instructions
+    std::string sounds_js;    // the sound effects (made in the browser)
+    std::string orb_js;       // the orb at the top of a bot's chat
+    std::string work_js;      // the work timer's sums, as the page does them
+    std::string effects_js;   // the sidebar animations
+    std::string effects_css;  // ... and their styles
+    std::string teams_js;     // the team editor and the team cards
+    std::string teams_css;    // ... and their styles
+    std::string research_js;  // the Think and Search switches, and what a reply shows besides its words
+    std::string voice_js;     // Read aloud: what is said, and the Voice settings
+    std::string companions_js;  // the ready-made bots and the rules for starter buttons
+    std::string memory_js;      // the rules for a bot's notes, as the page checks them while a person types
+    std::string agent_js;       // the Console agent for every bot: what the page suggests, and which chats it answers
+    std::string demos_js;       // the fixed example conversations on the empty page (read-only, nothing is sent)
+    std::string share_js;       // a bot as a file, and a file read back into the bot editor (never keys or chats)
 };
 
 class App {
 public:
-    App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream);
+    // minute_ms is how long "a minute" of work time lasts (the tests make it short).
+    App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream, UpdaterConfig updates = {},
+        LocalConfig local = {}, int64_t minute_ms = kMinuteMs);
 
     bool start(std::string& error);
     void stop();  // cancels replies in progress and stops the server
+
+    // Called (on another thread) when an update has been started and this copy should close.
+    void set_quit_handler(std::function<void()> quit) { quit_ = std::move(quit); }
+
+    // Called for each notice that should also show on the desktop. Set it before start(), so that a reminder which
+    // came due while the app was closed is shown as well.
+    void set_desktop_notifier(Notifier::Desktop show) { notifier_.set_desktop(std::move(show)); }
 
     std::string url() const;  // http://127.0.0.1:port/
     const std::filesystem::path& data_dir() const { return store_.root(); }
@@ -47,16 +79,33 @@ private:
     void upload(HttpResponse& res, const Json& body);
     void save_key(HttpResponse& res, const Json& body);
     void test_key(HttpResponse& res, const Json& body);
+    void save_tools(HttpResponse& res, const Json& body);
+    void save_console_default(HttpResponse& res, const Json& body);
+    void find_console(HttpResponse& res);
     void create_bot(HttpResponse& res, const Json& body);
     void bot_action(HttpResponse& res, const std::string& bot_id, const std::string& action, const Json& body);
     void create_chat(HttpResponse& res, const Json& body);
+    void create_team(HttpResponse& res, const Json& body);
+    void team_action(HttpResponse& res, const std::string& team_id, const std::string& action, const Json& body);
+    void install_update(HttpResponse& res);
+    void local_action(HttpResponse& res, const std::string& action, const Json& body);
+    std::optional<TurnError> check_local_model(const std::string& tag);
     Json bot_view(const Json& bot) const;  // a bot as the page sees it
     Json state();
     std::optional<std::string> get_key();  // throws if the saved key cannot be read
+    TurnOptions turn_options();            // what a reply may use, as it is when the reply begins
+    Streamer streamer_for(const Turn& turn, const std::string& chat_id);
 
     Store store_;
     KeyVault vault_;
     Upstream upstream_;
+    Updater updater_;
+    LocalAi local_;
+    Notifier notifier_;
+    Settings settings_;
+    int64_t minute_ms_;
+    Reminders reminders_;
+    std::function<void()> quit_;
     Assets assets_;
     std::string token_;
     std::set<std::string> hosts_;

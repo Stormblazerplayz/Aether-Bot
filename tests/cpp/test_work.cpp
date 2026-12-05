@@ -1,0 +1,420 @@
+// Tests for the work-time engine: the request a message carries, the progress and time figures, the pass decisions,
+// the messages a bot is sent between passes, and the reply filters. The clock is passed in, so nothing here waits.
+#include <string>
+#include <utility>
+
+#include "check.h"
+#include "json.h"
+#include "tests.h"
+#include "util.h"
+#include "work.h"
+
+using namespace aether;
+
+namespace {
+
+bool starts_with(const std::string& text, const std::string& head) {
+    return text.compare(0, head.size(), head) == 0;
+}
+
+bool ends_with(const std::string& text, const std::string& tail) {
+    return text.size() >= tail.size() && text.compare(text.size() - tail.size(), tail.size(), tail) == 0;
+}
+
+// A message body whose "work" field is the given value.
+Json with_work(Json work) {
+    Json body = Json::object();
+    body.set("work", std::move(work));
+    return body;
+}
+
+// A message body whose "work" field is {key: value}.
+Json work_field(const char* key, Json value) {
+    Json work = Json::object();
+    work.set(key, std::move(value));
+    return with_work(std::move(work));
+}
+
+// The plan a message asks for, or false with the reason. A minute is 1000 ms in these tests.
+bool request(const Json& body, WorkPlan& plan, std::string& problem) {
+    return parse_work_request(body, 1000, plan, problem);
+}
+
+// A timed run of some minutes, a minute being 1000 ms.
+WorkPlan timed_plan(int minutes) {
+    WorkPlan plan;
+    plan.on = true;
+    plan.minutes = minutes;
+    plan.minute_ms = 1000;
+    return plan;
+}
+
+// A run with no time limit.
+WorkPlan continuous_plan() {
+    WorkPlan plan;
+    plan.on = true;
+    plan.continuous = true;
+    plan.minute_ms = 1000;
+    return plan;
+}
+
+// The report of a pass, with only its words filled in.
+PassReport pass_text(const std::string& text) {
+    PassReport report;
+    report.text = text;
+    return report;
+}
+
+}  // namespace
+
+void test_work() {
+    // ---- the request a message carries
+    WorkPlan plan;
+    std::string problem;
+    CHECK(request(Json::object(), plan, problem) && !plan.on);
+    CHECK(request(with_work(Json()), plan, problem) && !plan.on);
+    CHECK(request(with_work(Json(false)), plan, problem) && !plan.on);
+    CHECK(!request(with_work(Json(true)), plan, problem) && !problem.empty());
+    CHECK(!request(with_work(Json(5)), plan, problem));
+    CHECK(!request(with_work(Json("5")), plan, problem));
+    CHECK(request(work_field("minutes", Json(5)), plan, problem));
+    CHECK(plan.on && !plan.continuous && plan.minutes == 5);
+    CHECK(plan.budget_ms() == 5000);
+    CHECK(request(work_field("minutes", Json(480)), plan, problem) && plan.minutes == 480);
+    CHECK(!request(work_field("minutes", Json(481)), plan, problem) && problem.find("480") != std::string::npos);
+    CHECK(!request(work_field("minutes", Json(-1)), plan, problem));
+    CHECK(!request(work_field("minutes", Json(2.5)), plan, problem));
+    CHECK(!request(work_field("minutes", Json("5")), plan, problem));
+    CHECK(request(work_field("minutes", Json(0)), plan, problem) && !plan.on);
+    CHECK(request(work_field("minutes", Json()), plan, problem) && !plan.on);
+    CHECK(request(work_field("continuous", Json(true)), plan, problem));
+    CHECK(plan.on && plan.continuous && plan.budget_ms() == 0);
+    CHECK(!request(work_field("continuous", Json("yes")), plan, problem));
+    CHECK(request(work_field("continuous", Json(false)), plan, problem) && !plan.on);
+    CHECK(parse_work_request(Json::object(), 0, plan, problem) && plan.minute_ms == kMinuteMs);
+
+    // ---- the progress words
+    Progress reported;
+    CHECK(parse_progress_block("45% Writing the tests", reported));
+    CHECK(reported.percent == 45 && reported.status == "Writing the tests");
+    CHECK(parse_progress_block("100%", reported) && reported.percent == 100 && reported.status.empty());
+    CHECK(parse_progress_block("0% Starting", reported) && reported.percent == 0);
+    CHECK(parse_progress_block("- 45% - writing", reported) && reported.status == "writing");
+    CHECK(parse_progress_block("45% \xE2\x80\x94 Writing", reported) && reported.status == "Writing");
+    CHECK(parse_progress_block("v2 is 50%", reported) && reported.percent == 50);
+    CHECK(reported.status == "v2 is");
+    CHECK(!parse_progress_block("3 of 5 steps", reported));
+    CHECK(!parse_progress_block("120%", reported));
+    CHECK(!parse_progress_block("1234% done", reported));
+    CHECK(!parse_progress_block("3.5% sure", reported));
+    CHECK(parse_progress_block(std::string("45% ") + std::string(100, 'x'), reported));
+    CHECK(reported.status.size() == 80);
+
+    // ---- times in words
+    CHECK(format_span(45000) == "45 s");
+    CHECK(format_span(252000) == "4 min 12 s");
+    CHECK(format_span(3600000) == "1 h");
+    CHECK(format_span(3900000) == "1 h 5 min");
+    CHECK(format_span(3630000) == "1 h");  // no seconds once there are hours
+    CHECK(format_span(10800000) == "3 h");
+    CHECK(format_span(120000) == "2 min");
+    CHECK(format_span(59999) == "1 min");
+    CHECK(format_span(500) == "1 s");  // half a second rounds up
+    CHECK(format_span(499) == "0 s");
+    CHECK(format_span(-5) == "0 s");
+
+    // ---- when the job should be done
+    CHECK(eta_epoch(20000, 0, 0, 50) == 40000);  // half done after 20 s: 20 s more
+    CHECK(eta_epoch(10000, 0, 60000, 25) == 40000);
+    CHECK(eta_epoch(10000, 0, 60000, 10) == 60000);  // a slow estimate is held to the deadline
+    CHECK(eta_epoch(10000, 0, 60000, -1) == 60000);  // no report yet: the deadline
+    CHECK(eta_epoch(10000, 0, 0, -1) == 0);          // no report and no deadline: not known
+    CHECK(eta_epoch(5000, 0, 0, 100) == 5000);
+    CHECK(eta_epoch(90000, 0, 60000, 100) == 60000);
+    CHECK(eta_epoch(0, 0, 0, 50) == 0);  // nothing has elapsed yet
+
+    // ---- the pass decisions: a timed run of two minutes (2000 ms)
+    {
+        // Every pass moves the work on, so only the clock decides. The wrap-up room here is 625 ms
+        // (a pass and a quarter).
+        WorkRun run(timed_plan(2), 0);
+        CHECK(run.active() && run.pass() == 1 && !run.final_pass());
+        PassReport moved = pass_text("");
+        moved.list_changed = true;
+        CHECK(run.end_pass(moved, 500).next == Next::Continue && run.pass() == 2);
+        CHECK(run.end_pass(moved, 1000).next == Next::Continue && run.pass() == 3);
+        // At 1500 ms there are 500 ms left, which is less than the wrap-up room.
+        Decision wrap = run.end_pass(moved, 1500);
+        CHECK(wrap.next == Next::Final && wrap.reason == "time");
+        CHECK(run.final_pass() && run.final_reason() == "time" && run.pass() == 4);
+        // The wrap-up pass is the last, whatever it says.
+        Decision after_wrap = run.end_pass(pass_text("Wrapping up."), 1700);
+        CHECK(after_wrap.next == Next::Stop && after_wrap.reason == "time");
+    }
+    {
+        // The bot says it is finished, so the run stops with that reason.
+        WorkRun run(timed_plan(2), 0);
+        PassReport done = pass_text("All done.");
+        done.finished = true;
+        CHECK(run.end_pass(done, 300).reason == "finished");
+        // Pressing Stop, and a failed request, each end the run at once.
+        WorkRun stopped(timed_plan(2), 0);
+        PassReport halted = pass_text("");
+        halted.stopped = true;
+        CHECK(stopped.end_pass(halted, 100).reason == "stopped");
+        WorkRun failed(timed_plan(2), 0);
+        PassReport broke = pass_text("");
+        broke.failed = true;
+        CHECK(failed.end_pass(broke, 100).reason == "error");
+    }
+    {
+        // Passes that move nothing: the third one in a row ends the run.
+        WorkRun run(timed_plan(10), 0);
+        PassReport same = pass_text("Same answer.");
+        Decision first = run.end_pass(same, 100);
+        CHECK(first.next == Next::Continue && run.idle_passes() == 1 && run.last_idle());
+        CHECK(run.end_pass(same, 200).next == Next::Continue && run.idle_passes() == 2);
+        CHECK(run.end_pass(same, 300).reason == "idle");
+    }
+    {
+        // A new percentage counts as progress, and it resets the count.
+        WorkRun run(timed_plan(10), 0);
+        PassReport same = pass_text("Same answer.");
+        run.end_pass(same, 100);
+        run.end_pass(same, 200);
+        PassReport reported_more = same;
+        reported_more.percent = 40;
+        reported_more.status = "Halfway";
+        Decision next = run.end_pass(reported_more, 300);
+        CHECK(next.next == Next::Continue && run.idle_passes() == 0);
+        CHECK(run.percent() == 40 && run.status() == "Halfway");
+    }
+    {
+        // A pass of at least 200 characters that differs from the last one moves the work on.
+        WorkRun run(timed_plan(10), 0);
+        PassReport long_pass = pass_text(std::string(200, 'a'));
+        run.end_pass(long_pass, 100);
+        CHECK(run.idle_passes() == 0);
+        run.end_pass(long_pass, 200);  // the same words again do not
+        CHECK(run.idle_passes() == 1);
+    }
+    {
+        // Counted in characters, not bytes: 199 two-byte letters are still short.
+        WorkRun run(timed_plan(10), 0);
+        std::string letters;
+        for (int i = 0; i < 199; ++i) letters += "\xC3\xA9";
+        run.end_pass(pass_text(letters), 100);
+        CHECK(run.idle_passes() == 1);
+    }
+    {
+        // A continuous run has no clock: it goes on until the pass cap, which ends the 120th pass.
+        WorkRun run(continuous_plan(), 0);
+        PassReport moved = pass_text("");
+        moved.list_changed = true;
+        int continued = 0;
+        Decision last{};
+        for (int i = 0; i < kWorkMaxPasses; ++i) {
+            last = run.end_pass(moved, (i + 1) * 10);
+            if (last.next == Next::Continue) ++continued;
+        }
+        CHECK(continued == kWorkMaxPasses - 1);
+        CHECK(last.next == Next::Stop && last.reason == "passes");
+        CHECK(run.passes_done() == kWorkMaxPasses);
+    }
+    {
+        // No timer and no tools: the first plain answer is the whole job.
+        WorkPlan none;
+        WorkRun plain(none, 0);
+        CHECK(!plain.active());
+        CHECK(plain.end_pass(pass_text("Here is the answer."), 50).reason == "finished");
+    }
+    {
+        // Tools on, no timer: the bot is owed its results, round after round. The sixth round is the last.
+        WorkPlan none;
+        WorkRun tools(none, 0);
+        tools.allow_tools(true);
+        CHECK(tools.active());
+        PassReport asked = pass_text("Checking.");
+        asked.tools_asked = 1;
+        asked.tools_ok = 1;
+        for (int i = 0; i < 5; ++i) CHECK(tools.end_pass(asked, (i + 1) * 10).next == Next::Continue);
+        Decision last_round = tools.end_pass(asked, 60);
+        CHECK(last_round.next == Next::Final && last_round.reason == "tools");
+        CHECK(tools.final_pass() && tools.final_reason() == "tools");
+        CHECK(tools.end_pass(pass_text("Done with the tools."), 70).reason == "tools");
+    }
+    {
+        // Tools asked for while tools are off, or tools on with none asked: a plain answer ends the run.
+        WorkPlan none;
+        WorkRun off(none, 0);
+        PassReport asked = pass_text("Here.");
+        asked.tools_asked = 2;
+        CHECK(off.end_pass(asked, 10).reason == "finished");
+        WorkRun on(none, 0);
+        on.allow_tools(true);
+        CHECK(on.end_pass(pass_text("Plain answer."), 10).reason == "finished");
+    }
+
+    // ---- what the page and the notch are told
+    {
+        WorkRun run(timed_plan(5), 1000);  // started at 1000 ms, five minutes of 1000 ms each: the deadline is 6000
+        Json before = run.snapshot(2000);
+        CHECK(before.keys().size() == 12);
+        CHECK(before.at("on").boolean() && !before.at("continuous").boolean());
+        CHECK(before.at("minutes").integer() == 5 && before.at("startedAt").integer() == 1000);
+        CHECK(before.at("endsAt").integer() == 6000 && before.at("now").integer() == 2000);
+        CHECK(before.at("pass").integer() == 1 && before.at("maxPasses").integer() == kWorkMaxPasses);
+        CHECK(!before.at("final").boolean() && before.at("percent").is_null());
+        CHECK(before.at("etaAt").integer() == 6000);  // no report yet: the deadline
+        PassReport halfway = pass_text("Halfway through the tests.");
+        halfway.percent = 50;
+        halfway.status = "Writing the tests";
+        run.end_pass(halfway, 2000);
+        Json after = run.snapshot(2000);
+        CHECK(after.at("pass").integer() == 2 && after.at("percent").integer() == 50);
+        CHECK(after.at("status").str() == "Writing the tests");
+        CHECK(after.at("etaAt").integer() == 3000);  // half done after one second: one more second
+        Json finished = run.outcome("time", "Tests written.", 6000);
+        CHECK(finished.keys().size() == 17);
+        CHECK(finished.at("reason").str() == "time" && finished.at("summary").str() == "Tests written.");
+        CHECK(finished.at("passes").integer() == 1 && finished.at("elapsedMs").integer() == 5000);
+        CHECK(finished.at("ended").boolean());
+    }
+    {
+        // With no plan there is no clock to show.
+        WorkPlan none;
+        WorkRun off(none, 0);
+        Json snap = off.snapshot(100);
+        CHECK(!snap.at("on").boolean() && snap.at("endsAt").is_null() && snap.at("etaAt").is_null());
+    }
+    CHECK(end_reason_text("finished") == "The bot says it is finished.");
+    CHECK(end_reason_text("time") == "The time was up.");
+    CHECK(end_reason_text("nonsense").empty());
+
+    // ---- the instructions a bot is given
+    WorkPlan none;
+    CHECK(work_instructions(none, false).empty());
+    WorkPlan five;
+    five.on = true;
+    five.minutes = 5;  // a real minute here, so the time line reads "5 min"
+    const std::string full = work_instructions(five, false);
+    const std::string compact = work_instructions(five, true);
+    CHECK(ends_with(full, "The time limit for this job: 5 min in all."));
+    CHECK(ends_with(compact, "The time limit for this job: 5 min in all."));
+    CHECK(compact.size() < full.size());
+    CHECK(full.find("<progress>") != std::string::npos && full.find("<done>") != std::string::npos);
+    CHECK(compact.find("<progress>") != std::string::npos && compact.find("<done>") != std::string::npos);
+    CHECK(ends_with(work_instructions(continuous_plan(), false),
+                    "The time limit for this job: none. Keep going until it is really finished."));
+
+    // ---- the task reminder
+    CHECK(task_reminder("  Write the\n  tests  ") == "Write the tests");
+    CHECK(task_reminder(std::string(300, 'y')).size() == 300);
+    const std::string cut = task_reminder(std::string(400, 'x'));
+    CHECK(utf8_count(cut) == 300 && ends_with(cut, "\xE2\x80\xA6"));
+
+    // ---- the message sent between passes
+    ContinueInfo plain;
+    plain.results = "Tool result: 4";
+    CHECK(starts_with(continue_message(plain), "\nTool result: 4\n\nCarry on with the request"));
+
+    ContinueInfo timed;
+    timed.timer = true;
+    timed.pass = 3;
+    timed.elapsed_ms = 60000;
+    timed.budget_ms = 300000;
+    timed.percent = 40;
+    timed.task = "Write the tests";
+    const std::string timed_text = continue_message(timed);
+    CHECK(starts_with(timed_text,
+                      "Work timer, pass 3.\nTime: 1 min used of 5 min, 4 min left.\n"
+                      "You reported about 40% done.\nThe job: \"Write the tests\"\n\n"));
+    CHECK(timed_text.find("Keep going from where you stopped.") != std::string::npos);
+
+    ContinueInfo late = timed;
+    late.elapsed_ms = 400000;
+    CHECK(continue_message(late).find("Time: 6 min 40 s used of 5 min, and the time is up.\n") != std::string::npos);
+
+    ContinueInfo open_ended;
+    open_ended.timer = true;
+    open_ended.elapsed_ms = 90000;
+    CHECK(continue_message(open_ended).find("Time: 1 min 30 s used so far. There is no time limit.\n") !=
+          std::string::npos);
+
+    ContinueInfo stuck = timed;
+    stuck.idle = true;
+    CHECK(continue_message(stuck).find("did not move the work forward") != std::string::npos);
+
+    ContinueInfo full_marks = timed;
+    full_marks.percent = 100;
+    CHECK(continue_message(full_marks).find("You reported 100%.") != std::string::npos);
+
+    ContinueInfo last_timed = timed;
+    last_timed.final_pass = true;
+    last_timed.final_reason = "time";
+    const std::string wrap = continue_message(last_timed);
+    CHECK(wrap.find("This is your last pass, so do not start anything new") != std::string::npos);
+    CHECK(ends_with(wrap, "and a <progress> line."));
+
+    ContinueInfo tools_last = timed;
+    tools_last.final_pass = true;
+    tools_last.final_reason = "tools";
+    CHECK(ends_with(continue_message(tools_last),
+                    "End with <done>one line about what is finished</done> on its own line."));
+    ContinueInfo tools_plain;
+    tools_plain.final_pass = true;
+    tools_plain.final_reason = "tools";
+    CHECK(continue_message(tools_plain).find("<done>") == std::string::npos);  // no timer: no done line asked for
+
+    // ---- the reply filters: whole markers, anywhere in the text
+    MarkerFilter marks = make_done_marker_filter();
+    CHECK(marks.feed("Hi<done/>there") == "Hithere");
+    CHECK(marks.seen() == 1);
+    CHECK(marks.feed("A<DONE />B") == "AB");
+    CHECK(marks.seen() == 2);
+    MarkerFilter twice = make_done_marker_filter();
+    CHECK(twice.feed("<done/>a<done />b") == "ab" && twice.seen() == 2);
+    MarkerFilter split = make_done_marker_filter();
+    CHECK(split.feed("x<done") == "x");  // held back: it may be the start of a marker
+    CHECK(split.feed("/>y") == "y");
+    CHECK(split.seen() == 1);
+    CHECK(split.finish().empty());
+    MarkerFilter broken = make_done_marker_filter();
+    CHECK(broken.feed("x<done") == "x");
+    CHECK(broken.finish() == "<done");  // never completed: it is text after all
+    CHECK(broken.seen() == 0);
+
+    // ---- the reply filters: blocks, which come in pieces
+    TagFilter progress_filter = make_progress_filter();
+    std::string shown_text = progress_filter.feed("Hello\n<progress>45% Writing</progress>\nBye");
+    shown_text += progress_filter.finish(true);
+    CHECK(shown_text == "Hello\nBye");
+    CHECK(progress_filter.blocks().size() == 1);
+    Progress from_block;
+    CHECK(!progress_filter.blocks().empty() && parse_progress_block(progress_filter.blocks()[0], from_block));
+    CHECK(from_block.percent == 45 && from_block.status == "Writing");
+
+    TagFilter mid_line = make_progress_filter();  // the tag only counts at the start of a line
+    CHECK(mid_line.feed("Say <progress>50%</progress>") == "Say <progress>50%</progress>");
+    CHECK(mid_line.blocks().empty());
+
+    TagFilter split_block = make_progress_filter();
+    std::string pieces = split_block.feed("Hello\n<prog");
+    pieces += split_block.feed("ress>45%</progress>\nBye");
+    pieces += split_block.finish(true);
+    CHECK(pieces == "Hello\nBye");
+    CHECK(split_block.blocks().size() == 1 && split_block.blocks()[0] == "45%");
+
+    TagFilter done_block = make_done_filter();
+    std::string done_text = done_block.feed("Ok\n<done>Finished the tests</done>\n");
+    done_text += done_block.finish(true);
+    CHECK(done_text == "Ok\n");
+    CHECK(done_block.blocks().size() == 1 && done_block.blocks()[0] == "Finished the tests");
+
+    TagFilter unclosed = make_progress_filter();  // the reply ends inside the block
+    std::string cut_off = unclosed.feed("Ok\n<progress>45% half");
+    cut_off += unclosed.finish(true);
+    CHECK(cut_off == "Ok\n");
+    CHECK(unclosed.ended_open());
+    CHECK(unclosed.blocks().size() == 1 && unclosed.blocks()[0] == "45% half");
+}

@@ -23,6 +23,17 @@ bool is_space_cp(uint32_t cp);
 std::string trim(std::string_view s);
 std::string rtrim(std::string_view s);
 std::string collapse_spaces(std::string_view s);  // words joined by single spaces
+// Words the way two short texts are compared to see if they say the same: single spaces, ASCII lower case.
+std::string same_words(std::string_view text);
+// True when the text has at least one letter or digit (or any character outside ASCII) in it: a lone quote or "..." is
+// no words.
+bool has_words(std::string_view text);
+
+// ASCII case-insensitive search for needle in hay, starting at from. npos if it is not there.
+size_t find_ci(std::string_view hay, std::string_view needle, size_t from = 0);
+// The longest end of text that could be the start of tag (but is not all of it), ignoring ASCII case.
+// A filter holds that much back until the next piece shows whether the tag is coming.
+size_t partial_tag_suffix(std::string_view text, std::string_view tag);
 
 bool is_hex_id(std::string_view s);  // exactly 32 lowercase hex digits
 std::string random_bytes(size_t count);

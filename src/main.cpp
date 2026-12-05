@@ -6,14 +6,22 @@
 //   --data <folder>                where chats, bots and the key live (default: %LOCALAPPDATA%\Aether,
 //                                  or the AETHER_HOME environment variable)
 //   --size WxH                     window client size in 96-dpi units
+//   --expect-version X             exits 0 if this exe is version X, and does nothing else (the
+//                                  update's start-up check)
+//   --after-update PID             this run was started by an update: wait for PID to close first
 #include "app.h"
+#include "config.h"
+#include "updater.h"
 #include "upstream.h"
 #include "util.h"
 #include "window.h"
+#include "work.h"
 
 #include <shellapi.h>
 
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <stdexcept>
 
 #include "../res/resource.h"
@@ -60,6 +68,9 @@ fs::path unpack_loader(HINSTANCE instance, const fs::path& data) {
 struct Options {
     bool serve = false;
     bool offscreen = false;
+    bool expect_version = false;
+    std::string expected_version;
+    unsigned long after_update_pid = 0;
     int width = 0;
     int height = 0;
     fs::path data;
@@ -74,7 +85,12 @@ Options parse_args() {
         if (arg == L"--serve") options.serve = true;
         else if (arg == L"--offscreen") options.offscreen = true;
         else if (arg == L"--data" && i + 1 < argc) options.data = argv[++i];
-        else if (arg == L"--size" && i + 1 < argc) {
+        else if (arg == L"--expect-version" && i + 1 < argc) {
+            options.expect_version = true;
+            options.expected_version = narrow(argv[++i]);
+        } else if (arg == L"--after-update" && i + 1 < argc) {
+            options.after_update_pid = wcstoul(argv[++i], nullptr, 10);
+        } else if (arg == L"--size" && i + 1 < argc) {
             int w = 0, h = 0;
             if (swscanf_s(argv[++i], L"%dx%d", &w, &h) == 2 && w >= 300 && h >= 300 && w <= 8000 && h <= 8000) {
                 options.width = w;
@@ -103,11 +119,40 @@ bool already_running() {
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     Options options = parse_args();
-    if (!options.serve && !options.offscreen && already_running()) return 0;
+    // The update's start-up check: say whether this is the version asked for, and nothing else.
+    if (options.expect_version) ExitProcess(options.expected_version == config::kVersion ? 0 : 3);
+    // An update starts this exe while the old one is still closing. Wait until it is gone.
+    if (options.after_update_pid) wait_for_process_exit(options.after_update_pid, 20000);
+    const bool windowed = !options.serve && !options.offscreen;
+    if (windowed && already_running()) return 0;
     int code = 0;
     try {
-        Assets assets{resource(instance, IDR_INDEX), resource(instance, IDR_STYLES), resource(instance, IDR_APPJS),
-                      resource(instance, IDR_LIBJS), resource(instance, IDR_LIGHTNING)};
+        // Updates come from GitHub. The tests never reach the internet: there they are off,
+        // unless a stand-in on this PC is named.
+        UpdaterConfig updates;
+        const std::string update_base = env_var(L"AETHER_UPDATE_BASE");
+        if (!update_base.empty()) {
+            auto source = parse_update_base(update_base);
+            if (!source) throw std::runtime_error("AETHER_UPDATE_BASE must be an http://127.0.0.1 address");
+            updates.source = *source;
+        }
+        updates.enabled = windowed || !update_base.empty();
+        updates.auto_start = windowed || env_var(L"AETHER_UPDATE_AUTO") == "1";
+        updates.just_updated = options.after_update_pid != 0;
+        // An update that was downloaded last time goes in now, before anything opens.
+        if (updates.enabled && !options.after_update_pid && apply_pending_update(options.data)) ExitProcess(0);
+
+        Assets assets{resource(instance, IDR_INDEX),       resource(instance, IDR_STYLES),
+                      resource(instance, IDR_APPJS),       resource(instance, IDR_LIBJS),
+                      resource(instance, IDR_ICONSJS),     resource(instance, IDR_LIGHTNING),
+                      resource(instance, IDR_SOUNDSJS),    resource(instance, IDR_ORBJS),
+                      resource(instance, IDR_WORKJS),      resource(instance, IDR_EFFECTSJS),
+                      resource(instance, IDR_EFFECTSCSS), resource(instance, IDR_TEAMSJS),
+                      resource(instance, IDR_TEAMSCSS),   resource(instance, IDR_RESEARCHJS),
+                      resource(instance, IDR_VOICEJS),     resource(instance, IDR_COMPANIONSJS),
+                      resource(instance, IDR_MEMORYJS),    resource(instance, IDR_AGENTJS),
+                      resource(instance, IDR_DEMOSJS),
+                      resource(instance, IDR_SHAREJS)};
         ApiEndpoint endpoint;
         std::string base = env_var(L"AETHER_API_BASE");  // a stand-in API on this PC, for tests
         if (!base.empty()) {
@@ -116,10 +161,42 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             if (!local) throw std::runtime_error("AETHER_API_BASE must be an http://127.0.0.1 address");
             endpoint = *local;
         }
+        // Local AI talks to Ollama on this PC (port 11434). A stand-in on another loopback port is for tests.
+        LocalConfig local;
+        const std::string ollama_base = env_var(L"AETHER_OLLAMA_BASE");
+        if (!ollama_base.empty()) {
+            auto stand_in = parse_loopback_base(ollama_base);
+            if (!stand_in) throw std::runtime_error("AETHER_OLLAMA_BASE must be an http://127.0.0.1 address");
+            local.endpoint = *stand_in;
+        }
+        // Tests: pretend this PC has so many GB of memory, to check what fits.
+        const std::string pretend_ram = env_var(L"AETHER_RAM_GB");
+        if (!pretend_ram.empty()) {
+            const double gb = std::atof(pretend_ram.c_str());
+            if (gb >= 1 && gb <= 1024) local.fake_ram_gb = gb;
+        }
+        // Tests: how long "a minute" of work time lasts, in milliseconds. Unset, it is a real minute.
+        int64_t minute_ms = kMinuteMs;
+        const std::string test_minute = env_var(L"AETHER_MINUTE_MS");
+        if (!test_minute.empty()) {
+            const long long ms = std::atoll(test_minute.c_str());
+            if (ms >= 20 && ms <= 60000) minute_ms = ms;
+        }
         // Kept alive until the process ends: request threads may still be finishing.
-        App* app = new App(options.data, std::move(assets), Upstream(endpoint));
+        App* app = new App(options.data, std::move(assets), Upstream(endpoint), updates, local, minute_ms);
+        // Notices also show as desktop balloons. Set before start, so that a reminder which came due while the app was
+        // closed shows as well.
+        app->set_desktop_notifier(show_balloon);
         std::string error;
         if (!app->start(error)) throw std::runtime_error(error);
+        if (updates.enabled) remove_old_exes();  // the previous version, left behind by an update
+
+        HANDLE quit_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (options.serve) {
+            app->set_quit_handler([quit_event] { SetEvent(quit_event); });
+        } else {
+            app->set_quit_handler([] { request_close(); });
+        }
 
         fs::path run_file = options.data / "run.json";
         Json run = Json::object();
@@ -128,7 +205,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         write_file_atomic(run_file, run.dump());
 
         if (options.serve) {
-            Sleep(INFINITE);
+            WaitForSingleObject(quit_event, INFINITE);  // until an update closes this copy
         } else {
             WindowOptions window;
             window.url = widen(app->url());

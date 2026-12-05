@@ -1,0 +1,800 @@
+// Unit tests for the bot tools: the calculator, dice, the clock text, safe paths in a chat's folder, reading a tool
+// block (hand_off's to: field included), running each tool in a temporary folder, what the page may read of a chat's
+// folder, the limits of a teammate's tools, and hand_off outside a team chat.
+#include <windows.h>
+
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <initializer_list>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "check.h"
+#include "config.h"
+#include "notify.h"
+#include "reminders.h"
+#include "store.h"
+#include "tests.h"
+#include "tools.h"
+#include "util.h"
+
+using namespace aether;
+namespace fs = std::filesystem;
+
+// Dice for the tests: always the first face, or always the last one.
+static uint32_t first_face(uint32_t) { return 0; }
+static uint32_t last_face(uint32_t n) { return n - 1; }
+
+static ToolCall parsed(const std::string& block) {
+    ToolCall call;
+    std::string problem;
+    CHECK(parse_tool_block(block, call, problem));
+    return call;
+}
+
+static bool block_refused(const std::string& block) {
+    ToolCall call;
+    std::string problem;
+    return !parse_tool_block(block, call, problem) && !problem.empty();
+}
+
+static ToolResult run_block(const std::string& block, ToolContext& ctx) { return run_tool(parsed(block), ctx); }
+
+static void test_calculator() {
+    double v = 0;
+    std::string problem;
+    CHECK(calculate("2+2*3", v, problem) && v == 8);
+    CHECK(calculate("(1+2)^2", v, problem) && v == 9);
+    CHECK(calculate("2^3^2", v, problem) && v == 512);  // the powers are worked out right to left: 2^(3^2)
+    CHECK(calculate("-2^2", v, problem) && v == -4);    // the power binds before the minus
+    CHECK(calculate("2**3", v, problem) && v == 8);
+    CHECK(calculate("7 % 3", v, problem) && v == 1);
+    CHECK(calculate("10 / 4", v, problem) && v == 2.5);
+    CHECK(calculate("  2 + 2  ", v, problem) && v == 4);
+    CHECK(calculate("2 \xC3\x97 3 \xE2\x88\x92 1 \xC3\xB7 2", v, problem) && v == 5.5);  // times, minus, divide
+    CHECK(calculate("sqrt(16) + min(3, 1, 2) + max(1, 5)", v, problem) && v == 10);
+    CHECK(calculate("round(2.5) + floor(-1.5) + ceil(0.2)", v, problem) && v == 2);
+    CHECK(calculate("abs(-7) * 2", v, problem) && v == 14);
+    CHECK(calculate("pow(2, 10)", v, problem) && v == 1024);
+    CHECK(calculate("log(1000)", v, problem) && std::fabs(v - 3) < 1e-9);
+    CHECK(calculate("2 * pi", v, problem) && std::fabs(v - 6.283185307179586) < 1e-12);
+    CHECK(calculate(std::string(90, '(') + "1" + std::string(90, ')'), v, problem) && v == 1);
+    CHECK(!calculate(std::string(101, '(') + "1", v, problem) && problem == "There are too many brackets.");
+
+    CHECK(!calculate("1/0", v, problem) && problem == "Division by zero.");
+    CHECK(!calculate("2 + x", v, problem) && problem == "I do not know the name \"x\".");
+    CHECK(!calculate("2+", v, problem) && problem == "The sum ends too soon.");
+    CHECK(!calculate("(1+2", v, problem) && problem == "A bracket is missing its closing bracket.");
+    CHECK(!calculate("sqrt(-1)", v, problem));
+    CHECK(!calculate("10^400", v, problem));
+    CHECK(!calculate("2 $ 3", v, problem) && problem == "I do not understand the text at character 3.");
+    CHECK(!calculate("", v, problem));
+    CHECK(!calculate(std::string(201, '1'), v, problem));
+}
+
+static void test_format_number() {
+    CHECK(format_number(0.1 + 0.2) == "0.3");
+    CHECK(format_number(8) == "8");
+    CHECK(format_number(-4) == "-4");
+    CHECK(format_number(2.5) == "2.5");
+    CHECK(format_number(0) == "0");
+    CHECK(format_number(1.0 / 3.0) == "0.333333333333");
+    CHECK(format_number(1e20) == "100000000000000000000");
+}
+
+static void test_dice() {
+    std::string text;
+    std::string problem;
+    CHECK(roll_dice("2d6+3", first_face, text, problem) && text == "2d6+3: 1 + 1 + 3 = 5");
+    CHECK(roll_dice("2d6+3", last_face, text, problem) && text == "2d6+3: 6 + 6 + 3 = 15");
+    CHECK(roll_dice("d20", last_face, text, problem) && text == "1d20: 20 = 20");
+    CHECK(roll_dice("4d6-1", first_face, text, problem) && text == "4d6-1: 1 + 1 + 1 + 1 - 1 = 3");
+    CHECK(roll_dice(" 3 D 4 ", first_face, text, problem) && text == "3d4: 1 + 1 + 1 = 3");
+    CHECK(roll_dice("3d6", {}, text, problem) && text.compare(0, 5, "3d6: ") == 0);  // the system's dice
+    for (const char* bad : {"", "0d6", "101d6", "2d1", "2d1001", "2x6", "2d6+", "d", "2d6+100001"}) {
+        CHECK(!roll_dice(bad, first_face, text, problem) && !problem.empty());
+    }
+}
+
+static void test_clock() {
+    CHECK(format_clock(0, 0) == "Thursday 1 January 1970, 00:00:00 (UTC+00:00)");
+    CHECK(format_clock(0, -330) == "Wednesday 31 December 1969, 18:30:00 (UTC-05:30)");
+    CHECK(format_clock(0, 60) == "Thursday 1 January 1970, 01:00:00 (UTC+01:00)");
+    CHECK(format_clock(-1000, 0) == "Wednesday 31 December 1969, 23:59:59 (UTC+00:00)");
+    CHECK(format_clock(1709164800000LL, 0) == "Thursday 29 February 2024, 00:00:00 (UTC+00:00)");
+    CHECK(format_clock(1796393109000LL, 0) == "Friday 4 December 2026, 14:05:09 (UTC+00:00)");
+    CHECK(format_clock(1796393109000LL, 540) == "Friday 4 December 2026, 23:05:09 (UTC+09:00)");
+    const int offset = local_utc_offset_minutes();
+    CHECK(offset >= -840 && offset <= 840);
+}
+
+static void test_workspace_paths() {
+    std::string clean;
+    std::string problem;
+    const auto accepted = [&](const std::string& raw, const std::string& want) {
+        return clean_workspace_path(raw, clean, problem) && clean == want;
+    };
+    const auto refused = [&](const std::string& raw) {
+        return !clean_workspace_path(raw, clean, problem) && !problem.empty();
+    };
+    CHECK(accepted("hello.py", "hello.py"));
+    CHECK(accepted("  notes\\day one\\a.txt  ", "notes/day one/a.txt"));
+    CHECK(accepted("./x/./y.txt", "x/y.txt"));
+    CHECK(accepted("a/b/c/d/e.txt", "a/b/c/d/e.txt"));  // four folders deep is the most
+    CHECK(accepted(std::string(64, 'n'), std::string(64, 'n')));  // a name of 64 characters is the most
+
+    CHECK(refused(""));
+    CHECK(refused("../secret.txt"));
+    CHECK(refused("a/../../b.txt"));
+    CHECK(refused("C:\\Windows\\win.ini"));  // a drive letter
+    CHECK(refused("/etc/passwd"));
+    CHECK(refused("\\\\server\\share\\x.txt"));
+    CHECK(refused("CON.txt"));  // a name Windows keeps
+    CHECK(refused("sub/nul"));
+    CHECK(refused("com1.log"));
+    CHECK(refused("a/b/c/d/e/f.txt"));  // five folders deep
+    CHECK(refused(std::string(65, 'n')));
+    CHECK(refused("name?.txt"));
+    CHECK(refused("end."));
+    CHECK(refused("\xC3\xA9.txt"));  // not a plain ASCII letter
+}
+
+static void test_tool_blocks() {
+    ToolCall call = parsed("name: write_file\npath: hello.py\n---\nprint(\"hi\")");
+    CHECK(call.name == "write_file");
+    CHECK(call.arg("path") == "hello.py" && call.has("path") && !call.has("text"));
+    CHECK(call.body == "print(\"hi\")");
+
+    call = parsed("calc\n2+2*3");
+    CHECK(call.name == "calc" && call.body == "2+2*3" && call.args.empty());
+
+    call = parsed("{\"name\": \"dice\", \"body\": \"2d6+3\"}");
+    CHECK(call.name == "dice" && call.body == "2d6+3");
+
+    call = parsed("name: Note\n---\nLikes\n  short answers\n");
+    CHECK(call.name == "note" && call.body == "Likes\n  short answers");
+
+    call = parsed("NAME: remind\nminutes: \"10\"\ntext: stretch\n");
+    CHECK(call.name == "remind" && call.arg("minutes") == "10" && call.arg("text") == "stretch");
+
+    call = parsed("Write-File\npath: a.txt\r\n---\r\nline\r\n");  // dashes read as underscores, CRLF line ends
+    CHECK(call.name == "write_file" && call.arg("path") == "a.txt" && call.body == "line");
+
+    CHECK(block_refused(""));
+    CHECK(block_refused("{not json"));
+    CHECK(block_refused("bad!name\nx"));
+    CHECK(block_refused("path: x\n---\nbody"));  // no tool is named
+    CHECK(block_refused("{\"body\": \"2+2\"}"));
+    CHECK(block_refused("{\"name\": 5}"));
+}
+
+// hand_off passes a task to a teammate. Its to: field names the teammate, and the body after --- is the task. The
+// parser keeps both as they are written; whether the name is a teammate is checked when the task runs.
+static void test_hand_off_blocks() {
+    ToolCall call = parsed("name: hand_off\nto: Ada\n---\nCheck the sums\n\nand the dates");
+    CHECK(call.name == "hand_off" && call.arg("to") == "Ada");
+    CHECK(call.body == "Check the sums\n\nand the dates");  // a blank line inside the task is kept
+
+    call = parsed("hand_off\nto: Ada Lovelace\n---\nCheck the sums");  // a name with a space needs no quotes
+    CHECK(call.name == "hand_off" && call.arg("to") == "Ada Lovelace" && call.body == "Check the sums");
+
+    call = parsed("hand_off\nto: \"Ben\"\n---\nCheck");  // one pair of quotes around the name comes off
+    CHECK(call.arg("to") == "Ben");
+
+    call = parsed("Hand-Off\nTO: Ben\n---\nCheck");  // the tool name and the field name ignore case
+    CHECK(call.name == "hand_off" && call.arg("to") == "Ben");
+
+    call = parsed("{\"name\": \"hand_off\", \"to\": \"Ada\", \"body\": \"Check the sums\"}");  // the JSON form too
+    CHECK(call.name == "hand_off" && call.arg("to") == "Ada" && call.body == "Check the sums");
+
+    // A missing to: is kept as missing, so the hand-off can report it. An empty to: is kept as empty.
+    call = parsed("name: hand_off\n---\nCheck the sums");
+    CHECK(call.name == "hand_off" && !call.has("to") && call.body == "Check the sums");
+    call = parsed("name: hand_off\nto:\n---\nCheck the sums");
+    CHECK(call.has("to") && call.arg("to").empty());
+}
+
+static void test_render_and_instructions() {
+    ToolResult notice;
+    notice.label = "notify";
+    notice.ok = true;
+    notice.text = "Notice shown.";
+    ToolResult failed_sum;
+    failed_sum.label = "calc 2+2*3";
+    failed_sum.text = "Division by zero.";
+    const std::vector<ToolResult> two{notice, failed_sum};
+    CHECK(render_results(two) ==
+          "Tool results:\n[1] notify: ok\nNotice shown.\n[2] calc 2+2*3: failed\nDivision by zero.");
+    CHECK(render_results({}).empty());
+
+    ToolSettings on;
+    ToolSettings off = on;
+    off.enabled = false;
+    CHECK(tools_instructions(off, false, {}).empty());
+    const std::string full = tools_instructions(on, false, {"Likes short answers"});
+    CHECK(full.find("<tool>") != std::string::npos);
+    CHECK(full.find("- write_file:") != std::string::npos);
+    CHECK(full.find("- run_tests:") == std::string::npos);  // the tests are off
+    CHECK(full.find("Likes short answers") != std::string::npos);
+    CHECK(tools_instructions(on, true, {}).find("<tool>") != std::string::npos);
+
+    ToolSettings no_files = on;
+    no_files.files = false;
+    CHECK(tools_instructions(no_files, true, {}).find("write_file") == std::string::npos);
+    ToolSettings testing = on;
+    testing.tests = true;
+    testing.test_command = "python -m unittest";
+    CHECK(tools_instructions(testing, true, {}).find("run_tests") != std::string::npos);
+}
+
+static void test_bot_notes() {
+    Json bot = Json::object();
+    Json saved = Json::array();
+    saved.push(Json("  first\n note  "));
+    saved.push(Json(7));
+    saved.push(Json("   "));
+    saved.push(Json(std::string(300, 'x')));
+    bot.set("notes", saved);
+    const std::vector<std::string> got = bot_notes(bot);
+    CHECK(got.size() == 2);
+    if (got.size() == 2) {
+        CHECK(got[0] == "first note");
+        CHECK(utf8_count(got[1]) == kNoteChars);
+    }
+    CHECK(bot_notes(Json::object()).empty());
+}
+
+// ---- notes changed by a person (the Memory manager)
+
+static Json body_of(const std::string& text) {
+    Json out;
+    CHECK(Json::parse(text, out));
+    return out;
+}
+
+static Json note_body(const std::string& change, const std::string& text) {
+    Json body = Json::object();
+    body.set("change", change);
+    body.set("text", text);
+    return body;
+}
+
+// What reading a request body says: empty when it reads fine. change holds what was read.
+static std::string note_problem(const Json& body, NoteChange& change) { return read_note_change(body, change); }
+static std::string note_problem(const std::string& body, NoteChange& change) {
+    return read_note_change(body_of(body), change);
+}
+// A quoted piece of text is text, not a Json value: without this the call is ambiguous.
+static std::string note_problem(const char* body, NoteChange& change) {
+    return note_problem(std::string(body), change);
+}
+
+// A change that must read fine.
+static NoteChange note_change(const std::string& body) {
+    NoteChange change;
+    CHECK(note_problem(body, change).empty());
+    return change;
+}
+
+static std::string repeated(const std::string& unit, size_t times) {
+    std::string out;
+    for (size_t i = 0; i < times; ++i) out += unit;
+    return out;
+}
+
+static std::vector<std::string> notes_of(std::initializer_list<const char*> items) {
+    std::vector<std::string> out;
+    for (const char* item : items) out.push_back(item);
+    return out;
+}
+
+static void test_note_change_reading() {
+    NoteChange c;
+    // Add: the words are cleaned the way notes are kept (spaces collapsed, hidden characters dropped).
+    CHECK(note_problem(R"({"change":"add","text":"  Likes   short\nanswers  "})", c).empty());
+    CHECK(c.kind == NoteChangeKind::Add && c.text == "Likes short answers");
+    CHECK(note_problem(R"({"change":"add","text":"a\u200bb\u0001c"})", c).empty() && c.text == "abc");
+    CHECK(note_problem(R"({"change":"add","text":"a","index":-5,"was":7})", c).empty());  // an add reads no place
+    CHECK(c.index == 0 && c.was.empty());
+    CHECK(note_problem(note_body("add", "\xE2\x9C\x93"), c).empty());  // a tick alone is words: it is not ASCII
+
+    // The longest note is 200 characters, counted as characters and not bytes, after spaces are collapsed. One more
+    // is refused, never cut.
+    const std::string too_long = "A note can have 200 characters at most. This one has 201.";
+    CHECK(note_problem(note_body("add", std::string(200, 'x')), c).empty() && utf8_count(c.text) == 200);
+    CHECK(note_problem(note_body("add", std::string(201, 'x')), c) == too_long);
+    CHECK(note_problem(note_body("add", repeated("\xC3\xA9", 200)), c).empty() && c.text.size() == 400);
+    CHECK(note_problem(note_body("add", repeated("\xC3\xA9", 201)), c) == too_long);
+    CHECK(note_problem(note_body("add", repeated("\xF0\x9F\x9A\x80", 200)), c).empty());
+    CHECK(note_problem(note_body("add", repeated("\xF0\x9F\x9A\x80", 201)), c) == too_long);
+    CHECK(note_problem(note_body("add", std::string(150, 'x') + std::string(100, ' ') + std::string(40, 'y')), c)
+              .empty() &&
+          utf8_count(c.text) == 191);
+    CHECK(note_problem(note_body("add", std::string(250, 'x')), c) ==
+          "A note can have 200 characters at most. This one has 250.");
+
+    // What to do must be said in exactly these words.
+    const std::string say = "Say what to do with the notes: add, edit or remove.";
+    CHECK(note_problem("{}", c) == say);
+    CHECK(note_problem(R"({"change":"nope","text":"a"})", c) == say);
+    CHECK(note_problem(R"({"change":"ADD","text":"a"})", c) == say);
+    CHECK(note_problem(R"({"change":5})", c) == say);
+    CHECK(note_problem(R"({"change":null})", c) == say);
+
+    // The words must be text with some words in it.
+    CHECK(note_problem(R"({"change":"add"})", c) == "A note must be text.");
+    CHECK(note_problem(R"({"change":"add","text":5})", c) == "A note must be text.");
+    CHECK(note_problem(R"({"change":"add","text":null})", c) == "A note must be text.");
+    CHECK(note_problem(R"({"change":"edit","index":0,"was":"a"})", c) == "A note must be text.");
+    for (const std::string empty : {"\"\"", "\"   \"", "\"...\"", "\"\\\"'`\"", "\"\\u200b\"", "\"- * _\""}) {
+        CHECK(note_problem("{\"change\":\"add\",\"text\":" + empty + "}", c) == "A note needs some words in it.");
+    }
+    // The words are checked before the place is.
+    CHECK(note_problem(R"({"change":"edit","text":"...","index":-1})", c) == "A note needs some words in it.");
+
+    // Edit and remove name a note by its place, counting from 0, and send the words they saw there.
+    const std::string which = "Say which note, counting from 0.";
+    for (const std::string bad : {"", ",\"index\":-1", ",\"index\":1.5", ",\"index\":\"1\"", ",\"index\":null",
+                                  ",\"index\":true", ",\"index\":1000", ",\"index\":1e+20"}) {
+        CHECK(note_problem("{\"change\":\"remove\",\"was\":\"a\"" + bad + "}", c) == which);
+    }
+    CHECK(note_problem(R"({"change":"remove","index":0,"was":"a"})", c).empty() && c.index == 0);
+    CHECK(note_problem(R"({"change":"remove","index":999,"was":"a"})", c).empty() && c.index == 999);
+    CHECK(note_problem(R"({"change":"remove","index":2.0,"was":"a"})", c).empty() && c.index == 2);
+    const std::string seen = "Send the words the note had when you saw it.";
+    CHECK(note_problem(R"({"change":"remove","index":0})", c) == seen);
+    CHECK(note_problem(R"({"change":"remove","index":0,"was":3})", c) == seen);
+    CHECK(note_problem(R"({"change":"edit","index":0,"text":"x"})", c) == seen);
+    CHECK(note_problem(R"({"change":"remove","index":3,"was":"  old   note ","text":"ignored"})", c).empty());
+    CHECK(c.kind == NoteChangeKind::Remove && c.index == 3 && c.was == "old note" && c.text.empty());
+    CHECK(note_problem(R"({"change":"edit","index":1,"was":"old note","text":" new  words "})", c).empty());
+    CHECK(c.kind == NoteChangeKind::Edit && c.index == 1 && c.was == "old note" && c.text == "new words");
+}
+
+static void test_note_change_applying() {
+    std::string why;
+    const std::string full = "The notes are full (30 of 30). Delete one first.";
+
+    // Add puts the note last. A repeat (another letter case, other spacing) and a 31st note are refused.
+    std::vector<std::string> notes;
+    CHECK(apply_note_change(notes, note_change(R"({"change":"add","text":"Likes short answers"})"), why) ==
+          NoteOutcome::Done);
+    CHECK(notes == notes_of({"Likes short answers"}) && why.empty());
+    CHECK(apply_note_change(notes, note_change(R"({"change":"add","text":"  likes   SHORT answers "})"), why) ==
+          NoteOutcome::Refused);
+    CHECK(why == "That note is already there." && notes == notes_of({"Likes short answers"}));
+    CHECK(apply_note_change(notes, note_change(R"({"change":"add","text":"Likes short answers too"})"), why) ==
+          NoteOutcome::Done);
+    CHECK(notes == notes_of({"Likes short answers", "Likes short answers too"}) && why.empty());
+
+    notes.clear();
+    for (int n = 1; n <= 29; ++n) notes.push_back("note " + std::to_string(n));
+    CHECK(apply_note_change(notes, note_change(R"({"change":"add","text":"the thirtieth"})"), why) ==
+          NoteOutcome::Done);
+    CHECK(notes.size() == 30 && notes[29] == "the thirtieth");
+    CHECK(apply_note_change(notes, note_change(R"({"change":"add","text":"one too many"})"), why) ==
+          NoteOutcome::Refused);
+    CHECK(why == full && notes.size() == 30 && notes[29] == "the thirtieth");
+    // Full is said before a repeat is.
+    CHECK(apply_note_change(notes, note_change(R"({"change":"add","text":"NOTE 1"})"), why) == NoteOutcome::Refused);
+    CHECK(why == full && notes.size() == 30);
+    // Taking one away makes room, and the others keep their order.
+    CHECK(apply_note_change(notes, note_change(R"({"change":"remove","index":0,"was":"note 1"})"), why) ==
+          NoteOutcome::Done);
+    CHECK(notes.size() == 29 && notes[0] == "note 2" && notes[28] == "the thirtieth" && why.empty());
+    CHECK(apply_note_change(notes, note_change(R"({"change":"add","text":"one more"})"), why) == NoteOutcome::Done);
+    CHECK(notes.size() == 30 && notes[29] == "one more");
+
+    // Edit replaces the note at that place, if it still says what the person saw.
+    notes = notes_of({"alpha", "beta", "gamma"});
+    CHECK(apply_note_change(notes, note_change(R"({"change":"edit","index":1,"was":"beta","text":"Beta, changed"})"),
+                            why) == NoteOutcome::Done);
+    CHECK(notes == notes_of({"alpha", "Beta, changed", "gamma"}) && why.empty());
+    const std::string changed = "The notes changed since you looked at them.";
+    CHECK(apply_note_change(notes, note_change(R"({"change":"edit","index":1,"was":"beta","text":"x"})"), why) ==
+          NoteOutcome::Changed);  // the place holds other words now
+    CHECK(why == changed && notes == notes_of({"alpha", "Beta, changed", "gamma"}));
+    CHECK(apply_note_change(notes, note_change(R"({"change":"edit","index":3,"was":"gamma","text":"x"})"), why) ==
+          NoteOutcome::Changed);  // there is no fourth note
+    CHECK(why == changed);
+    CHECK(apply_note_change(notes, note_change(R"({"change":"edit","index":0,"was":"  ALPHA ","text":"x"})"), why) ==
+          NoteOutcome::Changed);  // the same words in another letter case are not what was seen
+    CHECK(notes == notes_of({"alpha", "Beta, changed", "gamma"}));
+    // A note cannot become another note's words, but it can change its own case and spacing, or stay as it is.
+    CHECK(apply_note_change(notes, note_change(R"({"change":"edit","index":2,"was":"gamma","text":"ALPHA"})"), why) ==
+          NoteOutcome::Refused);
+    CHECK(why == "Another note already says that." && notes == notes_of({"alpha", "Beta, changed", "gamma"}));
+    CHECK(apply_note_change(notes, note_change(R"({"change":"edit","index":0,"was":"alpha","text":"ALPHA  one"})"),
+                            why) == NoteOutcome::Done);
+    CHECK(notes[0] == "ALPHA one" && why.empty());
+    CHECK(apply_note_change(notes, note_change(R"({"change":"edit","index":0,"was":"ALPHA one","text":"alpha ONE"})"),
+                            why) == NoteOutcome::Done);
+    CHECK(notes[0] == "alpha ONE");
+    CHECK(apply_note_change(notes, note_change(R"({"change":"edit","index":2,"was":"gamma","text":"gamma"})"), why) ==
+          NoteOutcome::Done);
+    CHECK(notes == notes_of({"alpha ONE", "Beta, changed", "gamma"}));
+
+    // Remove takes out the note at that place, if it still says what the person saw.
+    notes = notes_of({"alpha", "beta", "gamma"});
+    CHECK(apply_note_change(notes, note_change(R"({"change":"remove","index":1,"was":"beta"})"), why) ==
+          NoteOutcome::Done);
+    CHECK(notes == notes_of({"alpha", "gamma"}) && why.empty());
+    CHECK(apply_note_change(notes, note_change(R"({"change":"remove","index":1,"was":"beta"})"), why) ==
+          NoteOutcome::Changed);  // beta is gone: the place holds gamma
+    CHECK(why == changed && notes == notes_of({"alpha", "gamma"}));
+    CHECK(apply_note_change(notes, note_change(R"({"change":"remove","index":2,"was":"gamma"})"), why) ==
+          NoteOutcome::Changed);  // there is no third note
+    CHECK(apply_note_change(notes, note_change(R"({"change":"remove","index":1,"was":"gamma"})"), why) ==
+          NoteOutcome::Done);
+    CHECK(apply_note_change(notes, note_change(R"({"change":"remove","index":0,"was":"alpha"})"), why) ==
+          NoteOutcome::Done);
+    CHECK(notes.empty());
+    CHECK(apply_note_change(notes, note_change(R"({"change":"remove","index":0,"was":"alpha"})"), why) ==
+          NoteOutcome::Changed);  // nothing is left to take out
+    CHECK(why == changed && notes.empty());
+}
+
+static void test_workspace_files(const fs::path& dir) {
+    const fs::path ws = dir / "listing";
+    std::error_code ec;
+    fs::create_directories(ws / "sub", ec);
+    write_file_atomic(ws / "b.txt", "bb");
+    write_file_atomic(ws / "a.txt", "a");
+    write_file_atomic(ws / "sub" / "c.txt", "ccc");
+    CHECK(workspace_target(ws, "sub/c.txt") == ws / "sub" / "c.txt");
+    CHECK(workspace_target(ws, "../outside.txt").empty());
+    CHECK(workspace_target(fs::path(), "a.txt").empty());
+
+    const Json list = workspace_listing(ws);
+    CHECK(list.size() == 3);
+    if (list.size() == 3) {
+        CHECK(list.items()[0].get_str("path") == "a.txt" && list.items()[0].at("size").integer() == 1);
+        CHECK(list.items()[1].get_str("path") == "b.txt" && list.items()[1].at("size").integer() == 2);
+        CHECK(list.items()[2].get_str("path") == "sub/c.txt" && list.items()[2].at("size").integer() == 3);
+    }
+    CHECK(workspace_listing(dir / "missing").size() == 0);
+
+    // A link inside the folder is neither followed nor listed (where this PC lets the test make one).
+    const fs::path link = ws / "link";
+    fs::create_directory_symlink(ws / "sub", link, ec);
+    if (!ec) {
+        CHECK(workspace_target(ws, "link/c.txt").empty());
+        CHECK(workspace_listing(ws).size() == 3);
+        fs::remove(link, ec);
+    }
+}
+
+static void test_tool_runs(const fs::path& dir) {
+    Notifier notifier;
+    Reminders reminders(dir / "reminders.json", notifier, 60000);
+    Store store(dir / "store");
+    const Json bot =
+        store.create_bot("Helper", "aqua", config::kFallbackIcon, config::kDefaultModel, false, true, Json());
+
+    ToolContext ctx;
+    ctx.workspace = dir / "chat";
+    ctx.notifier = &notifier;
+    ctx.reminders = &reminders;
+    ctx.store = &store;
+    ctx.bot_id = bot.get_str("id");
+    ctx.bot_name = "Helper";
+    ctx.now_ms = [] { return static_cast<int64_t>(0); };
+    ctx.rng = first_face;
+
+    // Notify: the title defaults to the bot's name, and a reply gets five notices at most.
+    ToolResult r = run_block("notify\nBuild finished", ctx);
+    CHECK(r.ok && r.label == "notify" && r.text == "Notice shown.");
+    CHECK(r.summary == "Notice: Build finished");
+    const Json shown = notifier.since(0);
+    CHECK(shown.at("items").size() == 1 && shown.at("items").items()[0].get_str("title") == "Helper");
+    for (int i = 1; i < kNotifiesPerRun; ++i) CHECK(run_block("notify\nmore", ctx).ok);
+    CHECK(notifier.last() == kNotifiesPerRun);
+    r = run_block("notify\none too many", ctx);
+    CHECK(!r.ok && r.text == "A reply can show 5 notices at most.");
+
+    r = run_block("clock", ctx);
+    CHECK(r.ok && r.label == "clock" && r.text == format_clock(0, local_utc_offset_minutes()));
+
+    r = run_block("name: remind\nminutes: 10\n---\nStretch", ctx);
+    CHECK(r.ok && r.label == "remind 10 min" && r.text == "Reminder set for 10 min.");
+    CHECK(r.summary == "Reminder in 10 min: Stretch");
+    CHECK(reminders.pending() == 1);
+    const Json waiting = reminders.list();
+    CHECK(waiting.size() == 1 && waiting.items()[0].get_str("text") == "Stretch");
+    CHECK(!run_block("name: remind\nminutes: 0\n---\nx", ctx).ok);
+    CHECK(!run_block("name: remind\nminutes: 1441\n---\nx", ctx).ok);
+    CHECK(!run_block("name: remind\nminutes: soon\n---\nx", ctx).ok);
+    CHECK(reminders.pending() == 1);
+
+    r = run_block("name: write_file\npath: hello.py\n---\nprint(1)", ctx);
+    CHECK(r.ok && r.label == "write_file hello.py" && r.text == "Wrote hello.py (9 bytes).");
+    r = run_block("name: read_file\npath: hello.py", ctx);
+    CHECK(r.ok && r.label == "read_file hello.py" && r.text == "print(1)\n");
+    r = run_block("name: read_file\npath: missing.txt", ctx);
+    CHECK(!r.ok && r.text == "There is no file called missing.txt.");
+    r = run_block("list_files", ctx);
+    CHECK(r.ok && r.label == "list_files" && r.text == "hello.py (9 bytes)");
+    CHECK(r.summary == "1 file in this chat's folder.");
+    CHECK(!run_block("name: write_file\npath: ../escape.txt\n---\nx", ctx).ok);
+
+    ToolContext empty_ctx = ctx;
+    empty_ctx.workspace = dir / "empty";
+    r = run_block("list_files", empty_ctx);
+    CHECK(r.ok && r.text == "The folder is empty." && r.summary == "No files yet.");
+
+    ctx.settings.files = false;
+    r = run_block("name: write_file\npath: other.txt\n---\nx", ctx);
+    CHECK(!r.ok && r.text == "Files are off in Settings.");
+    ctx.settings.files = true;
+    ctx.settings.enabled = false;
+    r = run_block("clock", ctx);
+    CHECK(!r.ok && r.text == "Tools are off here.");
+    ctx.settings.enabled = true;
+
+    r = run_block("frobnicate", ctx);
+    CHECK(!r.ok && r.text.find("There is no tool called frobnicate.") == 0);
+
+    r = run_block("calc\n2+2*3", ctx);
+    CHECK(r.ok && r.label == "calc 2+2*3" && r.text == "2+2*3 = 8");
+    r = run_block("calc\n1/0", ctx);
+    CHECK(!r.ok && r.text == "Division by zero.");
+    r = run_block("dice\n2d6+3", ctx);
+    CHECK(r.ok && r.label == "dice 2d6+3" && r.text == "2d6+3: 1 + 1 + 3 = 5");
+
+    // Notes live on the bot, so the store must keep the notes field. Thirty at most; "action: forget" clears them.
+    r = run_block("name: note\n---\nLikes short answers", ctx);
+    CHECK(r.ok && r.label == "note" && r.text == "Note saved: 1 of 30 kept.");
+    CHECK(r.summary == "Note: Likes short answers");
+    const std::optional<Json> saved = store.find_bot(ctx.bot_id);
+    CHECK(saved && bot_notes(*saved).size() == 1);
+    for (int i = 2; i <= 30; ++i) CHECK(run_block("note\nnote " + std::to_string(i), ctx).ok);
+    r = run_block("note\nnote 31", ctx);
+    CHECK(!r.ok && r.text == "The notes are full (30 of 30), so this note was not kept.");
+    const std::optional<Json> full_bot = store.find_bot(ctx.bot_id);
+    CHECK(full_bot && bot_notes(*full_bot).size() == 30);
+    r = run_block("name: note\naction: forget", ctx);
+    CHECK(r.ok && r.text == "Notes cleared: 0 of 30 kept.");
+    const std::optional<Json> cleared = store.find_bot(ctx.bot_id);
+    CHECK(cleared && bot_notes(*cleared).empty());
+    ToolContext lost = ctx;
+    lost.bot_id = "f" + std::string(31, '0');
+    r = run_block("note\nlost", lost);
+    CHECK(!r.ok && r.text == "This bot could not be found, so the note was not kept.");
+
+    // Test runs need the person's switch on and a command; nothing is run in these checks.
+    r = run_block("run_tests", ctx);
+    CHECK(!r.ok && r.label == "run_tests" && r.text == "Running tests is off in Settings.");
+    ctx.settings.tests = true;
+    r = run_block("run_tests", ctx);
+    CHECK(!r.ok && r.text == "Set a test command in Settings first.");
+}
+
+// Test runs go through the Windows command shell. A .cmd file runs, a quoted name with a space works in a folder with a
+// space in its name, a failing run reports its exit code, a run still going at the time limit is stopped, and a blank
+// command is refused. Without ComSpec, the cmd.exe in the system folder runs the command.
+static void test_test_runs(const fs::path& dir) {
+    const fs::path chat = dir / "test chat";
+    std::error_code ec;
+    fs::create_directories(chat, ec);
+    write_file_atomic(chat / "hello.cmd", "@echo off\r\necho marmalade\r\n");
+    write_file_atomic(chat / "run tests.cmd", "@echo off\r\necho pineapple\r\nexit /b 3\r\n");
+
+    ToolContext ctx;
+    ctx.workspace = chat;
+    ctx.settings.tests = true;
+
+    // A .cmd file in the chat's folder runs, and what it prints comes back.
+    ctx.settings.test_command = "hello.cmd";
+    ToolResult r = run_block("run_tests", ctx);
+    CHECK(r.ok && r.label == "run_tests" && r.summary == "Tests passed.");
+    CHECK(r.text.find("Exit code 0.\n") == 0 && r.text.find("marmalade") != std::string::npos);
+
+    // A quoted name with a space: the run fails with the exit code the file gives.
+    ctx.settings.test_command = "\"run tests.cmd\"";
+    r = run_block("run_tests", ctx);
+    CHECK(!r.ok && r.summary == "Tests failed (exit code 3).");
+    CHECK(r.text.find("Exit code 3.\n") == 0 && r.text.find("pineapple") != std::string::npos);
+
+    // ComSpec unset: the cmd.exe in the system folder runs the same command. The old value goes back afterwards.
+    const DWORD length = GetEnvironmentVariableW(L"ComSpec", nullptr, 0);  // the size with the end mark, 0 when unset
+    std::wstring comspec(length, L'\0');
+    if (length) GetEnvironmentVariableW(L"ComSpec", comspec.data(), length);
+    SetEnvironmentVariableW(L"ComSpec", nullptr);
+    ctx.settings.test_command = "hello.cmd";
+    r = run_block("run_tests", ctx);
+    CHECK(r.ok && r.text.find("marmalade") != std::string::npos);
+    if (length) SetEnvironmentVariableW(L"ComSpec", comspec.c_str());
+
+    // A run still going at the time limit is stopped there, and the result says so. Thirty pings take about thirty
+    // seconds. The limit is set on the context, so it can be one second here (Settings allows five at least).
+    ToolContext slow = ctx;
+    slow.settings.test_command = "ping -n 30 127.0.0.1";
+    slow.settings.test_seconds = 1;
+    const auto began = std::chrono::steady_clock::now();
+    r = run_block("run_tests", slow);
+    const auto took = std::chrono::steady_clock::now() - began;
+    CHECK(!r.ok && r.text.find("The tests timed out after 1 s and were stopped.\n") == 0);
+    CHECK(took < std::chrono::seconds(20));
+
+    // A blank command is never run: it is refused with the words Settings uses.
+    for (const char* blank : {"", "   "}) {
+        ctx.settings.test_command = blank;
+        r = run_block("run_tests", ctx);
+        CHECK(!r.ok && r.text == "Set a test command in Settings first.");
+    }
+}
+
+// The page's view of a file in a chat's folder: the status it gets and the words it is shown. A file is shown whole when
+// it is plain text of kMaxFileBytes (200000) bytes at most and lies inside the folder.
+static void test_workspace_text(const fs::path& dir) {
+    const fs::path ws = dir / "viewed";
+    std::error_code ec;
+    fs::create_directories(ws / "sub", ec);
+    write_file_atomic(ws / "story.txt", "Once upon a time.\n");
+    write_file_atomic(ws / "sub" / "deep.txt", "deep");
+    write_file_atomic(ws / "empty.txt", "");
+    write_file_atomic(ws / "accents.txt", "caf\xC3\xA9");
+    write_file_atomic(ws / "binary.dat", std::string("ab\xFF\xFE", 4));
+    write_file_atomic(ws / "exact.txt", std::string(kMaxFileBytes, 'x'));
+    write_file_atomic(ws / "big.txt", std::string(kMaxFileBytes + 1, 'x'));
+
+    std::string text, problem;
+    const auto read = [&](const std::string& path) {
+        text = "untouched";
+        problem.clear();
+        return read_workspace_text(ws, path, text, problem);
+    };
+    CHECK(read("story.txt") == 200 && text == "Once upon a time.\n" && problem.empty());
+    CHECK(read("sub/deep.txt") == 200 && text == "deep");
+    CHECK(read("sub\\deep.txt") == 200 && text == "deep");  // a backslash is a slash
+    CHECK(read("empty.txt") == 200 && text.empty());
+    CHECK(read("accents.txt") == 200 && text == "caf\xC3\xA9");
+    CHECK(read("exact.txt") == 200 && text.size() == kMaxFileBytes);
+
+    // Too big, not text, a folder, no such file: the text is left as it was, and the words say why.
+    CHECK(read("big.txt") == 413 && text == "untouched");
+    CHECK(problem == "big.txt is bigger than 200000 bytes, so it is not shown here.");
+    CHECK(read("binary.dat") == 415 && text == "untouched");
+    CHECK(problem == "binary.dat is not plain text, so it cannot be shown here.");
+    CHECK(read("sub") == 400 && problem == "sub is a folder, not a file.");
+    CHECK(read("missing.txt") == 404 && problem == "There is no file called missing.txt.");
+    CHECK(read("sub/missing.txt") == 404);
+
+    // A path that is not allowed is refused before any file is looked at.
+    CHECK(read("../story.txt") == 400 && !problem.empty() && text == "untouched");
+    CHECK(read("") == 400 && !problem.empty());
+    CHECK(read("/story.txt") == 400);
+    CHECK(read("C:\\Windows\\win.ini") == 400);
+    CHECK(read("a/b/c/d/e/f.txt") == 400);
+    CHECK(read_workspace_text(fs::path(), "story.txt", text, problem) == 400);
+    CHECK(problem == "This chat has no folder here.");
+    CHECK(read_workspace_text(dir / "no-such-folder", "story.txt", text, problem) == 404);
+
+    // A link inside the folder is not followed (where this PC lets the test make one).
+    const fs::path link = ws / "link";
+    fs::create_directory_symlink(ws / "sub", link, ec);
+    if (!ec) {
+        CHECK(read("link/deep.txt") == 400 && problem == "That path leaves the chat's folder.");
+        fs::remove(link, ec);
+    }
+}
+
+// A teammate at work has the three file tools. Every other tool is turned down with the same words, before it can do
+// anything, and a write tells the board the cleaned path it wrote.
+static void test_teammate_tools(const fs::path& dir) {
+    Notifier notifier;
+    Reminders reminders(dir / "mate-reminders.json", notifier, 60000);
+    Store store(dir / "mate-store");
+    const Json bot =
+        store.create_bot("Ada", "aqua", config::kFallbackIcon, config::kDefaultModel, false, true, Json());
+    ToolContext ctx;
+    ctx.workspace = dir / "mate-folder";
+    ctx.notifier = &notifier;
+    ctx.reminders = &reminders;
+    ctx.store = &store;
+    ctx.bot_id = bot.get_str("id");
+    ctx.bot_name = "Ada";
+    ctx.now_ms = [] { return static_cast<int64_t>(0); };
+    ctx.rng = first_face;
+    ctx.settings.enabled = true;
+    ctx.settings.files = true;
+    ctx.settings.tests = true;
+    ctx.teammate = true;
+
+    const std::string only = "You can use write_file, read_file and list_files here.";
+    for (const char* block : {"notify\nHello", "clock", "name: remind\nminutes: 5\n---\nStretch", "calc\n1+1",
+                              "dice\n1d6", "name: note\n---\nA note", "run_tests", "name: hand_off\nto: Ben\n---\nHelp",
+                              "frobnicate"}) {
+        const ToolResult refused = run_block(block, ctx);
+        CHECK(!refused.ok && refused.text == only && refused.path.empty());
+    }
+    CHECK(notifier.last() == 0);
+    CHECK(reminders.pending() == 0);
+    const std::optional<Json> after = store.find_bot(ctx.bot_id);
+    CHECK(after && bot_notes(*after).empty());
+
+    // The three file tools work, and the write names the path it kept, tidied. A file ends with a line break, so "Hello"
+    // is kept as six bytes.
+    fs::create_directories(ctx.workspace);
+    ToolResult r = run_block("name: write_file\npath: .\\notes\\a.txt\n---\nHello", ctx);
+    CHECK(r.ok && r.path == "notes/a.txt" && r.text == "Wrote notes/a.txt (6 bytes).");
+    r = run_block("name: read_file\npath: notes/a.txt", ctx);
+    CHECK(r.ok && r.text == "Hello\n" && r.path.empty());
+    r = run_block("list_files", ctx);
+    CHECK(r.ok && r.text == "notes/a.txt (6 bytes)" && r.path.empty());
+    // A write that is refused names no path.
+    r = run_block("name: write_file\npath: ../out.txt\n---\nx", ctx);
+    CHECK(!r.ok && r.path.empty());
+    ctx.settings.files = false;
+    r = run_block("name: write_file\npath: b.txt\n---\nx", ctx);
+    CHECK(!r.ok && r.text == "Files are off in Settings." && r.path.empty());
+
+    // The same tools in a chat that is not a teammate's still work as before, and note is allowed there.
+    ToolContext lead = ctx;
+    lead.teammate = false;
+    lead.settings.files = true;
+    CHECK(run_block("name: note\n---\nA note", lead).ok);
+    CHECK(run_block("clock", lead).ok);
+    r = run_block("name: write_file\npath: lead.txt\n---\nx", lead);
+    CHECK(r.ok && r.path == "lead.txt");
+}
+
+// What a teammate is told about its tools. The numbers come from kTeammatePasses (4).
+static void test_teammate_instructions() {
+    const std::string full = teammate_tools_instructions(false);
+    CHECK(full.find("name: write_file\npath: index.html\n---\nThe whole file.\n</tool>") != std::string::npos);
+    CHECK(full.find("- write_file: write a file. Field: path. Body: the whole file. A file with the same name is "
+                    "replaced.\n") != std::string::npos);
+    CHECK(full.find("- read_file: read a file. Field: path.\n") != std::string::npos);
+    CHECK(full.find("- list_files: list the files. No arguments.\n") != std::string::npos);
+    CHECK(full.find("4 folders at most") != std::string::npos);
+    CHECK(full.find("You have 4 messages for this task. Your last message has no tools, so make your files before it, "
+                    "then say what you made.") != std::string::npos);
+    // Nothing that a teammate may not use is taught.
+    for (const char* other : {"name: note", "calc", "notify", "remind", "dice", "run_tests", "hand_off", "clock"}) {
+        CHECK(full.find(other) == std::string::npos);
+    }
+    const std::string compact = teammate_tools_instructions(true);
+    CHECK(compact.find("write_file (path, then --- and the whole file), read_file (path), list_files.") !=
+          std::string::npos);
+    CHECK(compact.find("You have 4 messages for this task, and the last one has no tools.") != std::string::npos);
+    CHECK(compact.size() < full.size());
+    for (const char* other : {"name: note", "calc", "notify", "remind", "dice", "run_tests", "hand_off", "clock"}) {
+        CHECK(compact.find(other) == std::string::npos);
+    }
+}
+
+// A hand_off in a normal chat has no team behind it, so there is no teammate to pass the task to. The bot is told so.
+static void test_hand_off_outside_team() {
+    ToolContext ctx;  // a normal chat: no hand-off is wired up
+    const ToolResult r = run_block("name: hand_off\nto: Ada\n---\nCheck the sums", ctx);
+    CHECK(r.name == "hand_off");
+    CHECK(!r.ok && r.text == "hand_off works only in a team chat.");
+}
+
+void test_tools() {
+    const fs::path dir = fs::temp_directory_path() / ("aether-test-tools-" + new_id());
+    test_calculator();
+    test_format_number();
+    test_dice();
+    test_clock();
+    test_workspace_paths();
+    test_tool_blocks();
+    test_hand_off_blocks();
+    test_render_and_instructions();
+    test_bot_notes();
+    test_note_change_reading();
+    test_note_change_applying();
+    test_workspace_files(dir);
+    test_workspace_text(dir);
+    test_tool_runs(dir);
+    test_teammate_tools(dir);
+    test_teammate_instructions();
+    test_test_runs(dir);
+    test_hand_off_outside_team();
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}

@@ -189,14 +189,78 @@ std::string clean_name(const Json* value) {
     return utf8_prefix(text, 80);
 }
 
-std::string clean_bot_name(std::string_view raw) {
-    return rtrim(utf8_prefix(visible_only(collapse_spaces(raw)), config::kMaxBotNameChars));
+std::string clean_line(std::string_view raw, size_t max_chars) {
+    return rtrim(utf8_prefix(visible_only(collapse_spaces(raw)), max_chars));
 }
+
+std::string source_host(std::string_view url) {
+    size_t start = url.find("://");
+    start = start == std::string_view::npos ? 0 : start + 3;
+    const size_t end = url.find_first_of("/?#", start);
+    std::string host(url.substr(start, end == std::string_view::npos ? std::string_view::npos : end - start));
+    for (char& c : host) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
+    }
+    if (!host.empty() && host.front() == '[') {
+        const size_t close = host.find(']');  // an IPv6 address: the port, if any, comes after the bracket
+        if (close != std::string::npos) host.erase(close + 1);
+    } else {
+        const size_t colon = host.rfind(':');
+        if (colon != std::string::npos) host.erase(colon);
+    }
+    // "www.example.com" is shown as "example.com", but "www.com" is a name of its own
+    if (host.compare(0, 4, "www.") == 0 && host.find('.', 4) != std::string::npos) host.erase(0, 4);
+    return host;
+}
+
+bool clean_source(std::string_view url, std::string_view title, std::string& safe_url, std::string& safe_title) {
+    const std::string address = trim(url);
+    if (address.empty() || address.size() > config::kMaxSourceUrlChars || !utf8_valid(address)) return false;
+    size_t scheme = 0;
+    if (find_ci(address, "https://") == 0) {
+        scheme = 8;
+    } else if (find_ci(address, "http://") == 0) {
+        scheme = 7;
+    } else {
+        return false;
+    }
+    for (const char raw : address) {
+        const unsigned char c = static_cast<unsigned char>(raw);
+        if (c <= 0x20 || c == 0x7F || c == '"' || c == '<' || c == '>' || c == '\\') return false;
+    }
+    const size_t end = address.find_first_of("/?#", scheme);
+    const std::string authority = address.substr(scheme, end == std::string::npos ? std::string::npos : end - scheme);
+    if (authority.empty() || authority.find('@') != std::string::npos) return false;
+    if (source_host(address).empty()) return false;
+    safe_url = address;
+    safe_title = clean_line(title, config::kMaxSourceTitleChars);
+    if (safe_title.empty()) safe_title = source_host(address);
+    return true;
+}
+
+std::string clean_bot_name(std::string_view raw) { return clean_line(raw, config::kMaxBotNameChars); }
 
 std::string bot_instructions(const Json& bot, std::string_view lightning) {
     const Json& own = bot.at("instructions");
     if (own.is_string()) return trim(own.str());
     return bot.get_str("builtin") == "lightning" ? trim(lightning) : std::string();
+}
+
+std::string compose_instructions(const Json& bot, const Json& lightning_bot, std::string_view lightning) {
+    const std::string own = bot_instructions(bot, lightning);
+    const Json& on = bot.at("lightning");
+    if (bot.get_str("builtin") == "lightning" || !on.is_bool() || !on.boolean()) return own;
+    // Lightning as it is now: what its owner wrote in the editor, or the built-in text.
+    const std::string base = lightning_bot.is_object() ? bot_instructions(lightning_bot, lightning) : trim(lightning);
+    if (base.empty()) return own;  // Lightning has been emptied on purpose: there is nothing to build on
+    std::string out = base;
+    out += "\n\nYou are called \"" + bot.get_str("name") +
+           "\", not Lightning; the text above is Lightning's way of working, which you share.";
+    if (!own.empty()) {
+        out += " Your own instructions follow. Where they differ from the text above, follow your own.\n\n";
+        out += own;
+    }
+    return out;
 }
 
 }  // namespace aether

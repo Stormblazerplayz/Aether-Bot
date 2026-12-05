@@ -1,5 +1,6 @@
 #include <winver.h>
 #include "resource.h"
+#include "aether_version.h"
 
 IDI_APP ICON "aether.ico"
 
@@ -7,12 +8,27 @@ IDR_INDEX      RCDATA "../web/index.html"
 IDR_STYLES     RCDATA "../web/styles.css"
 IDR_APPJS      RCDATA "../web/app.js"
 IDR_LIBJS      RCDATA "../web/lib.js"
+IDR_ICONSJS    RCDATA "../web/icons.js"
+IDR_SOUNDSJS   RCDATA "../web/sounds.js"
+IDR_ORBJS      RCDATA "../web/orb.js"
+IDR_WORKJS     RCDATA "../web/work.js"
+IDR_EFFECTSJS  RCDATA "../web/effects.js"
+IDR_EFFECTSCSS RCDATA "../web/effects.css"
+IDR_TEAMSJS    RCDATA "../web/teams.js"
+IDR_TEAMSCSS   RCDATA "../web/teams.css"
+IDR_RESEARCHJS RCDATA "../web/research.js"
+IDR_VOICEJS    RCDATA "../web/voice.js"
+IDR_COMPANIONSJS RCDATA "../web/companions.js"
+IDR_MEMORYJS   RCDATA "../web/memory.js"
+IDR_AGENTJS    RCDATA "../web/agent.js"
+IDR_DEMOSJS    RCDATA "../web/demos.js"
+IDR_SHAREJS    RCDATA "../web/share.js"
 IDR_LIGHTNING  RCDATA "../presets/lightning.txt"
 IDR_LOADER     RCDATA "../third_party/WebView2Loader.dll"
 
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 1,0,0,0
-PRODUCTVERSION 1,0,0,0
+FILEVERSION AETHER_VERSION_RC
+PRODUCTVERSION AETHER_VERSION_RC
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -22,8 +38,8 @@ BEGIN
         BEGIN
             VALUE "FileDescription", "Aether"
             VALUE "ProductName", "Aether"
-            VALUE "ProductVersion", "1.0.0"
-            VALUE "FileVersion", "1.0.0.0"
+            VALUE "ProductVersion", AETHER_VERSION_STR
+            VALUE "FileVersion", AETHER_VERSION_STR4
             VALUE "OriginalFilename", "Aether.exe"
         END
     END
