@@ -415,9 +415,15 @@ The rules are these:
 
 - The lead hands a task to a teammate with a `hand_off` block that names the teammate. At most 3 tasks
   in one message and 6 in one reply. A task is up to 2,000 characters.
-- A teammate answers once. It has no tools, no chat history and no work timer. Its answer shows as a card
+- **Without files**: a teammate answers once, with no tools and no chat history. Its answer shows as a card
   in the team chat, and the lead gets it back in its next message. An answer over 4,000 characters is cut,
   and ` [cut]` is added to the end.
+- **With files** (Settings, **Bot tools**, "Let bots read and write files in each chat's folder" on): the team
+  chat has one **project folder**. A teammate can read, write and list files there, and it sees what the others
+  made. It gets up to 4 messages for one task: after each one, the tools it asked for run and their results come
+  back; the last message has its tools off, so it must say what it made. The lead is told how to run the project.
+- The **Project** button in a team chat opens the project board: each hand-off is a task (who, what, and a short
+  line when it is over), and the files the team wrote are listed under it. The board keeps the latest 60 tasks.
 - A bot can be in more than one team. Two bots in one team cannot have names that differ only in the
   capital letters A to Z, such as `Ada` and `ada`.
 - A bot that answers through the Console agent cannot join a team. Turn that off first.
