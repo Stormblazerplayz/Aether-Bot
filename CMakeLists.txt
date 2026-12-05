@@ -51,6 +51,7 @@ set(AETHER_EMBEDDED
   ${CMAKE_CURRENT_SOURCE_DIR}/web/teams.js
   ${CMAKE_CURRENT_SOURCE_DIR}/web/teams.css
   ${CMAKE_CURRENT_SOURCE_DIR}/web/research.js
+  ${CMAKE_CURRENT_SOURCE_DIR}/web/voice.js
   ${CMAKE_CURRENT_SOURCE_DIR}/presets/lightning.txt
   ${CMAKE_CURRENT_SOURCE_DIR}/third_party/WebView2Loader.dll
   ${CMAKE_CURRENT_SOURCE_DIR}/res/aether.ico

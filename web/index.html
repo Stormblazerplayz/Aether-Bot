@@ -369,6 +369,27 @@
         <input id="soundVolume" class="work-slider" type="range" min="0" max="100" step="1" value="50">
         <output id="soundVolumeLabel" class="work-value" for="soundVolume">50%</output>
       </div>
+      <div class="sec-head voice-head">
+        <h3>Read aloud</h3>
+      </div>
+      <p class="muted small">Press Read aloud under a reply to hear it. Code blocks are skipped.</p>
+      <label class="field voice-field" for="voicePick">
+        Voice
+        <select id="voicePick"></select>
+      </label>
+      <div class="work-row">
+        <label class="work-label" for="voiceRate">Speed</label>
+        <input id="voiceRate" class="work-slider" type="range" min="0.5" max="2" step="0.25" value="1">
+        <output id="voiceRateLabel" class="work-value" for="voiceRate">1&times;</output>
+      </div>
+      <label class="tick" for="voiceAuto">
+        <input id="voiceAuto" type="checkbox">
+        <span>Read new replies aloud</span>
+      </label>
+      <div class="field-row">
+        <button id="voiceTry" class="btn ghost" type="button">Try this voice</button>
+      </div>
+      <p id="voiceNote" class="note status-line" role="status" aria-live="polite"></p>
     </section>
 
     <footer class="modal-foot">
@@ -505,6 +526,7 @@
 <script src="/static/effects.js"></script>
 <script src="/static/teams.js"></script>
 <script src="/static/research.js"></script>
+<script src="/static/voice.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

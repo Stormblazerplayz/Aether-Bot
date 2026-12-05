@@ -620,6 +620,30 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 /* the Sound pane's volume row lines up with the checkbox above it, and its own slider keeps its width */
 #soundSettings .work-row { padding: 12px 0 0; font-size: 13px; color: var(--ink2); }
 #soundSettings .work-slider { flex: 1 1 120px; }
+#soundSettings .work-label { flex: 0 0 4em; } /* "Volume" and "Speed" take the same room, so both sliders start in one line */
+/* Read aloud: its settings start a new group in the Sound pane, below a hairline, and the voice list uses the pane's width */
+.voice-head { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); }
+.voice-head h3 { margin: 0; }
+#soundSettings .voice-field { margin-top: 12px; }
+#soundSettings .voice-field select { width: 100%; max-width: none; }
+#voiceTry { gap: 8px; min-width: 9.5em; }
+/* the button under a reply, and the Try button: while a voice is reading, three bars move in front of "Stop reading" / "Stop" */
+.read-aloud { display: inline-flex; align-items: center; gap: 6px; }
+.read-aloud.on { color: var(--ink); border-color: var(--edge); background: var(--tint); }
+.read-aloud.on::before, #voiceTry.on::before {
+  content: ''; flex: 0 0 auto; width: 12px; height: 11px;
+  background:
+    linear-gradient(var(--a1), var(--a1)) 0 100% / 2px 40% no-repeat,
+    linear-gradient(var(--a1), var(--a1)) 5px 100% / 2px 100% no-repeat,
+    linear-gradient(var(--a1), var(--a1)) 10px 100% / 2px 65% no-repeat;
+  animation: speak-bars 0.9s ease-in-out infinite;
+}
+@keyframes speak-bars {
+  0%, 100% { background-size: 2px 40%, 2px 100%, 2px 65%; }
+  25% { background-size: 2px 95%, 2px 45%, 2px 100%; }
+  50% { background-size: 2px 55%, 2px 85%, 2px 35%; }
+  75% { background-size: 2px 100%, 2px 55%, 2px 80%; }
+}
 /* the ETA strip: how far a timed run has got and when it should end. Shown only while such a run is on. */
 .eta-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-width: 0; padding: 6px 8px 0; font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums; }
 .eta-strip span { min-width: 0; overflow-wrap: anywhere; }

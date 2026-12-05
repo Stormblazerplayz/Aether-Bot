@@ -22,6 +22,8 @@ on your own PC. One small `.exe`, written in C++, with a roster of bots you can 
 - **Think and Search.** Two switches under the send bar. Think shows a summary of what the bot thought
   above its answer. Search lets the bot look things up on the web and shows the searches and the pages it
   used. See [Think and Search](#think-and-search).
+- **Read aloud.** A button under every reply reads it out loud with a voice from Windows. Settings has the
+  voice, the speed, and a switch that reads new replies by themselves. See [Read aloud](#read-aloud).
 - **Bot tools.** Bots can keep notes, set reminders, work out sums, roll dice, read and write files in
   their chat's folder, and run your tests. See [Bot tools](#bot-tools).
 - **Notices and sounds.** Notices from bots and reminders show in the app and, if you want, as balloons
@@ -204,6 +206,42 @@ and the choice is saved on this PC.
 - If Claude refuses a message that was sent with Think or Search on (a refused request, or a model your key
   cannot use), the error ends with *Think or Search may not work with this model. Try turning it off under the
   text box.* The note is saved with the reply, so it is still there when you open the chat again.
+
+## Read aloud
+
+Every reply that has words has a **Read aloud** button under it, right after Copy. Press it and the reply is
+read out loud. While it is being read the button says **Stop reading** and a little bar graph moves
+in it. Press it again to stop.
+
+![A reply with its Read aloud button lit as Stop reading](docs/read-aloud.jpg)
+
+- **One reply at a time.** Reading a second reply stops the first. Reading also stops when you send a
+  message, press Regenerate, open another chat, start a clean page or close the app.
+- **What is read.** The words, without the marks. Bold, headings and list dashes are not said, and a list item
+  or a table row is read as a short line of its own. A link is read as its words, a web address written out in
+  full is read as *a link*, and a picture is read as its description (or *image*). A block of code is not
+  read: Aether says *Code block skipped.* in its place. A reply with nothing to say (a line of dashes, for
+  example) gets a notice, *There are no words to read in that reply.*
+- **Settings > Sound > Read aloud** has the rest. All of it is saved on this PC.
+  - **Voice:** *Automatic* (a voice that speaks the language of the page, the PC's own favourite first) or any
+    voice Windows lists.
+  - **Speed:** from 0.5× to 2× in steps of a quarter.
+  - **Read new replies aloud:** off at first. When it is on, a reply that ended well is read by itself, as long
+    as you are still in that chat. A reply that failed or that you stopped is not read, and neither are the
+    earlier passes of a long run (only the last message is) or the old chats you open.
+  - **Try this voice** says *Hello. This is how I will read your replies.* and turns into **Stop**. If you
+    change the voice or the speed while the sample plays, it starts again, so you hear the change at once.
+
+![Settings, Sound: the Read aloud group with a voice, the speed and the switch](docs/read-aloud-settings.jpg)
+
+*The pictures use a stand-in speech engine, so they make no sound, and the voice names in the second one are
+samples written the way Windows writes them.*
+
+- **Aether does not make the voices.** It hands the words to the speech engine of its window (the one inside
+  WebView2), so which voices there are, and whether one needs the internet, is up to Windows. If a voice
+  fails, a notice says what to do: pick another voice, or check the speakers. If the window has no speech
+  engine, the buttons do not show and Settings says so. If there are no voices yet, Settings says where to
+  add one: Windows Settings, under *Time & language*.
 
 ## Bot tools
 
@@ -422,15 +460,15 @@ node tests/ui_probe.js
 
 The first builds Aether, then runs the C++ tests, the Node tests and the API tests. It also builds a second
 copy numbered 99.0.0 (`build-new\`), which the update tests install over a copy of the first one. To run
-only the Node tests, use this command (all nine files):
+only the Node tests, use this command (all ten files):
 
 ```powershell
-node --test tests/test_markdown.js tests/test_icons.js tests/test_page.js tests/test_work.js tests/test_sounds.js tests/test_orb.js tests/test_effects.js tests/test_teams.js tests/test_research.js
+node --test tests/test_markdown.js tests/test_icons.js tests/test_page.js tests/test_work.js tests/test_sounds.js tests/test_orb.js tests/test_effects.js tests/test_teams.js tests/test_research.js tests/test_voice.js
 ```
 
 The second command drives the real window off-screen against the stand-ins, checks every screen and state
-(first run, chats, Stop, errors, to-do lists, bots and their faces, next-step buttons, Local AI, updates,
-teams and their chats, narrow windows and more) and saves pictures to `screenshots\`.
+(first run, chats, Stop, errors, to-do lists, bots and their faces, next-step buttons, Think and Search, Read aloud,
+Local AI, updates, teams and their chats, narrow windows and more) and saves pictures to `screenshots\`.
 
 Add `--new-exe build-new\Release\Aether.exe` (the 99.0.0 copy that `build.ps1 -Test` makes) to also go
 through an update that works: the download in the notch, the "ready" notice and the restart question.
@@ -474,11 +512,11 @@ You do not need these. The tests use them to point Aether at stand-ins.
 | Folder | What is in it |
 |:--|:--|
 | `src/` | The app: window, local server, Claude and Ollama clients, to-do lists, next-step buttons, the work timer (`work`), bot tools (`tools`), notices and reminders (`notify`, `reminders`), the Console agent (`console`), teams (`team`), updater, storage |
-| `web/` | The screen: `index.html`, `styles.css` and `effects.css` (the look and the rail motions), `app.js` (the screen's logic), `teams.js` and `teams.css` (the team list and editor), `work.js` (the timer slider and ETA), `research.js` (the Think and Search switches and the checks on what they show), `sounds.js` (the sounds), `orb.js` (the orb), `effects.js` (the rail motions), `icons.js` (the 15 bot faces) and `lib.js` (Markdown and helpers), built into the exe |
+| `web/` | The screen: `index.html`, `styles.css` and `effects.css` (the look and the rail motions), `app.js` (the screen's logic), `teams.js` and `teams.css` (the team list and editor), `work.js` (the timer slider and ETA), `research.js` (the Think and Search switches and the checks on what they show), `voice.js` (what Read aloud says, how it is cut up, the saved voice settings), `sounds.js` (the sounds), `orb.js` (the orb), `effects.js` (the rail motions), `icons.js` (the 15 bot faces) and `lib.js` (Markdown and helpers), built into the exe |
 | `presets/` | Lightning's instructions, which every bot builds on unless you switch that off |
 | `res/`, `tools/` | The app icon (`aether.ico`, drawn by `tools/make_icon.py` from the numbers in `tools/logo_svg.py`) and Windows resources |
 | `third_party/` | Microsoft's WebView2 loader and its licence |
-| `tests/` | The C++ tests (`cpp/`), the API tests (`test_api.py`), the Node tests (`test_*.js`), the screen check (`ui_probe.js`), and stand-ins for Claude, Ollama and GitHub |
+| `tests/` | The C++ tests (`cpp/`), the API tests (`test_api.py`), the Node tests (`test_*.js`), the screen check (`ui_probe.js`, with `speech_stub.js`, a speech engine that says nothing aloud and keeps a list of what it was asked to say), and stand-ins for Claude, Ollama and GitHub |
 | `docs/` | The pictures in this file |
 | `.github/` | The release workflow |
 

@@ -67,8 +67,11 @@
   const WORK = window.AetherWork; // work time: the slider's values and the run's sums, from web/work.js
   const TEAMS = window.AetherTeams; // the team rules the server also has: the limits and the form checks, web/teams.js
   const R = window.AetherResearch; // Think and Search: what a reply shows besides its words, and the switches, web/research.js
+  const V = window.AetherVoice; // Read aloud: what is said, and the Voice settings, web/voice.js (the page works without it)
   const WORK_KEY = 'aether.work.v1'; // the slider's position: 0 is Off, 1 to 480 minutes, 481 Continuous
   const RESEARCH_KEY = 'aether.research.v1'; // the Think and Search switches, as {"think":false,"search":false}
+  const VOICE_KEY = 'aether.voice.v1'; // the Voice settings, as {"voice":"","rate":1,"auto":false}
+  const TRY_KEY = 'try'; // the name of the sample that the Try button says; a reply is never called this
   const DRAFT_KEY = 'aether.draft.v1'; // unsent text by chat id, or by 'new:' and the bot id for a chat not made yet
   const INTRO_KEY = 'aether.intro.v1'; // chats whose introduction waits for a key
   const DRAFT_MS = 300; // a draft is saved this long after the last key press
@@ -127,6 +130,8 @@
     todoEditing: false,
     work: 0, // the work slider: 0 is Off, 1 to 480 minutes, 481 Continuous
     research: { think: false, search: false }, // the two switches under the text box (saved on this PC)
+    voice: null, // the Voice settings, as web/voice.js makes them: { voice, rate, auto } (saved on this PC)
+    reading: '', // the name of the reading in progress: a reply's id, or the Try sample; '' when nothing is read
     run: null, // the timed run on screen: {chatId, at, snap}; null when no run is on
     draftTimer: 0, // a draft waiting to be saved
     draftFor: '', // the chat (or the new chat for a bot) that the waiting draft belongs to
@@ -668,6 +673,14 @@
       copy.type = 'button';
       copy.addEventListener('click', () => copyText(message.text, copy));
       foot.appendChild(copy);
+      if (canRead()) {
+        const say = el('button', 'act read-aloud');
+        say.type = 'button';
+        say.dataset.msg = String(message.id);
+        say.addEventListener('click', () => toggleRead(message));
+        paintReadButton(say);
+        foot.appendChild(say);
+      }
     }
     if (isLast) {
       const again = el('button', 'act', 'Regenerate');
@@ -1011,6 +1024,7 @@
 
   async function openChat(id) {
     if (refuseWhileBusy()) return;
+    stopReading(); // a reply of the chat being left is not read on in the next one
     flushDraft(); // the text typed in the chat being left stays with that chat
     showThreadNote('Opening the chat...', null);
     try {
@@ -1035,6 +1049,7 @@
 
   // A clean page for a bot, or for a team when teamId is given: botId is the team's lead then.
   function showEmpty(botId, teamId) {
+    stopReading();
     flushDraft(); // the text typed for the chat being left stays with it
     state.chat = null;
     state.chatId = null;
@@ -1702,6 +1717,7 @@
       setBusy(false);
       await refreshChat(turn.chatId);
       flashOutcome(turn);
+      autoRead(turn);
     }
     // started: the server took the message. Otherwise status, code and message say why: status is 0 when the request
     // never reached the server, and all three are empty when the message was taken.
@@ -1753,6 +1769,7 @@
     input.value = '';
     autosize();
     clearPending();
+    stopReading(); // the new reply is on its way: the old one is not read over it
     const sentAtts = attachments.map((a) => ({ id: a.id, name: a.name, mediaType: a.mediaType }));
     state.chat.messages.push({ id: 'local', role: 'user', text, attachments: sentAtts });
     const turn = startTurnUI(true);
@@ -1775,6 +1792,7 @@
     if (state.busy || !state.chat || !text) return;
     if (keyMissing()) return;
     $('#input').focus();
+    stopReading();
     state.chat.messages.push({ id: 'local', role: 'user', text, attachments: [] });
     const turn = startTurnUI(true);
     // Nothing to give back to the composer if the message never left: the chat is reloaded, and the buttons with it.
@@ -1790,6 +1808,7 @@
     if (!messages.length || messages[messages.length - 1].role !== 'assistant') return;
     if (messages[messages.length - 1].from) return; // a teammate's answer is kept; only the lead's reply is redone
     if (keyMissing()) return;
+    stopReading();
     messages.pop();
     const turn = startTurnUI(false);
     await runTurn(turn, {
@@ -2191,12 +2210,14 @@
     showTab(tab || state.tab || 'claude');
     loadTools(); // the bot tools and sound panes load on every open, so they show what is saved now
     loadSound();
+    loadVoicePane();
     setTimeout(() => {
       if (state.tab === 'claude' && !$('#settings').hidden) $('#key-input').focus();
     }, 30);
   }
 
   function closeSettings() {
+    if (speech && state.reading === TRY_KEY) speech.stop(); // the sample does not play on behind a closed window
     $('#settings').hidden = true;
     $('#key-input').value = '';
     $('#input').focus();
@@ -2388,6 +2409,160 @@
   // The slider is let go. A short preview plays, when the sound is on.
   function onSoundVolumeDone() {
     if (window.AetherSounds && !window.AetherSounds.muted()) playSound('notice');
+  }
+
+  // ---- Read aloud: one reply at a time through this window's speech engine. web/voice.js holds the rules (what is said,
+  // how it is cut up, the saved settings). This part is the buttons under the replies and the Voice settings.
+  let speech = null; // the reader (V.createReader), made the first time it is asked for
+
+  function speaker() {
+    if (speech || !V) return speech;
+    let synth = null;
+    let Utterance = null;
+    try {
+      synth = window.speechSynthesis || null;
+      Utterance = window.SpeechSynthesisUtterance || null;
+    } catch (err) {
+      synth = null; // a window that does not allow the speech engine
+    }
+    speech = V.createReader({
+      synth, Utterance, lang: document.documentElement.lang || navigator.language || '',
+      later: (fn, ms) => setTimeout(fn, ms),
+    }, {
+      settings: () => state.voice,
+      change: (key) => {
+        state.reading = key;
+        paintReading();
+      },
+      problem: (text) => toast(text),
+    });
+    return speech;
+  }
+
+  function canRead() {
+    const voice = speaker();
+    return !!voice && voice.supported();
+  }
+
+  // A Read aloud button says what it does now: "Stop reading" while its own reply is read, else "Read aloud".
+  function paintReadButton(button) {
+    const on = !!state.reading && button.dataset.msg === state.reading;
+    button.classList.toggle('on', on);
+    button.textContent = on ? 'Stop reading' : 'Read aloud';
+  }
+
+  function paintReading() {
+    for (const button of document.querySelectorAll('.read-aloud')) paintReadButton(button);
+    const sample = $('#voiceTry');
+    if (sample) {
+      const on = state.reading === TRY_KEY;
+      sample.textContent = on ? 'Stop' : 'Try this voice';
+      sample.classList.toggle('on', on);
+    }
+  }
+
+  // The button under a reply: it reads that reply, or stops it when it is the one being read.
+  function toggleRead(message) {
+    const voice = speaker();
+    if (!voice) return;
+    const key = String(message.id);
+    if (voice.key() === key) voice.stop();
+    else if (!voice.read(key, message.text)) toast('There are no words to read in that reply.');
+  }
+
+  // Whatever is being read stops: a new message, another chat, a reply made again, or the page closing.
+  function stopReading() {
+    if (speech && state.reading) speech.stop();
+  }
+
+  // A reply that ended well is read by itself when "Read new replies aloud" is on and its chat is still open. Only the
+  // last message is read, and only when it is a reply with words: the passes of a long run before it are not.
+  function autoRead(turn) {
+    if (!state.voice || state.voice.auto !== true || !turn.outcome || turn.outcome.t !== 'done') return;
+    if (!state.chat || state.chat.id !== turn.chatId || !canRead()) return;
+    const shown = (Array.isArray(state.chat.messages) ? state.chat.messages : []).filter(isShown);
+    const last = shown[shown.length - 1];
+    if (!last || last.role !== 'assistant' || !last.text) return;
+    speaker().read(String(last.id), last.text);
+  }
+
+  function loadVoice() {
+    state.voice = V ? V.settingsFrom(storeRead(VOICE_KEY)) : null;
+  }
+
+  // One setting changes, and the settings are saved.
+  function saveVoice(patch) {
+    if (!V) return;
+    state.voice = V.settingsFrom(Object.assign({}, state.voice, patch));
+    storeWrite(VOICE_KEY, V.settingsText(state.voice));
+  }
+
+  function paintVoiceRate() {
+    const slider = $('#voiceRate');
+    const label = $('#voiceRateLabel');
+    if (!slider || !label || !V) return;
+    const rate = V.clampRate(Number(slider.value));
+    label.textContent = V.rateLabel(rate);
+    slider.style.setProperty('--fill', (((rate - V.RATE_MIN) / (V.RATE_MAX - V.RATE_MIN)) * 100).toFixed(2) + '%');
+  }
+
+  // Shows the Voice settings: the voices this PC has (they can arrive after the window opens), the saved voice,
+  // speed and switch, and a word when Read aloud cannot work here.
+  function loadVoicePane() {
+    const pick = $('#voicePick');
+    if (!pick || !V) return;
+    const can = canRead();
+    const list = can ? speaker().voices() : [];
+    const saved = state.voice || V.settingsFrom(null);
+    pick.textContent = '';
+    const usual = el('option', '', 'Automatic');
+    usual.value = '';
+    pick.appendChild(usual);
+    for (const item of list) {
+      const option = el('option', '', V.voiceLabel(item));
+      option.value = item.name;
+      pick.appendChild(option);
+    }
+    pick.value = list.some((item) => item.name === saved.voice) ? saved.voice : '';
+    $('#voiceRate').value = String(saved.rate);
+    paintVoiceRate();
+    $('#voiceAuto').checked = saved.auto;
+    pick.disabled = !can || list.length === 0;
+    $('#voiceRate').disabled = !can;
+    $('#voiceAuto').disabled = !can;
+    $('#voiceTry').disabled = !can;
+    let note = '';
+    if (!can) note = 'This window has no speech engine, so Read aloud is switched off here.';
+    else if (!list.length) note = 'No voices were found on this PC yet. If Read aloud stays silent, add a voice in Windows Settings, under Time & language.';
+    $('#voiceNote').textContent = note;
+    paintReading();
+  }
+
+  // A sample that is playing starts again, so a new voice or speed is heard at once.
+  function restartSample() {
+    if (speech && state.reading === TRY_KEY) speech.read(TRY_KEY, V.SAMPLE);
+  }
+
+  function onVoicePick() {
+    saveVoice({ voice: $('#voicePick').value });
+    restartSample();
+  }
+
+  function onVoiceRate() {
+    saveVoice({ rate: Number($('#voiceRate').value) });
+    paintVoiceRate();
+  }
+
+  function onVoiceAuto() {
+    saveVoice({ auto: $('#voiceAuto').checked });
+  }
+
+  // The Try button says a short sample with the voice and speed chosen, or stops it.
+  function tryVoice() {
+    const voice = speaker();
+    if (!voice) return;
+    if (voice.key() === TRY_KEY) voice.stop();
+    else if (!voice.read(TRY_KEY, V.SAMPLE)) toast('This window cannot read aloud.');
   }
 
   // ---- updates
@@ -3982,6 +4157,14 @@
     listen('#soundOn', 'change', onSoundSwitch);
     listen('#soundVolume', 'input', onSoundVolume);
     listen('#soundVolume', 'change', onSoundVolumeDone);
+    listen('#voicePick', 'change', onVoicePick);
+    listen('#voiceRate', 'input', onVoiceRate);
+    listen('#voiceRate', 'change', restartSample);
+    listen('#voiceAuto', 'change', onVoiceAuto);
+    listen('#voiceTry', 'click', tryVoice);
+    if (canRead() && window.speechSynthesis.addEventListener) {
+      window.speechSynthesis.addEventListener('voiceschanged', loadVoicePane); // the list of voices arrives after the page opens
+    }
     listen('#botConsoleOn', 'change', syncConsoleControls);
     listen('#botConsoleFind', 'click', findConsole);
     listen('#bot-forget', 'click', forgetNotes);
@@ -4016,6 +4199,7 @@
   }
 
   async function init() {
+    loadVoice();
     bindEvents();
     loadWork();
     loadResearch();
@@ -4057,7 +4241,10 @@
   window.addEventListener('beforeunload', () => {
     if (state.controller) state.controller.abort();
   });
-  window.addEventListener('pagehide', flushDraft); // a draft typed a moment ago is kept when the page closes
+  window.addEventListener('pagehide', () => {
+    flushDraft(); // a draft typed a moment ago is kept when the page closes
+    if (speech) speech.stop(); // and the voice does not go on after the page
+  });
   document.addEventListener('visibilitychange', () => {
     // Back on screen: a look now. A look that is already on its way sets the next one when it ends.
     if (!document.hidden && !noticeBusy) scheduleNotices(0);

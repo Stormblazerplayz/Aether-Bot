@@ -4,6 +4,7 @@ Nothing here talks to the real API. A key is never recorded, only its length.
 Markers in the last user message choose the behaviour:
   [long]        80 pieces with a short pause between them (for Stop)
   [markdown]    a reply that uses every Markdown feature the page renders
+  [rule]        a reply that is only a line across the page (it has nothing to read aloud)
   [thinking]    a thinking block before the text (it must not show)
   [hold]        waits until release() before answering (standalone: GET /__release lets every waiting reply go on,
                 and GET /__rearm makes the next held reply wait again)
@@ -621,6 +622,8 @@ class FakeAnthropic:
             pieces = ["Part %02d of a long reply. " % i for i in range(80)]
         elif "[markdown]" in newest:
             pieces = [MARKDOWN[i : i + 17] for i in range(0, len(MARKDOWN), 17)]
+        elif "[rule]" in newest:
+            pieces = ["---"]
         elif newest.startswith("Plan a small app"):  # the first suggestion button
             pieces = [DEMO[i : i + 6] for i in range(0, len(DEMO), 6)]
         elif "[utf8]" in newest:

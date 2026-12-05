@@ -258,6 +258,8 @@ async function connect(port, wanted) {
   await page.send('Log.enable');
   await page.send('Page.enable');
   await page.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  // Read aloud gets a speech engine of our own in every page that loads from here on (tests/speech_stub.js).
+  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: SPEECH_STUB });
   return page;
 }
 
@@ -454,6 +456,9 @@ const faceBoxes = `(() => [...document.querySelectorAll('#bot-icons .icon-opt sv
   }
   return box.map((v) => Math.round(v * 100) / 100);
 }))()`;
+// Read aloud: the page's own rules for what is said (web/voice.js), and the stand-in speech engine the page is given.
+const VOICE = require(path.join(ROOT, 'web', 'voice.js'));
+const SPEECH_STUB = fs.readFileSync(path.join(__dirname, 'speech_stub.js'), 'utf8');
 const notch = () => '(' + textOf('#notch-text') + ')';
 const botNames = '[...document.querySelectorAll("#bot-list .bot-btn")].map(b => b.dataset.name)';
 
@@ -1626,6 +1631,381 @@ async function main() {
     check('a notice from a bot shows as a toast with its title and text', await page.eval(toastShown));
     await page.shot('toast');
     await settle(page);
+
+    // ---- Read aloud: a button under every reply that has words, one reply read at a time, and the Voice settings.
+    // The page talks to a speech engine of our own (SPEECH_STUB). said() is what it was asked to say, in order, and
+    // window.__speech.finish() and fail() end the piece being said, the way a real engine does.
+    { // (a block of its own, so the names below stay in these steps)
+      const said = () => page.eval('window.__speech.heard()');
+      const speechLog = () => page.eval('window.__speech.log()');
+      const readButtons = () => page.eval('[...document.querySelectorAll("#thread .read-aloud")].map((b) => b.textContent).join()');
+      // A wait that runs out is not an error here: the check after it fails and says what it saw.
+      const waitQuietly = (expression, ms) => page.waitFor(expression, ms).catch(() => false);
+      const startedSaying = (n) => waitQuietly('window.__speech.heard().length === ' + n, 4000);
+      const openSound = async () => {
+        await page.click('#btn-settings');
+        await page.click('#tab-sound');
+        await page.waitFor('!' + $('#soundSettings') + '.hidden');
+      };
+      const pickVoice = (name) => page.eval('(() => { const s = ' + $('#voicePick') + '; s.value = ' + JSON.stringify(name) +
+        '; s.dispatchEvent(new Event("change", {bubbles: true})); return s.value; })()');
+      const pickRate = (value) => page.eval('(() => { const s = ' + $('#voiceRate') + '; s.value = ' + JSON.stringify(String(value)) +
+        '; s.dispatchEvent(new Event("input", {bubbles: true})); s.dispatchEvent(new Event("change", {bubbles: true})); return s.value; })()');
+      const lastReplyText = async (chatId) =>
+        ((await get('/api/chats/' + chatId)).messages.filter((m) => m.role === 'assistant').pop() || {}).text || '';
+      const piecesFor = (text) => VOICE.piecesOf(VOICE.spokenText(text));
+      const savedVoice = () => page.eval('localStorage.getItem("aether.voice.v1")');
+      const toastTexts = () => page.eval('[...document.querySelectorAll("#toast .toast-text")].map((t) => t.textContent)');
+      const clearToasts = () => page.eval('document.querySelectorAll("#toast .toast-item").forEach((t) => t.click())');
+      // Opens a chat of the bot these steps run with (a page loaded again may start on another bot).
+      const readBot = await page.eval('document.querySelector(".bot-btn.active").dataset.botId');
+      const openChatNamed = async (id) => {
+        await page.eval(`(() => { const b = document.querySelector('.bot-btn[data-bot-id="${readBot}"]');
+          if (b && !b.classList.contains('active')) b.click(); })()`);
+        await page.waitFor(`!!document.querySelector('.chat-item[data-id="${id}"]')`, 8000);
+        await page.click('.chat-item[data-id="' + id + '"]');
+        await page.waitFor('document.querySelector(".chat-item.active") && document.querySelector(".chat-item.active").dataset.id === ' + JSON.stringify(id));
+        await sleep(250);
+      };
+
+      // Another chat of this bot, to open while a reply is being read
+      await newPage();
+      await ask(page, 'a second chat for the read aloud steps');
+      const otherChat = (await get('/api/chats')).chats.find((c) => /second chat for the read aloud/.test(c.title)).id;
+      await newPage();
+      await page.eval('window.__speech.clear()');
+      await ask(page, '[markdown] read me the plan');
+      const planChat = (await get('/api/chats')).chats.find((c) => /read me the plan/.test(c.title)).id;
+      const planPieces = piecesFor(await lastReplyText(planChat));
+      const footNow = await page.eval(`(() => {
+        const names = [...${lastReply}.querySelectorAll('.msg-foot .act')].map((b) => b.textContent).join();
+        return names + '|' + document.querySelectorAll('#thread .msg.user .read-aloud').length + '|' + document.querySelectorAll('#thread .read-aloud').length;
+      })()`);
+      check('a finished reply has Read aloud after Copy and before Regenerate, and your own message has none',
+        footNow === 'Copy,Read aloud,Regenerate|0|1', footNow);
+      check('the page has the stand-in speech engine, with three voices and nothing said yet',
+        await page.eval('window.__speech.voices.length === 3 && window.__speech.heard().length === 0'));
+      check('the reply is cut into short pieces for the engine', planPieces.length >= 8 &&
+        planPieces.every((p) => p.length > 0 && p.length <= VOICE.MAX_PIECE_CHARS), planPieces);
+
+      await page.click('#thread .read-aloud');
+      await startedSaying(1);
+      const first = await page.eval(`(() => { const b = document.querySelector('#thread .read-aloud'); return {
+        text: b.textContent, on: b.classList.contains('on'), speaking: window.__speech.synth.speaking,
+        said: window.__speech.heard(), bars: getComputedStyle(b, '::before').animationName }; })()`);
+      check('Read aloud gives the engine the first piece, and the button says Stop reading with moving bars',
+        first.text === 'Stop reading' && first.on && first.speaking && first.said.join('|') === planPieces[0] &&
+        first.bars === 'speak-bars', first);
+      await page.layout('a reply being read aloud');
+      await page.shot('read-aloud-on');
+
+      // the pieces go to the engine one at a time, each when the one before has ended
+      let order = '';
+      for (let i = 1; i < planPieces.length && !order; i++) {
+        await page.eval('window.__speech.finish()');
+        await startedSaying(i + 1);
+        await sleep(30); // a second piece sent at the same time would show up now
+        const heard = await said();
+        if (heard.length !== i + 1 || heard[i] !== planPieces[i]) order = 'piece ' + i + ': ' + JSON.stringify(heard);
+      }
+      await page.eval('window.__speech.finish()');
+      await page.waitFor('document.querySelector("#thread .read-aloud").textContent === "Read aloud"', 3000);
+      const allSaid = await said();
+      check('the ' + planPieces.length + ' pieces are said one at a time, in order, and the button goes back after the last',
+        !order && allSaid.join('|') === planPieces.join('|') && await page.eval('!window.__speech.synth.speaking && ' +
+        '!document.querySelector("#thread .read-aloud").classList.contains("on")'), order || allSaid);
+      const spoken = allSaid.join(' ');
+      check('what is said has no markup marks, no web address and none of the code, and says a code block was skipped',
+        !/[#*`|<>[\]]/.test(spoken) && !/https?:|javascript:/.test(spoken) && !/def greet|return f/.test(spoken) &&
+        spoken.includes('Code block skipped.') && spoken.includes('a link') && spoken.startsWith('Launch plan. Here is bold text'), spoken);
+
+      // Stop reading
+      await page.eval('window.__speech.clear()');
+      await page.click('#thread .read-aloud');
+      await startedSaying(1);
+      await page.click('#thread .read-aloud');
+      const stopped = await page.eval(`(() => { const log = window.__speech.log(); const b = document.querySelector('#thread .read-aloud');
+        return { last: log[log.length - 1], text: b.textContent, on: b.classList.contains('on'),
+          speaking: window.__speech.synth.speaking, late: window.__speech.finish() }; })()`);
+      await sleep(120);
+      check('Stop reading stops at once: the engine is cancelled, the button goes back and nothing more is said',
+        stopped.last.cancel === true && stopped.text === 'Read aloud' && !stopped.on && !stopped.speaking && stopped.late === false &&
+        (await said()).length === 1, stopped);
+
+      // a second reply, and a button on each
+      await ask(page, 'say hello');
+      const helloPieces = piecesFor(await lastReplyText(planChat));
+      check('every reply has its own button: two, both saying Read aloud', await readButtons() === 'Read aloud,Read aloud', await readButtons());
+      await page.eval('window.__speech.clear()');
+      await page.eval('document.querySelectorAll("#thread .read-aloud")[0].click()');
+      await startedSaying(1);
+      check('the older reply\'s button reads that reply, and only that button changes',
+        await readButtons() === 'Stop reading,Read aloud' && (await said())[0] === planPieces[0], await readButtons());
+      await page.eval('document.querySelectorAll("#thread .read-aloud")[1].click()');
+      await startedSaying(2);
+      check('the newer reply\'s button stops the first reading and starts its own: one reading at a time',
+        await readButtons() === 'Read aloud,Stop reading' && (await said())[1] === helloPieces[0] &&
+        await page.eval('window.__speech.synth.speaking === true'), await said());
+      await page.eval('document.querySelectorAll("#thread .read-aloud")[1].click()');
+
+      // Voice settings
+      await openSound();
+      const pane = await page.eval(`(() => ({
+        options: [...${$('#voicePick')}.options].map((o) => o.textContent).join('|'), picked: ${$('#voicePick')}.value,
+        rate: ${$('#voiceRate')}.value, label: ${textOf('#voiceRateLabel')}, auto: ${$('#voiceAuto')}.checked,
+        off: ['#voicePick', '#voiceRate', '#voiceAuto', '#voiceTry'].map((id) => document.querySelector(id).disabled).join(),
+        note: ${textOf('#voiceNote')}, try: ${textOf('#voiceTry')} }))()`);
+      check('Settings > Sound has the Read aloud part: Automatic and the three voices, 1x, automatic reading off, nothing greyed out',
+        pane.options === 'Automatic|Probe Voice One (en-US)|Probe Voice Two (en-GB)|Probe Voz (es-ES)' && pane.picked === '' &&
+        pane.rate === '1' && pane.label === '1×' && pane.auto === false && pane.off === 'false,false,false,false' &&
+        pane.note === '' && pane.try === 'Try this voice', pane);
+      await page.layout('settings, sound with read aloud');
+      await page.eval($('#voiceNote') + '.scrollIntoView({block: "end"})');
+      await page.shot('settings-voice');
+      await pickVoice('Probe Voice Two');
+      await pickRate('1.5');
+      check('the voice and the speed are saved in the browser, and the speed label says 1.5×',
+        await savedVoice() === '{"voice":"Probe Voice Two","rate":1.5,"auto":false}' && await page.eval(textOf('#voiceRateLabel')) === '1.5×',
+        await savedVoice());
+
+      // Try this voice
+      await page.eval('window.__speech.clear()');
+      await page.click('#voiceTry');
+      await startedSaying(1);
+      const tryOne = await page.eval(`(() => ({ text: ${textOf('#voiceTry')}, on: ${$('#voiceTry')}.classList.contains('on'),
+        said: window.__speech.said() }))()`);
+      check('Try this voice says the sample with the chosen voice and speed, and the button says Stop',
+        tryOne.text === 'Stop' && tryOne.on && tryOne.said.length === 1 && tryOne.said[0].say === VOICE.SAMPLE &&
+        tryOne.said[0].voice === 'Probe Voice Two' && tryOne.said[0].lang === 'en-GB' && tryOne.said[0].rate === 1.5, tryOne);
+      await pickVoice('Probe Voz');
+      await startedSaying(2);
+      await pickRate('0.75');
+      await startedSaying(3);
+      const tryAgain = await page.eval('window.__speech.said()');
+      check('a voice or a speed picked while the sample plays starts it again with the new choice',
+        tryAgain.length === 3 && tryAgain[1].voice === 'Probe Voz' && tryAgain[1].lang === 'es-ES' && tryAgain[1].rate === 1.5 &&
+        tryAgain[2].voice === 'Probe Voz' && tryAgain[2].rate === 0.75 && tryAgain.every((s) => s.say === VOICE.SAMPLE), tryAgain);
+      await page.click('#voiceTry');
+      check('the Stop button ends the sample and says Try this voice again', await page.eval(
+        textOf('#voiceTry') + ' === "Try this voice" && !' + $('#voiceTry') + '.classList.contains("on") && !window.__speech.synth.speaking'));
+      await page.click('#voiceTry');
+      await startedSaying(4);
+      await page.escape();
+      check('closing Settings stops the sample', await page.eval('!window.__speech.synth.speaking && ' +
+        textOf('#voiceTry') + ' === "Try this voice" && ' + $('#settings') + '.hidden'));
+
+      // the chosen voice and speed reach a reply
+      await page.eval('window.__speech.clear()');
+      await page.eval('document.querySelectorAll("#thread .read-aloud")[1].click()');
+      await startedSaying(1);
+      const reply = (await page.eval('window.__speech.said()'))[0];
+      check('a reply is read with the voice and the speed from Settings',
+        reply.voice === 'Probe Voz' && reply.lang === 'es-ES' && reply.rate === 0.75 && reply.say === helloPieces[0], reply);
+
+      // the things that must stop a reading
+      check('a new message stops the reading', await (async () => {
+        await page.type('#input', 'and again');
+        await page.enter();
+        await waitQuietly('!window.__speech.synth.speaking', 3000);
+        await settle(page);
+        return await page.eval('!window.__speech.synth.speaking') && (await readButtons()).split(',').every((t) => t === 'Read aloud');
+      })(), await readButtons());
+      await page.eval('window.__speech.clear()');
+      await page.eval('document.querySelectorAll("#thread .read-aloud")[0].click()');
+      await startedSaying(1);
+      await page.eval('[...document.querySelectorAll("#thread .act")].find((b) => b.textContent === "Regenerate").click()');
+      await waitQuietly('!window.__speech.synth.speaking', 3000);
+      await settle(page);
+      check('Regenerate stops the reading', await page.eval('!window.__speech.synth.speaking') &&
+        (await readButtons()).split(',').every((t) => t === 'Read aloud'), await readButtons());
+      await page.eval('window.__speech.clear()');
+      await page.eval('document.querySelectorAll("#thread .read-aloud")[0].click()');
+      await startedSaying(1);
+      await openChatNamed(otherChat);
+      await waitQuietly('!window.__speech.synth.speaking', 3000);
+      check('opening another chat stops the reading', await page.eval('!window.__speech.synth.speaking'));
+      await openChatNamed(planChat);
+      await page.eval('window.__speech.clear()');
+      await page.eval('document.querySelectorAll("#thread .read-aloud")[0].click()');
+      await startedSaying(1);
+      await page.click('#new-chat');
+      await page.waitFor($('#empty') + '.hidden === false');
+      check('a clean page for a new chat stops the reading', await page.eval('!window.__speech.synth.speaking'));
+
+      // a next-step button sends a message as well, so it stops the reading too
+      await newPage();
+      await ask(page, '[next] read me the choices');
+      await page.waitFor(count('#thread .next-btn') + ' === 3', 4000);
+      await page.eval('window.__speech.clear()');
+      await page.eval('document.querySelector("#thread .read-aloud").click()');
+      await startedSaying(1);
+      await page.eval('document.querySelector("#thread .next-btn").click()');
+      await waitQuietly('!window.__speech.synth.speaking', 3000);
+      await settle(page);
+      check('a next-step button stops the reading', await page.eval('!window.__speech.synth.speaking') &&
+        (await readButtons()).split(',').every((t) => t === 'Read aloud'), await readButtons());
+
+      // a reply that is only a line across the page has nothing to read: the button says so and the engine hears nothing
+      await openChatNamed(otherChat);
+      await ask(page, '[rule] hush');
+      await clearToasts();
+      await page.eval('window.__speech.clear()');
+      await page.eval('[...document.querySelectorAll("#thread .read-aloud")].pop().click()');
+      await sleep(300);
+      check('a reply with nothing to say says so in a notice, and the engine hears nothing',
+        (await toastTexts()).includes('There are no words to read in that reply.') && (await said()).length === 0 &&
+        (await readButtons()).split(',').every((t) => t === 'Read aloud'), [await toastTexts(), await said()]);
+      await clearToasts();
+
+      // an engine that fails says so; its own cancel is not a failure
+      await openChatNamed(planChat);
+      await clearToasts();
+      await page.eval('window.__speech.clear()');
+      await page.eval('document.querySelectorAll("#thread .read-aloud")[0].click()');
+      await startedSaying(1);
+      await page.eval('window.__speech.fail("canceled")');
+      await sleep(150);
+      check('an engine that drops the piece (reports canceled) frees the button and says nothing',
+        (await toastTexts()).length === 0 && await page.eval('document.querySelectorAll("#thread .read-aloud")[0].textContent === "Read aloud"'),
+        await toastTexts());
+      await page.eval('document.querySelectorAll("#thread .read-aloud")[0].click()');
+      await startedSaying(2);
+      await page.eval('window.__speech.fail("synthesis-failed")');
+      await waitQuietly('document.querySelectorAll("#toast .toast-text").length === 1', 3000);
+      check('an engine that fails says so in a notice, and the button goes back',
+        (await toastTexts())[0] === 'Reading aloud did not work. Pick another voice in Settings, under Sound.' &&
+        await page.eval('document.querySelectorAll("#thread .read-aloud")[0].textContent === "Read aloud"'), await toastTexts());
+      await clearToasts();
+
+      // Read new replies aloud
+      await openSound();
+      await page.click('#voiceAuto');
+      check('Read new replies aloud is saved with the voice and the speed',
+        await savedVoice() === '{"voice":"Probe Voz","rate":0.75,"auto":true}', await savedVoice());
+      await page.escape();
+      await page.eval('window.__speech.clear()');
+      await ask(page, 'say hi to me');
+      await startedSaying(1);
+      const hiPieces = piecesFor(await lastReplyText(planChat));
+      const auto = await page.eval(`(() => ({ said: window.__speech.said(), buttons: [...document.querySelectorAll('#thread .read-aloud')].map((b) => b.textContent).join() }))()`);
+      check('with the switch on, a reply that ended well is read by itself, with the chosen voice, and its button says Stop reading',
+        auto.said.length > 0 && auto.said[0].say === hiPieces[0] && auto.said[0].voice === 'Probe Voz' && auto.said[0].rate === 0.75 &&
+        auto.buttons.endsWith(',Stop reading') && auto.buttons.split(',').slice(0, -1).every((t) => t === 'Read aloud'), auto);
+      await page.eval('window.__speech.clear()');
+      await ask(page, '[error-rate] go');
+      check('a reply that failed is not read by itself', (await said()).length === 0, await said());
+      await page.type('#input', '[long] count slowly');
+      await page.enter();
+      await page.waitFor(lastReply + '.textContent.includes("Part 03")', 20000);
+      await page.click('#btn-send');
+      await settle(page);
+      await sleep(300);
+      check('a reply that was stopped is not read by itself', (await said()).length === 0 && await page.eval(
+        '!!' + lastReply + '.querySelector(".tag.stopped")'), await said());
+      await openChatNamed(otherChat);
+      await sleep(500);
+      check('a chat opened later is not read by itself', (await said()).length === 0, await said());
+      await openChatNamed(planChat);
+      await openSound();
+      await page.click('#voiceAuto');
+      check('switching it off is saved', await savedVoice() === '{"voice":"Probe Voz","rate":0.75,"auto":false}', await savedVoice());
+      await page.escape();
+      await page.eval('window.__speech.clear()');
+      await ask(page, 'say hi once more');
+      await sleep(500);
+      check('with the switch off a new reply is not read', (await said()).length === 0, await said());
+
+      // a voice that arrives after the page opened joins the list; the saved voice is kept after a reload
+      await openSound();
+      await page.eval('window.__speech.addVoice({ name: "Late Voice", lang: "en-US", default: false })');
+      check('a voice that arrives late (the engine says so) joins the list',
+        await page.eval('[...' + $('#voicePick') + '.options].map((o) => o.textContent).pop()') === 'Late Voice (en-US)' &&
+        await page.eval($('#voicePick') + '.value') === 'Probe Voz');
+      await page.eval('window.__speech.addVoice({ name: "Microsoft Zira - English (United States)", lang: "en-US", default: false })');
+      check('a voice named the way Windows names them is listed as it is, without its language added again',
+        await page.eval('[...' + $('#voicePick') + '.options].map((o) => o.textContent).pop()') === 'Microsoft Zira - English (United States)');
+      await page.escape();
+      await page.eval('window.__speech.clear()');
+      await page.eval('document.querySelectorAll("#thread .read-aloud")[0].click()');
+      await startedSaying(1);
+      await reload(page);
+      const afterReload = await speechLog();
+      check('a refresh in the middle of a reading stops the voice',
+        afterReload.length >= 2 && afterReload.some((e) => 'say' in e) && afterReload[afterReload.length - 1].cancel === true, afterReload);
+      await openSound();
+      check('after the refresh the saved voice and speed are still chosen', await page.eval(
+        $('#voicePick') + '.value === "Probe Voz" && ' + $('#voiceRate') + '.value === "0.75" && ' + textOf('#voiceRateLabel') + ' === "0.75×"'));
+      await page.escape();
+
+      // saved settings that are damaged, or name a voice this PC does not have
+      await page.eval('localStorage.setItem("aether.voice.v1", "{{{ not json")');
+      await reload(page);
+      await openSound();
+      check('damaged saved settings give the usual ones', await page.eval(
+        $('#voicePick') + '.value === "" && ' + $('#voiceRate') + '.value === "1" && !' + $('#voiceAuto') + '.checked'));
+      await page.escape();
+      await page.eval('localStorage.setItem("aether.voice.v1", JSON.stringify({ voice: "Voice From Another PC", rate: 1, auto: false }))');
+      await reload(page);
+      await openChatNamed(planChat);
+      await page.eval('window.__speech.clear()');
+      await page.eval('document.querySelectorAll("#thread .read-aloud")[0].click()');
+      await startedSaying(1);
+      const fallback = (await page.eval('window.__speech.said()'))[0];
+      check('a saved voice that this PC no longer has gives way to the usual voice',
+        fallback.voice === 'Probe Voice One' && fallback.lang === 'en-US', fallback);
+      await page.eval('window.__speech.finish()');
+      await openSound();
+      check('Settings > Sound shows Automatic, not an empty box, for a voice this PC no longer has', await page.eval(
+        `(() => { const pick = ${$('#voicePick')}; return pick.selectedIndex === 0 && pick.options[pick.selectedIndex].textContent === 'Automatic'; })()`));
+      await page.escape();
+      await page.eval('localStorage.removeItem("aether.voice.v1")');
+
+      // an engine with no voices, and a window with no engine at all
+      await page.eval('localStorage.setItem("probe.speech", "quiet")');
+      await reload(page);
+      await openChatNamed(planChat);
+      await openSound();
+      const quiet = await page.eval(`(() => ({ buttons: document.querySelectorAll('#thread .read-aloud').length,
+        options: ${$('#voicePick')}.options.length, off: ['#voicePick', '#voiceRate', '#voiceAuto', '#voiceTry'].map((id) => document.querySelector(id).disabled).join(),
+        note: ${textOf('#voiceNote')} }))()`);
+      check('an engine with no voices keeps the buttons, greys out the voice list and says why',
+        quiet.buttons >= 1 && quiet.options === 1 && quiet.off === 'true,false,false,false' &&
+        quiet.note === 'No voices were found on this PC yet. If Read aloud stays silent, add a voice in Windows Settings, under Time & language.', quiet);
+      await page.layout('settings, sound without voices');
+      await page.escape();
+      await page.eval('localStorage.setItem("probe.speech", "none")');
+      await reload(page);
+      await openChatNamed(planChat);
+      await openSound();
+      const none = await page.eval(`(() => ({ buttons: document.querySelectorAll('#thread .read-aloud').length,
+        copy: [...document.querySelectorAll('#thread .msg-foot .act')].some((b) => b.textContent === 'Copy'),
+        off: ['#voicePick', '#voiceRate', '#voiceAuto', '#voiceTry'].map((id) => document.querySelector(id).disabled).join(),
+        note: ${textOf('#voiceNote')} }))()`);
+      check('a window with no speech engine has no Read aloud buttons, greys out the settings and says why',
+        none.buttons === 0 && none.copy && none.off === 'true,true,true,true' &&
+        none.note === 'This window has no speech engine, so Read aloud is switched off here.', none);
+      await page.layout('settings, sound with no speech engine');
+      await page.shot('settings-voice-none');
+      await page.escape();
+
+      // a small window: the buttons under a reply wrap rather than run off the edge
+      await page.eval('localStorage.removeItem("probe.speech")');
+      await reload(page);
+      await openChatNamed(planChat);
+      await page.size(420, 820);
+      await sleep(300);
+      await page.eval('window.__speech.clear()');
+      await page.eval('document.querySelectorAll("#thread .read-aloud")[0].click()');
+      await startedSaying(1);
+      await page.layout('read aloud at 420 px');
+      check('at 420 px wide the thread does not scroll sideways', await page.eval(
+        $('#thread') + '.scrollWidth <= ' + $('#thread') + '.clientWidth + 1'));
+      await page.shot('read-aloud-narrow');
+      await page.eval('window.__speech.finish()');
+      await page.size(1280, 820);
+      await sleep(300);
+      check('no errors in the page during Read aloud', page.errors.length === 0, page.errors);
+    }
 
     // ---- local AI (the stand-in Ollama has qwen3:4b; the memory is pretended to be 16 GB)
     await page.click('#btn-settings');
