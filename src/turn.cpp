@@ -27,6 +27,7 @@
 #include "messages.h"
 #include "notify.h"
 #include "proactive.h"
+#include "prompts.h"
 #include "reminders.h"
 #include "store.h"
 #include "team.h"
@@ -294,11 +295,13 @@ private:
 };
 
 // One thing a request reports while it streams, in the order it came: a piece of the reply, a piece of the thinking
-// summary, the words of a web search, or the pages a search found or the reply cites.
+// summary, the words of a web search, the pages a search found or the reply cites, or that a model on this PC took the
+// reply over because Claude's usage limit was reached (text: the model's tag, why: the kind of limit).
 struct Piece {
-    enum class Kind { Text, Thought, Search, Sources };
+    enum class Kind { Text, Thought, Search, Sources, Fallback };
     Kind kind = Kind::Text;
     std::string text;
+    std::string why;
     std::vector<Source> sources;
 };
 
@@ -351,6 +354,15 @@ std::shared_ptr<Pump> start_pass(const Streamer& stream, const std::string& key,
                 push(std::move(piece));
             };
         }
+        if (!local) {
+            usage.on_fallback = [&push](const std::string& tag, const std::string& kind) {
+                Piece piece;
+                piece.kind = Piece::Kind::Fallback;
+                piece.text = tag;
+                piece.why = kind;
+                push(std::move(piece));
+            };
+        }
         try {
             error = stream(
                 key, request,
@@ -370,6 +382,7 @@ std::shared_ptr<Pump> start_pass(const Streamer& stream, const std::string& key,
         usage.on_thought = nullptr;
         usage.on_search = nullptr;
         usage.on_sources = nullptr;
+        usage.on_fallback = nullptr;
         std::lock_guard<std::mutex> guard(pump->lock);
         pump->error = error;
         pump->usage = usage;
@@ -533,6 +546,8 @@ struct Extras {
     int64_t thought_ms = 0;         // how long the thinking took: until the first word, else until the pass ended
     std::vector<std::string> queries;
     std::vector<Source> sources;
+    std::string fell_to;   // a model on this PC (its tag) wrote this pass because Claude's usage limit was reached
+    std::string fell_why;  // which limit: "rate" or "credits"
 
     // The part of this piece of the summary that is kept (the summary stops at kMaxThoughtChars characters).
     std::string add_thought(const std::string& piece) {
@@ -785,12 +800,17 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
     const Json lightning_entry = lightning_bot ? *lightning_bot : Json();
     std::string system_text = bot ? compose_instructions(*bot, lightning_entry, lightning) : std::string();
     add_part(system_text, proactive_instructions(bot ? *bot : Json()));
+    add_part(system_text, autonomy_instructions(bot ? *bot : Json()));
     if (options.skills) {
         const std::vector<Skill> own = bot ? options.skills->pick(skill_ids_of(bot->at("skills"))) : std::vector<Skill>();
         add_part(system_text, skills_block(own, options.skills->pick(skill_ids_of(chat.at("skills")))));
     }
     if (plan.on) add_part(system_text, work_instructions(plan, local));
     if (tools_on) add_part(system_text, tools_instructions(options.tools, local, notes));
+    // Search: Claude may search the web a few times while it answers. Only a reply from Claude itself takes it, and only
+    // then is the bot told how to work with the web.
+    const bool search = want_search.boolean() && !local && !console_on && !intro;
+    if (search) add_part(system_text, web_instructions());
     // The teammates keep their own model and instructions, and each answers for the lead. The lead's team block lists
     // them, so it knows whom it can hand a task to and how. The to-do rules stay last.
     std::vector<Teammate> teammates;
@@ -806,6 +826,7 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
         entry.model = config::is_any_model(own_model) ? own_model : std::string(config::kDefaultModel);
         entry.local = config::is_local_model(entry.model);
         entry.system = compose_instructions(mate, lightning_entry, lightning);
+        add_part(entry.system, autonomy_instructions(mate));
         if (options.skills) {
             add_part(entry.system, skills_block(options.skills->pick(skill_ids_of(mate.at("skills"))), {}));
         }
@@ -826,9 +847,8 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
     request.set("messages", std::move(messages));
     request.set("system", system_text);
     // Think: Claude thinks as hard as "high" and writes a summary of its thinking, which the page shows above the reply.
-    // Search: Claude may search the web a few times while it answers. Only a reply from Claude itself takes either.
+    // Only a reply from Claude itself takes it (or Search, above).
     const bool think = want_think.boolean() && !local && !console_on && !intro;
-    const bool search = want_search.boolean() && !local && !console_on && !intro;
     if (think) {
         Json thinking = Json::object();
         thinking.set("type", "adaptive");
@@ -865,9 +885,12 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
     if (console_on && bot) {
         // The agent is told who the bot is: its own instructions (Lightning's built-in text stays out, as the agent is
         // Lightning), its notes and its rules. Sent with the session's first message and again when any of it changes.
-        const std::string own = bot->at("instructions").is_string() ? trim(bot->at("instructions").str()) : std::string();
-        console_agent.briefing = console_briefing(bot->get_str("name"), own == trim(lightning) ? std::string() : own,
-                                                  notes, proactive_instructions(*bot));
+        const std::string own = bot_instructions(*bot, lightning);
+        const bool lightnings_own = own == trim(lightning) || own == trim(unix_newlines(lightning));
+        std::string rules = proactive_instructions(*bot);
+        add_part(rules, autonomy_instructions(*bot));
+        console_agent.briefing =
+            console_briefing(bot->get_str("name"), lightnings_own ? std::string() : own, notes, rules);
         console_agent.briefed = first_look.get_str("consoleBriefing");
     }
     turn.console_agent = console_agent;
@@ -1184,6 +1207,16 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
                             send(event);
                         }
                         break;
+                    case Piece::Kind::Fallback: {
+                        // Claude's limit is reached: the page says so now, and the saved reply keeps it.
+                        extras.fell_to = piece.text;
+                        extras.fell_why = piece.why;
+                        Json event = event_of("fallback");
+                        event.set("model", extras.fell_to);
+                        event.set("why", extras.fell_why);
+                        send(event);
+                        break;
+                    }
                 }
             }
             if (done) break;
@@ -1228,12 +1261,16 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
             if (!found.empty()) buttons = std::move(found);
         }
 
+        // A plain answer is not a run: no timer, no tools asked for, and nothing before it. Only the messages of a run
+        // say which pass they are, so an ordinary reply carries no "Pass 1" and no note about how it ended.
+        const bool in_run = counted && (timed || pass > 1 || !chain.tool_blocks().empty());
+
         Json message = Json::object();
         message.set("id", pass_id);
         message.set("role", "assistant");
         message.set("text", visible);
         message.set("ts", now_iso());
-        if (counted) message.set("pass", pass);
+        if (in_run) message.set("pass", pass);
         if (whole && !buttons.empty()) message.set("next", next_to_json(buttons));
         if (report.percent >= 0) {
             Json progress = Json::object();
@@ -1252,6 +1289,12 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
         }
         if (!extras.queries.empty()) message.set("searches", extras.queries_json());
         if (!extras.sources.empty()) message.set("sources", extras.sources_json());
+        if (!extras.fell_to.empty()) {
+            Json fell = Json::object();
+            fell.set("model", extras.fell_to);
+            fell.set("why", extras.fell_why);
+            message.set("fellBack", std::move(fell));
+        }
         // The switches this reply was asked with, so the page can still say so when Claude refused the request.
         if (turn.think) message.set("think", true);
         if (turn.search) message.set("search", true);
@@ -1329,17 +1372,22 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
 
         const Decision decision = run.end_pass(report, now_of());
         const bool ends = decision.next == Next::Stop;
-        if (!results.empty() || (ends && run.active())) {
-            // The pass's message gets its tool chips. The last message of a run says why the run ended.
+        // The last message of a run says why the run ended. A timed run always says; a run that only used tools says
+        // when it ended for another reason than being done (it stopped, failed or ran out of rounds), since "finished"
+        // is what every answer is.
+        const bool says_end = ends && in_run && (timed || decision.reason != "finished");
+        if (!results.empty() || says_end) {
+            // The pass's message gets its tool chips, and its end note.
             try {
                 store.mutate_chat(turn.chat_id, [&](Json& c) {
                     for (Json& item : c.find("messages")->items()) {
                         if (item.get_str("id") != pass_id) continue;
                         if (!results.empty()) item.set("tools", used);
-                        if (ends && run.active()) {
+                        if (says_end) {
                             Json ended = Json::object();
                             ended.set("reason", decision.reason);
                             ended.set("text", end_reason_text(decision.reason));
+                            if (timed) ended.set("timed", true);  // a timed run is a job: the page offers its thumbs when it finished
                             item.set("ended", std::move(ended));
                         }
                         break;
@@ -1385,6 +1433,7 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
         info.idle = run.last_idle();
         info.task = task;
         info.results = results.empty() ? std::string() : render_results(results);
+        info.todos = todo_stats(todos);  // the list as the bot just left it (the person's ticks are in it too)
         std::string kind = "final";
         std::string label = "Final pass";
         if (!final_pass) {

@@ -10,7 +10,7 @@
   const MAX_BYTES = 5 * 1024 * 1024;
   const MAX_PIXELS = 8000; // Claude refuses an image longer than this on either side
   const ERROR_TITLES = {
-    auth: 'Key problem', forbidden: 'Not allowed', model: 'Model not available', rate: 'Rate limit',
+    auth: 'Key problem', forbidden: 'Not allowed', model: 'Model not available', rate: 'Rate limit', credits: 'Out of credits',
     too_large: 'Too large', bad_request: 'Request refused', server: 'Claude is busy',
     network: 'Connection problem', connection: 'Connection problem', storage: 'Not saved',
     local_off: 'Local AI is off', local_missing: 'Model not installed', local_memory: 'Not enough memory', local: 'Local AI',
@@ -50,6 +50,8 @@
     next: 'M5 12h13M12.5 6.5 18 12l-5.5 5.5',
     search: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.3 15.3 20 20',
     link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
+    thumbUp: 'M3 10h4v10H3zM7 10l4-7a2 2 0 0 1 3.4 1.8L13.6 9H19a2 2 0 0 1 2 2.3l-1.3 6.9A2 2 0 0 1 17.7 20H7',
+    thumbDown: 'M21 14h-4V4h4zM17 14l-4 7a2 2 0 0 1-3.4-1.8L10.4 15H5a2 2 0 0 1-2-2.3l1.3-6.9A2 2 0 0 1 6.3 4H17',
   };
   const icon = (name) => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + ICON_PATHS[name] + '"/></svg>';
   const ICON_TRASH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V5h6v2M6.5 7l1 12h9l1-12"/></svg>';
@@ -74,6 +76,8 @@
   const AA = window.AetherAgent; // the Console choice for every bot: its rules and sentences, web/agent.js
   const SK = window.AetherSkills; // the skill rules and the limits, as the engine has them, web/skills.js
   const AR = window.AetherRoutines; // the routine rules, limits and wording, as the engine has them, web/routines.js
+  const PM = window.AetherPrompts; // a bot's words in the editor: the size meter, the default, and what Save sends, web/prompts.js
+  const JB = window.AetherJobs; // how a to-do list stands, and tasks waiting on you, web/jobs.js
   const ME = window.AetherMemory;// the rules and the sentences for a bot's notes, as the engine has them, web/memory.js
   const WORK_KEY = 'aether.work.v1'; // the slider's position: 0 is Off, 1 to 480 minutes, 481 Continuous
   const RESEARCH_KEY = 'aether.research.v1'; // the Think and Search switches, as {"think":false,"search":false}
@@ -136,6 +140,7 @@
     announced: '', // the update version the page has already told the user about
     todoOpen: false,
     local: null, // what /api/local last said
+    fallback: null, // what /api/fallback last said: carrying on with a model on this PC when Claude's limit is reached
     localTimer: 0,
     startingOllama: false, // "Start Ollama" was pressed in the notch and has not finished
     notch: { open: false, flash: null, flashOpen: false, flashTimer: 0, tick: 0, startedAt: 0, current: null },
@@ -746,9 +751,86 @@
     box.setAttribute('role', 'alert');
     box.appendChild(el('div', 'err-kind', ERROR_TITLES[kind] || 'Error'));
     box.appendChild(el('div', '', message || 'Something went wrong.'));
-    const hint = R.hintFor(kind, asked);
+    const hint = R.hintFor(kind, asked, state.fallback);
     if (hint) box.appendChild(el('div', 'err-hint', hint));
     return box;
+  }
+
+  // "Here's what you got": the card under the reply a job ended with. It shows the list as it stands and asks whether
+  // this is what the person asked for; the thumb is kept with the reply (POST /api/chats/<id>/rate). Null when the reply
+  // did not end a job (the rules are in web/jobs.js).
+  function jobCardNode(message, isEnd) {
+    const card = JB.cardFor(state.chat, message, isEnd);
+    if (!card) return null;
+    const box = el('section', 'job-card' + (card.rating ? ' rated ' + card.rating : ''));
+    box.setAttribute('aria-label', card.title);
+    box.appendChild(el('div', 'job-card-title', card.title));
+    if (card.rows.length) {
+      const list = el('ul', 'job-card-list');
+      for (const row of card.rows) {
+        const item = el('li', row.done ? 'done' : row.waiting ? 'waiting' : '');
+        item.appendChild(el('span', 'mark'));
+        item.appendChild(el('span', 'job-card-text', row.text));
+        if (row.waiting) item.appendChild(el('span', 'job-card-tag', JB.WAITING_LABEL));
+        list.appendChild(item);
+      }
+      if (card.more) list.appendChild(el('li', 'more', '+ ' + card.more + ' more'));
+      box.appendChild(list);
+    }
+    if (card.line) box.appendChild(el('div', 'job-card-count', card.line));
+    const ask = el('div', 'job-card-ask');
+    ask.appendChild(el('span', 'job-card-q', card.rating ? card.thanks : card.ask));
+    const buttons = el('div', 'job-card-thumbs');
+    for (const [rating, label, art] of [['up', JB.UP_LABEL, 'thumbUp'], ['down', JB.DOWN_LABEL, 'thumbDown']]) {
+      const button = el('button', 'thumb ' + rating);
+      button.type = 'button';
+      button.innerHTML = icon(art);
+      button.appendChild(el('span', '', label));
+      button.setAttribute('aria-pressed', card.rating === rating ? 'true' : 'false');
+      button.addEventListener('click', () => rateReply(message, rating, buttons));
+      buttons.appendChild(button);
+    }
+    ask.appendChild(buttons);
+    box.appendChild(ask);
+    return box;
+  }
+
+  // A thumb on a finished job. The same thumb again takes it back. A thumb down starts the next message (when the box is
+  // empty) so the person only has to say what is missing.
+  async function rateReply(message, pressed, buttons) {
+    const chat = state.chat;
+    if (!chat || state.busy) return;
+    const next = JB.nextRating(JB.ratingOf(message), pressed);
+    for (const button of buttons.querySelectorAll('button')) button.disabled = true;
+    try {
+      const saved = await api('/api/chats/' + chat.id + '/rate', 'POST', { message: message.id, rating: next });
+      if (saved.rating) message.rating = saved.rating;
+      else delete message.rating;
+    } catch (err) {
+      toast(err.message);
+      for (const button of buttons.querySelectorAll('button')) button.disabled = false;
+      return;
+    }
+    if (state.chat !== chat) return; // the person went to another chat while it was saved
+    renderThread(true);
+    const start = JB.composerFor(next);
+    const input = $('#input');
+    if (start && input && !input.value.trim()) {
+      input.value = start;
+      input.dispatchEvent(new Event('input')); // the box grows and the draft is kept
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    }
+  }
+
+  // The line above a reply that a model on this PC wrote because Claude's limit was reached. Null when there is none.
+  function fellBackNode(value) {
+    const info = R.fellBackFrom(value);
+    if (!info) return null;
+    const node = el('div', 'fell-back');
+    node.innerHTML = icon('chip');
+    node.appendChild(el('span', '', R.fellBackText(info, plainModel('local:' + info.model))));
+    return node;
   }
 
   // Why a reply may look short or empty.
@@ -1021,6 +1103,8 @@
     const reply = el('div', 'reply');
     reply.appendChild(avatar(bot, 'mark'));
     const body = el('div', 'reply-body');
+    const fell = fellBackNode(message.fellBack);
+    if (fell) body.appendChild(fell);
     const thought = savedThought(message);
     if (thought) body.appendChild(thought);
     const searched = searchRow(R.queryList(message.searches), false);
@@ -1042,6 +1126,8 @@
     if (ended) body.appendChild(el('div', 'run-end', ended));
     if (message.todosChanged && !message.error) body.appendChild(todoLine(message));
     body.appendChild(footNode(message, isLast));
+    const card = jobCardNode(message, isEnd && !state.busy);
+    if (card) body.appendChild(card);
     // Only the end of the chat offers next steps, and only after a reply that was finished (the server keeps none
     // for a stopped or failed one; this keeps a hand-edited file from showing them either).
     const steps = isEnd && !state.busy && !message.error && !message.stopped ? nextSteps(message) : [];
@@ -1112,6 +1198,7 @@
       const chat = await api('/api/chats/' + id);
       state.chat = chat;
       state.chatId = id;
+      dropListFlash(); // a note about the list of the chat that was open does not follow you to this one
       state.draftModel = '';
       state.botId = chatBotId(chat);
       state.teamId = chat.team || ''; // a team's chat opens the team's view
@@ -1134,6 +1221,7 @@
     flushDraft(); // the text typed for the chat being left stays with it
     state.chat = null;
     state.chatId = null;
+    dropListFlash();
     state.botId = botId;
     state.teamId = teamId || '';
     state.draftModel = '';
@@ -1291,14 +1379,14 @@
   // the bot is doing now ('thinking', 'searching' or 'writing'; '' before anything). A new pass starts them again.
   function freshParts() {
     return {
-      thoughtEl: null, thoughtBody: null, thoughtTitle: null, thoughtRaw: '', thoughtShown: '', thoughtStart: 0,
+      fellEl: null, thoughtEl: null, thoughtBody: null, thoughtTitle: null, thoughtRaw: '', thoughtShown: '', thoughtStart: 0,
       thoughtMs: 0, thoughtTouched: false, thoughtFrame: 0, searchRow: null, searches: [], sourcesRow: null, sources: [],
       phase: '',
     };
   }
 
   // The parts of a live reply in the order they read. Each one is put before the first part that comes after it.
-  const PASS_PARTS = ['thoughtEl', 'searchRow', 'md', 'sourcesRow', 'toolRow'];
+  const PASS_PARTS = ['fellEl', 'thoughtEl', 'searchRow', 'md', 'sourcesRow', 'toolRow'];
 
   // Shows one part of the live reply: in place of its older copy, or else before the parts that come after it, or else
   // before the thinking dots, or else last.
@@ -1561,6 +1649,16 @@
     if (follow) keepScrolled(true);
   }
 
+  // Claude's limit was reached before it wrote a word: a model on this PC writes this reply, and the line above the words
+  // says so. A later pass of the run that goes the same way gets its own line.
+  function onFallback(turn, event) {
+    const node = fellBackNode(event);
+    if (!node) return;
+    turn.fellBack = { model: event.model, why: event.why };
+    showPart(turn, 'fellEl', node);
+    keepScrolled(false);
+  }
+
   // A piece of the thinking summary. Pieces come fast, so the block is drawn once a frame at most.
   function onThought(turn, event) {
     if (typeof event.text !== 'string' || !event.text) return;
@@ -1625,6 +1723,8 @@
       setPhase(turn, 'writing');
       turn.text += event.text;
       scheduleRender(turn);
+    } else if (event.t === 'fallback') {
+      onFallback(turn, event);
     } else if (event.t === 'thought') {
       onThought(turn, event);
     } else if (event.t === 'search') {
@@ -1717,6 +1817,17 @@
   function dropAnswerFlash() {
     const n = state.notch;
     if (!n.flash || !n.flash.answer) return;
+    clearTimeout(n.flashTimer);
+    n.flash = null;
+    if (n.flashOpen) n.open = false;
+    n.flashOpen = false;
+  }
+
+  // "The list was updated" says what the list was when the reply ended, so it is true only until the list changes
+  // again (you tick or add a task) or you go to another chat. Then the notch shows the list as it stands.
+  function dropListFlash() {
+    const n = state.notch;
+    if (!n.flash || n.flash.mode !== 'todo') return;
     clearTimeout(n.flashTimer);
     n.flash = null;
     if (n.flashOpen) n.open = false;
@@ -1854,6 +1965,8 @@
       state.controller = null;
       state.turn = null;
       setBusy(false);
+      // A limit error says what to do about it from what a model on this PC could do, so that is looked up first.
+      if (turn.outcome && turn.outcome.t === 'error' && R.isLimit(turn.outcome.kind)) await loadFallback();
       await refreshChat(turn.chatId);
       flashOutcome(turn);
       autoRead(turn);
@@ -2992,7 +3105,6 @@
   }
 
   // ---- the bot editor
-  const normalized = (text) => String(text || '').replace(/\r\n?/g, '\n').trim();
 
   function editorBot() {
     const editing = state.editing;
@@ -3012,18 +3124,117 @@
     return typeof bot.proactive === 'boolean' ? bot.proactive : true;
   }
 
-  // The line above the instructions box says what the words in it will do, which depends on the switch.
-  function updateLightningHint() {
-    $('#bot-instructions-hint').textContent = $('#bot-lightning').checked && !$('#bot-lightning-row').hidden
-      ? "Added after Lightning's way of working. Where they differ, these words win. Empty means just Lightning's way of working."
-      : 'What this bot is told before every chat. Empty means plain Claude.';
+  // ---- the words a bot is told: its role, how much it decides alone, the box and the meter under it (rules: web/prompts.js)
+
+  function roleById(id) {
+    return state.roles.find((role) => role.id === id) || null;
+  }
+
+  // The role and the Lightning switch as the editor shows them now. over.lightning says what the switch was or will be,
+  // for the moment it changes. Lightning itself is always the builder and never builds on itself.
+  function promptForm(over) {
+    const saved = state.editing.id ? botById(state.editing.id) : null;
+    const builtin = saved ? saved.builtin || '' : '';
+    const lightning = over && typeof over.lightning === 'boolean' ? over.lightning : $('#bot-lightning').checked;
+    return {
+      builtin,
+      lightning: builtin !== 'lightning' && lightning,
+      role: builtin === 'lightning' ? 'builder' : state.editing.role,
+    };
+  }
+
+  // The words that are the default for the editor as it stands: they follow the role and the Lightning switch.
+  function promptDefault(over) {
+    const saved = state.editing.id ? botById(state.editing.id) : null;
+    return PM.defaultFor(promptForm(over), state.roles, saved ? saved.defaultInstructions : '');
+  }
+
+  // Everything under "Instructions" that depends on what is chosen or typed: the role and what it says, the level, the
+  // line that says whose words these are, Reset to default, and the meter.
+  function updatePromptPanel() {
+    const form = promptForm();
+    const words = $('#bot-instructions').value;
+    const base = promptDefault();
+    const role = roleById(form.role);
+    const select = $('#bot-role');
+    select.value = form.role;
+    select.disabled = form.builtin === 'lightning' || form.lightning; // Lightning is the builder; a Lightning bot uses its words
+    $('#bot-role-blurb').textContent = form.builtin === 'lightning'
+      ? 'Lightning is always the builder.'
+      : form.lightning
+        ? "Lightning's way of working is used while Build on Lightning is on. Turn it off to pick a role."
+        : role ? role.blurb : '';
+    for (const card of document.querySelectorAll('#bot-autonomy .autonomy-card')) {
+      const on = card.dataset.level === state.editing.autonomy;
+      card.classList.toggle('on', on);
+      card.setAttribute('aria-checked', on ? 'true' : 'false');
+      card.tabIndex = on ? 0 : -1;
+    }
+    const note = PM.status(form, words, base, role ? role.label : '');
+    const hint = $('#bot-instructions-hint');
+    hint.textContent = note.line;
+    hint.dataset.kind = note.kind;
+    $('#bot-restore').hidden = PM.sameText(words, base);
+    const size = PM.sizeNote(words);
+    const meter = $('#bot-instructions-meter');
+    meter.textContent = size.tail ? size.line + ' \u00b7 ' + size.tail : size.line;
+    meter.dataset.level = size.level;
+  }
+
+  // The role list and the three levels come from the engine; they are drawn once, when the page starts.
+  function renderRoles() {
+    const select = $('#bot-role');
+    select.textContent = '';
+    for (const role of state.roles) {
+      const option = el('option', '', role.label);
+      option.value = role.id;
+      select.appendChild(option);
+    }
+  }
+
+  function renderAutonomy() {
+    const box = $('#bot-autonomy');
+    box.textContent = '';
+    for (const level of state.autonomyLevels) {
+      const card = el('button', 'autonomy-card');
+      card.type = 'button';
+      card.dataset.level = level.id;
+      card.setAttribute('role', 'radio');
+      card.setAttribute('aria-label', level.label + ': ' + level.blurb);
+      card.appendChild(el('strong', 'autonomy-name', level.label));
+      card.appendChild(el('span', 'autonomy-blurb muted small', level.blurb));
+      card.addEventListener('click', () => {
+        state.editing.autonomy = level.id;
+        updatePromptPanel();
+      });
+      box.appendChild(card);
+    }
+  }
+
+  // A new role takes the box with it only while the box still holds the old role's words. Words the person wrote stay.
+  function onRoleChange() {
+    const before = promptDefault();
+    state.editing.role = $('#bot-role').value;
+    $('#bot-instructions').value = PM.swapBox($('#bot-instructions').value, before, promptDefault());
+    updatePromptPanel();
+  }
+
+  // The same for the Lightning switch: a bot built on Lightning has no words of its own by default; any other bot has
+  // its role's.
+  function onLightningChange() {
+    const before = promptDefault({ lightning: !$('#bot-lightning').checked });
+    $('#bot-instructions').value = PM.swapBox($('#bot-instructions').value, before, promptDefault());
+    updatePromptPanel();
+  }
+
+  function resetPrompt() {
+    $('#bot-instructions').value = promptDefault();
+    updatePromptPanel();
+    $('#bot-instructions').focus(); // the button is gone now: keep the keyboard where the person is working
   }
 
   function updateEditorPreview() {
     $('#bot-preview').replaceChildren(avatar(editorBot(), 'big'));
-    const saved = state.editing.id ? botById(state.editing.id) : null;
-    $('#bot-restore').hidden = !(saved && saved.builtin === 'lightning' &&
-      normalized($('#bot-instructions').value) !== normalized(saved.defaultInstructions));
     for (const swatch of document.querySelectorAll('#bot-colors .swatch')) {
       const on = swatch.dataset.color === state.editing.color;
       swatch.classList.toggle('on', on);
@@ -3622,21 +3833,22 @@
       id: bot ? bot.id : null,
       color: bot ? bot.color : state.colors[used % state.colors.length],
       icon: bot ? iconOf(bot) : state.icons[used % state.icons.length], // new bots start where the server would put them
+      role: bot && roleById(bot.role) ? bot.role : 'helper',
+      autonomy: bot && bot.autonomy ? bot.autonomy : state.defaultAutonomy,
     };
     $('#bot-title').textContent = bot ? 'Edit ' + bot.name : 'New bot';
     $('#bot-name').value = bot ? bot.name : '';
     setSelectValue($('#bot-model'), bot ? bot.model : currentBot().model);
-    $('#bot-instructions').value = bot
-      ? (bot.instructions == null ? bot.defaultInstructions : bot.instructions)
-      : '';
     $('#bot-delete').hidden = !bot || bot.id === LIGHTNING_ID;
     $('#bot-save').textContent = bot ? 'Save' : 'Create bot';
-    // Lightning is the base the others build on, so it has no switch; every other bot does (new ones start on).
+    // Lightning is the base the others build on, so it has no switch; every other bot does. A new bot starts with its
+    // own full words (its role's) and the switch off, so the person sees what it is told and can change every word.
     const isBase = !!bot && bot.builtin === 'lightning';
-    $('#bot-lightning').checked = bot ? buildsOnLightning(bot) : true;
+    $('#bot-lightning').checked = bot ? buildsOnLightning(bot) : false;
     $('#bot-lightning-row').hidden = isBase;
     $('#bot-lightning-hint').hidden = isBase;
-    updateLightningHint();
+    $('#bot-instructions').value = bot ? PM.toBox(bot.instructions, promptDefault()) : promptDefault();
+    updatePromptPanel();
     $('#bot-proactive').checked = bot ? isProactive(bot) : true; // every bot, Lightning too, can be proactive
     $('#bot-starters').value = bot && Array.isArray(bot.starters) ? bot.starters.join('\n') : '';
     updateStarterNote();
@@ -3755,7 +3967,8 @@
       setNote('#bot-msg', 'The file could not be read.', 'err');
       return;
     }
-    const read = SH.importText(text, state.colors, state.icons, state.bots.map((b) => b.name));
+    const read = SH.importText(text, state.colors, state.icons, state.bots.map((b) => b.name),
+      state.roles.map((r) => r.id), state.autonomyLevels.map((l) => l.id));
     if (!read.ok) {
       setNote('#bot-msg', read.problem, 'err');
       return;
@@ -3766,6 +3979,7 @@
     putInForm(Object.assign(formFields(), {
       name: fields.name, color: fields.color, icon: fields.icon, instructions: fields.instructions,
       starters: fields.starters.join('\n'), proactive: fields.proactive, lightning: fields.lightning,
+      role: fields.role || state.editing.role, autonomy: fields.autonomy || state.editing.autonomy,
     }));
     if (fields.model) setSelectValue($('#bot-model'), fields.model);
     setNote('#bot-msg', '');
@@ -3821,6 +4035,7 @@
     return {
       name: $('#bot-name').value, color: state.editing.color, icon: state.editing.icon,
       lightning: $('#bot-lightning').checked, proactive: $('#bot-proactive').checked,
+      role: state.editing.role, autonomy: state.editing.autonomy,
       instructions: $('#bot-instructions').value, starters: $('#bot-starters').value,
     };
   }
@@ -3831,9 +4046,11 @@
     state.editing.icon = fields.icon;
     $('#bot-lightning').checked = fields.lightning;
     $('#bot-proactive').checked = fields.proactive;
+    if (roleById(fields.role)) state.editing.role = fields.role;
+    if (state.autonomyLevels.some((level) => level.id === fields.autonomy)) state.editing.autonomy = fields.autonomy;
     $('#bot-instructions').value = fields.instructions;
     $('#bot-starters').value = fields.starters;
-    updateLightningHint();
+    updatePromptPanel();
     updateStarterNote();
     updateEditorPreview();
   }
@@ -4388,21 +4605,21 @@
   async function saveBot() {
     const editing = state.editing;
     const saved = editing.id ? botById(editing.id) : null;
-    const instructions = $('#bot-instructions').value;
     const body = {
       name: $('#bot-name').value,
       color: editing.color,
       icon: editing.icon,
       model: $('#bot-model').value,
-      instructions: instructions,
+      // Words that are still the default are sent as "follow the default", so they get better when Aether does.
+      instructions: PM.toSaved($('#bot-instructions').value, promptDefault()),
+      autonomy: editing.autonomy,
     };
-    if (!(saved && saved.builtin === 'lightning')) body.lightning = $('#bot-lightning').checked;
+    if (!(saved && saved.builtin === 'lightning')) {
+      body.lightning = $('#bot-lightning').checked;
+      body.role = editing.role; // Lightning is the builder for good, so it sends none
+    }
     body.proactive = $('#bot-proactive').checked;
     body.skills = state.editing.skills || [];
-    // Unchanged built-in text is kept as "built-in", so it stays current.
-    if (saved && saved.builtin === 'lightning' && normalized(instructions) === normalized(saved.defaultInstructions)) {
-      body.instructions = null;
-    }
     if (!body.name.trim()) {
       setNote('#bot-msg', 'Give the bot a name.', 'err');
       $('#bot-name').focus();
@@ -4933,19 +5150,21 @@
     return found ? found.label : name;
   }
 
-  function todoStats(list) {
-    const done = list.filter((t) => t.done).length;
-    return { done: done, total: list.length, pct: list.length ? Math.round((done * 100) / list.length) : 0 };
-  }
+  const todoStats = (list) => JB.stats(list);
 
+  // The notch for a list that has tasks. heading is its first line; a list with nothing left but tasks that wait
+  // for you shows a warning mark in place of the ring.
   function todoFlash(heading) {
     const list = currentTodos();
     const stats = todoStats(list);
-    return {
+    const line = JB.notchLine(list);
+    const model = {
       mode: 'todo', icon: 'ring', ring: stats.pct, ringText: String(stats.done), text: heading,
-      meta: stats.done + '/' + stats.total, meter: stats.total ? stats.done / stats.total : 0, todos: list,
+      meta: line.meta, meter: stats.total ? stats.done / stats.total : 0, todos: list,
       second: { label: 'Open the to-do list', run: openTodo },
     };
+    if (line.attention) Object.assign(model, { icon: 'chip', chip: 'warn', chipIcon: 'bang', ring: 0, ringText: '' });
+    return model;
   }
 
   // A local bot cannot answer while Ollama is missing or stopped, so the notch says so (and offers the fix).
@@ -5054,9 +5273,9 @@
     if (off) return off;
     const todos = currentTodos();
     if (todos.length) {
-      const next = todos.find((t) => !t.done);
-      const model = todoFlash(next ? next.text : 'All tasks done');
-      model.detail = next ? 'Next up: ' + next.text : 'Everything on the list is done. Nice work.';
+      const line = JB.notchLine(todos);
+      const model = todoFlash(line.text);
+      model.detail = line.detail;
       return model;
     }
     const model = selectedModel();
@@ -5150,10 +5369,11 @@
     list.textContent = '';
     const items = m.todos || [];
     items.slice(0, 6).forEach((task) => {
-      const li = el('li', task.done ? 'done' : '');
+      const li = el('li', task.done ? 'done' : JB.isWaiting(task) ? 'waiting' : '');
       const dot = el('span', 'tick-dot');
       dot.innerHTML = icon('check');
       li.append(dot, el('span', '', task.text));
+      if (JB.isWaiting(task)) li.title = JB.WAITING_LABEL;
       list.appendChild(li);
     });
     if (items.length > 6) list.appendChild(el('li', 'more', '+' + (items.length - 6) + ' more'));
@@ -5209,16 +5429,15 @@
     const list = currentTodos();
     const stats = todoStats(list);
     const locked = todoLocked();
-    const open = stats.total - stats.done;
     const badge = $('#todo-badge');
-    badge.hidden = open === 0;
-    badge.textContent = String(open);
-    $('#btn-todo').title = stats.total ? 'To-do list: ' + stats.done + ' of ' + stats.total + ' done' : 'To-do list';
+    badge.hidden = stats.left === 0;
+    badge.textContent = String(stats.left);
+    badge.classList.toggle('waiting', stats.waiting > 0 && stats.todo === 0); // all that is left waits for you
+    $('#btn-todo').title = JB.buttonTitle(list);
     const panel = $('#todo-panel');
     panel.classList.toggle('locked', locked);
     panel.classList.toggle('all-done', stats.total > 0 && stats.done === stats.total);
-    $('#todo-count').textContent = !stats.total ? 'No tasks yet' :
-      stats.done === stats.total ? 'All ' + stats.total + ' done' : stats.done + ' of ' + stats.total + ' done';
+    $('#todo-count').textContent = JB.countLine(list);
     $('#todo-bar').style.width = stats.pct + '%';
     $('#todo-empty').hidden = stats.total > 0;
     $('#todo-lock').hidden = !locked;
@@ -5234,7 +5453,8 @@
   }
 
   function todoRow(task) {
-    const row = el('li', 'todo-item' + (task.done ? ' done' : ''));
+    const waiting = JB.isWaiting(task);
+    const row = el('li', 'todo-item' + (task.done ? ' done' : '') + (waiting ? ' waiting' : ''));
     row.dataset.id = task.id;
     const check = el('button', 'todo-check');
     check.type = 'button';
@@ -5242,7 +5462,7 @@
     check.setAttribute('aria-checked', task.done ? 'true' : 'false');
     check.setAttribute('aria-label', task.text);
     check.innerHTML = icon('check');
-    check.addEventListener('click', () => changeTodos((t) => (t.id === task.id ? Object.assign({}, t, { done: !t.done }) : t)));
+    check.addEventListener('click', () => changeTodos((t) => (t.id === task.id ? JB.toggleDone(t) : t)));
 
     const text = el('span', 'todo-text', task.text);
     try {
@@ -5279,7 +5499,22 @@
     del.title = 'Delete task';
     del.innerHTML = ICON_TRASH;
     del.addEventListener('click', () => changeTodos((t) => (t.id === task.id ? null : t)));
-    row.append(check, text, del);
+    row.append(check, text);
+    if (waiting) {
+      // The bot cannot go on with this task until you give it something: say so, and offer the one step that lets it go on.
+      const note = el('span', 'todo-wait');
+      note.innerHTML = icon('bang');
+      note.append(JB.WAITING_LABEL);
+      const free = el('button', 'todo-free', JB.UNBLOCK_LABEL);
+      free.type = 'button';
+      free.title = JB.UNBLOCK_TITLE;
+      free.setAttribute('aria-label', JB.UNBLOCK_LABEL + ': ' + task.text);
+      free.addEventListener('click', () => changeTodos((t) => (t.id === task.id ? JB.unblock(t) : t)));
+      const bar = el('span', 'todo-waitrow');
+      bar.append(note, free);
+      row.append(bar);
+    }
+    row.append(del);
     return row;
   }
 
@@ -5302,11 +5537,10 @@
     const before = chat.todos || [];
     const seq = ++state.todoSeq;
     chat.todos = next;
+    dropListFlash(); // the list is not what the last reply left, so the notch must not say it is
     renderTodos();
     try {
-      const saved = await api('/api/chats/' + chat.id + '/todos', 'POST', {
-        todos: next.map((t) => ({ id: t.id, text: t.text, done: t.done })),
-      });
+      const saved = await api('/api/chats/' + chat.id + '/todos', 'POST', { todos: JB.toPayload(next) });
       if (seq === state.todoSeq && state.chat && state.chat.id === chat.id) {
         chat.todos = saved.todos;
         renderTodos();
@@ -5356,8 +5590,41 @@
     renderLocal();
     renderNotch();
     const pulling = state.local.pull && state.local.pull.status === 'pulling';
+    if (!pulling) loadFallback(); // what a model on this PC could do for Claude's limit follows the models that are here
     if (pulling || (!$('#settings').hidden && state.tab === 'local')) {
       state.localTimer = setTimeout(() => loadLocal(true), pulling ? 900 : 4000);
+    }
+  }
+
+  // ---- carrying on with a model on this PC when Claude's limit is reached (Settings, Local AI)
+  async function loadFallback() {
+    try {
+      state.fallback = await api('/api/fallback');
+    } catch (err) {
+      return; // what the page last knew stays
+    }
+    renderFallback();
+  }
+
+  function renderFallback() {
+    const box = $('#fallbackOn');
+    if (!box || !state.fallback) return;
+    box.checked = state.fallback.on === true;
+    $('#fallbackNote').textContent = R.fallbackLine(state.fallback);
+  }
+
+  async function setFallback(on) {
+    const box = $('#fallbackOn');
+    box.disabled = true;
+    try {
+      state.fallback = await api('/api/fallback', 'POST', { on });
+      renderFallback();
+      setNote('#local-msg', '');
+    } catch (err) {
+      box.checked = !on;
+      setNote('#local-msg', err.message, 'err');
+    } finally {
+      box.disabled = false;
     }
   }
 
@@ -5617,6 +5884,7 @@
       loadLocal().then(() => setNote('#local-msg', ''));
     });
     $('#local-start').addEventListener('click', startOllama);
+    listen('#fallbackOn', 'change', (event) => setFallback(event.target.checked));
     $('#local-free').addEventListener('click', freeLocalMemory);
     $('#local-custom-get').addEventListener('click', () => {
       const name = $('#local-custom').value.trim();
@@ -5714,7 +5982,8 @@
         saveBot();
       }
     });
-    $('#bot-instructions').addEventListener('input', updateEditorPreview);
+    $('#bot-instructions').addEventListener('input', updatePromptPanel);
+    $('#bot-role').addEventListener('change', onRoleChange);
     $('#bot-starters').addEventListener('input', updateStarterNote);
     renderCompanions();
     renderDemoCards();
@@ -5731,11 +6000,8 @@
       if (event.target.id === 'demo-viewer' || event.target.closest('[data-close]')) closeDemo();
     });
     $('#bot-companion-undo').addEventListener('click', undoCompanion);
-    $('#bot-lightning').addEventListener('change', updateLightningHint);
-    $('#bot-restore').addEventListener('click', () => {
-      $('#bot-instructions').value = botById(state.editing.id).defaultInstructions;
-      updateEditorPreview();
-    });
+    $('#bot-lightning').addEventListener('change', onLightningChange);
+    $('#bot-restore').addEventListener('click', resetPrompt);
     $('#bot-save').addEventListener('click', saveBot);
     $('#bot-delete').addEventListener('click', deleteBot);
 
@@ -5855,6 +6121,9 @@
       state.models = info.models;
       state.colors = info.colors;
       state.icons = info.icons;
+      state.roles = info.roles || [];
+      state.autonomyLevels = info.autonomyLevels || [];
+      state.defaultAutonomy = info.defaultAutonomy || 'balanced';
       state.bots = info.bots;
       state.teams = info.teams || [];
       state.skills = info.skills || [];
@@ -5870,8 +6139,11 @@
       state.updateTimer = setTimeout(pollUpdate, 800);
       renderSwatches();
       renderIconGrid();
+      renderRoles();
+      renderAutonomy();
       radioArrows($('#bot-colors'));
       radioArrows($('#bot-icons'));
+      radioArrows($('#bot-autonomy'));
       updateKeyStatus();
       loadLocal(true); // not waited for: the models on this PC join the pickers when they arrive
       startNotices(); // notices become toasts; not waited for either

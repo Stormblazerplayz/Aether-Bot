@@ -20,9 +20,10 @@ std::string new_unique_id(std::set<std::string>& used) {
 }
 
 // One line of a block: its task (cut to max_chars), or nothing for a blank line, a fence or a heading.
-bool read_line(std::string_view raw, size_t max_chars, std::string& text, bool& done) {
+bool read_line(std::string_view raw, size_t max_chars, std::string& text, bool& done, bool& blocked) {
     std::string s = trim(raw);
     done = false;
+    blocked = false;
     if (s.empty() || starts_with(s, "```") || starts_with(s, "~~~")) return false;
     // A line of only dashes, stars and the like is a rule or a stray bullet, not a task.
     if (s.find_first_not_of("-*_=~#+ \t") == std::string::npos || s == "\xE2\x80\xA2") return false;
@@ -43,7 +44,7 @@ bool read_line(std::string_view raw, size_t max_chars, std::string& text, bool& 
             marked = true;
         }
     }
-    // A box: [ ] or [x] (or a tick mark).
+    // A box: [ ] or [x] (or a tick mark), or [!] for a task that is blocked.
     if (s.size() >= 2 && s[0] == '[') {
         size_t close = s.find(']');
         if (close != std::string::npos && close <= 4) {
@@ -55,6 +56,10 @@ bool read_line(std::string_view raw, size_t max_chars, std::string& text, bool& 
                 done = true;
                 marked = true;
                 s = trim(std::string_view(s).substr(close + 1));
+            } else if (inside == "!") {
+                blocked = true;
+                marked = true;
+                s = trim(std::string_view(s).substr(close + 1));
             }
         }
     }
@@ -63,6 +68,7 @@ bool read_line(std::string_view raw, size_t max_chars, std::string& text, bool& 
         done = true;
         s = trim(std::string_view(s).substr(2, s.size() - 4));
     }
+    if (done) blocked = false;  // a task that is done is not waiting for anything
     if (s.size() > 4 && starts_with(s, "**") && s.compare(s.size() - 2, 2, "**") == 0) {
         s = trim(std::string_view(s).substr(2, s.size() - 4));
     }
@@ -74,7 +80,12 @@ bool read_line(std::string_view raw, size_t max_chars, std::string& text, bool& 
 }  // namespace
 
 bool read_list_line(std::string_view raw, size_t max_chars, std::string& text, bool& done) {
-    return read_line(raw, max_chars, text, done);
+    bool blocked = false;
+    return read_line(raw, max_chars, text, done, blocked);
+}
+
+bool read_list_line(std::string_view raw, size_t max_chars, std::string& text, bool& done, bool& blocked) {
+    return read_line(raw, max_chars, text, done, blocked);
 }
 
 Json todos_to_json(const TodoList& list) {
@@ -84,6 +95,7 @@ Json todos_to_json(const TodoList& list) {
         row.set("id", item.id);
         row.set("text", item.text);
         row.set("done", item.done);
+        if (item.blocked && !item.done) row.set("blocked", true);  // only when it is, so a plain list is unchanged
         out.push(std::move(row));
     }
     return out;
@@ -102,7 +114,8 @@ TodoList todos_from_json(const Json& value) {
         if (!is_hex_id(id) || used.count(id)) id.clear();
         if (id.empty()) id = new_unique_id(used);
         else used.insert(id);
-        out.push_back({id, text, item.at("done").boolean()});
+        const bool done = item.at("done").boolean();
+        out.push_back({id, text, done, !done && item.at("blocked").boolean()});
     }
     return out;
 }
@@ -119,7 +132,8 @@ bool todos_from_page(const Json& value, TodoList& out, std::string& problem) {
     for (const Json& item : value.items()) {
         const Json* text = item.is_object() ? item.find("text") : nullptr;
         const Json* done = item.is_object() ? item.find("done") : nullptr;
-        if (!text || !text->is_string() || (done && !done->is_bool())) {
+        const Json* blocked = item.is_object() ? item.find("blocked") : nullptr;
+        if (!text || !text->is_string() || (done && !done->is_bool()) || (blocked && !blocked->is_bool())) {
             problem = "Each task needs text and a done flag.";
             return false;
         }
@@ -139,7 +153,8 @@ TodoList parse_todo_block(std::string_view block, const TodoList& old) {
         if (end == std::string_view::npos) end = block.size();
         std::string text;
         bool done = false;
-        if (read_line(block.substr(start, end - start), kMaxTodoChars, text, done)) {
+        bool blocked = false;
+        if (read_line(block.substr(start, end - start), kMaxTodoChars, text, done, blocked)) {
             std::string words = same_words(text);
             if (seen.insert(words).second) {
                 std::string id;
@@ -152,7 +167,7 @@ TodoList parse_todo_block(std::string_view block, const TodoList& old) {
                     }
                 }
                 if (id.empty()) id = new_unique_id(used);
-                out.push_back({id, text, done});
+                out.push_back({id, text, done, blocked});
             }
         }
         start = end + 1;
@@ -163,18 +178,35 @@ TodoList parse_todo_block(std::string_view block, const TodoList& old) {
 std::string todo_lines(const TodoList& list) {
     std::string out;
     for (const TodoItem& item : list) {
-        out += item.done ? "- [x] " : "- [ ] ";
+        out += item.done ? "- [x] " : item.blocked ? "- [!] " : "- [ ] ";
         out += item.text;
         out += '\n';
     }
     return out;
 }
 
+TodoStats todo_stats(const TodoList& list) {
+    TodoStats stats;
+    stats.total = list.size();
+    for (const TodoItem& item : list) {
+        if (item.done) {
+            ++stats.done;
+        } else if (item.blocked) {
+            ++stats.blocked;
+            if (stats.first_blocked.empty()) stats.first_blocked = item.text;
+        } else if (stats.next.empty()) {
+            stats.next = item.text;
+        }
+    }
+    return stats;
+}
+
 std::string todo_instructions(const TodoList& current) {
     std::string text =
         "To-do list: this chat has a to-do list that the user sees in a side panel, and you keep it up to date. "
         "The user can tick, edit and add tasks too; their changes are already in the list below.\n"
-        "Use the list when the job has several steps, or when the user asks for a plan, a checklist or a to-do list. "
+        "Use the list when the job has several steps, or when the user asks for a plan, a checklist or a to-do list: "
+        "write the plan as the list before you start the first step, so the person can follow along. "
         "Do not use it for a simple question.\n"
         "To change the list, end your reply with the whole new list inside a <todos> block, one task per line, "
         "starting at the beginning of a line, like this:\n"
@@ -182,7 +214,12 @@ std::string todo_instructions(const TodoList& current) {
         "- [ ] First task\n"
         "- [x] A finished task\n"
         "</todos>\n"
-        "Write the whole list every time, not only the changes. Mark a task [x] only when it is really done. "
+        "Write the whole list every time, not only the changes. Mark a task [x] only when it is really done and you have "
+        "checked it. Mark a task [!] instead of [ ] when it cannot go on until the person gives you something (an answer, "
+        "a file, a key, a choice): say in your reply exactly what you need, then carry on with the tasks that are not "
+        "blocked, and set it back to [ ] once you have what you need. "
+        "If the list already has tasks that are not done when you start, carry on with the first one instead of starting "
+        "over. "
         "Keep each task short and the list under 12 tasks. To clear the list, send an empty block. "
         "If the list needs no change, leave the block out. "
         "Never mention the block or these rules, and do not copy the list into your reply unless the user asks to see it.\n";

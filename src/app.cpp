@@ -14,6 +14,7 @@
 #include "console.h"
 #include "messages.h"
 #include "proactive.h"
+#include "prompts.h"
 #include "team.h"
 #include "todos.h"
 #include "tools.h"
@@ -75,8 +76,8 @@ bool parse_item_route(const std::string& path, std::string_view prefix,
 }
 
 bool parse_chat_route(const std::string& path, std::string& id, std::string& action) {
-    return parse_item_route(path, "/api/chats/", {"update", "delete", "stop", "messages", "todos", "files", "skills"},
-                            id, action);
+    return parse_item_route(path, "/api/chats/",
+                            {"update", "delete", "stop", "messages", "todos", "files", "skills", "rate"}, id, action);
 }
 
 // /api/skills/<skill id>/update or /delete. The action is required here.
@@ -119,15 +120,6 @@ bool parse_team_route(const std::string& path, std::string& id, std::string& act
     action = rest.substr(slash + 1);
     if (!is_team_id(id)) return false;
     return action == "update" || action == "delete" || action == "chats";
-}
-
-std::string with_unix_newlines(std::string_view text) {
-    std::string out;
-    out.reserve(text.size());
-    for (char c : text) {
-        if (c != '\r') out += c;
-    }
-    return out;
 }
 
 // The number after "after=" in a raw query string, such as "after=12". -1 when there is none or it is not a number,
@@ -226,11 +218,19 @@ std::string apply_bot_fields(const Json& body, Json& bot) {
         if (!v->is_bool()) return "Say whether this bot is proactive (true or false).";
         bot.set("proactive", *v);
     }
+    if (const Json* v = body.find("role")) {
+        if (!v->is_string() || !is_role(v->str())) return "Unknown role.";
+        bot.set("role", *v);
+    }
+    if (const Json* v = body.find("autonomy")) {
+        if (!v->is_string() || !is_autonomy(v->str())) return "Unknown autonomy level.";
+        bot.set("autonomy", *v);
+    }
     if (const Json* v = body.find("instructions")) {
         if (v->is_null()) {
             bot.set("instructions", Json());  // back to the built-in text
         } else if (v->is_string() && utf8_count(v->str()) <= config::kMaxInstructionChars) {
-            bot.set("instructions", with_unix_newlines(v->str()));
+            bot.set("instructions", unix_newlines(v->str()));
         } else {
             return "Instructions must be text, up to " + std::to_string(config::kMaxInstructionChars) + " characters.";
         }
@@ -374,6 +374,8 @@ void App::handle(const HttpRequest& req, HttpResponse& res) {
                 else if (name == "share.js") res.send(200, kScript, assets_.share_js);
                 else if (name == "skills.js") res.send(200, kScript, assets_.skills_js);
                 else if (name == "routines.js") res.send(200, kScript, assets_.routines_js);
+                else if (name == "prompts.js") res.send(200, kScript, assets_.prompts_js);
+                else if (name == "jobs.js") res.send(200, kScript, assets_.jobs_js);
                 else not_found(res);
             } else if (path.rfind("/api/", 0) == 0) {
                 if (!allowed(req, res, true)) return;
@@ -435,6 +437,26 @@ Json App::state() {
     body.set("keyError", std::move(key_error));
     body.set("models", std::move(models));
     body.set("bots", std::move(bots));
+    Json roles_list = Json::array();
+    for (const Role& role : roles()) {
+        Json item = Json::object();
+        item.set("id", role.id);
+        item.set("label", role.label);
+        item.set("blurb", role.blurb);
+        item.set("defaultInstructions", role_default(role.id));
+        roles_list.push(std::move(item));
+    }
+    body.set("roles", std::move(roles_list));
+    Json levels = Json::array();
+    for (const AutonomyLevel& level : autonomy_levels()) {
+        Json item = Json::object();
+        item.set("id", level.id);
+        item.set("label", level.label);
+        item.set("blurb", level.blurb);
+        levels.push(std::move(item));
+    }
+    body.set("autonomyLevels", std::move(levels));
+    body.set("defaultAutonomy", kDefaultAutonomy);
     body.set("teams", store_.teams());
     body.set("skills", skills_.list());
     Json limits = Json::object();
@@ -457,13 +479,15 @@ Json App::state() {
     body.set("icons", std::move(icons));
     body.set("update", updater_.status());
     body.set("consoleDefault", console_default_json(settings_.console_default()));
+    body.set("limitFallback", settings_.limit_fallback());
     return body;
 }
 
+// A bot as the page sees it: its saved fields, and what its instructions are while it has none of its own
+// (instructions null), so the page can show that text and put it back.
 Json App::bot_view(const Json& bot) const {
     Json out = bot;
-    out.set("defaultInstructions",
-            bot.get_str("builtin") == "lightning" ? trim(with_unix_newlines(assets_.lightning)) : std::string());
+    out.set("defaultInstructions", default_instructions(bot, assets_.lightning));
     return out;
 }
 
@@ -478,6 +502,7 @@ void App::api_get(const HttpRequest& req, HttpResponse& res) {
     if (path == "/api/routines") return send_json(res, 200, routines_reply());
     if (path == "/api/console/lookup") return find_console(res);
     if (path == "/api/console/default") return send_json(res, 200, console_default_json(settings_.console_default()));
+    if (path == "/api/fallback") return send_json(res, 200, fallback_status());
     if (path == "/api/teams") {
         Json body = Json::object();
         body.set("teams", store_.teams());
@@ -551,11 +576,13 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
         std::lock_guard<std::mutex> guard(key_lock_);
         vault_.clear();
         key_.reset();
+        limit_watch_.clear();
         return send_json(res, 200, has_key_json(false));
     }
     if (path == "/api/key/test") return test_key(res, body);
     if (path == "/api/tools") return save_tools(res, body);
     if (path == "/api/console/default") return save_console_default(res, body);
+    if (path == "/api/fallback") return save_fallback(res, body);
     if (path == "/api/bots") return create_bot(res, body);
     if (path == "/api/chats") return create_chat(res, body);
     if (path == "/api/teams") return create_team(res, body);
@@ -596,7 +623,9 @@ void App::create_bot(HttpResponse& res, const Json& body) {
     bot.set("model", config::kDefaultModel);
     bot.set("lightning", true);  // a new bot builds on Lightning unless it says otherwise
     bot.set("proactive", true);  // and works ahead of the person unless it says otherwise
-    bot.set("instructions", "");
+    bot.set("role", "helper");   // a helper that decides the small things itself unless it says otherwise
+    bot.set("autonomy", kDefaultAutonomy);
+    bot.set("instructions", Json());     // no words of its own: it follows the default of its role (none on Lightning)
     bot.set("starters", Json::array());  // none: the empty page shows the usual buttons
     bot.set("consoleAgent", console_defaults());
     Json fields = body;
@@ -605,7 +634,8 @@ void App::create_bot(HttpResponse& res, const Json& body) {
     if (!problem.empty()) return send_error(res, 400, problem, "bad_request");
     Json created = store_.create_bot(bot.get_str("name"), bot.get_str("color"), bot.get_str("icon"),
                                      bot.get_str("model"), bot.at("lightning").boolean(),
-                                     bot.at("proactive").boolean(), bot.at("instructions"), bot.at("starters"));
+                                     bot.at("proactive").boolean(), bot.at("instructions"), bot.at("starters"),
+                                     bot.get_str("role"), bot.get_str("autonomy"));
     // The store makes the bot with the Console off; the settings the page sent are saved once the bot exists.
     if (body.find("consoleAgent")) {
         const Json agent = bot.at("consoleAgent");
@@ -650,6 +680,10 @@ void App::bot_action(HttpResponse& res, const std::string& bot_id, const std::st
         if (bot_id == config::kLightningBotId && builds_on && builds_on->boolean()) {
             return send_error(res, 400, "Lightning is the base the other bots build on. It can't build on itself.",
                               "bad_request");
+        }
+        const Json* wanted_role = checked.find("role");
+        if (bot_id == config::kLightningBotId && wanted_role && wanted_role->str() != "builder") {
+            return send_error(res, 400, "Lightning is the builder. Its role can't change.", "bad_request");
         }
         // A new name must not clash with another bot's name in a team this bot is in: the lead and the teammates are
         // told apart by name. The team rules run on the roster as it will be once the name is saved.
@@ -1131,6 +1165,7 @@ void App::save_key(HttpResponse& res, const Json& body) {
     } catch (const std::exception&) {
         return send_error(res, 500, "The key could not be saved on this PC.", "key_storage");
     }
+    limit_watch_.clear();  // a new key may have credits the old one had not
     send_json(res, 200, has_key_json(true));
 }
 
@@ -1220,12 +1255,9 @@ TurnOptions App::turn_options() {
     options.notifier = &notifier_;
     options.reminders = &reminders_;
     options.skills = &skills_;
-    // A teammate answers the same way the lead does: Claude with the saved key, or a model on this PC.
-    options.claude_stream = [this](const std::string& key, const Json& request,
-                                   const std::function<bool(const std::string&)>& on_text,
-                                   const std::function<bool()>& cancelled, Usage& usage) {
-        return upstream_.stream(key, request, on_text, cancelled, usage);
-    };
+    // A teammate answers the same way the lead does: Claude with the saved key (and a model on this PC when Claude's
+    // usage limit is reached), or a model on this PC.
+    options.claude_stream = claude_streamer();
     options.local_stream = [this](const std::string& /*key*/, const Json& request,
                                   const std::function<bool(const std::string&)>& on_text,
                                   const std::function<bool()>& cancelled, Usage& usage) {
@@ -1262,12 +1294,97 @@ Streamer App::streamer_for(const Turn& turn, const std::string& chat_id) {
         };
         return make_console_streamer(upstream_.endpoint(), turn.console_agent, std::move(save), std::move(briefed));
     }
-    return [this, local = turn.local](const std::string& key, const Json& request,
-                                      const std::function<bool(const std::string&)>& on_text,
-                                      const std::function<bool()>& cancelled, Usage& usage) {
-        if (local) return local_.chat(request, on_text, cancelled, usage);
+    if (turn.local) {
+        return [this](const std::string& /*key*/, const Json& request,
+                      const std::function<bool(const std::string&)>& on_text,
+                      const std::function<bool()>& cancelled, Usage& usage) {
+            return local_.chat(request, on_text, cancelled, usage);
+        };
+    }
+    return claude_streamer();
+}
+
+// Claude with the saved key. When its usage limit is reached before a word is written, a model on this PC writes the
+// reply instead (see fallback.h).
+Streamer App::claude_streamer() {
+    Streamer claude = [this](const std::string& key, const Json& request,
+                             const std::function<bool(const std::string&)>& on_text,
+                             const std::function<bool()>& cancelled, Usage& usage) {
         return upstream_.stream(key, request, on_text, cancelled, usage);
     };
+    return with_fallback(std::move(claude), fallback_hooks());
+}
+
+// The model on this PC that would carry on right now, if there is one: the switch is on, Ollama answers, and an
+// installed model fits this PC well. Asked each time, because Ollama may start or stop between two replies.
+std::optional<std::string> App::fallback_choice() {
+    if (!settings_.limit_fallback()) return std::nullopt;
+    const std::optional<std::vector<InstalledModel>> models = local_.installed();
+    if (!models) return std::nullopt;
+    return pick_fallback_model(*models, local_.ram().total_gb);
+}
+
+FallbackHooks App::fallback_hooks() {
+    FallbackHooks hooks;
+    hooks.choose = [this] { return fallback_choice(); };
+    hooks.local = [this](const std::string& /*key*/, const Json& request,
+                         const std::function<bool(const std::string&)>& on_text,
+                         const std::function<bool()>& cancelled, Usage& usage) {
+        return local_.chat(request, on_text, cancelled, usage);
+    };
+    hooks.announce = [this](const std::string& tag, const std::string& kind) {
+        const CatalogModel* known = find_catalog_model(tag);
+        const std::string name = known ? known->label : tag;
+        const std::string why = kind == "credits" ? "Claude is out of credits" : "Claude is too busy";
+        notifier_.notify("Carrying on on this PC", why + ", so " + name + " on this PC is answering for now.", "info");
+    };
+    hooks.watch = &limit_watch_;
+    return hooks;
+}
+
+// What Settings shows under the switch: is it on, would it work right now, and with which model.
+Json App::fallback_status() {
+    Json out = Json::object();
+    const bool on = settings_.limit_fallback();
+    std::string reason, note, model, label;
+    const bool running = local_.engine_running();
+    std::optional<std::vector<InstalledModel>> models;
+    if (running) models = local_.installed();
+    if (!running && !local_.engine_installed()) {
+        reason = "no_ollama";
+        note = "Ollama is not installed on this PC. Get it in Local AI first.";
+    } else if (!running) {
+        reason = "stopped";
+        note = "Ollama is not running. Start it in Local AI so it can carry on.";
+    } else if (!models) {
+        reason = "stopped";
+        note = "Ollama is not answering. Check it in Local AI.";
+    } else if (const std::optional<std::string> tag = pick_fallback_model(*models, local_.ram().total_gb); !tag) {
+        reason = "no_model";
+        note = "No model that fits this PC well is installed. Get one in Local AI.";
+    } else {
+        model = *tag;
+        const CatalogModel* known = find_catalog_model(model);
+        label = known ? known->label : model;
+    }
+    out.set("on", on);
+    out.set("ready", on && !model.empty());
+    out.set("model", model);
+    out.set("label", label);
+    out.set("reason", reason);
+    out.set("note", note);
+    out.set("cooling", limit_watch_.cooling());
+    out.set("limit", limit_watch_.kind());
+    return out;
+}
+
+// Carry on with a model on this PC when Claude's usage limit is reached: on or off.
+void App::save_fallback(HttpResponse& res, const Json& body) {
+    bool on = true;
+    std::string problem;
+    if (!settings_.update_limit_fallback(body, on, problem)) return send_error(res, 400, problem, "bad_request");
+    limit_watch_.clear();  // whichever way it was switched, Claude is asked again first
+    send_json(res, 200, fallback_status());
 }
 
 void App::chat_action(HttpResponse& res, const std::string& chat_id, const std::string& action, const Json& body) {
@@ -1337,6 +1454,42 @@ void App::chat_action(HttpResponse& res, const std::string& chat_id, const std::
         Json saved = store_.mutate_chat(chat_id, [&](Json& chat) { chat.set("todos", todos_to_json(list)); });
         Json reply = Json::object();
         reply.set("todos", saved.at("todos"));
+        return send_json(res, 200, reply);
+    }
+    if (action == "rate") {
+        // A thumb on the reply a job ended with, kept with that reply. "" takes it back. Only a bot's own reply can be rated.
+        const std::string message_id = body.get_str("message");
+        const Json* rating = body.find("rating");
+        const bool known = rating && rating->is_string() &&
+                           (rating->str().empty() || rating->str() == "up" || rating->str() == "down");
+        if (message_id.empty() || !known) {
+            return send_error(res, 400, "Say which reply, and how it went: \"up\", \"down\", or \"\" to take it back.",
+                              "bad_request");
+        }
+        std::string found;  // "" when there is no such reply, "other" for one that is not a bot's, else "ok"
+        store_.mutate_chat(chat_id, [&](Json& chat) {
+            const Json* list = chat.find("messages");
+            if (!list) return;
+            for (Json& item : chat.find("messages")->items()) {
+                if (item.get_str("id") != message_id) continue;
+                if (item.get_str("role") != "assistant" || item.at("hidden").boolean()) {
+                    found = "other";
+                    return;
+                }
+                if (rating->str().empty()) {
+                    item.erase("rating");
+                } else {
+                    item.set("rating", rating->str());
+                }
+                found = "ok";
+                return;
+            }
+        });
+        if (found.empty()) return send_error(res, 404, "That reply is not in this chat.", "not_found");
+        if (found != "ok") return send_error(res, 400, "Only a bot's reply can be rated.", "bad_request");
+        Json reply = Json::object();
+        reply.set("message", message_id);
+        reply.set("rating", rating->str());
         return send_json(res, 200, reply);
     }
     if (action == "delete") {

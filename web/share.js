@@ -1,5 +1,5 @@
-// Share a bot: a bot's own words (name, look, instructions, starter buttons, two switches) as one small file, and the
-// reverse. The file never holds a key, a chat, a memory note, a Console agent or a team, and an import never takes any of
+// Share a bot: a bot's own words (name, look, role, instructions, starter buttons, two switches, how much it decides on
+// its own) as one small file, and the reverse. The file never holds a key, a chat, a memory note, a Console agent or a team, and an import never takes any of
 // those in. It only fills in the bot editor; nothing is saved until the person presses Save. No page references: the same
 // file runs under Node.
 (function (root, factory) {
@@ -13,7 +13,16 @@
   const MAX_FILE = 200000; // bytes: far more than any bot needs, so a wrong file is refused early
   const CLAUDE_MODEL = /^claude-[a-z0-9.-]+$/; // only a Claude model id travels; a model on one PC does not
 
-  // The fields a file may hold, and nothing else. Anything else in a file is dropped.
+  // The words the bot is told on its own, as the editor shows them: its own, or else the default it follows. A bot built
+  // on Lightning has none of its own unless it has written some.
+  function wordsOf(bot) {
+    if (typeof bot.instructions === 'string') return bot.instructions;
+    if (bot.lightning === true) return '';
+    return typeof bot.defaultInstructions === 'string' ? bot.defaultInstructions : '';
+  }
+
+  // The fields a file may hold, and nothing else. Anything else in a file is dropped. The words are written out in full,
+  // so the file means the same thing in any version of Aether; the role and the level are there for the editor to pick up.
   function exportBot(bot) {
     if (!bot || bot.builtin) return null; // the built-in bots are not files: they come with Aether
     const starters = Array.isArray(bot.starters) ? bot.starters.filter((s) => typeof s === 'string') : [];
@@ -24,12 +33,14 @@
         name: String(bot.name || ''),
         color: String(bot.color || ''),
         icon: String(bot.icon || ''),
-        instructions: typeof bot.instructions === 'string' ? bot.instructions : '',
+        instructions: wordsOf(bot),
         starters: starters.slice(0, CO.MAX_STARTERS),
         proactive: bot.proactive === true,
         lightning: bot.lightning === true,
       },
     };
+    if (typeof bot.role === 'string' && bot.role !== '') out.bot.role = bot.role;
+    if (typeof bot.autonomy === 'string' && bot.autonomy !== '') out.bot.autonomy = bot.autonomy;
     if (typeof bot.model === 'string' && CLAUDE_MODEL.test(bot.model)) out.bot.model = bot.model;
     return out;
   }
@@ -42,8 +53,10 @@
 
   // Reads a file's text. Returns { ok: true, fields } where fields can be put into the bot editor, or { ok: false, problem }.
   // colors and icons are the lists the engine allows. existingNames are the names of the bots already here: a name that
-  // is taken comes back with a number after it, as a companion's does.
-  function importText(text, colors, icons, existingNames) {
+  // is taken comes back with a number after it, as a companion's does. roles and levels are the ids of the roles and of
+  // the autonomy levels the engine has: a file that names one that is not on the list is refused, and without a list the
+  // role and level in a file are left out.
+  function importText(text, colors, icons, existingNames, roles, levels) {
     if (typeof text !== 'string') return fail('The file is empty.');
     if (text.length > MAX_FILE) return fail('This file is too big to be a bot.');
     if (text.trim() === '') return fail('The file is empty.');
@@ -74,6 +87,14 @@
     if (!icons.includes(icon)) return fail('The icon "' + icon + '" is not one Aether has.');
     if (bot.proactive !== undefined && typeof bot.proactive !== 'boolean') return fail('The proactive switch must be on or off.');
     if (bot.lightning !== undefined && typeof bot.lightning !== 'boolean') return fail('The Lightning switch must be on or off.');
+    const role = typeof bot.role === 'string' ? bot.role : '';
+    const level = typeof bot.autonomy === 'string' ? bot.autonomy : '';
+    if (bot.role !== undefined && Array.isArray(roles) && !roles.includes(role)) {
+      return fail('The role "' + String(bot.role) + '" is not one Aether has.');
+    }
+    if (bot.autonomy !== undefined && Array.isArray(levels) && !levels.includes(level)) {
+      return fail('The autonomy level "' + String(bot.autonomy) + '" is not one Aether has.');
+    }
     const fields = {
       name: CO.freeName(name, existingNames || []),
       color,
@@ -83,6 +104,8 @@
       proactive: bot.proactive === true,
       lightning: bot.lightning === true,
     };
+    if (role !== '' && Array.isArray(roles)) fields.role = role;
+    if (level !== '' && Array.isArray(levels)) fields.autonomy = level;
     if (typeof bot.model === 'string' && CLAUDE_MODEL.test(bot.model)) fields.model = bot.model;
     return { ok: true, fields };
   }

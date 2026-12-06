@@ -5,7 +5,11 @@
 //   <todos>
 //   - [ ] Draw the board
 //   - [x] Pick a colour
+//   - [!] Pick the final logo (needs the person's choice)
 //   </todos>
+//
+// [ ] is a task still to do, [x] one that is done, and [!] one that is blocked: it cannot go on until the person gives
+// the bot something. The bot carries on with the other tasks and says what it needs.
 //
 // Plain text works for every model, Claude or a small one on this PC, and the block never
 // reaches the page: TagFilter cuts it out of the reply while it streams in.
@@ -26,10 +30,12 @@ struct TodoItem {
     std::string id;  // 32 hex digits; stays the same while the task's words stay the same
     std::string text;
     bool done = false;
+    bool blocked = false;  // waiting for something from the person; a task is never both done and blocked
 };
 
 using TodoList = std::vector<TodoItem>;
 
+// The list for the page and the file: id, text and done for every task, and "blocked": true for a blocked one only.
 Json todos_to_json(const TodoList& list);
 
 // A saved list, tidied: junk dropped, text cleaned and cut, ids valid and unique, at most kMaxTodos.
@@ -41,14 +47,27 @@ bool todos_from_page(const Json& value, TodoList& out, std::string& problem);
 // One line of a list the bot wrote, with its bullet, number or "[ ]" box taken off and the text cleaned and cut to
 // max_chars. done says the line was ticked or struck out. False for a blank line, a code fence, a rule or a heading.
 bool read_list_line(std::string_view raw, size_t max_chars, std::string& text, bool& done);
+// The same, and blocked says the line was marked "[!]".
+bool read_list_line(std::string_view raw, size_t max_chars, std::string& text, bool& done, bool& blocked);
 
-// The lines of a <todos> block. "- [ ] text" and "- [x] text" are the usual form; numbered lines,
+// The lines of a <todos> block. "- [ ] text", "- [x] text" and "- [!] text" are the usual form; numbered lines,
 // "* " bullets, "[✓]", "~~struck~~" text and plain lines are understood too. A task whose words match
 // a task in old keeps that task's id.
 TodoList parse_todo_block(std::string_view block, const TodoList& old);
 
 // The list as "- [ ] text" lines (the form the bot writes it in).
 std::string todo_lines(const TodoList& list);
+
+// How a list stands: how many tasks, how many are done, how many are blocked, and the words of the first task still to
+// do (not done and not blocked) and of the first blocked one. Used for the nudge between work passes and for the page.
+struct TodoStats {
+    size_t total = 0;
+    size_t done = 0;
+    size_t blocked = 0;
+    std::string next;           // the first task still to do ("" when none is)
+    std::string first_blocked;  // the first blocked task ("" when none is)
+};
+TodoStats todo_stats(const TodoList& list);
 
 // What every bot is told about the list, ending with the list as it is now.
 std::string todo_instructions(const TodoList& current);

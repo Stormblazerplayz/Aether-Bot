@@ -472,3 +472,108 @@ test('hintFor: the words are the ones the page puts on the pills, so it names a 
   assert.match(R.REFUSED_HINT, /under the text box/);
   assert.ok(R.REFUSED_HINT.length < 120);
 });
+
+// ---- Claude's usage limit, and the model on this PC that carries on
+
+const LEAD = 'A model on this PC could carry on while the limit lasts. ';
+
+test('isLimit: only a rate limit and an empty balance are the usage limit', () => {
+  assert.equal(R.isLimit('rate'), true);
+  assert.equal(R.isLimit('credits'), true);
+  for (const kind of ['auth', 'forbidden', 'model', 'too_large', 'bad_request', 'server', 'network', 'connection', 'local',
+    '', 'Rate', 'RATE', 'toString', 'constructor', undefined, null, 0, ['rate']]) {
+    assert.equal(R.isLimit(kind), false, String(kind));
+  }
+});
+
+test('limitHint: says how to get a model on this PC to carry on, and nothing when that is not the problem', () => {
+  // Off, with a model that fits and is installed: say how to turn it on.
+  assert.equal(R.limitHint({ on: false, ready: false, model: 'qwen3:8b', note: '' }), LEAD + 'Turn that on in Settings, under Local AI.');
+  // Off with nothing to carry on with: say what is missing, as for a switch that is on.
+  const note = 'Ollama is not installed on this PC. Get it in Local AI first.';
+  assert.equal(R.limitHint({ on: false, ready: false, model: '', note }), LEAD + note);
+  assert.equal(R.limitHint({ on: false, ready: false, model: '', note: '' }), '');
+  assert.equal(R.limitHint({ on: true, ready: false, note }), LEAD + note);
+  // Ready: the limit came where a model on this PC could not help, so there is nothing to add.
+  assert.equal(R.limitHint({ on: true, ready: true, model: 'qwen3:8b', note: '' }), '');
+  assert.equal(R.limitHint({ on: false, ready: true, model: 'qwen3:8b', note: '' }), ''); // cannot be, but never wrong advice
+  // Not known yet, or not understood: no advice rather than wrong advice.
+  for (const bad of [undefined, null, 'on', 5, true, [], {}, { on: 'yes' }, { on: 1 }, { on: null }, { on: true }, { on: true, ready: 'no' }]) {
+    assert.equal(R.limitHint(bad), '', JSON.stringify(bad));
+  }
+  assert.equal(R.limitHint({ on: true, ready: false, note: '' }), '');
+  assert.equal(R.limitHint({ on: true, ready: false, note: '   \n  ' }), '');
+  assert.equal(R.limitHint({ on: true, ready: false, note: 42 }), '');
+  assert.equal(R.limitHint({ on: false, ready: false, model: 'x'.repeat(200), note: '' }), LEAD + 'Turn that on in Settings, under Local AI.');
+});
+
+test('limitHint: the server note is one tidy line of at most 200 letters', () => {
+  assert.equal(R.limitHint({ on: true, ready: false, note: 'a\n\n  b\tc' }), LEAD + 'a b c');
+  const hint = R.limitHint({ on: true, ready: false, note: 'x'.repeat(500) });
+  assert.equal(hint, LEAD + 'x'.repeat(200));
+});
+
+test('hintFor: a limit error gets the limit advice, whatever Think and Search were', () => {
+  const off = { on: false, ready: false, model: 'qwen3:8b', note: '' };
+  for (const kind of ['rate', 'credits']) {
+    assert.equal(R.hintFor(kind, { think: true, search: true }, off), LEAD + 'Turn that on in Settings, under Local AI.', kind);
+    assert.equal(R.hintFor(kind, null, off), LEAD + 'Turn that on in Settings, under Local AI.', kind);
+    assert.equal(R.hintFor(kind, { think: true }, { on: true, ready: true }), '', kind);
+    assert.equal(R.hintFor(kind, { think: true }), '', kind); // no answer from the server yet
+  }
+  // The other errors do not look at it: a refused request still gets the Think and Search advice, and nothing else does.
+  assert.equal(R.hintFor('bad_request', { think: true }, off), R.REFUSED_HINT);
+  assert.equal(R.hintFor('model', { search: true }, off), R.REFUSED_HINT);
+  for (const kind of ['auth', 'forbidden', 'server', 'network', 'local', '']) assert.equal(R.hintFor(kind, { think: true }, off), '', kind);
+});
+
+test('fellBackFrom: a saved or sent "fellBack" is checked before the page shows it', () => {
+  assert.deepEqual(R.fellBackFrom({ model: 'qwen3:8b', why: 'rate' }), { model: 'qwen3:8b', why: 'rate' });
+  assert.deepEqual(R.fellBackFrom({ model: 'qwen3:8b', why: 'credits' }), { model: 'qwen3:8b', why: 'credits' });
+  assert.deepEqual(R.fellBackFrom({ model: ' qwen3:8b \n', why: 'other' }), { model: 'qwen3:8b', why: '' });
+  assert.deepEqual(R.fellBackFrom({ model: 'qwen3:8b' }), { model: 'qwen3:8b', why: '' });
+  for (const why of ['toString', 'constructor', '__proto__', 'hasOwnProperty', 5, null, ['rate'], {}]) {
+    assert.equal(R.fellBackFrom({ model: 'm', why }).why, '', String(why));
+  }
+  assert.equal(R.fellBackFrom({ model: 'm'.repeat(200), why: 'rate' }).model.length, 80);
+  for (const bad of [undefined, null, 'qwen3:8b', 5, true, [], {}, { model: '' }, { model: '   ' }, { model: 7 }, { why: 'rate' }]) {
+    assert.equal(R.fellBackFrom(bad), null, JSON.stringify(bad));
+  }
+});
+
+test('fellBackText: says who answered and why, in the words of the desktop notice', () => {
+  assert.equal(R.fellBackText({ model: 'qwen3:8b', why: 'rate' }, 'Qwen3 8B'), 'Claude is too busy, so Qwen3 8B on this PC answered this one.');
+  assert.equal(R.fellBackText({ model: 'qwen3:8b', why: 'credits' }, 'Qwen3 8B'), 'Claude is out of credits, so Qwen3 8B on this PC answered this one.');
+  assert.equal(R.fellBackText({ model: 'qwen3:8b', why: '' }, 'Qwen3 8B'), "Claude's limit was reached, so Qwen3 8B on this PC answered this one.");
+  assert.equal(R.fellBackText({ model: 'my-model:latest', why: 'rate' }), 'Claude is too busy, so my-model:latest on this PC answered this one.');
+  assert.equal(R.fellBackText({ model: 'my-model:latest', why: 'rate' }, '  '), 'Claude is too busy, so my-model:latest on this PC answered this one.');
+  for (const bad of [undefined, null, 'x', {}, { model: '' }]) assert.equal(R.fellBackText(bad, 'Qwen3 8B'), '', JSON.stringify(bad));
+  // The page and the server say it alike: the two reasons are the ones src/app.cpp puts in its notice.
+  const server = fs.readFileSync(path.join(ROOT, 'src', 'app.cpp'), 'utf8');
+  assert.ok(server.includes('"Claude is out of credits"') && server.includes('"Claude is too busy"'));
+});
+
+test('fallbackLine: the line under the Settings switch', () => {
+  assert.equal(R.FALLBACK_OFF, "Off. When Claude's limit is reached, replies stop until it is over.");
+  assert.equal(R.fallbackLine({ on: false, ready: false, model: 'qwen3:8b', label: 'Qwen3 8B', reason: '', note: '', cooling: false }), R.FALLBACK_OFF);
+  assert.equal(R.fallbackLine({ on: true, ready: true, model: 'qwen3:8b', label: 'Qwen3 8B', reason: '', note: '', cooling: false }),
+    'Qwen3 8B will carry on, and Claude is asked again two minutes later.');
+  assert.equal(R.fallbackLine({ on: true, ready: true, model: 'qwen3:8b', label: 'Qwen3 8B', reason: '', note: '', cooling: true, limit: 'rate' }),
+    "Claude's limit was reached, so Qwen3 8B is answering for now. Claude is asked again in a couple of minutes.");
+  const note = 'No model that fits this PC well is installed. Get one in Local AI.';
+  assert.equal(R.fallbackLine({ on: true, ready: false, model: '', label: '', reason: 'no_model', note, cooling: false }), note);
+  // A damaged answer shows nothing; a ready model with no name shows the server's note, which is empty then.
+  for (const bad of [undefined, null, 'on', 5, []]) assert.equal(R.fallbackLine(bad), '', JSON.stringify(bad));
+  assert.equal(R.fallbackLine({ on: true, ready: true, label: '', note: '' }), '');
+  assert.equal(R.fallbackLine({ on: 'yes', ready: true, label: 'Qwen3 8B' }), R.FALLBACK_OFF);
+});
+
+test('the server notes the page repeats are the ones src/app.cpp writes', () => {
+  const server = fs.readFileSync(path.join(ROOT, 'src', 'app.cpp'), 'utf8');
+  for (const note of ['Ollama is not installed on this PC. Get it in Local AI first.',
+    'Ollama is not running. Start it in Local AI so it can carry on.',
+    'No model that fits this PC well is installed. Get one in Local AI.']) {
+    assert.ok(server.includes(note), note);
+    assert.ok(R.limitHint({ on: true, ready: false, note }).endsWith(note), note);
+  }
+});

@@ -17,6 +17,7 @@
 
 #include <cstdint>
 #include <string>
+#include <optional>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -153,6 +154,9 @@ struct ContinueInfo {
     bool idle = false;           // its last pass moved nothing
     std::string task;            // what the person asked, cut
     std::string results;         // what its tools returned, already worded (may be empty)
+    // How the to-do list stands (a timed run only). With no list the bot is told to write its plan; a blocked task is
+    // left alone, and when only blocked tasks are left the bot is told to finish and say what it needs.
+    std::optional<TodoStats> todos;
 };
 std::string continue_message(const ContinueInfo& info);
 

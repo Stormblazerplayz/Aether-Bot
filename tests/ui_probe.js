@@ -407,6 +407,16 @@ const PAUSE_TEXT = 'The search paused before the answer was finished. Send "cont
 const LOCAL_REASON = 'A model on this PC cannot think out loud or search the web. Pick a Claude model to use this.';
 const CONSOLE_REASON = 'A bot that answers through the Console cannot think out loud or search the web.';
 const REFUSED_HINT = 'Think or Search may not work with this model. Try turning it off under the text box.';
+// Claude's usage limit, and the model on this PC that carries on (web/research.js, web/app.js, web/jobs.js). The stand-in
+// Ollama has qwen3:4b and the memory is pretended to be 16 GB, so that model fits well and is the one that answers.
+const LIMIT_HINT = 'A model on this PC could carry on while the limit lasts. Turn that on in Settings, under Local AI.';
+const FALLBACK_OFF = "Off. When Claude's limit is reached, replies stop until it is over.";
+const FALLBACK_READY = 'Qwen3 4B will carry on, and Claude is asked again two minutes later.';
+const FALLBACK_COOLING = "Claude's limit was reached, so Qwen3 4B is answering for now. Claude is asked again in a couple of minutes.";
+const FELL_BACK_RATE = 'Claude is too busy, so Qwen3 4B on this PC answered this one.';
+const CARD_TITLE = "Here's what you got";
+const CARD_ASK = 'Is this what you asked for?';
+const REDO_START = 'This is not what I asked for. ';
 // The parts of the newest reply in the order they are drawn: the thinking block, the searches, the words, the pages,
 // then anything else (the footer, a note, the next-step buttons) under the name of its first class.
 const replyParts = '[...' + lastReply + '.querySelector(".reply-body").children].map((e) => ' +
@@ -493,6 +503,10 @@ async function main() {
 
     // ---- first run: no key yet
     await page.waitFor(count('#bot-list .bot-btn') + ' === 2');
+    // A model on this PC carries on when Claude's limit is reached, when one is installed and fits (on by default). The
+    // stand-in Ollama has one, so the checks below that need the limit's own error turn the switch off first; the part
+    // on Local AI turns it on and looks at what it does.
+    await post('/api/fallback', { on: false });
     check('first run shows Lightning and Claude on the rail', await page.eval(botNames + '.join() === "Lightning,Claude"'));
     check('the first two bots wear the bolt and the spark', await page.eval(
       '[...document.querySelectorAll("#bot-list .bot-btn")].map(b => b.querySelector("svg") ? "icon" : "none").join() === "icon,icon"') &&
@@ -538,6 +552,10 @@ async function main() {
       await page.eval(textOf('#botConsoleStatus')));
     await page.layout('lightning editor');
     await page.shot('lightning-editor');
+    await page.eval($('#bot-prompt') + '.scrollIntoView({ block: "start" })');
+    await page.shot('lightning-prompt-top');
+    await page.eval($('#bot-instructions-meter') + '.scrollIntoView({ block: "end" })');
+    await page.shot('lightning-prompt-box');
     await page.click('#bot-editor [data-close]');
     await page.waitFor($('#bot-editor') + '.hidden');
 
@@ -827,8 +845,10 @@ async function main() {
     await ask(page, '[error-model] go');
     check('so does a model this key cannot use (404)', await page.eval(lastReply + '.querySelectorAll(".err-hint").length === 1'));
     await ask(page, '[error-rate] go');
-    check('but a rate limit is not about the switches, and gets no hint', await page.eval(
-      lastReply + '.querySelector(".err-kind").textContent === "Rate limit" && !' + lastReply + '.querySelector(".err-hint")'));
+    await page.waitFor(lastReply + '.querySelectorAll(".err-hint").length === 1', 6000).catch(() => {});
+    check('but a rate limit is not about the switches: its advice is about a model on this PC, not Think or Search', await page.eval(
+      lastReply + '.querySelector(".err-kind").textContent === "Rate limit" && ' + lastReply + '.querySelectorAll(".err-hint").length === 1 && ' +
+      lastReply + '.querySelector(".err-hint").textContent === ' + JSON.stringify(LIMIT_HINT)), await page.eval(lastReply + '.textContent'));
 
     // While the bot thinks: a live block that opens by itself, counts the time, and hides the typing dots
     await rearm();
@@ -1029,11 +1049,15 @@ async function main() {
       lastReply + '.textContent.includes("Here is the plan.")'));
     check('the reply says it updated the list', await page.eval(
       lastReply + '.querySelector(".todo-line").textContent === "Updated the to-do list · 1 of 3 done"'));
+    check('a plain reply is no run: it has no pass number, no "finished" note and no job card', await page.eval(
+      '!' + lastReply + '.querySelector(".pass-tag") && !' + lastReply + '.querySelector(".run-end") && !' + lastReply + '.querySelector(".job-card")'));
     check('the badge counts the open tasks', await page.eval('!' + $('#todo-badge') + '.hidden && ' + textOf('#todo-badge') + ' === "2"'));
     check('the notch shows the list as a ring', await page.eval(
       $('#notch') + '.dataset.mode === "todo" && ' + textOf('#notch-meta') + ' === "1/3"'));
     check('the notch opened itself for the list update', await page.eval($('#notch') + '.dataset.open === "true"'));
     await ask(page, 'thanks');  // a calm "Done" lands while the notch is still open from the update
+    check('an answer to a later question is no run either', await page.eval(
+      '!' + lastReply + '.querySelector(".pass-tag") && !' + lastReply + '.querySelector(".run-end") && !' + lastReply + '.querySelector(".job-card")'));
     const closedByItself = await page.waitFor($('#notch') + '.dataset.open === "false"', 9000).then(() => true, () => false);
     check('a notch that opened itself closes by itself, even after another reply', closedByItself);
     if (!closedByItself) await page.escape();
@@ -1110,15 +1134,149 @@ async function main() {
       $('#todo-panel') + '.getAttribute("aria-hidden") === "false" && ' + $('#notch') + '.dataset.open === "false"'));
     await page.escape();
 
+    // ---- a task that waits for you: the bot marks it [!], goes on with the rest and says what it needs
+    await page.click('#new-chat');
+    await page.waitFor($('#empty') + '.hidden === false');
+    await ask(page, '[todos-blocked] plan it');
+    const waitChat = (await get('/api/chats')).chats[0].id;
+    const savedFor = async (ok) => {
+      let todos = [];
+      for (let i = 0; i < 40; i++) {
+        todos = (await get('/api/chats/' + waitChat)).todos;
+        if (ok(todos)) break;
+        await sleep(100);
+      }
+      return todos;
+    };
+    check('a task marked [!] is cut out of the reply, and the words stay', await page.eval(
+      '!' + lastReply + '.textContent.includes("[!]") && !' + lastReply + '.textContent.includes("<todos>") && ' +
+      lastReply + '.textContent.includes("I need one thing from you.")'));
+    const marked = await savedFor((list) => list.length === 3);
+    check('the saved list has the mark on that one task', marked.map((t) => t.blocked === true).join() === 'false,true,false', marked);
+    check('the badge counts both tasks that are not done, and the notch says one of them waits', await page.eval(
+      textOf('#todo-badge') + ' === "2" && !' + $('#todo-badge') + '.classList.contains("waiting") && ' +
+      textOf('#notch-meta') + ' === "1/3 · 1 waiting"'));
+    await page.waitFor($('#notch') + '.dataset.open === "false"', 9000).catch(() => {});  // the notch folds up by itself
+    check('the notch says what is next and what waits for you', await page.eval(
+      textOf('#notch-detail') + '.startsWith("Next up: Paint it") && ' +
+      textOf('#notch-detail') + '.includes("Waiting on you: Pick the final logo (needs your choice)")'), await page.eval(textOf('#notch-detail')));
+    await page.click('#btn-todo');
+    await sleep(500);
+    check('the panel marks the waiting task with a note and an Unblock button, and counts it', await page.eval(
+      count('#todo-list .todo-item') + ' === 3 && ' + count('#todo-list .todo-item.waiting') + ' === 1 && ' +
+      textOf('#todo-list .todo-item.waiting .todo-wait') + ' === "Waiting on you" && ' +
+      textOf('#todo-list .todo-item.waiting .todo-free') + ' === "Unblock" && ' +
+      textOf('#todo-count') + ' === "1 of 3 done · 1 waiting on you"'));
+    await page.layout('to-do panel with a waiting task');
+    await page.shot('08b-todo-waiting');
+    await page.click('#notch-bar');
+    await sleep(500);
+    check('the open notch lists the waiting task with its own mark', await page.eval(count('#notch-todos li.waiting') + ' === 1'));
+    await page.shot('08c-notch-waiting');
+    await page.click('#notch-bar');
+    // The ticked box finishes a waiting task for good.
+    await page.click('#todo-list .todo-item.waiting .todo-check');
+    await page.waitFor(count('#todo-list .todo-item.waiting') + ' === 0 && ' + count('#todo-list .todo-item.done') + ' === 2');
+    const finished = await savedFor((list) => list.filter((t) => t.done).length === 2);
+    check('ticking a waiting task finishes it: done, and no longer waiting', finished.filter((t) => t.done).length === 2 &&
+      finished.every((t) => !t.blocked), finished);
+    // The bot marks it again on its next list, so it waits again.
+    await ask(page, '[todos-blocked] again');
+    check('when the bot marks the task [!] again it waits again', await page.eval(
+      count('#todo-list .todo-item.waiting') + ' === 1 && ' + count('#todo-list .todo-item.done') + ' === 1'));
+    // Unblock: you gave the bot what it asked for.
+    await page.click('#todo-list .todo-item.waiting .todo-free');
+    await page.waitFor(count('#todo-list .todo-item.waiting') + ' === 0');
+    const freed = await savedFor((list) => list.every((t) => !t.blocked));
+    check('Unblock lets the task go on: nothing waits and nothing else changed', freed.every((t) => !t.blocked) &&
+      freed.filter((t) => t.done).length === 1 && freed.length === 3, freed);
+    check('the count line, the badge and the notch drop the wait', await page.eval(
+      textOf('#todo-count') + ' === "1 of 3 done" && ' + textOf('#todo-badge') + ' === "2" && ' +
+      textOf('#notch-meta') + ' === "1/3"'));
+    // Nothing left but tasks that wait: the notch asks for you, and the badge turns amber.
+    const only = await post('/api/chats/' + waitChat + '/todos', { todos: [
+      { text: 'Draw the board', done: true },
+      { text: 'Choose a name', done: false, blocked: true },
+      { text: 'Add the key', done: false, blocked: true },
+    ] });
+    check('the engine keeps both marks', only.todos.filter((t) => t.blocked === true).length === 2, only);
+    await page.escape();
+    await page.click('#new-chat');
+    await page.waitFor($('#empty') + '.hidden === false');
+    await page.click('.chat-item[data-id="' + waitChat + '"]');
+    await page.waitFor(count('#todo-list .todo-item') + ' === 3');
+    await sleep(500);
+    check('only waiting tasks left: the notch asks for you with a warning mark', await page.eval(
+      $('#notch') + '.dataset.mode === "todo" && ' + textOf('#notch-text') + ' === "Waiting on you" && ' +
+      textOf('#notch-meta') + ' === "1/3" && !!document.querySelector("#notch-icon .chip.warn") && ' +
+      textOf('#notch-detail') + ' === "Waiting on you: Choose a name (and 1 more)"'),
+      await page.eval(textOf('#notch-text') + ' + "|" + ' + textOf('#notch-meta') + ' + "|" + ' + textOf('#notch-detail')));
+    check('and the badge turns amber', await page.eval(
+      $('#todo-badge') + '.classList.contains("waiting") && ' + textOf('#todo-badge') + ' === "2"'));
+    await page.click('#notch-bar');
+    await sleep(500);
+    await page.shot('08d-notch-attention');
+    await page.click('#notch-bar');
+    await page.click('#new-chat');
+    await page.waitFor($('#empty') + '.hidden === false');
+
+    // ---- the end of a job: "Here's what you got", and a thumb on it
+    const jobReply = async (chatId) => (await get('/api/chats/' + chatId)).messages.filter((m) => m.role === 'assistant')[0]; // the first reply is the one that ended the job
+    await ask(page, '[todos-done] build it');
+    const jobChat = (await get('/api/chats')).chats[0].id;
+    await page.waitFor(count('#thread .job-card') + ' === 1', 6000).catch(() => {});
+    check('the reply that ticked the last task has the card: the list as it ended, a count and a question', await page.eval(
+      textOf('#thread .job-card .job-card-title') + ' === ' + JSON.stringify(CARD_TITLE) + ' && ' +
+      count('#thread .job-card .job-card-list li') + ' === 3 && ' + count('#thread .job-card .job-card-list li.done') + ' === 3 && ' +
+      textOf('#thread .job-card .job-card-count') + ' === "All 3 done" && ' +
+      textOf('#thread .job-card .job-card-q') + ' === ' + JSON.stringify(CARD_ASK)), await page.eval(textOf('#thread')));
+    check('the card closes the reply and has two thumbs, neither pressed', await page.eval(
+      '[...document.querySelectorAll("#thread .job-card .thumb")].map((b) => b.textContent.trim() + ":" + b.getAttribute("aria-pressed")).join() === "Yes:false,Not quite:false" && ' +
+      lastReply + '.querySelector(".reply-body").lastElementChild.classList.contains("job-card")'));
+    await page.shot('08e-job-card');
+    await page.click('#thread .job-card .thumb.up');
+    await page.waitFor(textOf('#thread .job-card .job-card-q') + ' === "Glad it helped."', 6000);
+    const thumbedUp = await jobReply(jobChat);
+    check('a thumb up is saved with the reply, shown pressed, and thanked', thumbedUp.rating === 'up' && await page.eval(
+      '[...document.querySelectorAll("#thread .job-card .thumb")].map((b) => b.getAttribute("aria-pressed")).join() === "true,false" && ' +
+      $('#thread .job-card') + '.classList.contains("rated")'), thumbedUp.rating);
+    await page.shot('08f-job-card-thanked');
+    await page.click('#thread .job-card .thumb.up');
+    await page.waitFor(textOf('#thread .job-card .job-card-q') + ' === ' + JSON.stringify(CARD_ASK), 6000);
+    check('the same thumb again takes it back', !('rating' in await jobReply(jobChat)));
+    await page.click('#thread .job-card .thumb.down');
+    await page.waitFor(textOf('#thread .job-card .job-card-q') + '.startsWith("Thanks for telling the bot")', 6000);
+    check('"Not quite" starts the next message for the person and leaves the cursor at its end', await page.eval(
+      $('#input') + '.value === ' + JSON.stringify(REDO_START) + ' && document.activeElement === ' + $('#input') + ' && ' +
+      $('#input') + '.selectionStart === ' + $('#input') + '.value.length'), await page.eval($('#input') + '.value'));
+    check('and the thumb down is saved', (await jobReply(jobChat)).rating === 'down');
+    await page.eval('(() => { const box = ' + $('#input') + '; box.value = ""; box.dispatchEvent(new Event("input")); })()');
+    await ask(page, 'thanks, one more thing');
+    check('a later reply that ended no job has no card, and the rated one keeps its card so the thumb stays in sight', await page.eval(
+      count('#thread .job-card') + ' === 1 && ' + count('#thread .job-card.rated.down') + ' === 1 && !' + lastReply + '.querySelector(".job-card")'));
+    await page.click('#thread .job-card .thumb.down');
+    await page.waitFor(count('#thread .job-card') + ' === 0', 6000);
+    check('taking the thumb back from an older reply removes its card', !('rating' in await jobReply(jobChat)) && await page.eval(
+      count('#thread .job-card') + ' === 0'));
+    await page.click('#new-chat');
+    await page.waitFor($('#empty') + '.hidden === false');
+
     // ---- plain Claude's editor: the "Build on Lightning" switch is there, and off
     await page.click('#bot-list .bot-btn:nth-child(2)');
     await page.waitFor($('.bot-btn.active') + '.dataset.name === "Claude"');
     await page.click('#panel-edit');
     await page.waitFor('!' + $('#bot-editor') + '.hidden');
     check('plain Claude has the "Build on Lightning" switch, and it starts off', await page.eval(
-      '!' + $('#bot-lightning-row') + '.hidden && !' + $('#bot-lightning') + '.checked && ' +
-      textOf('#bot-instructions-hint') + '.includes("Empty means plain Claude")') &&
+      '!' + $('#bot-lightning-row') + '.hidden && !' + $('#bot-lightning') + '.checked') &&
       (await get('/api/state')).bots[1].lightning === false);
+    check('plain Claude is the Plain role with no words of its own: its line says so, Reset is hidden, the meter reads zero', await page.eval(
+      $('#bot-role') + '.value === "plain" && !' + $('#bot-role') + '.disabled && ' + $('#bot-instructions') + '.value === "" && ' +
+      textOf('#bot-instructions-hint') + ' === "Plain Claude, plus the rules every bot follows." && ' + $('#bot-restore') + '.hidden && ' +
+      textOf('#bot-instructions-meter') + ' === "About 0 tokens \u00b7 0 of 20,000 characters" && ' +
+      $('#bot-instructions-meter') + '.dataset.level === "empty"'));
+    check('and it decides "Big stuff only" on its own: one lit card of three, and the server says the same', await page.eval(
+      '(() => { const on = [...document.querySelectorAll("#bot-autonomy .autonomy-card.on")]; return on.length === 1 && on[0].dataset.level === "balanced"; })()') &&
+      (await get('/api/state')).bots[1].autonomy === 'balanced');
     check('plain Claude is proactive too: the "Be proactive" switch is there, and on', await page.eval(
       '!' + $('#bot-proactive-row') + '.hidden && ' + $('#bot-proactive') + '.checked') &&
       (await get('/api/state')).bots[1].proactive === true);
@@ -1145,16 +1303,91 @@ async function main() {
       '(() => { const tiles = [...document.querySelectorAll("#bot-icons .icon-opt")];' +
       ' return tiles.filter(t => t.getAttribute("aria-checked") === "true").map(t => t.dataset.icon).join() === "robot" && ' +
       'tiles.filter(t => t.tabIndex === 0).length === 1; })()'));
-    check('a new bot builds on Lightning: the switch is on and says what it does', await page.eval(
-      '!' + $('#bot-lightning-row') + '.hidden && ' + $('#bot-lightning') + '.checked && ' +
+    const roles = (await get('/api/state')).roles;
+    const roleOf = (id) => roles.find((r) => r.id === id);
+    const helperWords = roleOf('helper').defaultInstructions;
+    const tutorWords = roleOf('tutor').defaultInstructions;
+    const writerWords = roleOf('writer').defaultInstructions;
+    const meterFor = (text) => { const n = [...text].length; return 'About ' + Math.ceil(n / 4).toLocaleString('en-US') + ' tokens · ' + n.toLocaleString('en-US') + ' of 20,000 characters'; };
+    check('the engine has nine roles, each with words of its own (the plain one has none)', roles.length === 9 && roles.every((r) => r.label && r.blurb) &&
+      roles.filter((r) => r.defaultInstructions === '').map((r) => r.id).join() === 'plain' && helperWords.length > 300 && helperWords !== tutorWords,
+      roles.map((r) => r.id + ':' + r.defaultInstructions.length));
+    check('a new bot starts with its own full words: Build on Lightning is off, the Helper role is picked, and the box holds the Helper default', await page.eval(
+      '!' + $('#bot-lightning-row') + '.hidden && !' + $('#bot-lightning') + '.checked && ' +
       textOf('#bot-lightning-row') + '.trim() === "Build on Lightning" && ' + textOf('#bot-lightning-hint') + '.includes("builder bot") && ' +
-      textOf('#bot-instructions-hint') + '.startsWith("Added after Lightning")'));
+      $('#bot-role') + '.value === "helper" && !' + $('#bot-role') + '.disabled && ' + textOf('#bot-role-blurb') + ' === ' + JSON.stringify(roleOf('helper').blurb) + ' && ' +
+      $('#bot-instructions') + '.value === ' + JSON.stringify(helperWords)));
+    check('its line says these are the Helper default, Reset to default is hidden, and the meter counts the words', await page.eval(
+      textOf('#bot-instructions-hint') + ' === "The default for the Helper role. It gets better when Aether does." && ' +
+      $('#bot-instructions-hint') + '.dataset.kind === "default" && ' + $('#bot-restore') + '.hidden && ' +
+      textOf('#bot-instructions-meter') + ' === ' + JSON.stringify(meterFor(helperWords)) + ' && ' + $('#bot-instructions-meter') + '.dataset.level === "ok"'),
+      await page.eval(textOf('#bot-instructions-meter')));
+    check('the editor lists the nine roles in order, each by name', await page.eval(
+      '[...document.querySelectorAll("#bot-role option")].map(o => o.value + ":" + o.textContent).join("|") === ' +
+      JSON.stringify(roles.map((r) => r.id + ':' + r.label).join('|'))));
+    check('and three levels for how much it decides alone: a labelled group of radio buttons, "Big stuff only" lit, the three stops written under it', await page.eval(
+      '(() => { const box = document.querySelector("#bot-autonomy"); const cards = [...box.querySelectorAll(".autonomy-card")];' +
+      ' return box.getAttribute("role") === "radiogroup" && box.getAttribute("aria-labelledby") === "bot-autonomy-title" && ' +
+      'cards.map(c => c.dataset.level + ":" + c.querySelector("strong").textContent).join("|") === "ask:Ask often|balanced:Big stuff only|full:Full" && ' +
+      'cards.every(c => c.tagName === "BUTTON" && c.type === "button" && c.getAttribute("role") === "radio" && c.querySelector(".autonomy-blurb").textContent.length > 20) && ' +
+      'cards.map(c => c.getAttribute("aria-checked")).join() === "false,true,false" && cards.map(c => c.tabIndex).join() === "-1,0,-1" && ' +
+      'document.querySelector("#bot-autonomy-stops").textContent.includes("never spends money, never deletes or overwrites your things, and never sends anything as you"); })()'));
+    await page.eval($('#bot-autonomy .autonomy-card[data-level="balanced"]') + '.focus()');
+    await page.key('ArrowRight', 'ArrowRight', 39);
+    check('the right arrow picks the next level and moves to it', await page.eval(
+      $('#bot-autonomy .autonomy-card.on') + '.dataset.level === "full" && document.activeElement.dataset.level === "full" && ' + count('#bot-autonomy .autonomy-card.on') + ' === 1'));
+    await page.key('Home', 'Home', 36);
+    check('Home picks the first, Ask often', await page.eval($('#bot-autonomy .autonomy-card.on') + '.dataset.level === "ask"'));
+    await page.click('#bot-autonomy .autonomy-card[data-level="balanced"]');
+    check('clicking a card picks it again', await page.eval(
+      $('#bot-autonomy .autonomy-card.on') + '.dataset.level === "balanced" && ' + $('#bot-autonomy .autonomy-card.on') + '.getAttribute("aria-checked") === "true"'));
+    await page.eval($('#bot-prompt') + '.scrollIntoView({ block: "start" })');
+    await page.layout('instructions, the default');
+    await page.shot('prompt-panel-top');
+    await page.eval($('#bot-instructions-meter') + '.scrollIntoView({ block: "end" })');
+    await page.shot('prompt-panel-box');
+    await page.eval('(() => { const s = ' + $('#bot-role') + '; s.value = "tutor"; s.dispatchEvent(new Event("change", { bubbles: true })); })()');
+    check('picking the Tutor role puts the Tutor default in the box, because the box still held the Helper default', await page.eval(
+      $('#bot-instructions') + '.value === ' + JSON.stringify(tutorWords) + ' && ' + textOf('#bot-role-blurb') + ' === ' + JSON.stringify(roleOf('tutor').blurb) + ' && ' +
+      textOf('#bot-instructions-hint') + ' === "The default for the Tutor role. It gets better when Aether does." && ' + $('#bot-restore') + '.hidden && ' +
+      textOf('#bot-instructions-meter') + ' === ' + JSON.stringify(meterFor(tutorWords))));
+    await page.type('#bot-instructions', 'My own words.');
+    check('typing words of your own changes the line, shows Reset to default and makes the meter follow, to the letter', await page.eval(
+      textOf('#bot-instructions-hint') + ' === "Your own words. Reset to default puts back the default for the Tutor role." && ' +
+      $('#bot-instructions-hint') + '.dataset.kind === "own" && !' + $('#bot-restore') + '.hidden && ' + textOf('#bot-restore') + ' === "Reset to default" && ' +
+      textOf('#bot-instructions-meter') + ' === "About 4 tokens · 13 of 20,000 characters"'), await page.eval(textOf('#bot-instructions-meter')));
+    await page.eval($('#bot-prompt') + '.scrollIntoView({ block: "start" })');
+    await page.shot('prompt-panel-own');
+    await page.eval('(() => { const s = ' + $('#bot-role') + '; s.value = "writer"; s.dispatchEvent(new Event("change", { bubbles: true })); })()');
+    check('a new role leaves words you wrote alone, and the line names the new role', await page.eval(
+      $('#bot-instructions') + '.value === "My own words." && ' +
+      textOf('#bot-instructions-hint') + ' === "Your own words. Reset to default puts back the default for the Writer role."'));
+    await page.click('#bot-restore');
+    check('Reset to default puts the Writer default back, hides itself, and leaves the cursor in the box', await page.eval(
+      $('#bot-instructions') + '.value === ' + JSON.stringify(writerWords) + ' && ' + $('#bot-restore') + '.hidden && ' +
+      'document.activeElement === ' + $('#bot-instructions') + ' && ' +
+      textOf('#bot-instructions-hint') + ' === "The default for the Writer role. It gets better when Aether does."'));
+    await page.eval('(() => { const s = ' + $('#bot-role') + '; s.value = "helper"; s.dispatchEvent(new Event("change", { bubbles: true })); })()');
+    check('and back to the Helper role, its default is in the box again', await page.eval($('#bot-instructions') + '.value === ' + JSON.stringify(helperWords)));
     await page.click('#bot-lightning');
-    check('switching it off changes the line above the instructions', await page.eval(
-      '!' + $('#bot-lightning') + '.checked && ' + textOf('#bot-instructions-hint') + '.startsWith("What this bot is told")'));
+    check('building on Lightning empties the box (Lightning\'s way of working is the base), locks the role and says why', await page.eval(
+      $('#bot-lightning') + '.checked && ' + $('#bot-instructions') + '.value === "" && ' + $('#bot-role') + '.disabled && ' +
+      textOf('#bot-role-blurb') + ' === "Lightning\'s way of working is used while Build on Lightning is on. Turn it off to pick a role." && ' +
+      textOf('#bot-instructions-hint') + ' === "Just Lightning\'s way of working, nothing added." && ' + $('#bot-restore') + '.hidden && ' +
+      $('#bot-instructions-meter') + '.dataset.level === "empty"'));
+    await page.type('#bot-instructions', 'Mine on top.');
+    check('words typed there are added after it, and the line says where they go', await page.eval(
+      textOf('#bot-instructions-hint') + ' === "Added after Lightning\'s way of working. Where they differ, these words win." && !' + $('#bot-restore') + '.hidden'));
     await page.click('#bot-lightning');
-    check('and switching it on puts that line back', await page.eval(
-      $('#bot-lightning') + '.checked && ' + textOf('#bot-instructions-hint') + '.startsWith("Added after Lightning")'));
+    check('switching it off keeps words you typed, and unlocks the role', await page.eval(
+      $('#bot-instructions') + '.value === "Mine on top." && !' + $('#bot-role') + '.disabled && !' + $('#bot-lightning') + '.checked && ' +
+      textOf('#bot-instructions-hint') + ' === "Your own words. Reset to default puts back the default for the Helper role."'));
+    await page.click('#bot-restore');
+    check('Reset to default puts the Helper default back', await page.eval($('#bot-instructions') + '.value === ' + JSON.stringify(helperWords)));
+    await page.click('#bot-lightning');
+    check('and switching Lightning on again empties the box, since it held just the default', await page.eval(
+      $('#bot-lightning') + '.checked && ' + $('#bot-instructions') + '.value === "" && ' +
+      textOf('#bot-instructions-hint') + ' === "Just Lightning\'s way of working, nothing added."'));
     check('a new bot is proactive: the switch is on, named, and says what it does', await page.eval(
       '!' + $('#bot-proactive-row') + '.hidden && ' + $('#bot-proactive') + '.checked && ' +
       textOf('#bot-proactive-row') + '.trim() === "Be proactive" && ' + $('#bot-proactive') + '.getAttribute("aria-describedby") === "bot-proactive-hint" && ' +
@@ -1210,6 +1443,9 @@ async function main() {
       marks.every((m) => m === marks[0]) && marks[0].length > 100, marks.map((m) => m.length));
     check('and the server kept the icon, the colour and both switches', await get('/api/state').then((s) =>
       s.bots[2].icon === 'rocket' && s.bots[2].color === 'rose' && s.bots[2].lightning === true && s.bots[2].proactive === true));
+    check('and its role, its level and its own words', await get('/api/state').then((s) =>
+      s.bots[2].role === 'helper' && s.bots[2].autonomy === 'balanced' && s.bots[2].instructions === 'Help me revise. Ask one question at a time.' &&
+      s.bots[2].defaultInstructions === ''));
     await ask(page, 'Quiz me on fractions');
     const sent = (await calls()).pop();  // this reply's request, taken before anything else is sent
     check('a finished reply leaves "Done" on the notch for a moment', await page.eval(notch() + ' === "Done"'));
@@ -1476,22 +1712,25 @@ async function main() {
     check('Lightning\'s instructions are shown and editable', await page.eval(
       $('#bot-instructions') + '.value.startsWith("You are Lightning") && ' + $('#bot-restore') + '.hidden && ' + $('#bot-delete') + '.hidden'));
     check('Lightning\'s editor has the bolt picked', await page.eval($('#bot-icons .icon-opt[aria-checked="true"]') + '.dataset.icon === "bolt"'));
-    check('Lightning has no "Build on Lightning" switch, it is the base, and its hint is the plain one', await page.eval(
-      $('#bot-lightning-row') + '.hidden && ' + $('#bot-lightning-hint') + '.hidden && ' +
-      textOf('#bot-instructions-hint') + '.startsWith("What this bot is told")'));
+    check('Lightning has no "Build on Lightning" switch, it is the base: always the builder, its role locked, and its line says these come with Aether', await page.eval(
+      $('#bot-lightning-row') + '.hidden && ' + $('#bot-lightning-hint') + '.hidden && ' + $('#bot-role') + '.value === "builder" && ' + $('#bot-role') + '.disabled && ' +
+      textOf('#bot-role-blurb') + ' === "Lightning is always the builder." && ' +
+      textOf('#bot-instructions-hint') + ' === "These are the instructions that come with Aether. They get better when Aether does."'));
     check('but Lightning can be proactive: its "Be proactive" switch is there, and on', await page.eval(
       '!' + $('#bot-proactive-row') + '.hidden && ' + $('#bot-proactive') + '.checked') &&
       (await get('/api/state')).bots[0].proactive === true);
     await page.shot('11-edit-lightning');
     await page.type('#bot-instructions', 'Just be brief.');
-    check('"Put back the original" appears once changed', await page.eval('!' + $('#bot-restore') + '.hidden'));
+    check('"Reset to default" appears once changed, and the line says the words are your own', await page.eval(
+      '!' + $('#bot-restore') + '.hidden && ' + textOf('#bot-restore') + ' === "Reset to default" && ' +
+      textOf('#bot-instructions-hint') + ' === "Your own words. Reset to default puts back the ones that come with Aether."'));
     await page.click('#bot-restore');
     check('and puts the original back', await page.eval(
       $('#bot-instructions') + '.value.startsWith("You are Lightning") && ' + $('#bot-restore') + '.hidden'));
     await page.click('#bot-save');
     await page.waitFor($('#bot-editor') + '.hidden');
-    check('an unchanged original is stored as "built-in", and Lightning never builds on itself', await get('/api/state').then((s) =>
-      s.bots[0].instructions === null && s.bots[0].lightning === false));
+    check('an unchanged original is stored as "built-in", and Lightning never builds on itself, and is the builder', await get('/api/state').then((s) =>
+      s.bots[0].instructions === null && s.bots[0].lightning === false && s.bots[0].role === 'builder'));
 
     // ---- rename, search
     await page.eval($('#chat-title') + '.dispatchEvent(new MouseEvent("dblclick", {bubbles: true}))');
@@ -1637,10 +1876,10 @@ async function main() {
       await page.type('#bot-name', 'Mine');
       await page.click('#bot-colors .swatch[data-color="amber"]');
       await page.click('#bot-icons .icon-opt[data-icon="bulb"]');
-      // both switches stay as a new bot starts them (on), so every companion that turns one off has to change it, and Undo has to put it back
+      // a new bot starts with "Build on Lightning" off and "Be proactive" on; Undo has to put both back after a companion changes them
       await fill('#bot-instructions', 'My own words.');
       await fill('#bot-starters', 'My first button');
-      const mine = formOf('Mine', 'amber', 'bulb', true, true, 'My own words.', 'My first button');
+      const mine = formOf('Mine', 'amber', 'bulb', false, true, 'My own words.', 'My first button');
       check('before a companion goes in, the form holds what was typed', (await page.eval(formNow)) === mine, await page.eval(formNow));
       await page.click('#bot-companion-list .companion[data-companion="study-buddy"]');
       const study = JSON.parse(await page.eval(formNow));
@@ -1655,8 +1894,9 @@ async function main() {
         $('#bot-preview .avatar') + '.className.includes("c-blue") && ' + $('#bot-preview .avatar svg') + '.innerHTML === ' +
         $('#bot-icons .icon-opt[data-icon="book"] svg') + '.innerHTML && ' + count('#bot-icons .icon-opt.on') + ' === 1 && ' + count('#bot-colors .swatch.on') + ' === 1'));
       check('the box counts its buttons: 4 of 4, and nothing is wrong', (await startersNow()) === '4 of 4|true||false');
-      check('without Lightning the line above the instructions says what the bot is told', await page.eval(
-        textOf('#bot-instructions-hint') + '.startsWith("What this bot is told")'));
+      check('Study Buddy is a Tutor, and without Lightning the line above its words says they are its own', await page.eval(
+        $('#bot-role') + '.value === "tutor" && !' + $('#bot-role') + '.disabled && ' +
+        textOf('#bot-instructions-hint') + ' === "Your own words. Reset to default puts back the default for the Tutor role."'));
       await page.layout('new bot editor, a companion chosen');
       await page.shot('companions-editor');
       await page.eval($('#bot-starters') + '.scrollIntoView({ block: "center" })');
@@ -1679,7 +1919,7 @@ async function main() {
         coach.starters.split('\n')[0] === 'Review this function for bugs:' && await page.eval(
         count('#bot-companion-list .companion.on') + ' === 1 && ' + pill('code-coach') + '.classList.contains("on") && ' +
         textOf('#bot-companion-said') + ' === "Filled in from Code Coach." && ' +
-        textOf('#bot-instructions-hint') + '.startsWith("Added after Lightning")'), coach);
+        textOf('#bot-instructions-hint') + '.startsWith("Added after Lightning") && ' + $('#bot-role') + '.value === "coder" && ' + $('#bot-role') + '.disabled'), coach);
       await page.click('#bot-companion-undo');
       const story = JSON.parse(await page.eval(formNow));
       check('Undo goes back one step, to Story Maker', story.name === 'Story Maker' && story.icon === 'pencil' && story.color === 'violet' &&
@@ -1698,6 +1938,8 @@ async function main() {
       await page.eval(pill('art-guide') + '.blur()');
       await page.click('#bot-companion-undo');
       check('and Undo works after it', (await page.eval(formNow)) === mine);
+      check('and Undo gave the role back too: a new bot is a Helper again, unlocked', await page.eval(
+        $('#bot-role') + '.value === "helper" && !' + $('#bot-role') + '.disabled'));
 
       // Undo keeps the last 20 steps: after 22 companions, 20 Undos reach the second one, and then there is no more Undo
       for (let at = 0; at < 22; at++) await page.click('#bot-companion-list .companion[data-companion="' + COMPANIONS[at % 12][0] + '"]');
@@ -1857,8 +2099,9 @@ async function main() {
       await page.click('#new-bot');
       await page.waitFor('!' + $('#bot-editor') + '.hidden');
       await sleep(450);
-      check('an editor opened after a companion was left unsaved starts empty: no name, no instructions, no starter buttons', await page.eval(
-        $('#bot-name') + '.value === "" && ' + $('#bot-instructions') + '.value === "" && ' + $('#bot-starters') + '.value === "" && ' +
+      check('an editor opened after a companion was left unsaved starts clean: no name, no starter buttons, the Helper default in the box and the Helper role', await page.eval(
+        $('#bot-name') + '.value === "" && ' + $('#bot-instructions') + '.value === ' + JSON.stringify(helperWords) + ' && ' + $('#bot-role') + '.value === "helper" && ' +
+        $('#bot-starters') + '.value === "" && ' +
         textOf('#bot-starters-count') + ' === "0 of 4" && ' + $('#bot-starters-problem') + '.hidden'));
       const rows = await page.eval('(() => { const card = document.querySelector("#bot-editor .modal-card").getBoundingClientRect();' +
         ' const pills = [...document.querySelectorAll("#bot-companion-list .companion")].map((p) => p.getBoundingClientRect());' +
@@ -2874,13 +3117,16 @@ async function main() {
       '!' + $('#bot-import') + '.hidden && ' + $('#bot-export') + '.hidden'));
     const botsBeforeShare = (await get('/api/state')).bots.length;
     await pickFile(JSON.stringify({ format: 'aether-bot', version: 1, bot: { name: 'Probe Shared Bot', color: 'violet',
-      icon: 'book', instructions: 'Be kind to the reader.', starters: ['Say hi'], proactive: false, lightning: false } }),
-      'Shared.aether-bot.json');
+      icon: 'book', instructions: 'Be kind to the reader.', starters: ['Say hi'], proactive: false, lightning: false,
+      role: 'tutor', autonomy: 'full' } }), 'Shared.aether-bot.json');
     await page.waitFor($('#bot-name') + '.value === "Probe Shared Bot"', 5000);
     check('the file fills in the name, colour, icon, instructions and starter buttons', await page.eval(
       $('#bot-instructions') + '.value === "Be kind to the reader." && ' + $('#bot-starters') + '.value === "Say hi" && ' +
       $('#bot-editor') + '.hidden === false && ' + textOf('#bot-companion-said') +
       '.includes("Filled in from the file Shared.aether-bot.json")'), await page.eval(textOf('#bot-companion-said')));
+    check('and its role and level are picked: Tutor, and Full lit', await page.eval(
+      $('#bot-role') + '.value === "tutor" && ' + $('#bot-autonomy .autonomy-card.on') + '.dataset.level === "full" && ' +
+      textOf('#bot-instructions-hint') + ' === "Your own words. Reset to default puts back the default for the Tutor role."'));
     check('the file is not saved until Save is pressed', (await get('/api/state')).bots.length === botsBeforeShare);
     await pickFile(JSON.stringify({ format: 'aether-bot', version: 1, bot: { name: 'Other', color: 'pink', icon: 'bolt',
       instructions: '', starters: [], proactive: false, lightning: false } }), 'Bad.aether-bot.json');
@@ -2888,12 +3134,19 @@ async function main() {
     check('a file with a colour Aether does not have is refused, and the form keeps what it had', await page.eval(
       textOf('#bot-msg') + ' === "The colour \\"pink\\" is not one Aether has." && ' + $('#bot-name') + '.value === "Probe Shared Bot"'),
       await page.eval(textOf('#bot-msg')));
+    await pickFile(JSON.stringify({ format: 'aether-bot', version: 1, bot: { name: 'Other', color: 'rose', icon: 'bolt',
+      instructions: '', starters: [], proactive: false, lightning: false, role: 'wizard' } }), 'Wizard.aether-bot.json');
+    await page.waitFor(textOf('#bot-msg') + ' === "The role \\"wizard\\" is not one Aether has."', 5000);
+    check('a file with a role Aether does not have is refused, and the form keeps its role and level', await page.eval(
+      $('#bot-name') + '.value === "Probe Shared Bot" && ' + $('#bot-role') + '.value === "tutor" && ' + $('#bot-autonomy .autonomy-card.on') + '.dataset.level === "full"'),
+      await page.eval(textOf('#bot-msg')));
     await page.click('#bot-save');
     await page.waitFor($('#bot-editor') + '.hidden');
     const savedShared = (await get('/api/state')).bots.find((b) => b.name === 'Probe Shared Bot');
     check('Save adds the imported bot, with its instructions and starter buttons', (await get('/api/state')).bots.length === botsBeforeShare + 1 &&
       !!savedShared && savedShared.instructions === 'Be kind to the reader.' && savedShared.starters.join() === 'Say hi',
       savedShared);
+    check('and its role and level', !!savedShared && savedShared.role === 'tutor' && savedShared.autonomy === 'full', savedShared);
     await page.click('#panel-edit');
     await page.waitFor('!' + $('#bot-editor') + '.hidden');
     check('a saved bot of your own can be exported, and cannot be imported over', await page.eval(
@@ -2906,6 +3159,7 @@ async function main() {
     const shared = JSON.parse(exported);
     check('the export holds the bot\'s own words and no key, chat, note or team', shared.format === 'aether-bot' &&
       shared.version === 1 && shared.bot.name === 'Probe Shared Bot' && shared.bot.instructions === 'Be kind to the reader.' &&
+      shared.bot.role === 'tutor' && shared.bot.autonomy === 'full' &&
       !/sk-ant|apiKey|"chats"|"memory"|"consoleAgent"|"teams"|"teamId"/.test(exported), exported.slice(0, 200));
     await page.click('#bot-editor [data-close]');
     await page.waitFor($('#bot-editor') + '.hidden');
@@ -3367,6 +3621,69 @@ async function main() {
     check('the notch goes back to normal when the download ends', await page.eval(
       $('#notch') + '.dataset.mode !== "local" && ' + count('#local-list .cat.installed') + ' >= 1'));
 
+    // ---- Claude's limit: a model on this PC carries on while it lasts (the probe turned the switch off at the start)
+    await page.click('#btn-settings');
+    await page.click('#tab-local');
+    await page.waitFor(textOf('#fallbackNote') + '.length > 0', 6000);
+    check('Local AI has the switch for carrying on when Claude\'s limit is reached, and the line says it is off', await page.eval(
+      '!' + $('#fallbackOn') + '.checked && ' + textOf('#fallbackNote') + ' === ' + JSON.stringify(FALLBACK_OFF)),
+      await page.eval(textOf('#fallbackNote')));
+    await page.click('#fallbackOn');
+    await page.waitFor($('#fallbackOn') + '.checked && ' + textOf('#fallbackNote') + ' === ' + JSON.stringify(FALLBACK_READY), 6000).catch(() => {});
+    check('switching it on is saved, and the line names the model that would carry on', (await get('/api/fallback')).on === true && await page.eval(
+      $('#fallbackOn') + '.checked && ' + textOf('#fallbackNote') + ' === ' + JSON.stringify(FALLBACK_READY)), await page.eval(textOf('#fallbackNote')));
+    await page.layout('settings, local AI, carry on');
+    await page.shot('15b-carry-on');
+    await page.escape();
+    await page.click('#new-chat');
+    await page.waitFor($('#empty') + '.hidden === false');
+    const claudeBefore = (await calls()).length;
+    await ask(page, '[error-rate] carry on please');
+    await page.waitFor(lastReply + '.querySelector(".fell-back")', 6000).catch(() => {});
+    check('Claude was too busy: the model on this PC wrote the reply, with no error box and a line that says who answered', await page.eval(
+      lastReply + '.textContent.includes("You said: [error-rate] carry on please") && !' + lastReply + '.querySelector(".error-box") && ' +
+      lastReply + '.querySelector(".fell-back").textContent === ' + JSON.stringify(FELL_BACK_RATE)),
+      await page.eval(lastReply + '.textContent'));
+    check('Claude was asked three times (two retries) and then left alone', (await calls()).length - claudeBefore === 3, (await calls()).length - claudeBefore);
+    const fellChat = (await get('/api/chats')).chats[0].id;
+    const fell = await jobReply(fellChat);
+    check('the reply keeps who wrote it', fell.fellBack && fell.fellBack.model === 'qwen3:4b' && fell.fellBack.why === 'rate' && !fell.error, fell);
+    await page.shot('15c-fell-back');
+    const restingBefore = (await calls()).length;
+    await ask(page, '[error-rate] and again');
+    check('while Claude rests, the next reply goes straight to the model on this PC without asking Claude', (await calls()).length === restingBefore && await page.eval(
+      lastReply + '.textContent.includes("You said: [error-rate] and again") && !!' + lastReply + '.querySelector(".fell-back")'),
+      (await calls()).length - restingBefore);
+    await page.click('#btn-settings');
+    await page.click('#tab-local');
+    await page.waitFor(textOf('#fallbackNote') + ' === ' + JSON.stringify(FALLBACK_COOLING), 8000).catch(() => {});
+    check('Settings says Claude\'s limit was reached and the model is answering for now', await page.eval(
+      textOf('#fallbackNote') + ' === ' + JSON.stringify(FALLBACK_COOLING)), await page.eval(textOf('#fallbackNote')));
+    await page.shot('15d-carry-on-now');
+    await page.click('#fallbackOn');
+    await page.waitFor('!' + $('#fallbackOn') + '.checked && ' + textOf('#fallbackNote') + ' === ' + JSON.stringify(FALLBACK_OFF), 6000).catch(() => {});
+    check('switching it off is saved, and the line says so', (await get('/api/fallback')).on === false && await page.eval(
+      '!' + $('#fallbackOn') + '.checked && ' + textOf('#fallbackNote') + ' === ' + JSON.stringify(FALLBACK_OFF)));
+    await page.escape();
+    await ask(page, '[error-rate] now it is off');
+    await page.waitFor(lastReply + '.querySelectorAll(".err-hint").length === 1', 6000).catch(() => {});
+    check('with it off, the limit shows its error and says how to turn the model on', await page.eval(
+      lastReply + '.querySelector(".err-kind").textContent === "Rate limit" && !' + lastReply + '.querySelector(".fell-back") && ' +
+      lastReply + '.querySelector(".err-hint").textContent === ' + JSON.stringify(LIMIT_HINT)), await page.eval(lastReply + '.textContent'));
+    await page.shot('15e-limit-off');
+    await page.click('#new-chat');
+    await page.waitFor($('#empty') + '.hidden === false');
+    await page.click('.chat-item[data-id="' + fellChat + '"]');
+    await page.waitFor(count('#thread .msg.assistant') + ' === 3', 8000).catch(() => {});
+    check('opened again, the two replies the model on this PC wrote still say so', await page.eval(
+      count('#thread .fell-back') + ' === 2 && ' + count('#thread .error-box') + ' === 1'));
+    await page.click('#btn-settings');
+    await page.click('#tab-local');
+    await page.click('#fallbackOn'); // on again for the rest of the checks
+    await page.waitFor($('#fallbackOn') + '.checked', 6000).catch(() => {});
+    await page.escape();
+    check('no errors in the page during the limit checks', page.errors.length === 0, page.errors);
+
     // A chat on the local model.
     await page.click('#new-chat');
     await page.waitFor($('#empty') + '.hidden === false');
@@ -3410,6 +3727,11 @@ async function main() {
     await page.waitFor('!' + $('#bot-editor') + '.hidden');
     await page.layout('420 wide bot editor');
     await page.shot('21-phone-editor');
+    await page.eval($('#bot-prompt') + '.scrollIntoView({ block: "start" })');
+    await page.layout('420 wide instructions');
+    await page.shot('21b-phone-prompt');
+    await page.eval($('#bot-instructions-meter') + '.scrollIntoView({ block: "end" })');
+    await page.shot('21c-phone-box');
     await page.escape();
     await page.size(1280, 820);
 

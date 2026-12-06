@@ -15,7 +15,10 @@
 #include "config.h"
 #include "json.h"
 #include "notify.h"
+#include "proactive.h"
+#include "prompts.h"
 #include "store.h"
+#include "todos.h"
 #include "tests.h"
 #include "turn.h"
 #include "upstream.h"
@@ -284,6 +287,172 @@ static void check_console_and_local(Store& store) {
     CHECK(off.message == "Ollama is not running.");
 }
 
+// True when the text holds the part.
+static bool has_part(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+
+// True when both parts are in the text and the first comes before the second.
+static bool in_order(const std::string& text, const std::string& first, const std::string& second) {
+    const size_t a = text.find(first);
+    const size_t b = text.find(second);
+    return a != std::string::npos && b != std::string::npos && a < b;
+}
+
+// The Console agent's briefing a bot's turn would send, or "" when it is not a Console turn.
+static std::string briefing_of(const Turn& turn) { return turn.console ? turn.console_agent.briefing : std::string(); }
+
+// What a bot is told before a chat: the words it follows (its own, else the default of its role), then the proactive
+// rules, then the rules of its autonomy level, and the to-do rules last. A teammate and a Console briefing carry the
+// level too.
+static void check_prompts_in_turn(Store& store) {
+    ActiveStreams active;
+    int64_t clock = 1000;
+    Notifier notifier;
+    const TurnOptions options = options_for(clock, notifier);
+    const auto start = [&](const std::string& bot_id) {
+        const std::string chat = make_chat(store, bot_id);
+        return start_only(store, active, kWithKey, kLocalReady, chat, body_of("{\"text\": \"hi\"}"), options);
+    };
+    const auto make = [&](const std::string& name, bool lightning, Json instructions, const std::string& role,
+                          const std::string& autonomy) {
+        return store.create_bot(name, "aqua", "robot", config::kDefaultModel, lightning, true, std::move(instructions),
+                                Json::array(), role, autonomy).get_str("id");
+    };
+    const std::string proactive = proactive_instructions(Json());
+    const std::string todo_rules = "To-do list: this chat has a to-do list";
+    const std::string big_stuff = "Autonomy: Big stuff only.\n";
+    const std::string ask_often = "Autonomy: Ask often.\n";
+    const std::string full_rules = "Autonomy: Full.\n";
+
+    // No words of its own: the default of its role, whole and first, then the proactive rules, then the level, and the
+    // to-do rules last. The level is said once.
+    const std::string helper = make("Helper", false, Json(), "helper", "");
+    const std::string helper_text = start(helper).request.get_str("system");
+    CHECK(helper_text.rfind(role_default("helper"), 0) == 0);
+    CHECK(in_order(helper_text, role_default("helper"), proactive));
+    CHECK(in_order(helper_text, proactive, big_stuff));
+    CHECK(in_order(helper_text, big_stuff, todo_rules));
+    CHECK(helper_text.find("Autonomy:", helper_text.find(big_stuff) + 1) == std::string::npos);
+
+    // Its own words win over its role's default, and each level says its own thing and no other.
+    const std::string asker = make("Asker", false, Json("Own words."), "coder", "ask");
+    const std::string ask_text = start(asker).request.get_str("system");
+    CHECK(ask_text.rfind("Own words.\n\n", 0) == 0);
+    CHECK(!has_part(ask_text, role_default("coder")));
+    CHECK(has_part(ask_text, ask_often));
+    CHECK(!has_part(ask_text, "Autonomy: Big stuff only.") && !has_part(ask_text, "Autonomy: Full."));
+    const std::string doer = make("Doer", false, Json(), "coder", "full");
+    const std::string full_text = start(doer).request.get_str("system");
+    CHECK(full_text.rfind(role_default("coder"), 0) == 0);
+    CHECK(has_part(full_text, full_rules));
+    CHECK(!has_part(full_text, "Autonomy: Ask often.") && !has_part(full_text, "Autonomy: Big stuff only."));
+
+    // The three stops are in every chat, at every level, and with the proactive rules switched off.
+    store.update_bot(doer, [](Json& saved) { saved.set("proactive", false); });
+    for (const std::string& id : {helper, asker, doer}) {
+        const std::string text = start(id).request.get_str("system");
+        CHECK(has_part(text, "never spend money"));
+        CHECK(has_part(text, "never delete or overwrite anything that belongs to the person"));
+        CHECK(has_part(text, "never send anything as the person"));
+    }
+    const std::string quiet_text = start(doer).request.get_str("system");
+    CHECK(!has_part(quiet_text, proactive));  // switched off
+    CHECK(has_part(quiet_text, full_rules));  // the level stays
+
+    // The web rules go only on a reply that has the search tool: after the level, before the to-do rules, and not with
+    // Search off or on a model that runs on this PC.
+    const std::string web = web_instructions();
+    const auto start_with = [&](const std::string& bot_id, const std::string& extra) {
+        const std::string chat = make_chat(store, bot_id);
+        return start_only(store, active, kWithKey, kLocalReady, chat, body_of("{\"text\": \"hi\"" + extra + "}"), options);
+    };
+    const std::string searching = start_with(helper, ", \"search\": true").request.get_str("system");
+    CHECK(has_part(searching, web));
+    CHECK(in_order(searching, big_stuff, web));
+    CHECK(in_order(searching, web, todo_rules));
+    CHECK(!has_part(start_with(helper, ", \"search\": false").request.get_str("system"), "Web work:"));
+    CHECK(!has_part(start_with(helper, "").request.get_str("system"), "Web work:"));
+    const std::string local_chat = make_chat(store, helper, "local:qwen3:4b");
+    const Turn local_turn = start_only(store, active, kWithKey, kLocalReady, local_chat,
+                                       body_of("{\"text\": \"hi\", \"search\": true}"), options);
+    CHECK(local_turn.local && !has_part(local_turn.request.get_str("system"), "Web work:"));
+
+    // A bot built on Lightning has Lightning's text, then who it is, as before, and then the level. No role default.
+    const std::string pal = make("Pal", true, Json(), "coder", "");
+    const std::string pal_text = start(pal).request.get_str("system");
+    CHECK(in_order(pal_text, "You are Lightning", "You are called \"Pal\", not Lightning"));
+    CHECK(in_order(pal_text, "You are called \"Pal\", not Lightning", big_stuff));
+    CHECK(!has_part(pal_text, role_default("coder")));
+
+    // Plain Claude has no words at all: the proactive rules come first, then the level.
+    const std::string plain = start(config::kClaudeBotId).request.get_str("system");
+    CHECK(plain.rfind(proactive, 0) == 0);
+    CHECK(plain.find(big_stuff) == proactive.size() + 2);
+
+    // A teammate answers for its lead with its own words and its own level, then the line that it answers for the lead.
+    const std::string lead = make("Boss", false, Json(), "lead", "balanced");
+    const std::string mate = make("Mia", false, Json(), "tutor", "ask");
+    const std::string team = store.create_team("Crew", {lead, mate}).get_str("id");
+    const std::string team_chat = store.create_chat(lead, config::kDefaultModel, team).get_str("id");
+    const Turn team_turn =
+        start_only(store, active, kWithKey, kLocalReady, team_chat, body_of("{\"text\": \"hi\"}"), options);
+    CHECK(team_turn.teammates.size() == 1);
+    if (team_turn.teammates.size() == 1) {
+        const std::string& mate_text = team_turn.teammates[0].system;
+        CHECK(mate_text.rfind(role_default("tutor"), 0) == 0);
+        CHECK(in_order(mate_text, role_default("tutor"), ask_often));
+        CHECK(in_order(mate_text, ask_often, "You answer for Boss in the team Crew."));
+        CHECK(!has_part(mate_text, big_stuff));  // the teammate's level, not the lead's
+    }
+    // The lead has its own level, and its team block lists each teammate by the first line of its words, its role.
+    const std::string lead_text = team_turn.request.get_str("system");
+    CHECK(lead_text.rfind(role_default("lead"), 0) == 0);
+    CHECK(in_order(lead_text, big_stuff, "The team is \"Crew\". You lead it."));
+    CHECK(in_order(lead_text, "- Mia: You are a tutor:", todo_rules));
+
+    // The Console briefing carries the bot's words (its role's default too), the level and the three stops.
+    const std::string remote = make("Remote", false, Json(), "writer", "full");
+    store.update_bot(remote, [](Json& saved) {
+        Json console = Json::object();
+        console.set("on", true);
+        console.set("agentId", "agent_abc");
+        console.set("environmentId", "env_abc");
+        console.set("agentName", "Lightning");
+        saved.set("consoleAgent", console);
+    });
+    const std::string remote_briefing = briefing_of(start(remote));
+    CHECK(!remote_briefing.empty());
+    CHECK(in_order(remote_briefing, role_default("writer"), "Rules this bot follows:"));
+    CHECK(in_order(remote_briefing, "Rules this bot follows:", full_rules));
+    CHECK(has_part(remote_briefing, "never spend money"));
+    CHECK(!has_part(remote_briefing, big_stuff));
+
+    // Lightning is the agent itself: its own shipped text is not told back to it, but its level is.
+    const std::string shipped = default_instructions(store.find_bot(config::kLightningBotId).value(), "");
+    CHECK(has_part(shipped, "You are Lightning"));
+    store.update_bot(config::kLightningBotId, [](Json& saved) {
+        Json console = Json::object();
+        console.set("on", true);
+        console.set("agentId", "agent_abc");
+        console.set("environmentId", "env_abc");
+        console.set("agentName", "Lightning");
+        saved.set("consoleAgent", console);
+    });
+    const std::string lightning_chat = make_chat(store, config::kLightningBotId);
+    const Turn lightning_turn = start_turn(store, active, kWithKey, kLocalReady, shipped, lightning_chat,
+                                           body_of("{\"text\": \"hi\"}"), options);
+    active.remove(lightning_chat, lightning_turn.cancel);
+    store.update_bot(config::kLightningBotId, [](Json& saved) {
+        Json console = Json::object();
+        console.set("on", false);
+        saved.set("consoleAgent", console);
+    });
+    const std::string lightning_briefing = briefing_of(lightning_turn);
+    CHECK(!lightning_briefing.empty());
+    CHECK(has_part(lightning_briefing, big_stuff));
+    CHECK(!has_part(lightning_briefing, "You are Lightning"));
+    CHECK(!has_part(lightning_briefing, "The person gave this bot these instructions."));
+}
+
 static void check_work_parsing(Store& store) {
     const std::string bot = make_bot(store);
     ActiveStreams active;
@@ -359,6 +528,9 @@ static void check_filters(Store& store) {
         CHECK(reply.at("next").items()[0].str() == "Show me an example");
         CHECK(reply.at("todosChanged").boolean());
         CHECK(reply.get_str("id") == turn.assistant_id);
+        // A plain answer is not a run: it does not say which pass it is, nor that "the bot says it is finished"
+        CHECK(reply.find("pass") == nullptr);
+        CHECK(reply.find("ended") == nullptr);
     }
     CHECK(of_kind(events, "done").size() == 1);
     CHECK(!active.contains(chat));
@@ -402,6 +574,12 @@ static void check_tools(Store& store) {
         CHECK(stored[1].at("tools").size() == 1);
         CHECK(stored[2].at("hidden").boolean());
         CHECK(stored[2].get_str("kind") == "tools");
+        // A run that used a tool says which pass each reply is; it ended because it was done, which every answer is, so
+        // no reply says so
+        CHECK(stored[1].at("pass").integer() == 1);
+        CHECK(stored[3].at("pass").integer() == 2);
+        CHECK(stored[1].find("ended") == nullptr);
+        CHECK(stored[3].find("ended") == nullptr);
     }
 
     // Tools off: the block is cut out and refused, and the reply is a single pass
@@ -423,6 +601,12 @@ static void check_tools(Store& store) {
         CHECK(refused[0].get_str("summary") == "Tools are off here.");
     }
     CHECK(of_kind(refused_events, "auto").empty());
+    const std::vector<Json> refused_stored = messages_of(store, quiet_chat);
+    CHECK(refused_stored.size() == 2);
+    if (refused_stored.size() == 2) {
+        CHECK(refused_stored[1].find("pass") == nullptr);
+        CHECK(refused_stored[1].find("ended") == nullptr);
+    }
 
     // Tools only, no timer: six rounds of results, then the wrap-up pass with tools off
     const std::string loop_chat = make_chat(store, bot);
@@ -449,6 +633,19 @@ static void check_tools(Store& store) {
         CHECK(loop_tools[6].get_str("summary") == "Tools are off here.");
     }
     CHECK(of_kind(loop_events, "done").size() == 1);
+    const std::vector<Json> loop_stored = messages_of(store, loop_chat);
+    CHECK(!loop_stored.empty() && loop_stored.back().get_str("role") == "assistant");
+    if (!loop_stored.empty()) {
+        const Json& last = loop_stored.back();
+        CHECK(last.at("pass").integer() == 7);
+        const Json* ended = last.find("ended");
+        CHECK(ended != nullptr);
+        if (ended != nullptr) {
+            CHECK(ended->get_str("reason") == "tools");
+            CHECK(!ended->get_str("text").empty());
+            CHECK(ended->find("timed") == nullptr);  // out of rounds is not a timed job's end
+        }
+    }
 }
 
 static void check_timed_runs(Store& store) {
@@ -479,6 +676,7 @@ static void check_timed_runs(Store& store) {
     CHECK(idle_outcome.at("ended").boolean());
     const std::vector<Json> idle_stored = messages_of(store, idle_chat);
     CHECK(!idle_stored.empty() && idle_stored.back().at("ended").get_str("reason") == "idle");
+    CHECK(!idle_stored.empty() && idle_stored.back().at("ended").at("timed").boolean());
 
     // The bot says it is done: the run ends after one pass, and the person is told
     const std::string done_chat = make_chat(store, bot);
@@ -496,6 +694,14 @@ static void check_timed_runs(Store& store) {
     CHECK(done_outcome.get_str("reason") == "finished");
     CHECK(done_outcome.get_str("summary") == "Draft is written");
     CHECK(done_outcome.at("passes").integer() == 1);
+    // The reply a timed run finished with says so, and that the run was timed: that is what makes it a finished job
+    const std::vector<Json> done_stored = messages_of(store, done_chat);
+    CHECK(done_stored.size() == 2);
+    if (done_stored.size() == 2) {
+        CHECK(done_stored[1].at("pass").integer() == 1);
+        CHECK(done_stored[1].at("ended").get_str("reason") == "finished");
+        CHECK(done_stored[1].at("ended").at("timed").boolean());
+    }
     bool told = false;
     const Json done_notices = notifier.since(done_before);
     for (const Json& item : done_notices.at("items").items()) {
@@ -539,6 +745,8 @@ static void check_timed_runs(Store& store) {
         CHECK(time_stored[2].get_str("kind") == "timer");
         CHECK(time_stored[4].get_str("kind") == "final");
         CHECK(time_stored[5].at("ended").get_str("reason") == "time");
+        CHECK(time_stored[5].at("ended").at("timed").boolean());
+        CHECK(time_stored[1].find("ended") == nullptr);  // only the last reply of a run says how it ended
     }
 }
 
@@ -1263,6 +1471,65 @@ static void check_think_in_runs(Store& store) {
     }
 }
 
+// Claude's usage limit: when a model on this PC carries on, the page is told before the first word, and the saved reply
+// keeps which model wrote it and which limit it was. A reply Claude wrote has no such note, and a reply that was a local
+// model's from the start is not given the way to report one.
+static void check_fallback_note(Store& store) {
+    const std::string bot = make_bot(store);
+    ActiveStreams active;
+    int64_t clock = 1000;
+    Notifier notifier;
+    const TurnOptions options = options_for(clock, notifier);
+    std::vector<bool> hook_given;
+    Reports reports;
+    reports.act = [&hook_given](int number, const Reports::Say& say, Usage& usage) {
+        hook_given.push_back(static_cast<bool>(usage.on_fallback));
+        if (number == 0 && usage.on_fallback) usage.on_fallback("qwen3:4b", "credits");
+        say(number == 0 ? "From the model on this PC." : "From Claude.");
+    };
+    const Streamer stream = reporting(reports);
+
+    const std::string chat = make_chat(store, bot);
+    const Turn first = start_turn(store, active, kWithKey, kLocalReady, "", chat, body_of("{\"text\": \"hello\"}"), options);
+    const std::vector<Json> events = run_collect(store, active, stream, first, options);
+    const std::vector<Json> notes = of_kind(events, "fallback");
+    CHECK(notes.size() == 1);
+    if (notes.size() == 1) {
+        CHECK(notes[0].get_str("model") == "qwen3:4b" && notes[0].get_str("why") == "credits");
+    }
+    CHECK(first_of(events, "fallback") >= 0 && first_of(events, "fallback") < first_of(events, "delta"));
+    CHECK(spoken(events) == "From the model on this PC.");
+    CHECK(of_kind(events, "done").size() == 1 && of_kind(events, "error").empty());
+    std::vector<Json> stored = messages_of(store, chat);
+    CHECK(stored.size() == 2);
+    if (stored.size() == 2) {
+        const Json* fell = stored[1].find("fellBack");
+        CHECK(fell != nullptr);
+        if (fell) CHECK(fell->get_str("model") == "qwen3:4b" && fell->get_str("why") == "credits");
+        CHECK(stored[1].get_str("text") == "From the model on this PC.");
+    }
+
+    // The next reply is Claude's: no note, and none saved.
+    const Turn second = start_turn(store, active, kWithKey, kLocalReady, "", chat, body_of("{\"text\": \"again\"}"), options);
+    const std::vector<Json> again = run_collect(store, active, stream, second, options);
+    CHECK(of_kind(again, "fallback").empty());
+    CHECK(spoken(again) == "From Claude.");
+    stored = messages_of(store, chat);
+    CHECK(stored.size() == 4);
+    if (stored.size() == 4) CHECK(stored[3].find("fellBack") == nullptr);
+
+    // A reply that a local model was chosen for has nothing to fall back from.
+    const std::string local_chat = make_chat(store, bot, "local:qwen3:4b");
+    const Turn local = start_turn(store, active, kNoKey, kLocalReady, "", local_chat, body_of("{\"text\": \"hi\"}"), options);
+    CHECK(local.local);
+    const std::vector<Json> local_events = run_collect(store, active, stream, local, options);
+    CHECK(of_kind(local_events, "fallback").empty());
+    CHECK(hook_given.size() == 3 && hook_given[0] && hook_given[1] && !hook_given[2]);
+    const std::vector<Json> local_stored = messages_of(store, local_chat);
+    CHECK(local_stored.size() == 2);
+    if (local_stored.size() == 2) CHECK(local_stored[1].find("fellBack") == nullptr);
+}
+
 void test_engine() {
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / ("aether-test-engine-" + new_id());
     std::filesystem::create_directories(dir);
@@ -1271,6 +1538,7 @@ void test_engine() {
         check_validation(store);
         check_busy_and_intro(store);
         check_console_and_local(store);
+        check_prompts_in_turn(store);
         check_work_parsing(store);
         check_filters(store);
         check_tools(store);
@@ -1284,6 +1552,7 @@ void test_engine() {
         check_think_and_search_unavailable(store);
         check_think_and_search_team(store);
         check_think_in_runs(store);
+        check_fallback_note(store);
     }
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);

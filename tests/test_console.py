@@ -328,13 +328,23 @@ class AllBotsTests(unittest.TestCase):
         _, calls = self.say(chat, "three")
         self.assertEqual(self.posts(calls)[0]["briefings"], [])
 
-    def test_lightning_with_nothing_to_add_is_not_briefed(self):
+    def test_lightning_is_briefed_with_only_its_rules(self):
+        """Lightning is the agent's own prompt, so it is never told who it is or given words of its own. With the
+        proactive rules off, the only thing it is briefed with is the autonomy rules every bot follows."""
         self.switch_on()
         status, view = self.app.call("POST", "/api/bots/%s/update" % ("0" * 31 + "1"), {"proactive": False})
         self.assertEqual(status, 200, view)
         chat = new_chat(self.app, "0" * 31 + "1")
         _, calls = self.say(chat, "hello")
-        self.assertEqual((self.posts(calls)[0]["texts"], self.posts(calls)[0]["briefings"]), (["hello"], []))
+        post = self.posts(calls)[0]
+        self.assertEqual(post["texts"], ["hello"])
+        self.assertEqual(len(post["briefings"]), 1)
+        briefing = post["briefings"][0]
+        self.assertIn("Autonomy: Big stuff only.", briefing)
+        self.assertIn("never spend money", briefing)
+        self.assertNotIn("Answer as", briefing)
+        self.assertNotIn("The person gave this bot these instructions", briefing)
+        self.assertNotIn("<next>", briefing)  # the proactive rules are off, so they are not in it
 
     def test_a_bot_with_its_own_agent_keeps_it(self):
         self.switch_on()

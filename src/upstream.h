@@ -37,6 +37,9 @@ struct Usage {
     std::function<void(const std::string&)> on_thought;            // a piece of the thinking summary
     std::function<void(const std::string&)> on_search;             // the words of one web search the model made
     std::function<void(const std::vector<Source>&)> on_sources;    // pages a search found, or the answer cites
+    // Claude's usage limit was reached and a model on this PC (its Ollama tag) writes the reply instead; kind is "rate"
+    // or "credits" (see fallback.h). Called before the first word.
+    std::function<void(const std::string& tag, const std::string& kind)> on_fallback;
 };
 
 struct ApiEndpoint {

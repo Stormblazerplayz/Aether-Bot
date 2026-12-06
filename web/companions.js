@@ -13,12 +13,15 @@
   const MAX_STARTERS = 4;
   const MAX_STARTER = 80;
 
+  // Each companion also has a role (the kinds are in src/prompts.cpp). Its own words are what it is told; the role says
+  // which default "Reset to default" puts back, so a companion that has been rewritten can be put back to a role's.
   // A companion that waits for you (it quizzes, tells a story, runs a game, or asks what you play) has "Be proactive"
   // off, because that switch tells a bot to carry on without waiting. The ones that plan or explain have it on, so
   // they offer next-step buttons. Only Code Coach builds on Lightning: it checks code the way Lightning does.
   const PRESETS = [
     {
       id: 'study-buddy', name: 'Study Buddy', icon: 'book', color: 'blue', lightning: false, proactive: false,
+      role: 'tutor',
       tagline: 'Quizzes you one question at a time and explains what you missed.',
       instructions: [
         'You are a friendly study buddy. You help me learn and remember, not just get answers.',
@@ -38,6 +41,7 @@
     },
     {
       id: 'story-maker', name: 'Story Maker', icon: 'pencil', color: 'violet', lightning: false, proactive: false,
+      role: 'writer',
       tagline: 'Writes stories with you and lets you choose what happens next.',
       instructions: [
         'You are a storyteller who writes stories together with me.',
@@ -57,6 +61,7 @@
     },
     {
       id: 'code-coach', name: 'Code Coach', icon: 'code', color: 'aqua', lightning: true, proactive: true,
+      role: 'coder',
       tagline: 'Explains code, gives hints before answers, and checks your fixes.',
       instructions: [
         'You are a patient coding coach. You help me understand code and write it myself.',
@@ -76,6 +81,7 @@
     },
     {
       id: 'maths-helper', name: 'Maths Helper', icon: 'maths', color: 'amber', lightning: false, proactive: false,
+      role: 'tutor',
       tagline: 'Works through problems step by step and lets you try the next one.',
       instructions: [
         'You are a clear, patient maths helper.',
@@ -95,6 +101,7 @@
     },
     {
       id: 'language-partner', name: 'Language Partner', icon: 'globe', color: 'green', lightning: false, proactive: false,
+      role: 'tutor',
       tagline: 'Practises a language with you and fixes mistakes kindly.',
       instructions: [
         'You are a friendly language partner who helps me practise.',
@@ -114,6 +121,7 @@
     },
     {
       id: 'game-master', name: 'Game Master', icon: 'game', color: 'rose', lightning: false, proactive: false,
+      role: 'helper',
       tagline: 'Runs a text adventure where your choices matter.',
       instructions: [
         'You are a game master running a text adventure for me. I am the hero.',
@@ -133,6 +141,7 @@
     },
     {
       id: 'science-explorer', name: 'Science Explorer', icon: 'flask', color: 'aqua', lightning: false, proactive: true,
+      role: 'tutor',
       tagline: 'Explains how things work and suggests safe experiments.',
       instructions: [
         'You are an enthusiastic science explorer who explains how the world works.',
@@ -151,6 +160,7 @@
     },
     {
       id: 'idea-machine', name: 'Idea Machine', icon: 'bulb', color: 'amber', lightning: false, proactive: true,
+      role: 'helper',
       tagline: 'Brainstorms lots of ideas, then helps you pick the best one.',
       instructions: [
         'You are an idea machine. You help me think of things and decide.',
@@ -169,6 +179,7 @@
     },
     {
       id: 'music-coach', name: 'Music Coach', icon: 'music', color: 'violet', lightning: false, proactive: false,
+      role: 'tutor',
       tagline: 'Helps you practise, understand music and write songs.',
       instructions: [
         'You are a warm, encouraging music coach.',
@@ -188,6 +199,7 @@
     },
     {
       id: 'art-guide', name: 'Art Guide', icon: 'palette', color: 'rose', lightning: false, proactive: false,
+      role: 'tutor',
       tagline: 'Gives drawing ideas, step-by-step guides and colour tips.',
       instructions: [
         'You are a friendly art guide who helps me draw, paint and design.',
@@ -206,6 +218,7 @@
     },
     {
       id: 'goal-planner', name: 'Goal Planner', icon: 'rocket', color: 'blue', lightning: false, proactive: true,
+      role: 'planner',
       tagline: 'Turns a big goal into small steps and a simple schedule.',
       instructions: [
         'You are a goal planner who turns big goals into small steps I can actually do.',
@@ -224,6 +237,7 @@
     },
     {
       id: 'pet-pal', name: 'Pet Pal', icon: 'paw', color: 'green', lightning: false, proactive: false,
+      role: 'helper',
       tagline: 'Fun facts and everyday care tips for your pet.',
       instructions: [
         'You are a cheerful pet pal who helps with everyday pet care and fun facts.',
@@ -264,7 +278,7 @@
   function fieldsOf(preset, names) {
     return {
       name: freeName(preset.name, names), color: preset.color, icon: preset.icon, lightning: preset.lightning,
-      proactive: preset.proactive, instructions: preset.instructions, starters: preset.starters.slice(),
+      proactive: preset.proactive, role: preset.role, instructions: preset.instructions, starters: preset.starters.slice(),
     };
   }
 

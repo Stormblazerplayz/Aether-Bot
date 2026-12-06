@@ -993,6 +993,76 @@ static void test_todo_json() {
     CHECK(ends_with(rules, "The list right now:\n- [ ] Draw\n- [x] Paint"));
 }
 
+// A task the bot cannot go on with is marked "[!]": it is read, kept, written back and counted, and it is never also done.
+static void test_todo_blocked() {
+    const TodoList list = parse_todo_block(
+        "- [x] Draw the board\n- [!] Pick the final logo (needs your choice)\n- [ ] Paint it\n"
+        "- [!] ~~Old idea~~\n  * [!]   Spaces are fine  \n- [x] [!] Both marks\n- [!]\n",
+        {});
+    CHECK(list.size() == 6);  // the last line, "- [!]", has no words, so it is not a task
+    CHECK(list[0].text == "Draw the board" && list[0].done && !list[0].blocked);
+    CHECK(list[1].text == "Pick the final logo (needs your choice)" && !list[1].done && list[1].blocked);
+    CHECK(list[2].text == "Paint it" && !list[2].done && !list[2].blocked);
+    CHECK(list[3].text == "Old idea" && list[3].done && !list[3].blocked);  // crossed out means done, never blocked too
+    CHECK(list[4].text == "Spaces are fine" && !list[4].done && list[4].blocked);
+    // "[x] [!]": the first box is the mark, and the rest is the task's words. It is done, so it is not blocked.
+    CHECK(list[5].text == "[!] Both marks" && list[5].done && !list[5].blocked);
+
+    // The lines the bot is shown, and the same list read back.
+    TodoList three = {{"11111111111111111111111111111111", "Draw", false, false},
+                      {"22222222222222222222222222222222", "Pick a logo", false, true},
+                      {"33333333333333333333333333333333", "Paint", true, false}};
+    CHECK(todo_lines(three) == "- [ ] Draw\n- [!] Pick a logo\n- [x] Paint\n");
+    const TodoList back = parse_todo_block(todo_lines(three), three);
+    CHECK(back.size() == 3 && back[1].blocked && !back[0].blocked && !back[2].blocked);
+    CHECK(back[1].id == three[1].id);  // the id stays while the words stay
+    // A task unblocked by the bot keeps its id too.
+    const TodoList unblocked = parse_todo_block("- [ ] Pick a logo\n", three);
+    CHECK(unblocked.size() == 1 && !unblocked[0].blocked && unblocked[0].id == three[1].id);
+
+    // The file and the page: "blocked": true shows only on a blocked task, and a done task is never blocked.
+    const Json written = todos_to_json(three);
+    CHECK(written.items()[0].find("blocked") == nullptr);
+    CHECK(written.items()[1].at("blocked").boolean() && written.items()[1].find("blocked")->is_bool());
+    CHECK(written.items()[2].find("blocked") == nullptr);
+    const TodoList read = todos_from_json(written);
+    CHECK(read.size() == 3 && read[1].blocked && !read[0].blocked && !read[2].blocked);
+    const TodoList both_flags = todos_from_json(parse(R"([{"text":"x","done":true,"blocked":true},{"text":"y","blocked":true}])"));
+    CHECK(both_flags.size() == 2 && both_flags[0].done && !both_flags[0].blocked && both_flags[1].blocked);
+    TodoList sent;
+    std::string problem;
+    CHECK(todos_from_page(parse(R"([{"text":"a","done":false,"blocked":true},{"text":"b","done":false}])"), sent, problem));
+    CHECK(sent.size() == 2 && sent[0].blocked && !sent[1].blocked);
+    CHECK(!todos_from_page(parse(R"([{"text":"a","done":false,"blocked":"yes"}])"), sent, problem));
+    CHECK(problem == "Each task needs text and a done flag.");
+
+    // read_list_line: the old form still works for <next> buttons, and the new one says "blocked".
+    std::string text;
+    bool done = true;
+    bool blocked = false;
+    CHECK(read_list_line("- [!] Wait for the key", 160, text, done, blocked) && text == "Wait for the key" && !done && blocked);
+    CHECK(read_list_line("- [ ] Plain", 160, text, done, blocked) && text == "Plain" && !done && !blocked);
+    CHECK(read_list_line("- [!] Wait for the key", 160, text, done) && text == "Wait for the key" && !done);
+
+    // How a list stands.
+    const TodoStats stats = todo_stats(three);
+    CHECK(stats.total == 3 && stats.done == 1 && stats.blocked == 1);
+    CHECK(stats.next == "Draw" && stats.first_blocked == "Pick a logo");
+    const TodoStats none = todo_stats({});
+    CHECK(none.total == 0 && none.done == 0 && none.blocked == 0 && none.next.empty() && none.first_blocked.empty());
+    const TodoStats only_blocked = todo_stats({three[1]});
+    CHECK(only_blocked.total == 1 && only_blocked.next.empty() && only_blocked.first_blocked == "Pick a logo");
+    const TodoStats all_done = todo_stats({three[2]});
+    CHECK(all_done.done == 1 && all_done.next.empty() && all_done.blocked == 0);
+
+    // What every bot is told about the marks.
+    const std::string rules = todo_instructions(three);
+    CHECK(rules.find("Mark a task [!] instead of [ ]") != std::string::npos);
+    CHECK(rules.find("write the plan as the list before you start the first step") != std::string::npos);
+    CHECK(rules.find("carry on with the first one instead of starting over") != std::string::npos);
+    CHECK(ends_with(rules, "The list right now:\n- [ ] Draw\n- [!] Pick a logo\n- [x] Paint"));
+}
+
 // ---------------------------------------------------------------- cutting blocks out of a stream
 
 struct Cut {
@@ -1261,6 +1331,8 @@ static void test_proactive() {
     CHECK(rules.rfind("Be proactive:", 0) == 0);
     CHECK(rules.find("<next>\n- Show me an example\n- Make it harder\n</next>") != std::string::npos);
     CHECK(rules.find("<todos>") != std::string::npos);  // it says where the block goes relative to the other one
+    CHECK(rules.find("- Notice problems: if you spot a mistake, a risk or something that will not work") != std::string::npos);
+    CHECK(rules.find("offer the fix, as one of the next steps when it fits.") != std::string::npos);
     CHECK(rules.find('\r') == std::string::npos);
     CHECK(!rules.empty() && rules.back() != '\n');
     CHECK(rules.size() < 1700);  // small models on this PC read it on every turn
@@ -1653,6 +1725,7 @@ int main() {
     test_checksums_and_exes();
     test_todo_blocks();
     test_todo_json();
+    test_todo_blocked();
     test_tag_filter();
     test_both_filters();
     test_proactive();
@@ -1672,6 +1745,8 @@ int main() {
     test_team();
     test_skills();
     test_routines();
+    test_prompts();
+    test_fallback();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

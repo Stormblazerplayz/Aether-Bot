@@ -24,6 +24,29 @@ test('the limits here are the limits of the engine', () => {
   assert.equal(C.MAX_STARTER, number('kMaxStarterChars'));
 });
 
+// The roles the engine has (src/prompts.cpp), read from its own list so the two cannot drift apart.
+const prompts = fs.readFileSync(path.join(ROOT, 'src', 'prompts.cpp'), 'utf8');
+const roleIds = () => {
+  const body = /const std::vector<Role>& roles\(\) \{([\s\S]*?)\n\}/.exec(prompts)[1];
+  return [...body.matchAll(/\{"([a-z]+)", "/g)].map((m) => m[1]);
+};
+
+test('every companion has a role the engine has, and fills it into the form', () => {
+  const roles = roleIds();
+  assert.deepEqual(roles, ['helper', 'builder', 'coder', 'researcher', 'writer', 'tutor', 'planner', 'lead', 'plain']);
+  for (const p of C.PRESETS) {
+    assert.ok(roles.includes(p.role), p.id + ' has the role "' + p.role + '"');
+    assert.notEqual(p.role, 'lead', p.id + ': a companion is not a team lead');
+    assert.notEqual(p.role, 'plain', p.id + ': a companion has words of its own, so it is not plain');
+    assert.equal(C.fieldsOf(p, []).role, p.role, p.id + ' passes its role to the form');
+  }
+  // the roles are chosen to fit: a coach that checks code is a coder, a planner plans
+  assert.equal(C.byId('code-coach').role, 'coder');
+  assert.equal(C.byId('goal-planner').role, 'planner');
+  assert.equal(C.byId('story-maker').role, 'writer');
+  assert.equal(C.byId('study-buddy').role, 'tutor');
+});
+
 test('there are twelve companions, each with its own id and its own name', () => {
   assert.equal(C.PRESETS.length, 12);
   const ids = C.PRESETS.map((p) => p.id);
@@ -112,7 +135,9 @@ test('freeName gives the name, or the name with the next free number', () => {
 test('fieldsOf gives what the editor fills in, as copies', () => {
   const preset = C.byId('code-coach');
   const fields = C.fieldsOf(preset, ['Code Coach']);
-  assert.deepEqual(Object.keys(fields).sort(), ['color', 'icon', 'instructions', 'lightning', 'name', 'proactive', 'starters']);
+  assert.deepEqual(Object.keys(fields).sort(), ['color', 'icon', 'instructions', 'lightning', 'name', 'proactive', 'role', 'starters']);
+  assert.equal(fields.role, 'coder');
+  assert.equal('autonomy' in fields, false, 'a companion leaves how much a bot decides alone to the person');
   assert.equal(fields.name, 'Code Coach 2');
   assert.equal(fields.icon, 'code');
   assert.equal(fields.color, 'aqua');

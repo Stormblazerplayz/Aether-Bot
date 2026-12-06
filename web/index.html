@@ -336,6 +336,13 @@
         <span id="local-engine" class="chip-state">Checking</span>
       </div>
       <p class="muted">Runs models on your own PC through Ollama. Nothing you type leaves it, and no key is needed.</p>
+      <div class="fallback-card">
+        <label class="tick" for="fallbackOn">
+          <input id="fallbackOn" type="checkbox" aria-describedby="fallbackNote">
+          <span>Keep going on this PC when Claude's limit is reached</span>
+        </label>
+        <p id="fallbackNote" class="muted small" role="status" aria-live="polite"></p>
+      </div>
       <div id="local-box" class="local-box" hidden>
         <p id="local-text" class="muted"></p>
         <div class="field-row">
@@ -566,17 +573,26 @@
       <h3 class="pick-title">Icon</h3>
       <div id="bot-icons" class="icon-grid" role="radiogroup" aria-label="Icon"></div>
     </section>
-    <section class="modal-sec">
+    <section id="bot-prompt" class="modal-sec" aria-labelledby="bot-prompt-title">
       <div class="sec-head">
-        <h3>Instructions</h3>
-        <button id="bot-restore" class="act" type="button" hidden>Put back the original</button>
+        <h3 id="bot-prompt-title">Instructions</h3>
+        <button id="bot-restore" class="act" type="button" hidden>Reset to default</button>
+      </div>
+      <div class="role-row">
+        <label class="field" for="bot-role">Role <select id="bot-role" aria-describedby="bot-role-blurb"></select></label>
+        <p id="bot-role-blurb" class="muted small"></p>
       </div>
       <label id="bot-lightning-row" class="tick"><input id="bot-lightning" type="checkbox" aria-describedby="bot-lightning-hint"><span>Build on Lightning</span></label>
       <p id="bot-lightning-hint" class="muted small tick-hint">Lightning is the builder bot. With this on, this bot works the way Lightning does, and the words below go on top.</p>
       <label id="bot-proactive-row" class="tick"><input id="bot-proactive" type="checkbox" aria-describedby="bot-proactive-hint"><span>Be proactive</span></label>
       <p id="bot-proactive-hint" class="muted small tick-hint">The bot does the whole job, chooses sensible defaults and tells you what it chose, and adds buttons under its replies for what to do next.</p>
-      <p id="bot-instructions-hint" class="muted small">What this bot is told before every chat. Empty means plain Claude.</p>
-      <textarea id="bot-instructions" rows="10" maxlength="20000" placeholder="For example: You help me revise for tests. Ask me one question at a time."></textarea>
+      <h3 id="bot-autonomy-title" class="pick-title">How much it decides on its own</h3>
+      <div id="bot-autonomy" class="autonomy" role="radiogroup" aria-labelledby="bot-autonomy-title" aria-describedby="bot-autonomy-stops"></div>
+      <p id="bot-autonomy-stops" class="muted small">At every level it never spends money, never deletes or overwrites your things, and never sends anything as you. It stops and tells you instead.</p>
+      <h3 class="pick-title">What it is told</h3>
+      <p id="bot-instructions-hint" class="muted small"></p>
+      <textarea id="bot-instructions" rows="14" maxlength="20000" aria-label="What this bot is told before every chat" aria-describedby="bot-instructions-hint bot-instructions-meter" placeholder="For example: You help me revise for tests. Ask me one question at a time."></textarea>
+      <p id="bot-instructions-meter" class="prompt-meter muted small" data-level="empty"></p>
     </section>
     <section class="modal-sec">
       <div class="sec-head">
@@ -734,6 +750,8 @@
 <script src="/static/share.js"></script>
 <script src="/static/skills.js"></script>
 <script src="/static/routines.js"></script>
+<script src="/static/prompts.js"></script>
+<script src="/static/jobs.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

@@ -59,6 +59,11 @@ public:
     ConsoleDefault console_default() const;
     bool update_console_default(const Json& patch, ConsoleDefault& result, std::string& problem);
 
+    // Whether a reply goes on with a model on this PC when Claude's usage limit is reached (see fallback.h). On, unless
+    // the person turned it off. The patch is {"on": true or false}; false, with the reason, when it is anything else.
+    bool limit_fallback() const;
+    bool update_limit_fallback(const Json& patch, bool& result, std::string& problem);
+
 private:
     std::filesystem::path file_;
     mutable std::mutex lock_;

@@ -21,16 +21,19 @@ Markers in the last user message choose the behaviour:
   [search-many] eight searches, sixteen pages (and a few that are not safe to link), then an answer that cites one
   [search-hold] text, a search and its pages, then waits until release() before the answer (for Stop while searching)
   [utf8]        multi-byte characters split across network chunks
-  [error-X]     X = auth, forbidden, model, rate, large, bad, server, overloaded
+  [error-X]     X = auth, forbidden, model, rate, credits, spend, large, bad, server, overloaded
   [flaky]       529 the first time, then a normal reply
   [midstream]   starts a reply, then sends an error event
+  [midstream-limit] starts a reply, then says the rate limit is reached (words are already out, so nothing takes over)
   [drop]        starts a reply, then cuts the connection
   [max-tokens]  stops with stop_reason max_tokens
   [refusal]     stop_reason refusal and no text
   [todos]       a reply that ends with a <todos> block (to-do list), in 5-character pieces
   [todos-split] the same, one character at a time
   [todos-more]  a second list: keeps one task, changes the rest
+  [todos-done]  a list with every task ticked, and a short summary of what was made (a finished job)
   [todos-clear] an empty <todos> block
+  [todos-blocked] a list with a task marked [!]: the bot cannot go on with it until the person gives it something
   [todos-open]  a block that is never closed
   [todos-mid]   text, a block, then more text
   [todos-only]  a reply that is nothing but a block
@@ -88,6 +91,7 @@ as its next message. A task with no [mate-...] marker is answered in one message
   [team-quiet]  [mate-quiet]: she writes a file without a word, then sends an empty message
   [team-hold]   [mate-write] and [hold]: Ada's first message waits until release() (for Stop in the middle of a task)
   [team-fail]   [mate-write] and [error-bad]: Ada's request is refused, so she cannot answer
+  [team-limit]  Ada's request meets Claude's rate limit ([error-rate]): a model on this PC may answer for her
 
 Lightning's console agent uses the Managed Agents routes on the same address: GET /v1/agents and /v1/environments,
 POST /v1/sessions, POST /v1/sessions/{id}/events and GET /v1/sessions/{id}/events/stream. A turn streams the way the
@@ -174,6 +178,11 @@ TODO_MID = "Before.\n<todos>\n- [ ] Middle task\n</todos>\nAfter."
 TODO_ONLY = "<todos>\n- [ ] Only task\n</todos>"
 TODO_INLINE = "Use the <todos> tag to keep a list, like <todos>this</todos> in a sentence."
 TODO_CLEAR = "Cleared.\n<todos></todos>"
+TODO_DONE = "All done. The board is drawn and the rules are in.\n\n<todos>\n- [x] Draw the board\n- [x] Pick a colour\n- [x] Read the rules\n</todos>"
+TODO_BLOCKED = (
+    "I need one thing from you.\n<todos>\n- [x] Draw the board\n- [!] Pick the final logo (needs your choice)\n"
+    "- [ ] Paint it\n</todos>"
+)
 
 NEXT_TEXT = "Here is an answer.\n\n<next>\n- Show me an example\n- Make it harder\n- Explain it simply\n</next>"
 NEXT_THEN_TODOS = (
@@ -243,6 +252,10 @@ ERRORS = {
     "forbidden": (403, "permission_error", "no access"),
     "model": (404, "not_found_error", "model: not found"),
     "rate": (429, "rate_limit_error", "slow down"),
+    "credits": (400, "invalid_request_error", "Your credit balance is too low to access the Anthropic API. Please go to "
+                                              "Plans & Billing to upgrade or purchase credits."),
+    "spend": (400, "invalid_request_error", "You have reached your specified API usage limits. You will regain access "
+                                            "on 2026-01-01 at 00:00 UTC."),
     "large": (413, "request_too_large", "too large"),
     "bad": (400, "invalid_request_error", "messages: something is wrong"),
     "server": (500, "api_error", "internal"),
@@ -323,7 +336,7 @@ TEAM_TASK = "[team-task]"
 TEAM_ANSWER = "The sum is 42, checked twice."
 TEAM_FINAL = "The team is done. Ada's part is in."
 TEAM_CUT = "0123456789" * 500  # 5000 characters: the app keeps the first 4000 and adds " [cut]"
-TEAM_LEAD = re.compile(r"\[team-(ada|cy|lena|four|six|cut|edge|over|zed|site|two|pair|loop|bad|quiet|hold|fail)\]")
+TEAM_LEAD = re.compile(r"\[team-(ada|cy|lena|four|six|cut|edge|over|zed|site|two|pair|loop|bad|quiet|hold|fail|limit)\]")
 # A task handed to a teammate reads "<Lead> hands you this task:" and then the task. A teammate with the file tools is
 # asked again after each of its tool blocks, so its request can hold several messages.
 HANDED = re.compile(r"^[^\n]{1,40} hands you this task:\n\n")
@@ -405,6 +418,7 @@ TEAM_PASSES = {
     "quiet": [[("Ada", TEAM_TASK + " [mate-quiet] Write one file.")]],
     "hold": [[("Ada", TEAM_TASK + " [mate-write] [hold] Make the page.")]],
     "fail": [[("Ada", TEAM_TASK + " [mate-write] [error-bad] Make the page.")]],
+    "limit": [[("Ada", TEAM_JOB + " [error-rate]")]],
 }
 
 
@@ -660,6 +674,12 @@ class FakeAnthropic:
             raw(b"")
             handler.wfile.write(b"0\r\n\r\n")
             return
+        if "[midstream-limit]" in newest:
+            delta("Partial before the limit. ", index)
+            event("error", {"type": "error", "error": {"type": "rate_limit_error", "message": "slow down"}})
+            raw(b"")
+            handler.wfile.write(b"0\r\n\r\n")
+            return
         if "[next-midstream]" in newest:
             for i in range(0, len(NEXT_TEXT), 5):
                 delta(NEXT_TEXT[i : i + 5], index)
@@ -739,6 +759,10 @@ class FakeAnthropic:
             pieces = list(TODO_TEXT)
         elif "[todos-more]" in newest:
             pieces = [TODO_MORE[i : i + 5] for i in range(0, len(TODO_MORE), 5)]
+        elif "[todos-done]" in newest:
+            pieces = [TODO_DONE[i : i + 5] for i in range(0, len(TODO_DONE), 5)]
+        elif "[todos-blocked]" in newest:
+            pieces = [TODO_BLOCKED[i : i + 5] for i in range(0, len(TODO_BLOCKED), 5)]
         elif "[todos-clear]" in newest:
             pieces = [TODO_CLEAR[i : i + 5] for i in range(0, len(TODO_CLEAR), 5)]
         elif "[todos-open]" in newest:

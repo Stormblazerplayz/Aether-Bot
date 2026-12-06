@@ -142,6 +142,15 @@ std::string rtrim(std::string_view s) {
 
 std::string trim(std::string_view s) { return rtrim(s.substr(skip_leading_space(s))); }
 
+std::string unix_newlines(std::string_view text) {
+    std::string out;
+    out.reserve(text.size());
+    for (char c : text) {
+        if (c != '\r') out += c;
+    }
+    return out;
+}
+
 std::string collapse_spaces(std::string_view s) {
     std::string out;
     bool pending = false;

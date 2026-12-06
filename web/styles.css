@@ -273,6 +273,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
   font-size: 11px; font-weight: 750; line-height: 1; color: #07060f; background: var(--grad); border-radius: 999px;
   box-shadow: 0 2px 8px var(--glow); animation: pop 0.35s var(--spring);
 }
+.badge.waiting { background: var(--amber); box-shadow: 0 2px 8px rgba(255, 207, 112, 0.5); }
 .todo-btn.on { color: var(--ink); border-color: var(--edge); background: var(--tint); }
 
 /* the dynamic notch */
@@ -354,6 +355,9 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .notch-todos li.done .tick-dot svg { width: 10px; height: 10px; stroke: #07060f; stroke-width: 3.2; }
 .notch-todos li:not(.done) .tick-dot svg { display: none; }
 .notch-todos li.more { color: var(--muted); }
+.notch-todos li.waiting .tick-dot { border-color: var(--amber); color: var(--amber); font-size: 10px; font-weight: 800; line-height: 1; }
+.notch-todos li.waiting .tick-dot::after { content: '!'; }
+.notch-todos li.waiting .tick-dot svg { display: none; }
 .notch-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .notch-btn { padding: 7px 14px; font-size: 13px; font-weight: 700; color: #07060f; background: var(--grad); border: 0; border-radius: 999px; }
 .notch-btn.ghost { color: var(--ink); background: rgba(255, 255, 255, 0.1); }
@@ -449,6 +453,45 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .md .al-center { text-align: center; }
 .md .al-right { text-align: right; }
 .reply-note { font-size: 13px; color: var(--amber); }
+/* "Here's what you got": the card under the reply a job ended with */
+.job-card {
+  align-self: flex-start; width: min(100%, 460px); min-width: 0; margin-top: 4px; padding: 12px 14px 12px; border-radius: 18px;
+  border: 1px solid var(--edge); background: linear-gradient(160deg, var(--tint), rgba(255, 255, 255, 0.03));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07); animation: rise 0.32s var(--ease) both;
+}
+.job-card-title { font-size: 12px; font-weight: 700; letter-spacing: 0.6px; text-transform: uppercase; color: var(--a1); }
+.job-card-list { display: grid; gap: 5px; margin: 9px 0 0; padding: 0; list-style: none; font-size: 13.5px; color: var(--ink2); }
+.job-card-list li { display: flex; align-items: flex-start; gap: 9px; min-width: 0; }
+.job-card-list .mark { flex: 0 0 auto; width: 15px; height: 15px; margin-top: 3px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.4); box-sizing: border-box; }
+.job-card-list li.done .mark { background: var(--grad); border-color: transparent; box-shadow: inset 0 0 0 3px transparent; position: relative; }
+.job-card-list li.done .mark::after { content: ""; position: absolute; left: 4.5px; top: 2px; width: 4px; height: 7px; border-right: 2px solid #07060f; border-bottom: 2px solid #07060f; transform: rotate(40deg); }
+.job-card-list li.waiting .mark { border-color: var(--amber); }
+.job-card-list li:not(.done):not(.waiting) .job-card-text { color: var(--muted); }
+.job-card-text { min-width: 0; overflow-wrap: anywhere; }
+.job-card-tag { flex: 0 0 auto; padding: 0 8px; font-size: 11.5px; line-height: 1.6; color: var(--amber); border: 1px solid rgba(255, 207, 112, 0.35); border-radius: 999px; }
+.job-card-list li.more { color: var(--muted); padding-left: 24px; }
+.job-card-count { margin-top: 8px; font-size: 12.5px; color: var(--muted); }
+.job-card-ask { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.job-card-q { min-width: 0; font-size: 13.5px; color: var(--ink); overflow-wrap: anywhere; }
+.job-card-thumbs { display: flex; gap: 6px; }
+.thumb {
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 13px 5px 10px; font-size: 13px; color: var(--ink2); border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line);
+  transition: transform 0.2s var(--spring), color 0.2s, background 0.2s, border-color 0.2s;
+}
+.thumb svg { width: 16px; height: 16px; }
+.thumb:hover:not(:disabled) { color: var(--ink); background: var(--tint); border-color: var(--edge); transform: translateY(-1px); }
+.thumb:active:not(:disabled) { transform: scale(0.97); }
+.thumb:disabled { opacity: 0.5; cursor: default; }
+.thumb.up[aria-pressed="true"] { color: var(--green); border-color: rgba(111, 240, 168, 0.5); background: rgba(111, 240, 168, 0.12); }
+.thumb.down[aria-pressed="true"] { color: var(--amber); border-color: rgba(255, 207, 112, 0.5); background: rgba(255, 207, 112, 0.1); }
+/* the line above a reply that a model on this PC wrote because Claude's limit was reached */
+.fell-back {
+  align-self: flex-start; display: inline-flex; align-items: center; gap: 7px; max-width: 100%; min-width: 0; margin-bottom: 6px;
+  padding: 3px 12px 3px 9px; font-size: 12px; line-height: 1.4; color: var(--ink2); border-radius: 999px;
+  border: 1px solid rgba(255, 207, 112, 0.32); background: rgba(255, 207, 112, 0.07); overflow-wrap: anywhere;
+}
+.fell-back svg { width: 14px; height: 14px; color: var(--amber); }
 .todo-line {
   align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; margin-top: 2px; padding: 5px 13px 5px 10px;
   font-size: 13px; color: var(--ink2); background: var(--tint); border: 1px solid var(--edge); border-radius: 999px;
@@ -697,6 +740,18 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .todo-text:focus { background: rgba(255, 255, 255, 0.06); }
 .todo-text:focus-visible { box-shadow: 0 0 0 2px color-mix(in srgb, var(--a1) 60%, transparent); padding: 1px 5px; }
 .todo-item.done .todo-text { color: var(--muted); text-decoration: line-through; text-decoration-color: rgba(255, 255, 255, 0.35); }
+/* a task that waits for you: the bot has gone on with the rest and says what it needs */
+.todo-item.waiting { flex-wrap: wrap; border-color: rgba(255, 207, 112, 0.28); background: rgba(255, 207, 112, 0.07); }
+.todo-item.waiting .todo-check { border-color: var(--amber); }
+.todo-waitrow { flex: 1 1 100%; order: 3; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin: 0 0 0 32px; min-width: 0; }
+.todo-wait { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 650; color: var(--amber); }
+.todo-wait svg { width: 14px; height: 14px; flex-shrink: 0; stroke: currentColor; fill: none; stroke-width: 2.4; stroke-linecap: round; }
+.todo-free {
+  padding: 3px 11px; font-size: 12px; font-weight: 650; color: var(--ink); cursor: pointer;
+  background: rgba(255, 207, 112, 0.14); border: 1px solid rgba(255, 207, 112, 0.4); border-radius: 999px; transition: background 0.2s var(--ease), transform 0.2s var(--ease);
+}
+.todo-free:hover { background: rgba(255, 207, 112, 0.26); transform: translateY(-1px); }
+.todo-free:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
 .todo-del { width: 24px; height: 24px; padding: 0; display: grid; place-items: center; opacity: 0; background: transparent; border: 0; border-radius: 8px; color: var(--muted); }
 .todo-del svg { width: 15px; height: 15px; }
 .todo-item:hover .todo-del, .todo-item:focus-within .todo-del { opacity: 1; }
@@ -712,7 +767,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .todo-form input:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--a1) 60%, transparent); }
 .todo-form input:disabled, .todo-form .btn:disabled { opacity: 0.5; }
 .todo-foot { display: flex; justify-content: space-between; }
-.todo-panel.locked .todo-check, .todo-panel.locked .todo-del { pointer-events: none; opacity: 0.45; }
+.todo-panel.locked .todo-check, .todo-panel.locked .todo-del, .todo-panel.locked .todo-free { pointer-events: none; opacity: 0.45; }
 
 /* tooltips for the rail */
 .tip {
@@ -854,8 +909,43 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 /* the "Build on Lightning" switch sits right under the Instructions heading, its hint lined up with its label */
 #bot-editor .tick { margin: 8px 0 0; font-size: 13.5px; color: var(--ink); font-weight: 600; }
 #bot-editor .modal-sec .tick-hint { margin: 2px 0 8px 24px; }
-/* the line about the instructions box starts a new group, so it does not read as part of the switch above it */
-#bot-editor #bot-proactive-hint + #bot-instructions-hint { margin-top: 16px; }
+/* the role of a bot: its list sits beside what the role is for, and drops under it in a narrow window */
+.role-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 4px 14px; margin: 8px 0 4px; }
+.role-row > label.field { flex: 0 0 auto; min-width: 0; }
+.role-row > label.field select { min-width: 190px; }
+.role-row > p { flex: 1 1 220px; min-width: 0; margin: 0; padding-bottom: 12px; overflow-wrap: anywhere; }
+/* how much a bot decides alone: three cards, one of them on. The line under them is always there, because the three
+   stops hold at every level. */
+.autonomy { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.autonomy-card {
+  display: grid; align-content: start; gap: 4px; min-width: 0; padding: 10px 12px; text-align: left; border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line); color: var(--ink2);
+  transition: transform 0.2s var(--spring), border-color 0.2s, background 0.2s;
+}
+.autonomy-name { font-size: 13.5px; color: var(--ink); overflow-wrap: anywhere; }
+.autonomy-blurb { font-size: 12.5px; line-height: 1.4; overflow-wrap: anywhere; }
+.autonomy-card:hover { transform: translateY(-2px); border-color: var(--edge); background: rgba(255, 255, 255, 0.08); }
+.autonomy-card.on { border-color: var(--ink); background: rgba(255, 255, 255, 0.13); box-shadow: inset 0 0 0 1px var(--edge); }
+.autonomy-card.on .autonomy-blurb { color: var(--ink2); }
+.autonomy-card:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+#bot-autonomy-stops { margin-top: 8px; }
+@media (max-width: 560px) { .autonomy { grid-template-columns: minmax(0, 1fr); } }
+/* the words a bot is told: a roomy box, the line above it says whose words they are, the meter under it says how big */
+#bot-instructions { min-height: 220px; font-size: 14px; line-height: 1.5; }
+#bot-instructions-hint[data-kind="own"] { color: var(--ink2); }
+.prompt-meter { margin: 6px 0 0; font-variant-numeric: tabular-nums; }
+.prompt-meter[data-level="long"] { color: var(--amber); }
+.prompt-meter[data-level="near"], .prompt-meter[data-level="full"] { color: #ffb3c4; font-weight: 650; }
+/* Reset to default is a button you should see, so it is outlined (Forget all, the other button in this window, is pink) */
+#bot-restore { color: var(--ink); border-color: var(--line); }
+/* on a phone the editor's buttons make tidy rows: the extras (Delete, Export, Import) on top, then Cancel and Save, each
+   as wide as its cell, with a message from the editor (a problem with the name, say) across the full width between */
+@media (max-width: 560px) {
+  #bot-editor .modal-foot { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  #bot-editor .modal-foot .note { grid-column: 1 / -1; margin: 0; }
+  #bot-editor .modal-foot .note:empty { display: none; }
+  #bot-import { grid-column: 1 / -1; }
+}
 /* the Bot tools pane: each text field starts a new group under the switches, and its hint sits right under it */
 #toolsSettings > .field { margin-top: 16px; }
 #toolsTestWarn { margin: 6px 0 0; }
@@ -991,6 +1081,9 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .chip-state { padding: 3px 10px; font-size: 12px; font-weight: 650; border-radius: 999px; border: 1px solid var(--line); color: var(--ink2); }
 .chip-state.on { color: var(--green); border-color: rgba(111, 240, 168, 0.4); background: rgba(111, 240, 168, 0.08); }
 .chip-state.off { color: var(--amber); border-color: rgba(255, 207, 112, 0.4); background: rgba(255, 207, 112, 0.08); }
+.fallback-card { margin-top: 12px; padding: 4px 14px 12px; border-radius: 18px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.04); }
+.fallback-card .tick { margin-top: 10px; font-size: 13.5px; color: var(--ink); font-weight: 600; }
+.fallback-card p { margin: 4px 0 0 24px; }
 .local-box { margin-top: 12px; padding: 12px 14px 14px; border-radius: 18px; border: 1px solid rgba(255, 207, 112, 0.3); background: rgba(255, 207, 112, 0.06); }
 .local-box p { margin: 0; }
 .ram { margin-top: 14px; padding: 12px 14px; border-radius: 18px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.04); }

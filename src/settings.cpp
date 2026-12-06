@@ -216,4 +216,34 @@ bool Settings::update_console_default(const Json& patch, ConsoleDefault& result,
     return true;
 }
 
+bool Settings::limit_fallback() const {
+    std::lock_guard<std::mutex> guard(lock_);
+    std::string text;
+    Json file;
+    if (!read_file(file_, text) || !Json::parse(text, file)) return true;
+    const Json& on = file.at("limitFallback");
+    return on.is_bool() ? on.boolean() : true;
+}
+
+bool Settings::update_limit_fallback(const Json& patch, bool& result, std::string& problem) {
+    const Json* on = patch.is_object() ? patch.find("on") : nullptr;
+    if (!on || !on->is_bool()) {
+        problem = "Say whether to carry on with a model on this PC (\"on\": true or false).";
+        return false;
+    }
+    std::lock_guard<std::mutex> guard(lock_);
+    std::string text;
+    Json file;
+    if (!read_file(file_, text) || !Json::parse(text, file) || !file.is_object()) file = Json::object();
+    file.set("limitFallback", on->boolean());
+    try {
+        write_file_atomic(file_, file.dump());
+    } catch (const std::exception&) {
+        problem = "The settings could not be saved on this PC.";
+        return false;
+    }
+    result = on->boolean();
+    return true;
+}
+
 }  // namespace aether

@@ -48,7 +48,9 @@ std::string source_host(std::string_view url);
 // A safe bot name: printable characters, single spaces, at most 40. Empty if nothing is left.
 std::string clean_bot_name(std::string_view raw);
 
-// A bot's own instructions: what it was given, or (for Lightning) its built-in text. Empty if it has none.
+// A bot's own instructions: the text it was given, or, when it has none saved (null), its default (prompts.h): the
+// text the app ships for Lightning, or the default of the bot's role. A bot built on Lightning and the plain role have
+// no default text, and a bot whose instructions were emptied on purpose ("") has none either. Trimmed.
 std::string bot_instructions(const Json& bot, std::string_view lightning);
 
 // The system text a bot sends before the to-do rules. A bot that builds on Lightning (its "lightning" switch) starts

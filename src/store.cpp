@@ -6,6 +6,7 @@
 #include "config.h"
 #include "messages.h"
 #include "proactive.h"
+#include "prompts.h"
 #include "skills.h"
 #include "team.h"
 #include "todos.h"
@@ -40,7 +41,8 @@ static Json tidy_console(const Json& saved) {
 
 static Json new_bot(const std::string& id, const std::string& name, const std::string& color,
                     const std::string& icon, const std::string& model, const std::string& builtin, bool lightning,
-                    bool proactive, Json instructions, Json starters = Json::array()) {
+                    bool proactive, Json instructions, Json starters = Json::array(), const std::string& role = {},
+                    const std::string& autonomy = {}) {
     Json bot = Json::object();
     bot.set("id", id);
     bot.set("name", name);
@@ -50,6 +52,8 @@ static Json new_bot(const std::string& id, const std::string& name, const std::s
     bot.set("builtin", builtin);
     bot.set("lightning", lightning);
     bot.set("proactive", proactive);
+    bot.set("role", role_for(builtin, role));          // what the bot is for; its default instructions follow it
+    bot.set("autonomy", autonomy_for(autonomy));       // how much it decides without asking
     bot.set("instructions", std::move(instructions));
     bot.set("starters", std::move(starters));
     bot.set("notes", Json::array());
@@ -96,7 +100,8 @@ static Json tidy_bot(const Json& saved) {
     clean_starters(saved.at("starters"), true, starters);  // a hand-edited list is put right, not refused
     Json bot = new_bot(id, name.empty() ? "Bot" : name, config::is_bot_color(color) ? color : "aqua", icon,
                        config::is_any_model(model) ? model : config::kDefaultModel, builtin, lightning, proactive,
-                       instructions.is_string() ? instructions : Json(), std::move(starters));
+                       instructions.is_string() ? instructions : Json(), std::move(starters),
+                       saved.get_str("role"), saved.get_str("autonomy"));
     Json notes = Json::array();
     for (const std::string& note : bot_notes(saved)) notes.push(note);
     bot.set("notes", std::move(notes));
@@ -194,12 +199,13 @@ std::optional<Json> Store::find_bot(const std::string& id) {
 }
 
 Json Store::create_bot(const std::string& name, const std::string& color, const std::string& icon,
-                       const std::string& model, bool lightning, bool proactive, Json instructions, Json starters) {
+                       const std::string& model, bool lightning, bool proactive, Json instructions, Json starters,
+                       const std::string& role, const std::string& autonomy) {
     std::lock_guard<std::recursive_mutex> guard(lock_);
     Json list = bots();
     if (list.size() >= config::kMaxBots) throw std::runtime_error("too many bots");
     Json bot = new_bot(new_id(), name, color, icon, model, "", lightning, proactive, std::move(instructions),
-                       std::move(starters));
+                       std::move(starters), role, autonomy);
     list.push(bot);
     write_bots(list);
     return bot;

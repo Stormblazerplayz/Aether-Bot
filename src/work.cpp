@@ -301,6 +301,39 @@ std::string task_reminder(std::string_view text) {
     return rtrim(utf8_prefix(one, kTaskReminderChars - 1)) + "\xE2\x80\xA6";
 }
 
+// What the bot is told about its to-do list between passes of a timed run.
+static std::string todo_note(const TodoStats& stats, bool final_pass) {
+    if (stats.total == 0) {
+        if (final_pass) return {};
+        return "You have no to-do list yet. Write your plan as the to-do list now, so the person can follow along, then "
+               "carry on.\n";
+    }
+    std::string out = "To-do list: " + std::to_string(stats.done) + " of " + std::to_string(stats.total) + " done";
+    if (stats.blocked > 0) out += ", " + std::to_string(stats.blocked) + " blocked";
+    out += ".";
+    if (final_pass) {
+        // The last pass starts nothing new: it only reports where the list stands.
+        if (stats.done < stats.total) out += " Say in your summary which tasks are left and what each one needs.";
+        return out + "\n";
+    }
+    if (!stats.next.empty()) {
+        out += " Next: \"" + stats.next + "\".";
+    } else if (stats.blocked == 0) {
+        out += " Every task is ticked, so check the result against the request once more.";
+    }
+    out += "\n";
+    if (stats.blocked > 0 && !stats.next.empty()) {
+        out += "Blocked: \"" + stats.first_blocked +
+               "\". Leave it, work on the tasks that are not blocked, and say in your summary exactly what you need from "
+               "the person.\n";
+    } else if (stats.blocked > 0) {
+        out += "Only blocked tasks are left (first: \"" + stats.first_blocked +
+               "\"), so wrap up: give what is ready, say exactly what you need from the person for each blocked task, "
+               "and end with <done>one line about what is finished</done> on its own line.\n";
+    }
+    return out;
+}
+
 std::string continue_message(const ContinueInfo& info) {
     std::string out;
     if (info.timer) {
@@ -313,6 +346,7 @@ std::string continue_message(const ContinueInfo& info) {
             out += "Time: " + format_span(info.elapsed_ms) + " used so far. There is no time limit.\n";
         }
         if (info.percent >= 0) out += "You reported about " + std::to_string(info.percent) + "% done.\n";
+        if (info.todos) out += todo_note(*info.todos, info.final_pass);
     }
     if (!info.task.empty()) out += "The job: \"" + info.task + "\"\n";
     if (!info.results.empty()) out += "\n" + info.results + "\n";

@@ -8,6 +8,8 @@ const S = require('../web/share.js');
 const CO = require('../web/companions.js');
 
 const COLORS = ['aqua', 'blue', 'violet', 'amber', 'rose', 'green'];
+const ROLES = ['helper', 'builder', 'coder', 'researcher', 'writer', 'tutor', 'planner', 'lead', 'plain'];
+const LEVELS = ['ask', 'balanced', 'full'];
 const ICONS = ['bolt', 'spark', 'robot', 'book', 'pencil', 'code', 'rocket', 'bulb', 'flask', 'maths', 'music', 'palette', 'game', 'globe', 'paw'];
 
 // A bot as the page holds it from /api/state, with things that must never reach a file.
@@ -23,13 +25,33 @@ function savedBot(extra) {
   }, extra || {});
 }
 
-test('a bot exports exactly the eight fields a file may hold', () => {
+test('a bot exports exactly the fields a file may hold', () => {
   const data = S.exportBot(savedBot());
   assert.deepEqual(Object.keys(data), ['format', 'version', 'bot']);
   assert.equal(data.format, 'aether-bot');
   assert.equal(data.version, 1);
   assert.deepEqual(Object.keys(data.bot).sort(),
     ['color', 'icon', 'instructions', 'lightning', 'model', 'name', 'proactive', 'starters']);
+  // a bot that has a role and a level sends those two as well, and nothing else is added
+  const more = S.exportBot(savedBot({ role: 'tutor', autonomy: 'full', defaultInstructions: 'the role words' }));
+  assert.deepEqual(Object.keys(more.bot).sort(),
+    ['autonomy', 'color', 'icon', 'instructions', 'lightning', 'model', 'name', 'proactive', 'role', 'starters']);
+  assert.equal(more.bot.role, 'tutor');
+  assert.equal(more.bot.autonomy, 'full');
+});
+
+test('a bot that follows its default exports those words in full; its own words go as they are', () => {
+  const follows = S.exportBot(savedBot({ instructions: null, role: 'tutor', defaultInstructions: 'The tutor words.' }));
+  assert.equal(follows.bot.instructions, 'The tutor words.');
+  const own = S.exportBot(savedBot({ instructions: 'Mine.', defaultInstructions: 'The tutor words.' }));
+  assert.equal(own.bot.instructions, 'Mine.');
+  const blank = S.exportBot(savedBot({ instructions: '', defaultInstructions: 'The tutor words.' }));
+  assert.equal(blank.bot.instructions, '', 'words that were cleared stay cleared');
+  // on Lightning with no words of its own there is nothing to write out, whatever default the view holds
+  const built = S.exportBot(savedBot({ instructions: null, lightning: true, defaultInstructions: 'Should not travel.' }));
+  assert.equal(built.bot.instructions, '');
+  // no default in the view at all: an empty string, as before
+  assert.equal(S.exportBot(savedBot({ instructions: null })).bot.instructions, '');
 });
 
 test('the file never holds a key, a chat, a memory note, a Console agent or a team', () => {
@@ -64,6 +86,37 @@ test('a file read back gives the same bot, with the name checked against the bot
   assert.equal(read.fields.proactive, true);
   assert.equal(read.fields.lightning, false);
   assert.equal(read.fields.model, 'claude-opus-5-5');
+});
+
+test('the role and the level travel in a file and come back for the editor', () => {
+  const data = S.exportBot(savedBot({ role: 'tutor', autonomy: 'full' }));
+  const read = S.importText(JSON.stringify(data), COLORS, ICONS, [], ROLES, LEVELS);
+  assert.equal(read.ok, true);
+  assert.equal(read.fields.role, 'tutor');
+  assert.equal(read.fields.autonomy, 'full');
+  // an old file has neither, and still imports: the editor keeps what it has
+  const old = S.exportBot(savedBot());
+  const oldRead = S.importText(JSON.stringify(old), COLORS, ICONS, [], ROLES, LEVELS);
+  assert.equal(oldRead.ok, true);
+  assert.equal('role' in oldRead.fields, false);
+  assert.equal('autonomy' in oldRead.fields, false);
+  // without the lists the two are left out, never passed on unchecked
+  const noLists = S.importText(JSON.stringify(data), COLORS, ICONS, []);
+  assert.equal(noLists.ok, true);
+  assert.equal('role' in noLists.fields, false);
+  assert.equal('autonomy' in noLists.fields, false);
+});
+
+test('a role or a level Aether does not have is refused with its name', () => {
+  const check = (edit, reason) => {
+    const data = S.exportBot(savedBot({ role: 'tutor', autonomy: 'full' }));
+    edit(data.bot);
+    assert.deepEqual(S.importText(JSON.stringify(data), COLORS, ICONS, [], ROLES, LEVELS), { ok: false, problem: reason });
+  };
+  check((b) => { b.role = 'wizard'; }, 'The role "wizard" is not one Aether has.');
+  check((b) => { b.role = 5; }, 'The role "5" is not one Aether has.');
+  check((b) => { b.autonomy = 'reckless'; }, 'The autonomy level "reckless" is not one Aether has.');
+  check((b) => { b.autonomy = ''; }, 'The autonomy level "" is not one Aether has.');
 });
 
 test('a name already used gets a number, as a companion does', () => {

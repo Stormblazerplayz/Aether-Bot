@@ -27,18 +27,21 @@ public:
 
     const std::filesystem::path& root() const { return root_; }
 
-    // The roster, Lightning first. A bot is {id, name, color, icon, model, builtin, lightning, proactive,
-    // instructions, starters, notes, consoleAgent, created}; instructions null means the built-in text; starters
-    // are the buttons of its empty chat page (up to config::kMaxStarters texts; none means the usual ones); lightning
-    // says whether the bot builds on Lightning's way of working (on for a bot saved without it, except the plain
-    // Claude bot, and never for Lightning itself); proactive says whether the bot works ahead of the person and
-    // offers next steps (on for every bot saved without it). Built-ins are added if missing, and a damaged bots.json
-    // is kept aside under another name rather than overwritten.
+    // The roster, Lightning first. A bot is {id, name, color, icon, model, builtin, lightning, proactive, role,
+    // autonomy, instructions, starters, notes, consoleAgent, created}. instructions null means the bot's default text
+    // (prompts.h: Lightning's shipped text, or the default of its role; none for a bot built on Lightning). role is
+    // what the bot is for (helper when it has none; Lightning is the builder, plain Claude is plain). autonomy is how
+    // much it decides without asking ("balanced" when it has none). starters are the buttons of its empty chat page
+    // (up to config::kMaxStarters texts; none means the usual ones). lightning says whether the bot builds on
+    // Lightning's way of working (on for a bot saved without it, except the plain Claude bot, and never for Lightning
+    // itself). proactive says whether the bot works ahead of the person and offers next steps (on for every bot saved
+    // without it). Built-ins are added if missing, and a damaged bots.json is kept aside under another name rather
+    // than overwritten.
     Json bots();
     std::optional<Json> find_bot(const std::string& id);
     Json create_bot(const std::string& name, const std::string& color, const std::string& icon,
                     const std::string& model, bool lightning, bool proactive, Json instructions,
-                    Json starters = Json::array());
+                    Json starters = Json::array(), const std::string& role = {}, const std::string& autonomy = {});
     Json update_bot(const std::string& id, const std::function<void(Json&)>& change);  // throws NotFound
     void delete_bot(const std::string& id);  // the bot, its chats and their images; throws NotFound
     std::vector<std::string> chats_of_bot(const std::string& id) const;

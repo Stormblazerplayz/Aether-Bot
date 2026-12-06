@@ -15,6 +15,7 @@
 #include <string>
 #include <thread>
 
+#include "fallback.h"
 #include "http.h"
 #include "json.h"
 #include "local_ai.h"
@@ -55,6 +56,8 @@ struct Assets {
     std::string share_js;       // a bot as a file, and a file read back into the bot editor (never keys or chats)
     std::string skills_js;      // the rules for saved skills (limits, sentences, on and off) as the page checks them
     std::string routines_js;    // the rules for routines (names, prompts, times, the limits) as the page checks them
+    std::string prompts_js;     // a bot's words in the editor: the size meter, the default, and what Save sends
+    std::string jobs_js;        // a bot's job on the page: how the to-do list stands, and tasks waiting on the person
 };
 
 class App {
@@ -88,6 +91,7 @@ private:
     void test_key(HttpResponse& res, const Json& body);
     void save_tools(HttpResponse& res, const Json& body);
     void save_console_default(HttpResponse& res, const Json& body);
+    void save_fallback(HttpResponse& res, const Json& body);
     void find_console(HttpResponse& res);
     void create_bot(HttpResponse& res, const Json& body);
     void bot_action(HttpResponse& res, const std::string& bot_id, const std::string& action, const Json& body);
@@ -113,6 +117,12 @@ private:
     std::optional<std::string> get_key();  // throws if the saved key cannot be read
     TurnOptions turn_options();            // what a reply may use, as it is when the reply begins
     Streamer streamer_for(const Turn& turn, const std::string& chat_id);
+    // Claude's usage limit and a model on this PC (fallback.h): which model would carry on right now, the hooks that
+    // make a streamer carry on with it, and what the Settings page shows about it.
+    std::optional<std::string> fallback_choice();
+    FallbackHooks fallback_hooks();
+    Streamer claude_streamer();  // Claude, and a model on this PC when its usage limit is reached
+    Json fallback_status();
 
     Store store_;
     KeyVault vault_;
@@ -136,6 +146,7 @@ private:
     std::set<std::string> hosts_;
     std::set<std::string> origins_;
     ActiveStreams active_;
+    LimitWatch limit_watch_;  // "Claude said no a moment ago", shared by every reply and teammate
     std::mutex key_lock_;
     std::optional<std::string> key_;
     HttpServer server_;

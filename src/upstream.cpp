@@ -46,6 +46,14 @@ UpstreamError error_for_type(const std::string& type, const std::string& message
         return {"too_large", "This chat is too large for one request. Start a new chat or remove some images."};
     }
     if (is("invalid_request_error", 400) || (type.empty() && status == 422)) {
+        // An empty balance and a spending limit come as a plain refusal of the request, but they are a usage limit: the
+        // same request works again once credits are added or the limit resets.
+        if (find_ci(message, "credit balance") != std::string_view::npos ||
+            find_ci(message, "usage limit") != std::string_view::npos) {
+            return {"credits",
+                    "Claude's usage limit is reached: this account is out of credits, or a spending limit is set. "
+                    "Check Plans & Billing at console.anthropic.com."};
+        }
         return {"bad_request", short_text("Claude refused the request: " + (message.empty() ? "no reason given" : message))};
     }
     if (type == "overloaded_error" || type == "api_error" || (type.empty() && status >= 500)) {

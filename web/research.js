@@ -34,6 +34,15 @@
   const PAUSE_NOTE = 'The search paused before the answer was finished. Send "continue" for the rest.';
   // The advice under a refused request that carried Think or Search.
   const REFUSED_HINT = 'Think or Search may not work with this model. Try turning it off under the text box.';
+  // Claude's usage limit: the errors that are one ('rate' after the retries, 'credits' for an empty balance or a
+  // spending limit), and who answered in its place (src/fallback.h).
+  const LIMIT_KINDS = ['rate', 'credits'];
+  const FELL_BACK_WHY = { rate: 'Claude is too busy', credits: 'Claude is out of credits' };
+  const MAX_MODEL_CHARS = 80;
+  const MAX_NOTE_CHARS = 200;
+  const LIMIT_LEAD = 'A model on this PC could carry on while the limit lasts. ';
+  const LIMIT_TURN_ON = 'Turn that on in Settings, under Local AI.';
+  const FALLBACK_OFF = "Off. When Claude's limit is reached, replies stop until it is over.";
 
   // ---- text, tidied the way the server tidies it (messages.cpp: collapse_spaces, visible_only, utf8_prefix, rtrim)
   function isSpace(cp) {
@@ -284,10 +293,62 @@
   // or of the model ('model') can be caused by Think or Search, and only when the message was sent with one of them on.
   // A rate limit, a lost connection or a missing key is not about the switches. asked: { think, search } as saved with
   // the reply; only an exact true counts.
-  function hintFor(kind, asked) {
+  function hintFor(kind, asked, fallback) {
+    if (LIMIT_KINDS.indexOf(kind) !== -1) return limitHint(fallback);
     if (kind !== 'bad_request' && kind !== 'model') return '';
     const used = asked || {};
     return used.think === true || used.search === true ? REFUSED_HINT : '';
+  }
+
+  // ---- Claude's usage limit, and the model on this PC that carries on
+  // Is this error Claude's usage limit?
+  function isLimit(kind) {
+    return LIMIT_KINDS.indexOf(kind) !== -1;
+  }
+
+  // The advice under a limit error, from what GET /api/fallback last said ({ on, ready, model, note }). With the switch
+  // off and a model that would carry on, it says how to turn that on; with nothing to carry on with, it says what is
+  // missing. Nothing is said when it is not known, or when a model on this PC was ready (then the limit came when it
+  // could not help: words were already written, or the bot answers through the Console).
+  function limitHint(fallback) {
+    if (!fallback || typeof fallback !== 'object' || Array.isArray(fallback)) return '';
+    if (typeof fallback.on !== 'boolean' || fallback.ready === true) return '';
+    if (fallback.on === true && fallback.ready !== false) return '';
+    if (fallback.on === false && cleanLine(fallback.model, MAX_MODEL_CHARS)) return LIMIT_LEAD + LIMIT_TURN_ON;
+    const note = cleanLine(fallback.note, MAX_NOTE_CHARS);
+    return note ? LIMIT_LEAD + note : '';
+  }
+
+  // A reply's "fellBack" as saved or sent ({ model, why }), checked: the model's name and why Claude did not answer
+  // ('rate', 'credits' or ''). Null when there is no model name.
+  function fellBackFrom(value) {
+    if (!value || typeof value !== 'object') return null;
+    const model = cleanLine(value.model, MAX_MODEL_CHARS);
+    if (!model) return null;
+    const why = typeof value.why === 'string' && Object.prototype.hasOwnProperty.call(FELL_BACK_WHY, value.why) ? value.why : '';
+    return { model, why };
+  }
+
+  // The line above a reply that a model on this PC wrote: "Claude is too busy, so Qwen3 8B on this PC answered this one."
+  // label is the model's name as the page shows it; its tag stands in when there is none.
+  function fellBackText(value, label) {
+    const info = fellBackFrom(value);
+    if (!info) return '';
+    const name = cleanLine(label, MAX_MODEL_CHARS) || info.model;
+    return (FELL_BACK_WHY[info.why] || "Claude's limit was reached") + ', so ' + name + ' on this PC answered this one.';
+  }
+
+  // The status line under the Settings switch, from what GET /api/fallback said.
+  function fallbackLine(status) {
+    if (!status || typeof status !== 'object' || Array.isArray(status)) return '';
+    if (status.on !== true) return FALLBACK_OFF;
+    const label = cleanLine(status.label, MAX_MODEL_CHARS);
+    if (status.ready === true && label) {
+      return status.cooling === true
+        ? "Claude's limit was reached, so " + label + ' is answering for now. Claude is asked again in a couple of minutes.'
+        : label + ' will carry on, and Claude is asked again two minutes later.';
+    }
+    return cleanLine(status.note, MAX_NOTE_CHARS);
   }
 
   // The fields a message carries: only the switches that are on, and none at all when they cannot be used.
@@ -301,9 +362,9 @@
 
   return {
     MAX_THOUGHT_CHARS, MAX_QUERIES, MAX_QUERY_CHARS, MAX_SOURCES, MAX_URL_BYTES, MAX_TITLE_CHARS, MAX_THOUGHT_MS,
-    REASONS, SHORT_REASONS, PAUSE_NOTE, REFUSED_HINT,
+    REASONS, SHORT_REASONS, PAUSE_NOTE, REFUSED_HINT, LIMIT_LEAD, LIMIT_TURN_ON, FALLBACK_OFF,
     cleanLine, hostOf, safeUrl, titleOf, sourceList, queryList, thoughtOf,
     spanWords, thoughtLabel, thinkingLabel, switchesFrom, switchesText, reasonFor, shortReasonFor, pillsFor, requestFor,
-    hintFor,
+    hintFor, isLimit, limitHint, fellBackFrom, fellBackText, fallbackLine,
   };
 });

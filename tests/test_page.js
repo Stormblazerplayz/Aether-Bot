@@ -16,7 +16,7 @@ const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // The files the page is made of. Each one is embedded in the app and listed in the build files.
 const WEB_FILES = [
   'index.html', 'styles.css', 'effects.css', 'teams.css', 'lib.js', 'icons.js',
-  'sounds.js', 'orb.js', 'work.js', 'effects.js', 'teams.js', 'research.js', 'voice.js', 'companions.js', 'memory.js', 'agent.js', 'demos.js', 'share.js', 'skills.js', 'routines.js', 'app.js',
+  'sounds.js', 'orb.js', 'work.js', 'effects.js', 'teams.js', 'research.js', 'voice.js', 'companions.js', 'memory.js', 'agent.js', 'demos.js', 'share.js', 'skills.js', 'routines.js', 'prompts.js', 'jobs.js', 'app.js',
 ];
 
 // The markup contract. Each id appears once in web/index.html, and web/app.js reads it.
@@ -30,6 +30,9 @@ const CONTRACT_IDS = [
   'bot-companion-undo', 'bot-starters', 'bot-starters-count', 'bot-starters-hint', 'bot-starters-problem',
   'bot-memory', 'bot-memory-title', 'bot-memory-count', 'bot-memory-hint', 'bot-memory-empty', 'bot-notes', 'bot-note-add',
   'bot-note-new', 'bot-note-counter', 'bot-note-add-btn', 'bot-note-problem', 'bot-memory-status', 'bot-forget',
+  // a bot's words: the role, how much it decides alone, the box, its line, Reset to default and the meter
+  'bot-prompt', 'bot-prompt-title', 'bot-role', 'bot-role-blurb', 'bot-autonomy', 'bot-autonomy-title', 'bot-autonomy-stops',
+  'bot-instructions', 'bot-instructions-hint', 'bot-instructions-meter', 'bot-restore',
 ];
 
 // The team rail and the team editor. Each id appears once in web/index.html. The script reads each one except the
@@ -41,7 +44,7 @@ const TEAM_IDS = [
 const TEAM_LABEL_ONLY_IDS = ['team-group', 'team-group-title', 'team-mates-title'];
 
 // The scripts at the end of the body, in the order they must load.
-const SCRIPT_ORDER = ['lib', 'icons', 'sounds', 'orb', 'work', 'effects', 'teams', 'research', 'voice', 'companions', 'memory', 'agent', 'demos', 'share', 'skills', 'routines', 'app']
+const SCRIPT_ORDER = ['lib', 'icons', 'sounds', 'orb', 'work', 'effects', 'teams', 'research', 'voice', 'companions', 'memory', 'agent', 'demos', 'share', 'skills', 'routines', 'prompts', 'jobs', 'app']
   .map((name) => `/static/${name}.js`);
 
 // Words no web file may contain. TODO and FIXME count only as whole words, so MAX_TODOS is allowed.
@@ -360,7 +363,10 @@ test('markup contract: each id appears exactly once in web/index.html', () => {
 
 // Section ids and the note are read by the markup itself (a tab or aria-describedby names them), not by the script.
 // Test 1 still checks that each of them appears once.
-const MARKUP_ONLY_IDS = ['soundSettings', 'consoleSettings', 'botConsoleNote', 'bot-starters-hint', 'bot-memory-title', 'bot-memory-hint'];
+const MARKUP_ONLY_IDS = [
+  'soundSettings', 'consoleSettings', 'botConsoleNote', 'bot-starters-hint', 'bot-memory-title', 'bot-memory-hint',
+  'bot-prompt', 'bot-prompt-title', 'bot-autonomy-title', 'bot-autonomy-stops',
+];
 
 test('markup contract: web/app.js reads each id the script needs', () => {
   const js = read('web/app.js');

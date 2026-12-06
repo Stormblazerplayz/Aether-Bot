@@ -4,6 +4,7 @@
 #include <set>
 #include <vector>
 
+#include "prompts.h"
 #include "store.h"
 #include "util.h"
 
@@ -243,7 +244,7 @@ std::string clean_bot_name(std::string_view raw) { return clean_line(raw, config
 std::string bot_instructions(const Json& bot, std::string_view lightning) {
     const Json& own = bot.at("instructions");
     if (own.is_string()) return trim(own.str());
-    return bot.get_str("builtin") == "lightning" ? trim(lightning) : std::string();
+    return trim(default_instructions(bot, lightning));
 }
 
 std::string compose_instructions(const Json& bot, const Json& lightning_bot, std::string_view lightning) {

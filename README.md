@@ -9,8 +9,13 @@ on your own PC. One small `.exe`, written in C++, with a roster of bots you can 
 
 - **Bots.** A big vertical rail on the left holds your bots. Lightning (a builder) and plain Claude
   come first; add your own with a name, a colour, one of 15 faces, a model and instructions. Every
-  bot has its own look and its own chats, and builds on Lightning's way of working unless you switch
-  that off. See [Bots and icons](#bots-and-icons).
+  bot has its own look and its own chats. See [Bots and icons](#bots-and-icons).
+- **Instructions for every bot.** Each bot has its own full, editable instructions: a role (Helper,
+  Builder, Coder, Researcher, Writer, Tutor, Planner, Team lead or Plain) with a strong default written
+  for the job, **Reset to default**, and a live count of its size. A three-way setting says how much the
+  bot decides on its own, and money, deleting and sending as you are off limits at every level. See
+  [What a bot is told](#what-a-bot-is-told) and
+  [How much a bot decides on its own](#how-much-a-bot-decides-on-its-own).
 - **Proactive bots.** Every bot does the whole job, picks a sensible reading of an unclear request
   and tells you which one, and offers buttons under its reply for what to do next. It is a switch in
   the bot's editor. See [Proactive bots](#proactive-bots).
@@ -89,30 +94,92 @@ the chat list, the empty page and every reply.
 - The bots in the rail move on their own: each bobs, sways or breathes, blinks now and then, and
   wobbles once when you pick it. All of this stops when Windows asks for less motion.
 
+### What a bot is told
+
+Every bot has its own full instructions, and every word of them is yours to read and change. Open a bot's
+editor and look under **Instructions**.
+
+- **A role.** Nine roles, each with a strong set of words written for the job: **Helper**, **Builder**,
+  **Coder**, **Researcher**, **Writer**, **Tutor**, **Planner**, **Team lead** and **Plain** (no words at
+  all: plain Claude plus the rules every bot follows). A new bot is a Helper. Pick another role and its
+  words go into the box, but only while the box still holds the old role's words: words you wrote
+  yourself are never swapped out.
+- **The default is real text, not a stub.** It starts with one line that says the role (a team lead is
+  shown that line of each teammate), then the core every role shares: understand the job and note every
+  part of it, make a plan, work in small milestones with the riskiest part first, check each step and try
+  a different way up to three times before calling it blocked, finish the whole job, and end with a
+  "Here's what you got" (what was made, what was checked, what could not be checked, the choices made, the
+  weakest spots). It also tells the bot to use only the tools Aether lists for that chat, never to claim a
+  result it has not checked, and never to invent facts or links. Then comes what is special about the role:
+  a Coder gives complete files that run and breaks its code on purpose to prove the tests can fail, a
+  Researcher uses more than one source and puts a link on every finding, a Tutor asks one question and
+  waits, a Team lead splits the job and sends weak work back. A default is about 800 to 1,050 tokens.
+- **Reset to default** puts the role's default back in the box. It hides while the box already holds the
+  default. The line above the box says which it is: *The default for the Helper role*, or *Your own words*.
+- **A bot that holds the default follows it.** Save a bot whose box still holds its role's default and it
+  keeps no words of its own, so it gets the better words whenever Aether has them. Change a letter and it
+  keeps your words. Blank the box and the bot has no words beyond the rules every bot follows.
+- **The count under the box** reads, for example, *About 1,050 tokens · 4,200 of 20,000 characters*. It is
+  an estimate (a token is about four characters) and follows every key you press. From 12,000 characters
+  it says the words are read again with every message, from 18,000 that you are close to the limit, and at
+  20,000 that you are at it.
+- **Local models.** The words cost room on a model that keeps 8192 tokens in mind. For a local model, pick
+  **Plain** or shorten the box.
+- **Share files** carry the full words, the role and the level below, so a shared bot means the same thing
+  in any version of Aether. A file made by an older version still imports. A file naming a role or a level
+  Aether does not have is refused with a sentence.
+
+### How much a bot decides on its own
+
+Under the role, the editor has three cards:
+
+| Level | What the bot does |
+|:--|:--|
+| **Ask often** | Shows its plan as the to-do list and asks you to confirm it before it starts. Asks whenever a choice would change the result, one question at a time, with its best guess as the default. |
+| **Big stuff only** (the default) | Decides small and medium choices itself, says what it chose in one line and keeps going. Asks only when a wrong guess would waste a lot of work or lock you in. |
+| **Full** | Takes the job and finishes it without waiting for answers. Makes every choice itself and lists the choices in its final summary so you can change them. |
+
+**Three stops hold at every level**, and the editor says so under the cards. The bot never spends money
+(no buying, subscribing or paid services), never deletes or overwrites anything that is yours, and never
+sends anything as you (email, messages, posts, forms). When a step needs one of them it does not do it: it
+says what the step would do and why it is needed, offers a safe alternative if there is one, and carries on
+with the rest of the job.
+
+The level is sent with every chat, after the proactive rules and before the skills, the work timer and the
+tools, and costs 150 to 210 tokens. It is saved with the bot as `autonomy` (`ask`, `balanced` or `full`).
+The local server refuses any other word with a sentence, and a bot file edited by hand to hold another is
+put back to the default when it is read.
+
 ### Building on Lightning
 
-Lightning's instructions (`presets/lightning.txt`) are a way of working: say what "done" looks like,
-build the riskiest part first, state your assumptions, never ship placeholders, check the work and say
-what was and was not checked. **Every bot you make builds on that way of working.** The **Build on
-Lightning** switch in a bot's editor is on for new bots.
+Lightning is the builder bot Aether ships. Its instructions (`presets/lightning.txt`, about 1,060 tokens)
+are a way of working: say what "done" looks like, build the riskiest part first, state your assumptions,
+never ship placeholders, check the work and say what was and was not checked. The **Build on Lightning**
+switch in a bot's editor puts that way of working under the bot.
 
 - **On:** every chat with the bot starts with Lightning's instructions, then one line saying who the
-  bot is (*You are called "Study buddy", not Lightning*), then the bot's own instructions. Where its
-  own words and Lightning's disagree, its own win. With no instructions of its own, the bot is just
-  Lightning's way of working under its own name.
-- **Off:** the bot is told only its own instructions (empty means plain Claude).
-- New bots and bots saved by an older version start **on**. Plain Claude starts **off**. Either can be
-  switched. Lightning has no switch, because it is the base.
+  bot is (*You are called "Study buddy", not Lightning*), then the bot's own words, if it has any. Where
+  its own words and Lightning's disagree, its own win. The box then holds only what you want to add, so it
+  empties when you switch on, and the role is locked while the switch is on (the bot works the way
+  Lightning does) with a line that says why.
+- **Off:** the bot is told only its role's words, or the words you put in their place.
+- **New bots start off** in the editor, with the Helper words in the box to read and change. Turn the
+  switch on for a builder. A bot made through the local server without saying, and a bot saved by an older
+  version, start **on**. Plain Claude starts **off**. Lightning has no switch, because it is the base: its
+  role is always Builder, and **Reset to default** puts back the words that come with Aether.
+- Switching on or off swaps the box only while it still holds the default. Words you typed stay.
 - If you change Lightning's instructions (**Edit** on Lightning), every bot built on it follows.
-- It costs room: Lightning's text is about 900 tokens. That is nothing for Claude, and about a ninth of
-  the 8192 tokens a local model keeps in mind, so switch it off for a local model that has little to spare.
+- It costs room, about an eighth of the 8192 tokens a local model keeps in mind, so switch it off for a
+  local model that has little to spare.
 
 ### Proactive bots
 
 Every bot is **proactive** until you switch **Be proactive** off in its editor, Lightning and plain
 Claude too. A proactive bot is told to do the whole job instead of describing it, to pick the most
 sensible reading of an unclear request and say in one line which one it picked, to ask a question only
-when a wrong guess would waste a lot of work, and to try another way before it says it is stuck.
+when a wrong guess would waste a lot of work, to try another way before it says it is stuck, and to say so
+in one line, with the fix as one of its next steps, when it spots a mistake or a risk (in your request, in
+earlier work or in its own result).
 
 ![A reply with three next-step buttons under it](docs/next-steps.jpg)
 
@@ -125,7 +192,7 @@ when a wrong guess would waste a lot of work, and to try another way before it s
   words) and when you press **Regenerate**. A reply you stopped, or one that failed, gets none. Your
   half-written message and any pictures waiting in the box stay where they are when you press a button.
 - The rules come after Lightning's text and the bot's own instructions and before the to-do rules, and
-  cost about 270 tokens. Like Lightning, switch them off for a local model that has little room to spare.
+  cost about 320 tokens. Like Lightning, switch them off for a local model that has little room to spare.
 - With the switch off the rules are not sent, but a reply that still ends with a `<next>` block still
   gets its buttons.
 - New bots and bots saved by an older version start **on**.
@@ -165,6 +232,11 @@ in for you. Change anything you like, then press **Create bot**.
   Explorer, Idea Machine and Goal Planner are proactive. The other eight have both switches off, so the bot
   is told only its own instructions. Each companion's instructions are short and plain: who it is, how it
   works, and a handful of rules (450 to 700 characters).
+- **Each companion has a role** (Study Buddy, Maths Helper, Language Partner, Science Explorer, Music Coach
+  and Art Guide are Tutors; Story Maker is a Writer; Code Coach a Coder; Goal Planner a Planner; Game Master,
+  Idea Machine and Pet Pal are Helpers). The companion's own words replace the role's default, and **Reset to
+  default** brings the role's default back if you want it. Every companion uses the default level, *Big stuff
+  only*.
 
 **Starter buttons** are the buttons on a bot's clean chat page, before the first message. Every bot can have
 up to four of its own. They are in the editor, under **Starter buttons**: one line for each button, at most 80
@@ -286,7 +358,8 @@ card with details and buttons when you press it (Escape or a click outside close
 |:--|:--|:--|
 | **Ready** | Nothing is happening | Open the to-do list |
 | **Thinking**, **Writing** | Claude or a local model is answering, with a clock and a word count | Stop |
-| The next task and `1/4` | The chat has a to-do list | Open the to-do list |
+| The next task and `1/4` (`1/4 · 1 waiting` when a task waits for you) | The chat has a to-do list | Open the to-do list |
+| **Waiting on you**, in amber | Every task left is waiting for something from you | Open the to-do list |
 | **Getting Qwen3 4B** and a percentage | A local model is downloading | Cancel download |
 | **Updating to 1.0.1**, then **Update 1.0.1 ready** | A new version is on its way | Restart now, Later |
 | **Add your Claude key** | A Claude bot is selected and no key is saved yet | Add my key, Set up local AI |
@@ -308,6 +381,13 @@ that chat.
   not writing. A list holds up to 40 tasks of up to 160 characters.
 - Every message carries the list, so the bot always knows what is left. You do not have to write
   anything for this: Aether adds the rules after the instructions of every bot, yours too.
+- **A task can wait for you.** When the bot cannot go on with a task until you give it something (an
+  answer, a file, a key, a choice), it marks the task `[!]` instead of `[ ]`, says in its reply exactly what
+  it needs and carries on with the tasks that are not waiting. The row turns amber and says **Waiting on
+  you**, the line under the heading counts them (*1 of 4 done · 1 waiting on you*), and the notch shows
+  `1/4 · 1 waiting`. When only waiting tasks are left, the notch turns amber and says **Waiting on you**.
+  Press **Unblock** once you have given the bot what it asked for, and the task is an ordinary task again.
+  Ticking the box finishes the task instead. A task is never done and waiting at the same time.
 - **Regenerate** puts the list back the way it was before the reply it replaces.
 
 ## Work time
@@ -318,13 +398,38 @@ and it gives one answer, as before. Drag it to a number of minutes, from 1 to 48
 chat uses the same time.
 
 - A timed run works in passes. The bot reports how far along it is, and each pass shows as a small chip
-  in the thread.
+  in the thread. A plain answer is not a run: it has no pass chip and no end note, even in a chat where the
+  bot may use tools.
 - The **ETA** strip under the send bar shows the progress and when the job should be finished.
 - A run ends when the bot says the job is finished, when the time is up, after 120 passes, or after three
   passes in a row that moved nothing forward. **Stop** ends it at once. The thread says why it ended.
 - The bot is told how to use its time: plan first, build in small steps and check each one, do not repeat
   itself, and say plainly what it could not check.
-- Without a time, a run that keeps asking for tools stops after six passes in a row.
+- Every pass starts with where the to-do list stands, for example *To-do list: 1 of 4 done, 1 blocked. Next:
+  "Paint it".* A blocked task is left alone: the bot is told to work on the tasks that are not blocked and to
+  say in its summary exactly what it needs from you. When only blocked tasks are left, it is told to wrap up
+  and say what each one needs. A run with no list is asked to write its plan as the list first. The last
+  pass starts nothing new: it only reports where the list stands.
+- Without a time, a run that keeps asking for tools stops after six passes in a row, and its last reply says
+  so.
+
+## Finishing a job
+
+When a reply ends a job, a card called **Here's what you got** opens under it. A job ends when a timed run
+finishes (the bot says the work is done) or when a reply ticks the last task on the to-do list. The card
+shows the tasks (six at most, the rest are counted) with the count, *All 4 done*, then asks **Is this what
+you asked for?** with two buttons, **Yes** and **Not quite**.
+
+- **Yes** says *Glad it helped.* **Not quite** says *Thanks for telling the bot. Say what is missing below
+  and it will fix it.* and puts *This is not what I asked for.* at the start of the empty message box, so you
+  only have to say what is missing. Words you had already typed stay where they are.
+- The card belongs to the newest reply, and goes when you send anything. A reply you rated keeps its card
+  (with your thumb) so you can still see how it went. Press the same button again to take the thumb back.
+- A reply you stopped, one that failed, and the replies of a team's teammates get no card.
+- The thumb is saved with the reply as `rating` (`up` or `down`). For other programs:
+  `POST /api/chats/<id>/rate` takes `{"message": "<id>", "rating": "up"}` (or `"down"`, or `""` to take it
+  back). It answers `400` when the rating is not one of those or the message is not a bot's reply, and `404`
+  when the message is not in that chat.
 
 ## Think and Search
 
@@ -343,6 +448,11 @@ and the choice is saved on this PC.
   the ones the answer used first, with a tick. A page opens in your normal browser. Only plain `http` and
   `https` addresses (at most 2,000 bytes, with no `name@` in front of the site) become links. Anthropic charges for each web search on top of the
   usual price of the tokens; its pricing page has the current figure.
+- With Search on, the bot is also told how to work with the web, about 230 tokens and only for that reply:
+  search in rounds, read past the first result, try other words or another source when one fails, and give a
+  short summary with a table that has a link for each finding. It is told plainly that it can search and read
+  what the search finds, but cannot click through a site, log in, fill in a form or download a file, so it
+  gives you the steps for that part instead of pretending.
 - If the bot's search stops before it has finished, the reply says so: *The search paused before the answer
   was finished. Send "continue" for the rest.*
 - **Stop** keeps what the bot had thought, searched and found so far, above the *Stopped* tag.
@@ -534,6 +644,33 @@ another Ollama model name; Aether then judges it by the size of its file.
   Settings does it at once.
 - Aether talks to Ollama only on `127.0.0.1:11434`.
 
+### When Claude's limit is reached
+
+When Claude says its usage limit is reached (the rate limit, once Aether has asked three times, or an empty
+balance or a spending limit), a reply can go on with a model on this PC instead of stopping. The switch is
+in **Settings > Local AI**, *Keep going on this PC when Claude's limit is reached*, and it is **on** by
+default. The line under it says which model would carry on, or what is missing: Ollama is not installed, it
+is not running, or no installed model fits this PC well.
+
+- Only Ollama that is already running is used, and only a model that **fits well** (the table above). Aether
+  starts nothing and downloads nothing for this. Of the models that fit, the biggest answers, because a
+  bigger model writes better.
+- It happens only before Claude has written a word of the reply, so a reply is never half one model and half
+  the other. The reply gets a line above it, *Claude is too busy, so Qwen3 4B on this PC answered this
+  one.* (*Claude is out of credits* for a balance), and a notice, *Carrying on on this PC*, shows once for
+  each limit.
+- After a limit, Aether leaves Claude alone for two minutes, so the next replies, and the later passes of a
+  timed run, come from the model on this PC at once. Then Claude is asked again. Turning the switch on or
+  off, or saving a new key, asks Claude again at once.
+- The model on this PC reads the text of the chat, as much of the end of it as fits 8192 tokens. It does
+  not get pictures, thinking or web search. A bot on the Console agent and a bot on a local model do not
+  fall back, and a teammate in a team chat falls back without a line of its own.
+- With the switch off, or with nothing that can carry on, the error under the reply says what happened and
+  what to do (turn the switch on, or get Ollama or a model in Local AI), so nobody is left guessing.
+- The switch is saved as `limitFallback` in `settings.json`. For other programs: `GET /api/fallback` says
+  `{"on", "ready", "model", "label", "reason", "note", "cooling", "limit"}`, and `POST /api/fallback` takes
+  `{"on": false}`.
+
 ## Your key and your data
 
 - Paste your key in **Settings**. It is encrypted with Windows DPAPI for your Windows account
@@ -660,10 +797,10 @@ node tests/ui_probe.js
 
 The first builds Aether, then runs the C++ tests, the Node tests and the API tests. It also builds a second
 copy numbered 99.0.0 (`build-new\`), which the update tests install over a copy of the first one. To run
-only the Node tests, use this command (all sixteen files):
+only the Node tests, use this command (all eighteen files):
 
 ```powershell
-node --test tests/test_markdown.js tests/test_icons.js tests/test_page.js tests/test_work.js tests/test_sounds.js tests/test_orb.js tests/test_effects.js tests/test_teams.js tests/test_research.js tests/test_voice.js tests/test_companions.js tests/test_memory.js tests/test_agent.js tests/test_demos.js tests/test_share.js tests/test_skills.js tests/test_routines.js
+node --test tests/test_markdown.js tests/test_icons.js tests/test_page.js tests/test_work.js tests/test_sounds.js tests/test_orb.js tests/test_effects.js tests/test_teams.js tests/test_research.js tests/test_voice.js tests/test_companions.js tests/test_memory.js tests/test_agent.js tests/test_demos.js tests/test_share.js tests/test_skills.js tests/test_routines.js tests/test_prompts.js tests/test_jobs.js
 ```
 
 The second command drives the real window off-screen against the stand-ins, checks every screen and state
@@ -712,9 +849,9 @@ You do not need these. The tests use them to point Aether at stand-ins.
 
 | Folder | What is in it |
 |:--|:--|
-| `src/` | The app: window, local server, Claude and Ollama clients, to-do lists, next-step buttons, bot starter buttons and bot notes, the work timer (`work`), bot tools (`tools`), notices and reminders (`notify`, `reminders`), the Console agent (`console`), teams (`team`), updater, storage |
-| `web/` | The screen: `index.html`, `styles.css` and `effects.css` (the look and the rail motions), `app.js` (the screen's logic), `teams.js` and `teams.css` (the team list and editor), `work.js` (the timer slider and ETA), `research.js` (the Think and Search switches and the checks on what they show), `voice.js` (what Read aloud says, how it is cut up, the saved voice settings), `companions.js` (the twelve companions, how a free name is chosen, how starter lines are checked), `memory.js` (the rules and the sentences for a bot's notes, and the bodies of the changes), `skills.js` (the rules for saved skills: names, steps, and the limits on a bot and a chat), `routines.js` (the rules for routines: names, prompts, times, the limit of 20, and the words for when each one runs next), `sounds.js` (the sounds), `orb.js` (the orb), `effects.js` (the rail motions), `icons.js` (the 15 bot faces) and `lib.js` (Markdown and helpers), built into the exe |
-| `presets/` | Lightning's instructions, which every bot builds on unless you switch that off |
+| `src/` | The app: window, local server, Claude and Ollama clients, to-do lists, next-step buttons, bot starter buttons and bot notes, the roles and their default instructions and the autonomy levels (`prompts`), the work timer (`work`), bot tools (`tools`), notices and reminders (`notify`, `reminders`), the Console agent (`console`), teams (`team`), updater, storage |
+| `web/` | The screen: `index.html`, `styles.css` and `effects.css` (the look and the rail motions), `app.js` (the screen's logic), `teams.js` and `teams.css` (the team list and editor), `work.js` (the timer slider and ETA), `research.js` (the Think and Search switches and the checks on what they show), `voice.js` (what Read aloud says, how it is cut up, the saved voice settings), `companions.js` (the twelve companions, how a free name is chosen, how starter lines are checked), `memory.js` (the rules and the sentences for a bot's notes, and the bodies of the changes), `skills.js` (the rules for saved skills: names, steps, and the limits on a bot and a chat), `routines.js` (the rules for routines: names, prompts, times, the limit of 20, and the words for when each one runs next), `prompts.js` (the page's side of a bot's instructions: what the box holds, what is saved, the words above the box and the size count), `jobs.js` (how a to-do list stands, the words for tasks waiting on you, and what Save sends), `sounds.js` (the sounds), `orb.js` (the orb), `effects.js` (the rail motions), `icons.js` (the 15 bot faces) and `lib.js` (Markdown and helpers), built into the exe |
+| `presets/` | Lightning's instructions, which a bot builds on when its **Build on Lightning** switch is on |
 | `res/`, `tools/` | The app icon (`aether.ico`, drawn by `tools/make_icon.py` from the numbers in `tools/logo_svg.py`) and Windows resources |
 | `third_party/` | Microsoft's WebView2 loader and its licence |
 | `tests/` | The C++ tests (`cpp/`), the API tests (`test_api.py`), the Node tests (`test_*.js`), the screen check (`ui_probe.js`, with `speech_stub.js`, a speech engine that says nothing aloud and keeps a list of what it was asked to say), and stand-ins for Claude, Ollama and GitHub |

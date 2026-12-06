@@ -366,6 +366,74 @@ void test_work() {
     tools_plain.final_reason = "tools";
     CHECK(continue_message(tools_plain).find("<done>") == std::string::npos);  // no timer: no done line asked for
 
+    // ---- the to-do list in that message (a timed run only; with no list known there is no line at all)
+    CHECK(timed_text.find("to-do list") == std::string::npos && timed_text.find("To-do list") == std::string::npos);
+    ContinueInfo no_list = timed;
+    no_list.todos = TodoStats{};
+    CHECK(continue_message(no_list).find(
+              "You reported about 40% done.\nYou have no to-do list yet. Write your plan as the to-do list now, so the "
+              "person can follow along, then carry on.\nThe job:") != std::string::npos);
+    ContinueInfo no_list_last = last_timed;  // the last pass starts nothing new, so it does not ask for a plan
+    no_list_last.todos = TodoStats{};
+    CHECK(continue_message(no_list_last).find("to-do list") == std::string::npos);
+
+    TodoStats half;
+    half.total = 5;
+    half.done = 2;
+    half.next = "Write the tests";
+    ContinueInfo going = timed;
+    going.todos = half;
+    const std::string going_text = continue_message(going);
+    CHECK(going_text.find("You reported about 40% done.\nTo-do list: 2 of 5 done. Next: \"Write the tests\".\nThe job:") !=
+          std::string::npos);
+    CHECK(going_text.find("blocked") == std::string::npos);
+
+    TodoStats stuck_on_one = half;
+    stuck_on_one.blocked = 1;
+    stuck_on_one.first_blocked = "Pick the logo";
+    ContinueInfo working_round = timed;
+    working_round.todos = stuck_on_one;
+    CHECK(continue_message(working_round).find(
+              "To-do list: 2 of 5 done, 1 blocked. Next: \"Write the tests\".\nBlocked: \"Pick the logo\". Leave it, work on "
+              "the tasks that are not blocked, and say in your summary exactly what you need from the person.\nThe job:") !=
+          std::string::npos);
+
+    TodoStats only_blocked_left;
+    only_blocked_left.total = 3;
+    only_blocked_left.done = 2;
+    only_blocked_left.blocked = 1;
+    only_blocked_left.first_blocked = "Pick the logo";
+    ContinueInfo wrap_up = timed;
+    wrap_up.todos = only_blocked_left;
+    CHECK(continue_message(wrap_up).find(
+              "To-do list: 2 of 3 done, 1 blocked.\nOnly blocked tasks are left (first: \"Pick the logo\"), so wrap up: "
+              "give what is ready, say exactly what you need from the person for each blocked task, and end with "
+              "<done>one line about what is finished</done> on its own line.\nThe job:") != std::string::npos);
+
+    TodoStats all_ticked;
+    all_ticked.total = 3;
+    all_ticked.done = 3;
+    ContinueInfo ticked = timed;
+    ticked.todos = all_ticked;
+    CHECK(continue_message(ticked).find(
+              "To-do list: 3 of 3 done. Every task is ticked, so check the result against the request once more.\n") !=
+          std::string::npos);
+
+    ContinueInfo last_with_list = last_timed;
+    last_with_list.todos = stuck_on_one;
+    CHECK(continue_message(last_with_list).find(
+              "To-do list: 2 of 5 done, 1 blocked. Say in your summary which tasks are left and what each one needs.\n") !=
+          std::string::npos);
+    CHECK(continue_message(last_with_list).find("Next:") == std::string::npos);
+    last_with_list.todos = all_ticked;
+    CHECK(continue_message(last_with_list).find("To-do list: 3 of 3 done.\n") != std::string::npos);
+    CHECK(continue_message(last_with_list).find("Say in your summary which tasks are left") == std::string::npos);
+
+    ContinueInfo tools_with_list;  // no timer: the message only carries tool results, and no list line
+    tools_with_list.results = "Tool result: 4";
+    tools_with_list.todos = stuck_on_one;
+    CHECK(continue_message(tools_with_list).find("To-do list") == std::string::npos);
+
     // ---- the reply filters: whole markers, anywhere in the text
     MarkerFilter marks = make_done_marker_filter();
     CHECK(marks.feed("Hi<done/>there") == "Hithere");
