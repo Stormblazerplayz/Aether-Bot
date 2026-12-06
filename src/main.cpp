@@ -152,7 +152,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                       resource(instance, IDR_VOICEJS),     resource(instance, IDR_COMPANIONSJS),
                       resource(instance, IDR_MEMORYJS),    resource(instance, IDR_AGENTJS),
                       resource(instance, IDR_DEMOSJS),
-                      resource(instance, IDR_SHAREJS),     resource(instance, IDR_SKILLSJS)};
+                      resource(instance, IDR_SHAREJS),     resource(instance, IDR_SKILLSJS),
+                      resource(instance, IDR_ROUTINESJS)};
         ApiEndpoint endpoint;
         std::string base = env_var(L"AETHER_API_BASE");  // a stand-in API on this PC, for tests
         if (!base.empty()) {

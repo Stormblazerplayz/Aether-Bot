@@ -908,6 +908,41 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .skill-form .note.err { margin: 0; }
 .skill-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
 #bot-skills .skill-check-list { margin-top: 10px; }
+/* Routines: the list in Settings, its run history, and the form under it */
+.routine-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
+.routine-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 6px 12px;
+  padding: 10px 12px; border-radius: 14px; background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line);
+}
+.routine-row.paused { opacity: 0.72; }
+.routine-words { display: grid; gap: 2px; min-width: 0; }
+.routine-name { font-size: 14px; color: var(--ink); overflow-wrap: anywhere; }
+.routine-meta, .routine-next, .routine-last, .routine-preview { line-height: 1.4; overflow-wrap: anywhere; }
+.routine-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.routine-buttons .act { white-space: nowrap; }
+.routine-history { grid-column: 1 / -1; }
+.routine-history > summary { cursor: pointer; }
+.routine-runs { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
+.routine-run {
+  display: grid; gap: 2px; padding: 6px 10px; border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04); border-left: 3px solid var(--line);
+}
+.routine-run.ok { border-left-color: var(--a1); }
+.routine-run.err { border-left-color: #ffb3c4; }
+.routine-run-when { font-size: 13px; color: var(--ink); }
+.routine-run-note { line-height: 1.4; overflow-wrap: anywhere; }
+.routine-form { display: grid; gap: 10px; margin-top: 14px; }
+.routine-form .field { gap: 6px; }
+.routine-form textarea {
+  width: 100%; padding: 10px 14px; resize: vertical; border-radius: 14px; font: inherit; font-size: 14px; line-height: 1.5;
+  background: rgba(255, 255, 255, 0.06); border: 1px solid var(--line); color: var(--ink);
+}
+.routine-form textarea:focus { outline: none; border-color: var(--edge); }
+.routine-form textarea:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--a1) 60%, transparent); }
+.routine-form .note-counter { justify-self: end; }
+.routine-form .note.err { margin: 0; }
+.routine-form [hidden] { display: none; }
+.routine-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
 /* the footer stays at the foot of the card while the body scrolls, so Done or Save is never cut off */
 .modal-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; position: sticky; bottom: 0; z-index: 2; margin: 14px -22px 0; padding: 10px 22px 14px; background: #0d0b1c; border-top: 1px solid var(--line); }
 .modal-foot .note { margin: 0 auto 0 0; }

@@ -5,6 +5,7 @@
 // cannot read it, and cross-site requests are refused.
 #pragma once
 
+#include <condition_variable>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -12,12 +13,14 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <thread>
 
 #include "http.h"
 #include "json.h"
 #include "local_ai.h"
 #include "notify.h"
 #include "reminders.h"
+#include "routines.h"
 #include "settings.h"
 #include "skills.h"
 #include "store.h"
@@ -51,6 +54,7 @@ struct Assets {
     std::string demos_js;       // the fixed example conversations on the empty page (read-only, nothing is sent)
     std::string share_js;       // a bot as a file, and a file read back into the bot editor (never keys or chats)
     std::string skills_js;      // the rules for saved skills (limits, sentences, on and off) as the page checks them
+    std::string routines_js;    // the rules for routines (names, prompts, times, the limits) as the page checks them
 };
 
 class App {
@@ -58,6 +62,7 @@ public:
     // minute_ms is how long "a minute" of work time lasts (the tests make it short).
     App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream, UpdaterConfig updates = {},
         LocalConfig local = {}, int64_t minute_ms = kMinuteMs);
+    ~App();
 
     bool start(std::string& error);
     void stop();  // cancels replies in progress and stops the server
@@ -91,6 +96,14 @@ private:
     void create_skill(HttpResponse& res, const Json& body);
     void skill_action(HttpResponse& res, const std::string& skill_id, const std::string& action, const Json& body);
     Json skills_reply() const;  // the whole library, as the page keeps it
+    void create_routine(HttpResponse& res, const Json& body);
+    void routine_action(HttpResponse& res, const std::string& routine_id, const std::string& action, const Json& body);
+    Json routines_reply() const;  // the whole list of routines, as the page keeps it
+    bool run_routine(const std::string& routine_id, std::string& problem);      // refused while it is running
+    bool run_routine_turn(const std::string& routine_id, std::string& problem);  // one run, kept on the routine
+    void routine_loop();   // the thread: runs each routine that is due
+    void start_routines();
+    void stop_routines();  // stops the thread, cancelling a run in progress
     void team_action(HttpResponse& res, const std::string& team_id, const std::string& action, const Json& body);
     void install_update(HttpResponse& res);
     void local_action(HttpResponse& res, const std::string& action, const Json& body);
@@ -111,6 +124,12 @@ private:
     Skills skills_;
     int64_t minute_ms_;
     Reminders reminders_;
+    Routines routines_;
+    std::mutex routine_lock_;                // guards routine_busy_ and routine_stop_
+    std::condition_variable routine_wake_;
+    std::set<std::string> routine_busy_;     // the routines running now (a scheduled run or Run now)
+    bool routine_stop_ = false;
+    std::thread routine_thread_;
     std::function<void()> quit_;
     Assets assets_;
     std::string token_;

@@ -2887,7 +2887,7 @@ class AssetTests(ServerCase):
 
     def test_each_script_and_style_is_served_with_its_type(self):
         for name in ["app.js", "lib.js", "icons.js", "sounds.js", "orb.js", "work.js", "effects.js", "teams.js",
-                     "research.js", "voice.js", "companions.js", "memory.js", "agent.js", "demos.js", "share.js", "skills.js"]:
+                     "research.js", "voice.js", "companions.js", "memory.js", "agent.js", "demos.js", "share.js", "skills.js", "routines.js"]:
             status, headers, data = self.app.request("GET", "/static/" + name, token=False)
             self.assertEqual((status, headers["content-type"]), (200, SCRIPT_TYPE), name)
             self.assertEqual(data, (ROOT / "web" / name).read_bytes(), name + " matches web/")
@@ -2903,7 +2903,7 @@ class AssetTests(ServerCase):
         self.assertEqual(re.findall(r'<link rel="stylesheet" href="/static/([\w.]+)">', page)[:3],
                          ["styles.css", "effects.css", "teams.css"])
         self.assertEqual(re.findall(r'<script src="/static/([\w.]+)"></script>', page),
-                         ["lib.js", "icons.js", "sounds.js", "orb.js", "work.js", "effects.js", "teams.js", "research.js", "voice.js", "companions.js", "memory.js", "agent.js", "demos.js", "share.js", "skills.js", "app.js"])
+                         ["lib.js", "icons.js", "sounds.js", "orb.js", "work.js", "effects.js", "teams.js", "research.js", "voice.js", "companions.js", "memory.js", "agent.js", "demos.js", "share.js", "skills.js", "routines.js", "app.js"])
         self.assertLess(page.index("effects.css"), page.index("</head>"))
 
 
@@ -4256,6 +4256,228 @@ class ProjectTurnTests(ServerCase):
             self.assertEqual((got, json.loads(data)), (status, {"error": words, "code": code}), name)
         self.assertEqual(get("notes.txt", "0" * 32)[0], 404)  # a chat that does not exist has no files
         self.assertEqual(app.request("GET", "/api/chats/%s/file/notes.txt" % chat, token=False)[0], 403)
+
+
+class RoutineTests(unittest.TestCase):
+    """Routines: a saved prompt a bot runs on a schedule while Aether is open. What is kept, the limits, the runs, the
+    bots that own them, and what happens to the ones that came due while the app was closed."""
+
+    def setUp(self):
+        self.app = Server()
+        self.addCleanup(self.app.close)
+
+    def keyed(self):
+        self.app.save_key()
+        return self.app
+
+    def make_bot(self, name="Helper"):
+        status, bot = self.app.post("/api/bots", {"name": name})
+        assert status == 200, bot
+        return bot["id"]
+
+    def add(self, bot, name="Morning check", prompt="Say hello.", schedule=None):
+        body = {"name": name, "prompt": prompt, "botId": bot,
+                "schedule": schedule or {"kind": "interval", "minutes": 60}}
+        status, reply = self.app.post("/api/routines", body)
+        self.assertEqual(status, 200, reply)
+        return reply["routines"][-1]  # a new routine goes at the end of the list
+
+    def routine(self, routine_id, app=None):
+        status, reply = (app or self.app).get("/api/routines")
+        self.assertEqual(status, 200, reply)
+        return next(r for r in reply["routines"] if r["id"] == routine_id)
+
+    def test_starts_empty_and_state_shows_the_limits(self):
+        status, state = self.app.get("/api/state")
+        self.assertEqual(status, 200)
+        self.assertEqual(state["routines"], [])
+        self.assertEqual(state["routineLimits"], {"maxRoutines": 20, "nameChars": 60, "promptChars": 2000,
+                                                  "minutesMin": 15, "minutesMax": 1440, "runsKept": 10})
+
+    def test_create_keeps_the_words_and_sets_the_next_time(self):
+        bot = self.make_bot()
+        before = int(time.time() * 1000)
+        routine = self.add(bot, name="  Morning   check ", prompt="\n  Say hello.  \n")
+        self.assertRegex(routine["id"], r"^[0-9a-f]{32}$")
+        self.assertEqual((routine["name"], routine["prompt"]), ("Morning check", "Say hello."))
+        self.assertEqual((routine["botId"], routine["enabled"], routine["chatId"], routine["runs"]),
+                         (bot, True, "", []))
+        self.assertEqual(routine["schedule"], {"kind": "interval", "minutes": 60})
+        self.assertAlmostEqual(routine["nextAt"], before + 60 * 60000, delta=10000)
+
+    def test_a_daily_routine_waits_for_its_clock_time(self):
+        bot = self.make_bot()
+        routine = self.add(bot, schedule={"kind": "daily", "at": "07:30"})
+        self.assertEqual(routine["schedule"], {"kind": "daily", "at": "07:30"})
+        now = int(time.time() * 1000)
+        self.assertEqual(time.strftime("%H:%M", time.localtime(routine["nextAt"] / 1000)), "07:30")
+        self.assertGreater(routine["nextAt"], now)
+        self.assertLessEqual(routine["nextAt"], now + 86400000 + 60000)
+
+    def test_bad_routines_are_refused_with_a_plain_sentence(self):
+        bot = self.make_bot()
+        good = {"name": "Check", "prompt": "Say hello.", "botId": bot, "schedule": {"kind": "interval", "minutes": 60}}
+        cases = [
+            (dict(good, name="   "), "A routine needs a name."),
+            (dict(good, name="x" * 61), "A routine's name can be up to 60 characters."),
+            (dict(good, prompt=" \n "), "A routine needs a prompt: the words the bot should act on."),
+            (dict(good, prompt="x" * 2001), "A routine's prompt can be up to 2000 characters."),
+            (dict(good, schedule={"kind": "daily", "at": "24:00"}), "The time must be from 00:00 to 23:59."),
+            (dict(good, schedule={"kind": "daily", "at": "7:30"}), "The time must be from 00:00 to 23:59."),
+            (dict(good, schedule={"kind": "interval", "minutes": 14}), "A routine can run every 15 to 1440 minutes."),
+            (dict(good, schedule={"kind": "interval", "minutes": 1441}), "A routine can run every 15 to 1440 minutes."),
+            (dict(good, schedule={"kind": "weekly"}), "Choose every day at a time, or every so many minutes."),
+            (dict(good, botId="0" * 32), "Choose the bot that runs this routine."),
+            (dict(good, botId=""), "Choose the bot that runs this routine."),
+            ({"name": "Check", "prompt": "Say hello.", "schedule": good["schedule"]}, "Choose the bot that runs this routine."),
+            ({"name": "Check", "prompt": "Say hello."}, "Choose when the routine runs."),
+            (dict(good, name=5), "The name, the prompt and the bot must be text."),
+        ]
+        for sent, message in cases:
+            status, reply = self.app.post("/api/routines", sent)
+            self.assertEqual((status, reply["error"]), (400, message), sent)
+        self.assertEqual(self.app.get("/api/routines")[1]["routines"], [])
+
+    def test_twenty_is_the_limit_and_an_edit_still_works_when_full(self):
+        bot = self.make_bot()
+        ids = [self.add(bot, name="Routine %d" % n)["id"] for n in range(20)]
+        status, reply = self.app.post("/api/routines", {"name": "Twenty one", "prompt": "Say hello.", "botId": bot,
+                                                        "schedule": {"kind": "interval", "minutes": 60}})
+        self.assertEqual((status, reply["error"]), (400, "There are already 20 routines. Delete one first."))
+        status, reply = self.app.post("/api/routines/%s/update" % ids[0], {"name": "Renamed"})
+        self.assertEqual((status, reply["routines"][0]["name"]), (200, "Renamed"))
+        self.assertEqual(self.app.post("/api/routines/%s/delete" % ids[1])[0], 200)
+        self.add(bot, name="Twenty one")  # one place is free again
+
+    def test_pause_resume_edit_and_delete(self):
+        bot = self.make_bot()
+        rid = self.add(bot)["id"]
+        status, reply = self.app.post("/api/routines/%s/update" % rid,
+                                      {"name": "Evening check", "prompt": "Say goodnight.",
+                                       "schedule": {"kind": "daily", "at": "21:05"}})
+        self.assertEqual(status, 200, reply)
+        changed = self.routine(rid)
+        self.assertEqual((changed["name"], changed["prompt"], changed["schedule"]),
+                         ("Evening check", "Say goodnight.", {"kind": "daily", "at": "21:05"}))
+        self.assertEqual(time.strftime("%H:%M", time.localtime(changed["nextAt"] / 1000)), "21:05")
+        self.assertEqual(self.app.post("/api/routines/%s/update" % rid, {"enabled": False})[0], 200)
+        paused = self.routine(rid)
+        self.assertEqual((paused["enabled"], paused["nextAt"]), (False, 0))
+        self.assertEqual(self.app.post("/api/routines/%s/update" % rid, {"enabled": True})[0], 200)
+        resumed = self.routine(rid)
+        self.assertEqual((resumed["enabled"], resumed["nextAt"] > int(time.time() * 1000)), (True, True))
+        status, reply = self.app.post("/api/routines/%s/update" % rid, {"name": "  "})
+        self.assertEqual((status, reply["error"]), (400, "A routine needs a name."))
+        status, reply = self.app.post("/api/routines/%s/update" % rid, {"enabled": "yes"})
+        self.assertEqual((status, reply["error"]), (400, "Say whether the routine is on (true or false)."))
+        status, reply = self.app.post("/api/routines/%s/update" % rid, {"schedule": {"kind": "weekly"}})
+        self.assertEqual((status, reply["error"]), (400, "Choose every day at a time, or every so many minutes."))
+        self.assertEqual(self.routine(rid)["name"], "Evening check")  # a refused edit changes nothing
+        status, reply = self.app.post("/api/routines/%s/delete" % rid)
+        self.assertEqual((status, reply["routines"]), (200, []))
+        self.assertEqual(self.app.post("/api/routines/%s/delete" % rid)[0], 404)
+        self.assertEqual(self.app.post("/api/routines/%s/update" % rid, {"name": "Gone"})[0], 404)
+        self.assertEqual(self.app.post("/api/routines/%s/run" % rid)[0], 404)
+
+    def test_run_now_writes_a_chat_and_records_the_run(self):
+        self.keyed()
+        bot = self.make_bot()
+        rid = self.add(bot, name="Morning check", prompt="Say hello.")["id"]
+        status, reply = self.app.post("/api/routines/%s/run" % rid)
+        self.assertEqual(status, 200, reply)
+        first = self.routine(rid)
+        self.assertEqual([r["ok"] for r in first["runs"]], [True])
+        self.assertTrue(first["runs"][0]["note"])
+        chat = self.app.chat(first["chatId"])
+        self.assertEqual((chat["title"], chat["botId"]), ("Morning check", bot))
+        user, reply_message = chat["messages"]
+        self.assertEqual((user["role"], user["text"]), ("user", "Say hello."))
+        self.assertEqual(reply_message["role"], "assistant")
+        self.app.post("/api/routines/%s/run" % rid)  # the second run answers in the same chat
+        second = self.routine(rid)
+        self.assertEqual(second["chatId"], first["chatId"])
+        self.assertEqual(len(self.app.chat(first["chatId"])["messages"]), 4)
+        self.assertEqual([r["ok"] for r in second["runs"]], [True, True])
+
+    def test_the_run_history_keeps_the_last_ten(self):
+        self.keyed()
+        rid = self.add(self.make_bot())["id"]
+        for _ in range(11):
+            self.assertEqual(self.app.post("/api/routines/%s/run" % rid)[0], 200)
+        self.assertEqual(len(self.routine(rid)["runs"]), 10)
+
+    def test_without_a_key_the_run_is_kept_as_not_finished(self):
+        rid = self.add(self.make_bot())["id"]
+        status, reply = self.app.post("/api/routines/%s/run" % rid)
+        self.assertEqual((status, reply["error"], reply["code"]),
+                         (409, "Add your API key in Settings first.", "conflict"))
+        routine = self.routine(rid)
+        self.assertEqual([(r["ok"], r["note"]) for r in routine["runs"]],
+                         [(False, "Add your API key in Settings first.")])
+        self.assertNotEqual(routine["chatId"], "")  # the chat is made first, so the failed run can be read there
+
+    def test_a_routine_that_is_running_is_not_started_twice(self):
+        self.keyed()
+        rid = self.add(self.make_bot(), prompt="[hold] routine")["id"]
+        fake.rearm()
+        self.addCleanup(fake.release)
+        result = {}
+
+        def first_run():
+            result["status"], result["reply"] = self.app.post("/api/routines/%s/run" % rid)
+
+        worker = threading.Thread(target=first_run)
+        worker.start()
+
+        def started():
+            chat_id = self.routine(rid)["chatId"]
+            return bool(chat_id) and len(self.app.chat(chat_id)["messages"]) == 1
+
+        wait_until(started, "the first run to start")
+        status, reply = self.app.post("/api/routines/%s/run" % rid)
+        self.assertEqual((status, reply["error"]), (409, "This routine is already running."))
+        fake.release()
+        worker.join(30)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(result["status"], 200)
+        self.assertEqual([r["ok"] for r in self.routine(rid)["runs"]], [True])
+
+    def test_deleting_a_bot_takes_its_routines(self):
+        gone = self.make_bot("Gone")
+        keep = self.make_bot("Keeper")
+        self.add(gone, name="Gone routine")
+        kept = self.add(keep, name="Keeper routine")["id"]
+        status, reply = self.app.post("/api/bots/%s/delete" % gone)
+        self.assertEqual(status, 200, reply)
+        self.assertEqual([r["id"] for r in self.app.get("/api/routines")[1]["routines"]], [kept])
+
+    def test_routines_survive_a_restart(self):
+        self.keyed()
+        rid = self.add(self.make_bot(), name="Lasting", prompt="Say hello.")["id"]
+        self.assertEqual(self.app.post("/api/routines/%s/run" % rid)[0], 200)
+        before = self.routine(rid)
+        self.app.close()
+        again = Server(data=self.app.data)
+        self.addCleanup(again.close)
+        self.assertEqual(self.routine(rid, again), before)
+
+    def test_a_run_that_came_due_while_closed_runs_once_on_open(self):
+        self.keyed()
+        rid = self.add(self.make_bot(), name="Inbox check", prompt="Say hello.")["id"]
+        self.app.close()
+        path = self.app.data / "routines.json"
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        for item in saved["routines"]:
+            if item["id"] == rid:
+                item["nextAt"] = 1  # it was due long ago
+        path.write_text(json.dumps(saved), encoding="utf-8")
+        again = Server(data=self.app.data)
+        self.addCleanup(again.close)
+        wait_until(lambda: len(self.routine(rid, again)["runs"]) == 1, "the routine to run once on open")
+        time.sleep(1.5)  # a routine that has run is not run again while the app stays open
+        routine = self.routine(rid, again)
+        self.assertEqual([r["ok"] for r in routine["runs"]], [True])
+        self.assertGreater(routine["nextAt"], int(time.time() * 1000))
 
 
 class SkillTests(unittest.TestCase):

@@ -311,6 +311,7 @@
       <button id="tab-console" class="tab" type="button" role="tab" aria-selected="false" aria-controls="consolePane" data-tab="console">Console</button>
       <button id="tab-sound" class="tab" type="button" role="tab" aria-selected="false" aria-controls="soundSettings" data-tab="sound">Sound</button>
       <button id="tab-skills" class="tab" type="button" role="tab" aria-selected="false" aria-controls="skillsSettings" data-tab="skills">Skills</button>
+      <button id="tab-routines" class="tab" type="button" role="tab" aria-selected="false" aria-controls="routinesSettings" data-tab="routines">Routines</button>
       <button id="tab-updates" class="tab" type="button" role="tab" aria-selected="false" aria-controls="pane-updates" data-tab="updates">Updates<span id="tab-dot" class="tab-dot" hidden></span></button>
     </div>
 
@@ -470,6 +471,30 @@
         </div>
       </form>
       <p id="skill-status" class="note" role="status" aria-live="polite"></p>
+    </section>
+    <section id="routinesSettings" class="pane" role="tabpanel" aria-labelledby="tab-routines" hidden>
+      <div class="sec-head">
+        <h3>Routines</h3>
+        <span id="routine-count" class="muted small"></span>
+      </div>
+      <p class="muted small">A routine is a prompt a bot runs on a schedule while Aether is open. Each run is written in the routine's own chat. A run that came due while Aether was closed happens once when it opens again.</p>
+      <p id="routine-empty" class="muted small" hidden>No routines yet. Write one below.</p>
+      <ol id="routine-list" class="routine-list"></ol>
+      <form id="routine-form" class="routine-form" autocomplete="off" novalidate>
+        <label class="field">Name <input id="routine-name" type="text" maxlength="60" placeholder="For example: Morning plan" aria-describedby="routine-problem"></label>
+        <label class="field">Bot <select id="routine-bot"></select></label>
+        <label class="field">What the bot should do <textarea id="routine-prompt" rows="5" maxlength="2000" placeholder="For example: Give me three things to do today, one line each." aria-describedby="routine-prompt-count routine-problem"></textarea></label>
+        <span id="routine-prompt-count" class="note-counter muted small">0 / 2000</span>
+        <label class="field">How often <select id="routine-kind"><option value="daily">Every day at a time</option><option value="interval">Every so many minutes</option></select></label>
+        <label class="field" id="routine-time-field">Time <input id="routine-at" type="time" value="07:30"></label>
+        <label class="field" id="routine-every-field" hidden>Every how many minutes (15 to 1440) <input id="routine-minutes" type="number" min="15" max="1440" step="1" value="60"></label>
+        <p id="routine-problem" class="note err" role="alert" hidden></p>
+        <div class="routine-actions">
+          <button id="routine-cancel" class="act" type="button" hidden>Cancel</button>
+          <button id="routine-save" class="btn small" type="submit">Add routine</button>
+        </div>
+      </form>
+      <p id="routine-status" class="note" role="status" aria-live="polite"></p>
     </section>
     <section id="soundSettings" class="pane" role="tabpanel" aria-labelledby="tab-sound" hidden>
       <div class="sec-head">
@@ -708,6 +733,7 @@
 <script src="/static/demos.js"></script>
 <script src="/static/share.js"></script>
 <script src="/static/skills.js"></script>
+<script src="/static/routines.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

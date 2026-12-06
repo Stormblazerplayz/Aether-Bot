@@ -1671,6 +1671,7 @@ int main() {
     test_engine();
     test_team();
     test_skills();
+    test_routines();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

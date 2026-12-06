@@ -24,6 +24,7 @@ IDR_AGENTJS    RCDATA "../web/agent.js"
 IDR_DEMOSJS    RCDATA "../web/demos.js"
 IDR_SHAREJS    RCDATA "../web/share.js"
 IDR_SKILLSJS   RCDATA "../web/skills.js"
+IDR_ROUTINESJS RCDATA "../web/routines.js"
 IDR_LIGHTNING  RCDATA "../presets/lightning.txt"
 IDR_LOADER     RCDATA "../third_party/WebView2Loader.dll"
 

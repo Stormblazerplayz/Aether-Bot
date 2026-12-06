@@ -19,6 +19,8 @@ on your own PC. One small `.exe`, written in C++, with a roster of bots you can 
   chat page. See [Companions and starter buttons](#companions-and-starter-buttons).
 - **Skills.** Saved step lists, like *Quiz me* or *Check my spelling*. Turn them on for a bot in its editor, or
   for one chat under the message box. See [Skills](#skills).
+- **Routines.** A bot runs a saved prompt every day at a time, or every 15 minutes to a day, while Aether
+  is open. Each run is written into the routine's own chat. See [Routines](#routines).
 - **The notch.** The pill at the top of the chat shows what is going on: thinking, writing, your
   to-do list, a download, an update, a missing key, an error. Press it for details and its buttons.
 - **To-do lists.** A chat can have a list that the bot keeps for you. See [To-do lists](#to-do-lists).
@@ -242,6 +244,36 @@ For other programs: `POST /api/skills` adds a skill from `{"name": "...", "text"
 /api/skills/<id>/update` changes the fields it is sent, `POST /api/skills/<id>/delete` removes a skill, and
 `POST /api/chats/<id>/skills` takes `{"ids": [...]}`. Saving a bot takes `skills`, a list of library ids, at most 6.
 The engine checks every change, and a bad one answers `400` with the reason.
+
+## Routines
+
+A routine is a prompt that a bot runs on a schedule while Aether is open. Each run is written into the routine's
+own chat, so you can read what the bot did and carry on from there.
+
+![Settings, Routines: the list of saved routines and the form under it](docs/routines-settings.jpg)
+
+- **Where.** Settings has a **Routines** tab. Each routine shows its bot, its schedule, when it runs next and what
+  the last run said. The count says how many of the 20 are saved.
+- **Add one.** Give it a name (60 characters at most), a bot and what the bot should do (2000 characters at most).
+  Then pick **Every day at a time**, which starts at 07:30, or **Every so many minutes**, from 15 to 1440. A bad form
+  gets a sentence in red, and nothing is saved.
+- **Change it.** **Edit** fills in the form. The bot cannot be changed, because a routine stays with the bot it was
+  given.
+- **Pause and resume.** **Pause** stops a routine until you press **Resume**.
+- **Run now.** Runs the routine at once and waits for the answer. A routine that is already running is not started
+  again.
+- **Delete.** Asks first, and says that the routine's chat stays.
+- **History.** Each routine keeps its last 10 runs, newest first. A run that could not finish, such as one with no
+  key, is kept as not finished, with the reason.
+- **Closed when it was due?** A run that came due while Aether was closed happens once when Aether opens. It does not
+  run once for every time it was missed.
+- **Saved** in `routines.json` in the data folder, so the routines survive a restart.
+
+For other programs: `GET /api/routines` lists them. `POST /api/routines` adds one from `{"name": "...", "prompt":
+"...", "botId": "...", "schedule": {"kind": "daily", "at": "07:30"}}`, or with `{"kind": "interval", "minutes": 60}`
+for every so many minutes. `POST /api/routines/<id>/update` changes the fields it is sent (`name`, `prompt`,
+`schedule`, `enabled`), `POST /api/routines/<id>/delete` removes one, and `POST /api/routines/<id>/run` runs it now
+(`409` if it is already running or no longer exists). A bad change answers `400` with the reason.
 
 ## The notch
 
@@ -631,7 +663,7 @@ copy numbered 99.0.0 (`build-new\`), which the update tests install over a copy 
 only the Node tests, use this command (all sixteen files):
 
 ```powershell
-node --test tests/test_markdown.js tests/test_icons.js tests/test_page.js tests/test_work.js tests/test_sounds.js tests/test_orb.js tests/test_effects.js tests/test_teams.js tests/test_research.js tests/test_voice.js tests/test_companions.js tests/test_memory.js tests/test_agent.js tests/test_demos.js tests/test_share.js tests/test_skills.js
+node --test tests/test_markdown.js tests/test_icons.js tests/test_page.js tests/test_work.js tests/test_sounds.js tests/test_orb.js tests/test_effects.js tests/test_teams.js tests/test_research.js tests/test_voice.js tests/test_companions.js tests/test_memory.js tests/test_agent.js tests/test_demos.js tests/test_share.js tests/test_skills.js tests/test_routines.js
 ```
 
 The second command drives the real window off-screen against the stand-ins, checks every screen and state
@@ -681,7 +713,7 @@ You do not need these. The tests use them to point Aether at stand-ins.
 | Folder | What is in it |
 |:--|:--|
 | `src/` | The app: window, local server, Claude and Ollama clients, to-do lists, next-step buttons, bot starter buttons and bot notes, the work timer (`work`), bot tools (`tools`), notices and reminders (`notify`, `reminders`), the Console agent (`console`), teams (`team`), updater, storage |
-| `web/` | The screen: `index.html`, `styles.css` and `effects.css` (the look and the rail motions), `app.js` (the screen's logic), `teams.js` and `teams.css` (the team list and editor), `work.js` (the timer slider and ETA), `research.js` (the Think and Search switches and the checks on what they show), `voice.js` (what Read aloud says, how it is cut up, the saved voice settings), `companions.js` (the twelve companions, how a free name is chosen, how starter lines are checked), `memory.js` (the rules and the sentences for a bot's notes, and the bodies of the changes), `skills.js` (the rules for saved skills: names, steps, and the limits on a bot and a chat), `sounds.js` (the sounds), `orb.js` (the orb), `effects.js` (the rail motions), `icons.js` (the 15 bot faces) and `lib.js` (Markdown and helpers), built into the exe |
+| `web/` | The screen: `index.html`, `styles.css` and `effects.css` (the look and the rail motions), `app.js` (the screen's logic), `teams.js` and `teams.css` (the team list and editor), `work.js` (the timer slider and ETA), `research.js` (the Think and Search switches and the checks on what they show), `voice.js` (what Read aloud says, how it is cut up, the saved voice settings), `companions.js` (the twelve companions, how a free name is chosen, how starter lines are checked), `memory.js` (the rules and the sentences for a bot's notes, and the bodies of the changes), `skills.js` (the rules for saved skills: names, steps, and the limits on a bot and a chat), `routines.js` (the rules for routines: names, prompts, times, the limit of 20, and the words for when each one runs next), `sounds.js` (the sounds), `orb.js` (the orb), `effects.js` (the rail motions), `icons.js` (the 15 bot faces) and `lib.js` (Markdown and helpers), built into the exe |
 | `presets/` | Lightning's instructions, which every bot builds on unless you switch that off |
 | `res/`, `tools/` | The app icon (`aether.ico`, drawn by `tools/make_icon.py` from the numbers in `tools/logo_svg.py`) and Windows resources |
 | `third_party/` | Microsoft's WebView2 loader and its licence |

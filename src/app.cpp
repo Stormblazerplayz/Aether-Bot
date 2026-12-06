@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <initializer_list>
 #include <string_view>
 #include <system_error>
@@ -251,6 +252,21 @@ std::string apply_bot_fields(const Json& body, Json& bot) {
     return {};
 }
 
+// A routine's schedule as the page sends it. A time that is not HH:MM, or a count of minutes that is not a whole number,
+// is kept as a value the rules refuse, so routine_problem says what is wrong.
+RoutineSchedule schedule_from_json(const Json& value) {
+    RoutineSchedule out;
+    out.daily = value.get_str("kind") != "interval";
+    if (out.daily) {
+        int minutes = -1;
+        if (!parse_clock(value.get_str("at"), minutes)) minutes = -1;
+        out.at = minutes;
+    } else {
+        out.minutes = static_cast<int>(std::clamp(value.at("minutes").integer(0), 0LL, 100000LL));
+    }
+    return out;
+}
+
 }  // namespace
 
 App::App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream, UpdaterConfig updates,
@@ -264,6 +280,7 @@ App::App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream
       skills_(data_dir / "skills.json"),
       minute_ms_(minute_ms > 0 ? minute_ms : kMinuteMs),
       reminders_(data_dir / "reminders.json", notifier_, minute_ms_),
+      routines_(data_dir / "routines.json", minute_ms_),
       assets_(std::move(assets)),
       token_(new_token()) {
     notifier_.set_desktop_enabled(settings_.tools().notifications);
@@ -282,13 +299,17 @@ bool App::start(std::string& error) {
     hosts_ = {"127.0.0.1:" + port, "localhost:" + port};
     origins_ = {"http://127.0.0.1:" + port, "http://localhost:" + port};
     reminders_.start();  // a reminder that came due while the app was closed fires now
+    start_routines();    // a routine that came due while the app was closed runs once now
     return true;
 }
+
+App::~App() { stop_routines(); }
 
 void App::stop() {
     updater_.stop();
     local_.stop();
     reminders_.stop();
+    stop_routines();
     active_.cancel_all();
     server_.stop();
 }
@@ -352,6 +373,7 @@ void App::handle(const HttpRequest& req, HttpResponse& res) {
                 else if (name == "demos.js") res.send(200, kScript, assets_.demos_js);
                 else if (name == "share.js") res.send(200, kScript, assets_.share_js);
                 else if (name == "skills.js") res.send(200, kScript, assets_.skills_js);
+                else if (name == "routines.js") res.send(200, kScript, assets_.routines_js);
                 else not_found(res);
             } else if (path.rfind("/api/", 0) == 0) {
                 if (!allowed(req, res, true)) return;
@@ -422,6 +444,15 @@ Json App::state() {
     limits.set("nameChars", static_cast<long long>(kSkillNameChars));
     limits.set("textChars", static_cast<long long>(kSkillTextChars));
     body.set("skillLimits", std::move(limits));
+    body.set("routines", routines_.list());
+    Json routine_limits = Json::object();
+    routine_limits.set("maxRoutines", static_cast<long long>(kMaxRoutines));
+    routine_limits.set("nameChars", static_cast<long long>(kRoutineNameChars));
+    routine_limits.set("promptChars", static_cast<long long>(kRoutinePromptChars));
+    routine_limits.set("minutesMin", static_cast<long long>(kRoutineMinutesMin));
+    routine_limits.set("minutesMax", static_cast<long long>(kRoutineMinutesMax));
+    routine_limits.set("runsKept", static_cast<long long>(kRoutineRunsKept));
+    body.set("routineLimits", std::move(routine_limits));
     body.set("colors", std::move(colors));
     body.set("icons", std::move(icons));
     body.set("update", updater_.status());
@@ -444,6 +475,7 @@ void App::api_get(const HttpRequest& req, HttpResponse& res) {
     if (path == "/api/tools") return send_json(res, 200, tool_settings_json(settings_.tools()));
     if (path == "/api/notices") return send_json(res, 200, notifier_.since(after_from_query(req.query)));
     if (path == "/api/reminders") return send_json(res, 200, reminders_.list());
+    if (path == "/api/routines") return send_json(res, 200, routines_reply());
     if (path == "/api/console/lookup") return find_console(res);
     if (path == "/api/console/default") return send_json(res, 200, console_default_json(settings_.console_default()));
     if (path == "/api/teams") {
@@ -504,6 +536,13 @@ void App::api_get(const HttpRequest& req, HttpResponse& res) {
 void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) {
     const std::string& path = req.path;
     if (path == "/api/skills") return create_skill(res, body);
+    if (path == "/api/routines") return create_routine(res, body);
+    std::string routine_id;
+    std::string routine_verb;
+    if (parse_item_route(path, "/api/routines/", {"update", "delete", "run"}, routine_id, routine_verb) &&
+        !routine_verb.empty()) {
+        return routine_action(res, routine_id, routine_verb, body);
+    }
     std::string skill_id;
     std::string skill_verb;
     if (parse_skill_route(path, skill_id, skill_verb)) return skill_action(res, skill_id, skill_verb, body);
@@ -679,6 +718,7 @@ void App::bot_action(HttpResponse& res, const std::string& bot_id, const std::st
     const std::vector<std::string> chats = store_.chats_of_bot(bot_id);
     for (const std::string& chat : chats) active_.cancel(chat);
     store_.delete_bot(bot_id);
+    routines_.remove_for_bot(bot_id);  // its routines go with it
     Json reply = ok_json(true);
     reply.set("deletedChats", static_cast<long long>(chats.size()));
     send_json(res, 200, reply);
@@ -773,6 +813,212 @@ void App::skill_action(HttpResponse& res, const std::string& skill_id, const std
 
 // A team's own routes: update (its name and bots), delete (with its team chats), and chats (a new chat, led by the
 // team's first bot).
+// The routines as the page keeps them.
+Json App::routines_reply() const {
+    Json reply = Json::object();
+    reply.set("routines", routines_.list());
+    return reply;
+}
+
+// A new routine from the page. The routine's rules (name, prompt, time, the limit) say what is wrong with it.
+void App::create_routine(HttpResponse& res, const Json& body) {
+    const Json* name_field = body.find("name");
+    const Json* prompt_field = body.find("prompt");
+    const Json* bot_field = body.find("botId");
+    const Json* schedule_field = body.find("schedule");
+    if ((name_field && !name_field->is_string()) || (prompt_field && !prompt_field->is_string()) ||
+        (bot_field && !bot_field->is_string())) {
+        return send_error(res, 400, "The name, the prompt and the bot must be text.", "bad_request");
+    }
+    if (!schedule_field || !schedule_field->is_object()) {
+        return send_error(res, 400, "Choose when the routine runs.", "bad_request");
+    }
+    const std::string kind = schedule_field->get_str("kind");
+    if (kind != "daily" && kind != "interval") {
+        return send_error(res, 400, "Choose every day at a time, or every so many minutes.", "bad_request");
+    }
+    const std::string bot_id = bot_field ? bot_field->str() : std::string();
+    if (!store_.find_bot(bot_id)) return send_error(res, 400, "Choose the bot that runs this routine.", "bad_request");
+    Routine made;
+    std::string problem;
+    if (!routines_.add(name_field ? name_field->str() : std::string(), bot_id,
+                       prompt_field ? prompt_field->str() : std::string(), schedule_from_json(*schedule_field),
+                       epoch_ms_now(), made, problem)) {
+        return send_error(res, 400, problem, "bad_request");
+    }
+    send_json(res, 200, routines_reply());
+}
+
+// A routine's own routes: update (the fields given), delete, and run now. Throws NotFound for a routine that is gone.
+void App::routine_action(HttpResponse& res, const std::string& routine_id, const std::string& action, const Json& body) {
+    if (action == "update") {
+        std::optional<std::string> name;
+        std::optional<std::string> prompt;
+        std::optional<RoutineSchedule> schedule;
+        std::optional<bool> enabled;
+        if (const Json* v = body.find("name")) {
+            if (!v->is_string()) return send_error(res, 400, "The name must be text.", "bad_request");
+            name = v->str();
+        }
+        if (const Json* v = body.find("prompt")) {
+            if (!v->is_string()) return send_error(res, 400, "The prompt must be text.", "bad_request");
+            prompt = v->str();
+        }
+        if (const Json* v = body.find("schedule")) {
+            const std::string kind = v->is_object() ? v->get_str("kind") : std::string();
+            if (kind != "daily" && kind != "interval") {
+                return send_error(res, 400, "Choose every day at a time, or every so many minutes.", "bad_request");
+            }
+            schedule = schedule_from_json(*v);
+        }
+        if (const Json* v = body.find("enabled")) {
+            if (!v->is_bool()) return send_error(res, 400, "Say whether the routine is on (true or false).", "bad_request");
+            enabled = v->boolean();
+        }
+        std::string problem;
+        if (!routines_.update(routine_id, name, prompt, schedule, enabled, epoch_ms_now(), problem)) {
+            if (!routines_.find(routine_id)) throw NotFound();
+            return send_error(res, 400, problem, "bad_request");
+        }
+        return send_json(res, 200, routines_reply());
+    }
+    if (action == "delete") {
+        if (!routines_.remove(routine_id)) throw NotFound();
+        return send_json(res, 200, routines_reply());
+    }
+    if (action == "run") {
+        if (!routines_.find(routine_id)) throw NotFound();
+        std::string problem;
+        if (!run_routine(routine_id, problem)) return send_error(res, 409, problem, "conflict");
+        return send_json(res, 200, routines_reply());
+    }
+    not_found(res);
+}
+
+// Runs a routine once. A routine that is already running is refused; any other run is kept on the routine, however it
+// ends.
+bool App::run_routine(const std::string& routine_id, std::string& problem) {
+    {
+        std::lock_guard<std::mutex> guard(routine_lock_);
+        if (!routine_busy_.insert(routine_id).second) {
+            problem = "This routine is already running.";
+            return false;
+        }
+    }
+    const bool ran = run_routine_turn(routine_id, problem);
+    std::lock_guard<std::mutex> guard(routine_lock_);
+    routine_busy_.erase(routine_id);
+    return ran;
+}
+
+// One run: a turn in the routine's own chat, which is made the first time (and again if that chat was deleted). The
+// bot's reply becomes the run's note (the record keeps only its start). A run that cannot start is kept with its reason.
+bool App::run_routine_turn(const std::string& routine_id, std::string& problem) {
+    const std::optional<Routine> routine = routines_.find(routine_id);
+    if (!routine) {
+        problem = "That routine no longer exists.";
+        return false;
+    }
+    RoutineRun run;
+    run.at_ms = epoch_ms_now();
+    auto fail = [&](const std::string& why) {
+        run.ok = false;
+        run.note = why;
+        routines_.record_run(routine_id, run, epoch_ms_now());
+        problem = why;
+        return false;
+    };
+    std::string chat_id = routine->chat_id;
+    if (!chat_id.empty()) {
+        try {
+            store_.get_chat(chat_id);
+        } catch (const NotFound&) {
+            chat_id.clear();  // the chat was deleted: this run makes a new one
+        }
+    }
+    if (chat_id.empty()) {
+        const std::optional<Json> bot = store_.find_bot(routine->bot_id);
+        if (!bot) return fail("The bot for this routine is gone.");
+        const std::string model = bot->get_str("model");
+        if (!config::is_any_model(model)) return fail("The bot's model is not available.");
+        chat_id = store_.create_chat(routine->bot_id, model).get_str("id");
+        store_.mutate_chat(chat_id, [&](Json& saved) { saved.set("title", routine->name); });
+        routines_.set_chat(routine_id, chat_id);
+    }
+    Json body = Json::object();
+    body.set("text", routine->prompt);
+    const TurnOptions options = turn_options();
+    Turn turn;
+    try {
+        turn = start_turn(store_, active_, [this] { return get_key(); },
+                          [this](const std::string& tag) { return check_local_model(tag); }, assets_.lightning, chat_id,
+                          body, options);
+    } catch (const TurnError& e) {
+        return fail(e.message);
+    } catch (const NotFound&) {
+        return fail("The routine's chat is gone.");
+    } catch (const std::exception&) {
+        return fail("The saved key could not be read on this PC. Save it again.");
+    }
+    constexpr size_t kReplyScanBytes = 4096;  // the start of the reply is all the note keeps
+    std::string reply;
+    std::string ended;  // "done", "stopped" or "error": the run's last event
+    std::string why;    // the message of an error
+    run_turn(store_, active_, streamer_for(turn, chat_id), turn, options, [&](const Json& event) {
+        const std::string kind = event.get_str("t");
+        if (kind == "delta" && reply.size() < kReplyScanBytes) reply += event.get_str("text");
+        if (kind == "done" || kind == "stopped" || kind == "error") {
+            ended = kind;
+            why = event.get_str("message");
+        }
+        return true;
+    });
+    run.ok = ended == "done";
+    if (run.ok) {
+        run.note = trim(reply);
+        if (run.note.empty()) run.note = "The bot finished without a written reply.";
+    } else if (ended == "stopped") {
+        run.note = "The run was stopped before it finished.";
+    } else {
+        run.note = why.empty() ? "The run did not finish." : why;
+    }
+    routines_.record_run(routine_id, run, epoch_ms_now());
+    const std::string title = (run.ok ? "Routine finished: " : "Routine did not finish: ") + routine->name;
+    notifier_.notify(utf8_prefix(title, kNoticeTitleChars), utf8_prefix(run.note, kNoticeTextChars), "info");
+    return true;
+}
+
+// The routine thread: every second it runs each routine that is due, one after another, and then waits. A routine that
+// is busy with a Run now is still due, so it is tried again on a later second.
+void App::routine_loop() {
+    for (;;) {
+        for (const std::string& id : routines_.due(epoch_ms_now())) {
+            {
+                std::lock_guard<std::mutex> guard(routine_lock_);
+                if (routine_stop_) return;
+            }
+            std::string problem;
+            run_routine(id, problem);
+        }
+        std::unique_lock<std::mutex> lock(routine_lock_);
+        if (routine_wake_.wait_for(lock, std::chrono::seconds(1), [this] { return routine_stop_; })) return;
+    }
+}
+
+void App::start_routines() {
+    routine_thread_ = std::thread([this] { routine_loop(); });
+}
+
+void App::stop_routines() {
+    {
+        std::lock_guard<std::mutex> guard(routine_lock_);
+        routine_stop_ = true;
+    }
+    routine_wake_.notify_all();
+    active_.cancel_all();  // a run in progress ends now, so the thread can stop
+    if (routine_thread_.joinable()) routine_thread_.join();
+}
+
 void App::team_action(HttpResponse& res, const std::string& team_id, const std::string& action, const Json& body) {
     std::optional<Json> current = store_.find_team(team_id);
     if (!current) throw NotFound();

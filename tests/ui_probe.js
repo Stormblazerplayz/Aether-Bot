@@ -691,11 +691,11 @@ async function main() {
       await page.waitFor($('#empty') + '.hidden === false');
     };
     await newPage();
-    check('Think and Search start off: two pills right under the send bar, and no note beside them',
+    check('Think, Search and Skills start off: three pills right under the send bar, and no note beside them',
       await page.eval(pills) === 'false/false false/false' && await page.eval(textOf('#modeNote') + ' === ""') && await page.eval(`(() => {
         const bar = ${$('#btn-send')}.closest('.row');
         const row = ${$('.mode-row')};
-        return bar.nextElementSibling === row && [...row.querySelectorAll('button')].map((b) => b.textContent.trim()).join() === 'Think,Search' &&
+        return bar.nextElementSibling === row && [...row.querySelectorAll('button')].map((b) => b.querySelector('span:not(.pill-count)').textContent.trim()).join() === 'Think,Search,Skills' &&
           row.getBoundingClientRect().top >= bar.getBoundingClientRect().bottom - 1;
       })()`), await page.eval(pills));
     await page.click('#btnThink');
@@ -2556,6 +2556,158 @@ async function main() {
       await reload(page);
       await page.waitFor(count('#bot-list .bot-btn') + ' === 2');
       check('no errors in the skill steps', page.errors.length === 0, page.errors);
+    }
+
+    // ---- Routines: a bot runs a saved prompt on a schedule. The form says what is wrong, the engine checks it again, a run is
+    // written in the routine's own chat, and Run now waits for the reply. Scheduled runs are checked by the API tests.
+    {
+      const FULL = 'There are already 20 routines. Delete one first.';
+      const PROMPT = 'Give me three things to do today, one line each.';
+      const MORNING = 'Morning plan';
+      const setSelect = (selector, value) => page.eval('(() => { const s = document.querySelector(' + JSON.stringify(selector) +
+        '); s.value = ' + JSON.stringify(value) + '; s.dispatchEvent(new Event("change")); })()');
+      const setNumber = (selector, value) => page.eval('(() => { const f = document.querySelector(' + JSON.stringify(selector) +
+        '); f.value = ' + JSON.stringify(value) + '; f.dispatchEvent(new Event("input")); })()');
+      const idOf = async (name) => (await get('/api/routines')).routines.find((r) => r.name === name).id;
+      const state0 = await get('/api/state');
+      const botId = state0.bots[0].id;
+      const botName = state0.bots[0].name;
+
+      // ---- Settings > Routines starts empty, and the form says what is wrong before the engine has to
+      await page.click('#btn-settings');
+      await page.click('#tab-routines');
+      await page.waitFor('!' + $('#routinesSettings') + '.hidden');
+      check('Routines starts empty: a line says so, the count says 0 of 20 saved, and the button says Add routine', await page.eval(
+        '!' + $('#routine-empty') + '.hidden && ' + textOf('#routine-empty') + ' === "No routines yet. Write one below." && ' +
+        textOf('#routine-count') + ' === "0 of 20 saved" && ' + count('#routine-list .routine-row') + ' === 0 && ' +
+        textOf('#routine-save') + ' === "Add routine" && ' + $('#routine-cancel') + '.hidden'));
+      await page.click('#routine-save');
+      check('a routine with no name is refused, in the engine\'s words', await page.eval(
+        textOf('#routine-problem') + ' === "A routine needs a name." && ' + $('#routine-problem') + '.hidden === false'));
+      await page.type('#routine-name', MORNING);
+      await page.click('#routine-save');
+      check('a routine with no prompt is refused, in the engine\'s words', await page.eval(
+        textOf('#routine-problem') + ' === "A routine needs a prompt: the words the bot should act on."'));
+      await page.type('#routine-prompt', PROMPT);
+      check('the prompt counter counts the characters as they are typed', await page.eval(
+        textOf('#routine-prompt-count') + ' === ' + JSON.stringify(PROMPT.length + ' / 2000')));
+      await setSelect('#routine-kind', 'interval');
+      check('"Every so many minutes" shows its box and hides the time box', await page.eval(
+        '!' + $('#routine-every-field') + '.hidden && ' + $('#routine-time-field') + '.hidden'));
+      await setNumber('#routine-minutes', '14');
+      await page.click('#routine-save');
+      check('an interval under 15 minutes is refused by the page, in the engine\'s words (the browser does not stop it first)',
+        await page.eval(textOf('#routine-problem') + ' === "A routine can run every 15 to 1440 minutes."'));
+      check('the name and the prompt are still in the form after a refusal', await page.eval(
+        $('#routine-name') + '.value === ' + JSON.stringify(MORNING) + ' && ' + $('#routine-prompt') + '.value === ' + JSON.stringify(PROMPT)));
+      await setSelect('#routine-kind', 'daily');
+      check('"Every day at a time" shows its time box and hides the minutes box', await page.eval(
+        '!' + $('#routine-time-field') + '.hidden && ' + $('#routine-every-field') + '.hidden'));
+      await page.click('#routine-save');
+      await page.waitFor(textOf('#routine-status') + ' === "Routine added."');
+      check('the routine is listed with its bot and time, its next run is at 07:30, and the form is cleared', await page.eval(
+        textOf('#routine-count') + ' === "1 of 20 saved" && ' + count('#routine-list .routine-row') + ' === 1 && ' +
+        textOf('#routine-list .routine-name') + ' === ' + JSON.stringify(MORNING) + ' && ' +
+        textOf('#routine-list .routine-meta') + ' === ' + JSON.stringify(botName + ' · Every day at 07:30') + ' && ' +
+        '/^(Today|Tomorrow) at 07:30$|^[A-Z][a-z]{2} 07:30$/.test(' + textOf('#routine-list .routine-next') + ') && ' +
+        $('#routine-name') + '.value === ""'));
+      const morningId = await idOf(MORNING);
+
+      // ---- Run now waits for the reply, writes the run to the history, and the status says where the reply is
+      await page.click('#routine-list button[data-act="run"][data-routine="' + morningId + '"]');
+      await page.waitFor(textOf('#routine-status') + ' === ' + JSON.stringify('Ran "' + MORNING + '". Its reply is in its chat.'));
+      await page.eval('document.querySelector("#routine-list .routine-history summary").click()');
+      check('Run now records one finished run, and the history says Last 1 run', await page.eval(
+        textOf('#routine-list .routine-history summary') + ' === "Last 1 run" && ' + count('#routine-list .routine-run.ok') + ' === 1 && ' +
+        textOf('#routine-list .routine-last') + '.indexOf("Finished ") === 0'));
+
+      // ---- Pause keeps the routine and says so; Resume puts it back on its schedule
+      await page.click('#routine-list button[data-act="toggle"][data-routine="' + morningId + '"]');
+      await page.waitFor(count('#routine-list .routine-row.paused') + ' === 1');
+      check('Pause says Paused where the next run was, and the status says it paused', await page.eval(
+        textOf('#routine-list .routine-next') + ' === "Paused" && ' + textOf('#routine-status') + ' === ' + JSON.stringify('Paused "' + MORNING + '".')));
+      await page.click('#routine-list button[data-act="toggle"][data-routine="' + morningId + '"]');
+      await page.waitFor(count('#routine-list .routine-row.paused') + ' === 0');
+      check('Resume puts it back on its schedule', await page.eval(textOf('#routine-list .routine-next') + ' !== "Paused"'));
+
+      // ---- Edit fills the form and locks the bot; the change is saved and the form goes back to Add routine
+      await page.click('#routine-list button[data-act="edit"][data-routine="' + morningId + '"]');
+      check('Edit fills the form with the routine, locks its bot, and the button says Save changes', await page.eval(
+        $('#routine-name') + '.value === ' + JSON.stringify(MORNING) + ' && ' + $('#routine-bot') + '.disabled && ' +
+        textOf('#routine-save') + ' === "Save changes" && ' + $('#routine-cancel') + '.hidden === false && ' +
+        $('#routine-kind') + '.value === "daily" && ' + $('#routine-at') + '.value === "07:30"'));
+      await page.eval('(() => { const f = document.querySelector("#routine-name"); f.focus(); f.select(); })()');
+      await page.send('Input.insertText', { text: 'Morning plan (edited)' });
+      await page.click('#routine-save');
+      await page.waitFor(textOf('#routine-status') + ' === "Changes saved."');
+      check('the change shows in the list, and the form goes back to Add routine', await page.eval(
+        textOf('#routine-list .routine-name') + ' === "Morning plan (edited)" && ' + textOf('#routine-save') + ' === "Add routine" && ' +
+        $('#routine-cancel') + '.hidden && !' + $('#routine-bot') + '.disabled'));
+
+      // ---- a second routine, every 90 minutes, to show two kinds of schedule side by side
+      await page.type('#routine-name', 'Stretch break');
+      await page.type('#routine-prompt', 'Remind me to stand up and stretch.');
+      await setSelect('#routine-kind', 'interval');
+      await setNumber('#routine-minutes', '90');
+      await page.click('#routine-save');
+      await page.waitFor(textOf('#routine-status') + ' === "Routine added."');
+      check('a routine every 90 minutes says so, and the count says 2 of 20 saved', await page.eval(
+        textOf('#routine-count') + ' === "2 of 20 saved" && ' + count('#routine-list .routine-row') + ' === 2 && ' +
+        textOf('#routine-list .routine-row:nth-child(2) .routine-meta') + '.indexOf("Every 90 minutes") !== -1'));
+      check('the run history stays open when the list is drawn again', await page.eval(
+        'document.querySelector("#routine-list .routine-history").open === true'));
+      await page.eval('(() => { if (document.activeElement) document.activeElement.blur(); document.querySelector("#tab-routines").scrollIntoView({ block: "start" }); })()');
+      await page.layout('settings, routines');
+      await page.shot('routines-settings');
+      await page.size(420, 760);
+      await sleep(400);
+      await page.layout('420 wide routines');
+      await page.size(1280, 820);
+      await sleep(400);
+
+      // ---- Delete asks first; Cancel keeps it; Delete takes it out of the list
+      const stretchId = await idOf('Stretch break');
+      await page.click('#routine-list button[data-act="delete"][data-routine="' + stretchId + '"]');
+      await page.waitFor('!' + $('#confirm') + '.hidden');
+      check('a delete asks first, and the question names the routine', await page.eval(
+        textOf('#confirm-text') + ' === ' + JSON.stringify('Delete the routine "Stretch break"? Its chat stays, but it stops running.')));
+      await page.click('#confirm-cancel');
+      await page.waitFor($('#confirm') + '.hidden');
+      check('Cancel keeps the routine', await page.eval(count('#routine-list .routine-row') + ' === 2'));
+      await page.click('#routine-list button[data-act="delete"][data-routine="' + stretchId + '"]');
+      await page.waitFor('!' + $('#confirm') + '.hidden');
+      await page.click('#confirm-ok');
+      await page.waitFor(textOf('#routine-count') + ' === "1 of 20 saved"');
+      check('Delete takes the routine out of the list and says so', await page.eval(
+        textOf('#routine-status') + ' === ' + JSON.stringify('Deleted "Stretch break".')));
+
+      // ---- the limit: fill to 20 (the API is the same as the page's), refresh, and see the 21st refused with the form kept
+      for (let n = 2; n <= 20; n += 1) {
+        await post('/api/routines', { name: 'Routine ' + n, prompt: 'Say hello.', botId: botId,
+          schedule: { kind: 'interval', minutes: 60 } });
+      }
+      await reload(page);
+      await page.click('#btn-settings');
+      await page.click('#tab-routines');
+      await page.waitFor(textOf('#routine-count') + ' === "20 of 20 saved"');
+      await page.type('#routine-name', 'Twenty one');
+      await page.type('#routine-prompt', 'Say hello.');
+      await page.click('#routine-save');
+      await page.waitFor(textOf('#routine-problem') + ' === ' + JSON.stringify(FULL));
+      check('a 21st routine is refused in the engine\'s words, and what was typed stays in the form', await page.eval(
+        count('#routine-list .routine-row') + ' === 20 && ' + $('#routine-name') + '.value === "Twenty one" && ' +
+        $('#routine-prompt') + '.value === "Say hello."'));
+      await page.layout('20 routines');
+
+      // ---- clean up: the extra routines, then Morning plan and its chat, so the next checks start from the same place
+      for (let n = 2; n <= 20; n += 1) await post('/api/routines/' + (await idOf('Routine ' + n)) + '/delete', {});
+      const morning = (await get('/api/routines')).routines.find((r) => r.id === morningId);
+      await post('/api/routines/' + morningId + '/delete', {});
+      if (morning && morning.chatId) await post('/api/chats/' + morning.chatId + '/delete', {});
+      await reload(page);
+      await page.waitFor(count('#bot-list .bot-btn') + ' === 2');
+      check('the routines are gone again and no step made an error', (await get('/api/routines')).routines.length === 0 &&
+        page.errors.length === 0, page.errors);
     }
 
     // ---- updates: this exe is newer than the stand-in's only release

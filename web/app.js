@@ -73,6 +73,7 @@
   const SH = window.AetherShare; // a bot as a file, and a file read back into the editor, web/share.js
   const AA = window.AetherAgent; // the Console choice for every bot: its rules and sentences, web/agent.js
   const SK = window.AetherSkills; // the skill rules and the limits, as the engine has them, web/skills.js
+  const AR = window.AetherRoutines; // the routine rules, limits and wording, as the engine has them, web/routines.js
   const ME = window.AetherMemory;// the rules and the sentences for a bot's notes, as the engine has them, web/memory.js
   const WORK_KEY = 'aether.work.v1'; // the slider's position: 0 is Off, 1 to 480 minutes, 481 Continuous
   const RESEARCH_KEY = 'aether.research.v1'; // the Think and Search switches, as {"think":false,"search":false}
@@ -105,6 +106,10 @@
     skills: [],         // the library: [{id, name, text, from}], in the order made
     draftSkills: [],    // skills picked on a clean page, before its chat is made
     editingSkill: null, // the library skill open in the Settings form, or null
+    routines: [],        // the saved routines: [{id, name, botId, prompt, schedule, enabled, chatId, nextAt, runs}]
+    editingRoutine: '',  // the routine open in the Settings form, or ''
+    runningRoutine: '',  // the routine a Run now is waiting on, or ''
+    openRuns: new Set(), // the routines whose run history is open in Settings
     hasKey: false,
     keyError: null,
     models: [],
@@ -2327,6 +2332,11 @@
     }
     if (name === 'local') loadLocal();
     if (name === 'skills') renderSkillList();
+    if (name === 'routines') {
+      if (!state.editingRoutine) fillRoutineBots($('#routine-bot').value); // a bot added since the last visit is listed
+      renderRoutineList();
+      refreshRoutines();
+    }
     if (name === 'updates') {
       renderUpdate();
       pollUpdate();
@@ -3232,6 +3242,263 @@
   function startSkills(bot) {
     state.editing.skills = SK.onlyKnown(bot ? bot.skills : [], state.skills);
     paintBotSkills();
+  }
+
+  // ---- routines: a saved prompt a bot runs on a schedule (Settings > Routines). The engine runs them while Aether is open.
+  function routineById(id) {
+    return state.routines.find((routine) => routine.id === id) || null;
+  }
+
+  // The bots a routine can run on, in the order the page lists them. The choice is kept when that bot is still there.
+  function fillRoutineBots(selected) {
+    const select = $('#routine-bot');
+    select.textContent = '';
+    for (const bot of state.bots) {
+      const option = el('option', '', bot.name);
+      option.value = bot.id;
+      select.append(option);
+    }
+    if (selected) select.value = selected;
+  }
+
+  function paintRoutineKind() {
+    const daily = $('#routine-kind').value !== 'interval';
+    $('#routine-time-field').hidden = !daily;
+    $('#routine-every-field').hidden = daily;
+  }
+
+  function paintRoutinePrompt() {
+    $('#routine-prompt-count').textContent = AR.sizeOf($('#routine-prompt').value) + ' / ' + AR.MAX_PROMPT;
+  }
+
+  function showRoutineProblem(message) {
+    $('#routine-problem').hidden = !message;
+    setNote('#routine-problem', message || '', 'err');
+  }
+
+  // What the form says now, in the engine's own fields: name, prompt, botId and the schedule.
+  function readRoutineForm() {
+    const schedule = $('#routine-kind').value === 'interval'
+      ? { kind: 'interval', minutes: Number($('#routine-minutes').value) }
+      : { kind: 'daily', at: $('#routine-at').value };
+    return {
+      name: $('#routine-name').value,
+      prompt: $('#routine-prompt').value,
+      botId: $('#routine-bot').value,
+      schedule: schedule,
+    };
+  }
+
+  function resetRoutineForm() {
+    state.editingRoutine = '';
+    $('#routine-form').reset();
+    $('#routine-bot').disabled = false;
+    fillRoutineBots('');
+    $('#routine-save').textContent = 'Add routine';
+    $('#routine-cancel').hidden = true;
+    paintRoutineKind();
+    paintRoutinePrompt();
+    showRoutineProblem('');
+  }
+
+  // Opens a routine in the form. Its bot cannot change: the engine keeps a routine on the bot it was made for.
+  function editRoutine(id) {
+    const routine = routineById(id);
+    if (!routine) return;
+    state.editingRoutine = id;
+    fillRoutineBots(routine.botId);
+    $('#routine-bot').disabled = true;
+    $('#routine-name').value = routine.name;
+    $('#routine-prompt').value = routine.prompt;
+    $('#routine-kind').value = routine.schedule.kind === 'interval' ? 'interval' : 'daily';
+    if (routine.schedule.kind === 'interval') $('#routine-minutes').value = String(routine.schedule.minutes);
+    else $('#routine-at').value = routine.schedule.at;
+    paintRoutineKind();
+    paintRoutinePrompt();
+    $('#routine-save').textContent = 'Save changes';
+    $('#routine-cancel').hidden = false;
+    showRoutineProblem('');
+    setNote('#routine-status', '');
+    $('#routine-name').focus();
+  }
+
+  // Add or save the form. The page checks the words first; the engine checks them again and has the last word.
+  async function saveRoutine(event) {
+    event.preventDefault();
+    const editing = state.editingRoutine ? routineById(state.editingRoutine) : null;
+    if (state.editingRoutine && !editing) {
+      resetRoutineForm();
+      setNote('#routine-status', 'That routine was deleted, so nothing was changed.', 'err');
+      return;
+    }
+    const form = readRoutineForm();
+    const problem = AR.problemWith(form, state.routines, editing ? editing.id : '');
+    if (problem) {
+      showRoutineProblem(problem);
+      return;
+    }
+    const body = { name: AR.cleanName(form.name), prompt: AR.cleanPrompt(form.prompt), schedule: form.schedule };
+    const button = $('#routine-save');
+    button.disabled = true;
+    try {
+      const reply = editing
+        ? await api('/api/routines/' + editing.id + '/update', 'POST', body)
+        : await api('/api/routines', 'POST', Object.assign({ botId: form.botId }, body));
+      state.routines = reply.routines;
+      resetRoutineForm();
+      renderRoutineList();
+      setNote('#routine-status', editing ? 'Changes saved.' : 'Routine added.', 'ok');
+    } catch (err) {
+      showRoutineProblem(err.message);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  // Deleting a routine keeps its chat; the chat just stops getting new runs.
+  async function deleteRoutine(id) {
+    const routine = routineById(id);
+    if (!routine) return;
+    const ok = await confirmBox('Delete the routine "' + routine.name + '"? Its chat stays, but it stops running.', 'Delete routine');
+    if (!ok) return;
+    try {
+      const reply = await api('/api/routines/' + id + '/delete', 'POST');
+      state.routines = reply.routines;
+      state.openRuns.delete(id);
+      if (state.editingRoutine === id) resetRoutineForm();
+      renderRoutineList();
+      setNote('#routine-status', 'Deleted "' + routine.name + '".', 'ok');
+    } catch (err) {
+      setNote('#routine-status', err.message, 'err');
+    }
+  }
+
+  async function toggleRoutine(id) {
+    const routine = routineById(id);
+    if (!routine) return;
+    try {
+      const reply = await api('/api/routines/' + id + '/update', 'POST', { enabled: !routine.enabled });
+      state.routines = reply.routines;
+      renderRoutineList();
+      setNote('#routine-status', (routine.enabled ? 'Paused "' : 'Resumed "') + routine.name + '".', 'ok');
+    } catch (err) {
+      setNote('#routine-status', err.message, 'err');
+    }
+  }
+
+  // Run now: the engine runs the prompt in the routine's chat and waits for the reply, so the page waits too. One at a time.
+  async function runRoutine(id) {
+    const routine = routineById(id);
+    if (!routine || state.runningRoutine) return;
+    state.runningRoutine = id;
+    renderRoutineList();
+    setNote('#routine-status', 'Running "' + routine.name + '". This can take a while.', '');
+    try {
+      const reply = await api('/api/routines/' + id + '/run', 'POST');
+      state.routines = reply.routines;
+      setNote('#routine-status', 'Ran "' + routine.name + '". Its reply is in its chat.', 'ok');
+    } catch (err) {
+      setNote('#routine-status', err.message, 'err');
+    } finally {
+      state.runningRoutine = '';
+      renderRoutineList();
+      refreshRoutines();
+    }
+  }
+
+  function onRoutineListClick(event) {
+    const button = event.target.closest('button[data-routine]');
+    if (!button) return;
+    const id = button.dataset.routine;
+    if (button.dataset.act === 'run') runRoutine(id);
+    if (button.dataset.act === 'toggle') toggleRoutine(id);
+    if (button.dataset.act === 'edit') editRoutine(id);
+    if (button.dataset.act === 'delete') deleteRoutine(id);
+  }
+
+  // The list is read again every 15 seconds while Settings shows it, so a scheduled run shows up without a reload. It is
+  // only drawn again when the answer changed, so a button keeps its focus.
+  async function refreshRoutines() {
+    try {
+      const reply = await api('/api/routines');
+      if (JSON.stringify(reply.routines) !== JSON.stringify(state.routines)) {
+        state.routines = reply.routines;
+        renderRoutineList();
+      }
+    } catch (err) {
+      // the next check tries again
+    }
+  }
+
+  function startRoutinePoll() {
+    setInterval(() => {
+      if (state.tab === 'routines') refreshRoutines();
+    }, 15000);
+  }
+
+  function actionButton(label, act, id, aria, danger) {
+    const button = el('button', danger ? 'act danger' : 'act', label);
+    button.type = 'button';
+    button.dataset.act = act;
+    button.dataset.routine = id;
+    button.disabled = Boolean(state.runningRoutine);
+    button.setAttribute('aria-label', aria);
+    return button;
+  }
+
+  // The runs of a routine, newest first: when each began, and the start of its reply or why it did not finish.
+  function historyOf(routine) {
+    const details = el('details', 'routine-history');
+    details.open = state.openRuns.has(routine.id);
+    details.addEventListener('toggle', () => {
+      if (details.open) state.openRuns.add(routine.id);
+      else state.openRuns.delete(routine.id);
+    });
+    const count = routine.runs.length;
+    details.append(el('summary', 'muted small', 'Last ' + count + (count === 1 ? ' run' : ' runs')));
+    const list = el('ol', 'routine-runs');
+    for (const run of routine.runs) {
+      const item = el('li', run.ok ? 'routine-run ok' : 'routine-run err');
+      const note = run.note || (run.ok ? 'Finished.' : 'Did not finish.');
+      item.append(el('strong', 'routine-run-when', AR.runText(run)), el('span', 'routine-run-note muted small', note));
+      list.append(item);
+    }
+    details.append(list);
+    return details;
+  }
+
+  // One routine in the list: its name, its bot, its schedule, when it is due next, its last run, and its buttons.
+  function routineRow(routine) {
+    const bot = state.bots.find((item) => item.id === routine.botId);
+    const li = el('li', routine.enabled ? 'routine-row' : 'routine-row paused');
+    const words = el('span', 'routine-words');
+    const last = routine.runs.length ? AR.runText(routine.runs[0]) : 'Not run yet';
+    words.append(
+      el('strong', 'routine-name', routine.name),
+      el('span', 'routine-meta muted small', (bot ? bot.name : 'A bot that is gone') + ' · ' + AR.scheduleText(routine.schedule)),
+      el('span', 'routine-next muted small', AR.nextText(routine, Date.now())),
+      el('span', 'routine-last muted small', last),
+      el('span', 'routine-preview muted small', AR.previewOf(routine.prompt))
+    );
+    const buttons = el('span', 'routine-buttons');
+    buttons.append(
+      actionButton('Run now', 'run', routine.id, 'Run ' + routine.name + ' now', false),
+      actionButton(routine.enabled ? 'Pause' : 'Resume', 'toggle', routine.id,
+        (routine.enabled ? 'Pause ' : 'Resume ') + routine.name, false),
+      actionButton('Edit', 'edit', routine.id, 'Edit ' + routine.name, false),
+      actionButton('Delete', 'delete', routine.id, 'Delete ' + routine.name, true)
+    );
+    li.append(words, buttons);
+    if (routine.runs.length) li.append(historyOf(routine));
+    return li;
+  }
+
+  function renderRoutineList() {
+    const list = $('#routine-list');
+    list.textContent = '';
+    for (const routine of state.routines) list.append(routineRow(routine));
+    $('#routine-empty').hidden = state.routines.length > 0;
+    $('#routine-count').textContent = AR.countLine(state.routines.length, AR.MAX_ROUTINES) + ' saved';
   }
 
   function paintBotSkills() {
@@ -4208,6 +4475,8 @@
       return;
     }
     state.bots = state.bots.filter((b) => b.id !== bot.id);
+    state.routines = state.routines.filter((r) => r.botId !== bot.id); // the engine drops a bot's routines with it
+    renderRoutineList();
     closeBotEditor();
     if (showing) showEmpty(LIGHTNING_ID);
     await loadChats().catch(() => {});
@@ -5523,6 +5792,15 @@
     listen('#skill-form', 'submit', saveSkill);
     listen('#skill-cancel', 'click', resetSkillForm);
     listen('#skill-text', 'input', paintSkillCounter);
+    listen('#routine-list', 'click', onRoutineListClick);
+    listen('#routine-form', 'submit', saveRoutine);
+    listen('#routine-cancel', 'click', resetRoutineForm);
+    listen('#routine-kind', 'change', () => { paintRoutineKind(); showRoutineProblem(''); });
+    listen('#routine-name', 'input', () => showRoutineProblem(''));
+    listen('#routine-prompt', 'input', () => { paintRoutinePrompt(); showRoutineProblem(''); });
+    listen('#routine-bot', 'change', () => showRoutineProblem(''));
+    listen('#routine-at', 'input', () => showRoutineProblem(''));
+    listen('#routine-minutes', 'input', () => showRoutineProblem(''));
     listen('#skill-name', 'input', () => showSkillProblem(''));
     listen('#bot-skill-list', 'change', onBotSkillChange);
     listen('#btnSkills', 'click', toggleSkillPop);
@@ -5580,6 +5858,9 @@
       state.bots = info.bots;
       state.teams = info.teams || [];
       state.skills = info.skills || [];
+      state.routines = info.routines || [];
+      resetRoutineForm();
+      startRoutinePoll();
       state.consoleDefault = AA.normalize(info.consoleDefault);
       $('#about').textContent = 'Aether ' + info.version;
       state.update = info.update;

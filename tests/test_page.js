@@ -16,7 +16,7 @@ const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // The files the page is made of. Each one is embedded in the app and listed in the build files.
 const WEB_FILES = [
   'index.html', 'styles.css', 'effects.css', 'teams.css', 'lib.js', 'icons.js',
-  'sounds.js', 'orb.js', 'work.js', 'effects.js', 'teams.js', 'research.js', 'voice.js', 'companions.js', 'memory.js', 'agent.js', 'demos.js', 'share.js', 'skills.js', 'app.js',
+  'sounds.js', 'orb.js', 'work.js', 'effects.js', 'teams.js', 'research.js', 'voice.js', 'companions.js', 'memory.js', 'agent.js', 'demos.js', 'share.js', 'skills.js', 'routines.js', 'app.js',
 ];
 
 // The markup contract. Each id appears once in web/index.html, and web/app.js reads it.
@@ -41,7 +41,7 @@ const TEAM_IDS = [
 const TEAM_LABEL_ONLY_IDS = ['team-group', 'team-group-title', 'team-mates-title'];
 
 // The scripts at the end of the body, in the order they must load.
-const SCRIPT_ORDER = ['lib', 'icons', 'sounds', 'orb', 'work', 'effects', 'teams', 'research', 'voice', 'companions', 'memory', 'agent', 'demos', 'share', 'skills', 'app']
+const SCRIPT_ORDER = ['lib', 'icons', 'sounds', 'orb', 'work', 'effects', 'teams', 'research', 'voice', 'companions', 'memory', 'agent', 'demos', 'share', 'skills', 'routines', 'app']
   .map((name) => `/static/${name}.js`);
 
 // Words no web file may contain. TODO and FIXME count only as whole words, so MAX_TODOS is allowed.
@@ -307,12 +307,19 @@ function serverRoutes(cpp) {
     'the team prefix in parse_team_route',
   )[1];
   for (const action of actionsIn(teamText)) add('POST', `${teamPrefix}:id/${action}`);
+  // Each item dispatch is found by its own prefix: api_post has one for bots and one for routines.
   const bot = need(
-    /parse_item_route\(path,\s*"(\/api\/[^"]+\/)",\s*\{([^}]*)\}/.exec(postBody),
+    /parse_item_route\(path,\s*"(\/api\/bots\/)",\s*\{([^}]*)\}/.exec(postBody),
     'the bot item POST dispatch',
   );
   need(postBody.includes('bot_action(res, id, action, body)'), 'the bot action dispatch');
   for (const x of bot[2].matchAll(/"(\w+)"/g)) add('POST', `${bot[1]}:id/${x[1]}`);
+  const routine = need(
+    /parse_item_route\(path,\s*"(\/api\/routines\/)",\s*\{([^}]*)\}/.exec(postBody),
+    'the routine item POST dispatch',
+  );
+  need(postBody.includes('routine_action(res, routine_id, routine_verb, body)'), 'the routine action dispatch');
+  for (const x of routine[2].matchAll(/"(\w+)"/g)) add('POST', `${routine[1]}:id/${x[1]}`);
   // A skill item route: parse_skill_route names its prefix and its actions, and api_post hands them to skill_action.
   const skillText = need(/bool parse_skill_route\([\s\S]*?\n\}/.exec(code), 'parse_skill_route')[0];
   const skillPrefix = need(/parse_item_route\(path,\s*"(\/api\/[^"]+\/)"/.exec(skillText), 'the prefix in parse_skill_route')[1];
@@ -601,6 +608,8 @@ test('route table: src/app.cpp serves the routes the page uses, and not the ones
     'POST /api/bots/:id/forget', 'POST /api/local/pull', 'POST /api/local/unload', 'GET /api/uploads/:file',
     'POST /api/update/install', 'GET /api/teams', 'POST /api/teams', 'POST /api/teams/:id/update',
     'POST /api/teams/:id/delete', 'POST /api/teams/:id/chats',
+    'GET /api/routines', 'POST /api/routines', 'POST /api/routines/:id/update', 'POST /api/routines/:id/delete',
+    'POST /api/routines/:id/run',
   ]) {
     assert.ok(texts.includes(want), `src/app.cpp should serve ${want}`);
   }
@@ -610,4 +619,7 @@ test('route table: src/app.cpp serves the routes the page uses, and not the ones
   assert.ok(!texts.includes('GET /api/chats/:id/messages'), 'GET /api/chats/:id/messages is not served');
   // Team actions change data, so they are served for POST only.
   assert.ok(!texts.includes('GET /api/teams/:id/chats'), 'GET /api/teams/:id/chats is not served');
+  // Routines change data and run a turn, so their item routes are POST only.
+  assert.ok(!texts.includes('GET /api/routines/:id/run'), 'a routine is run with POST only');
+  assert.ok(!texts.includes('POST /api/routines/:id'), 'a routine has no bare item route');
 });
