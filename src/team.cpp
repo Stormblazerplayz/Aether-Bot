@@ -140,9 +140,9 @@ std::string teammate_line(std::string_view lead_name, std::string_view team_name
     return "You answer for " + lead + " in the team " + std::string(team_name) +
            ". Give your part of the work only, in plain words. The person is not in this conversation, so you cannot "
            "ask them anything. Where a rule above says to ask, check in or confirm a plan, do not wait: choose the "
-           "sensible option and say what you chose in one line. The three stops stay: for spending money, deleting "
-           "the person's things or sending anything as them, take the step only if the person already asked for that "
-           "exact step, and otherwise say in your answer which step needs their yes, because " +
+           "sensible option and say what you chose in one line. The three stops stay: for spending money, deleting or "
+           "overwriting the person's things or sending anything as them, take the step only if the person already "
+           "asked for that exact step, and otherwise say in your answer which step needs their yes, because " +
            lead + " reads it and can ask. If you cannot go on without something, say so in your answer too.";
 }
 

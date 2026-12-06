@@ -2,6 +2,7 @@
 // installed model is picked, how the request is made for it, how long Claude is left alone, and the streamer that ties
 // them together. The two models are scripted stand-ins, so nothing leaves this PC.
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
@@ -840,6 +841,21 @@ void check_streamer() {
         CHECK(error && error->message == "Claude is out of credits, and the model on this PC could not carry on. It ended without writing a word.");
         CHECK(rig.claude_calls == 0 && rig.local_calls == 1 && !watch.cooling());
     }
+    // 18d. While Claude is being left alone, Stop pressed before the model on this PC writes a word is no error, and it is
+    // no news about Claude either: the pause runs on, with the limit it was. (Only a model that failed forgets the pause.)
+    {
+        LimitWatch watch([&clock] { return clock; });
+        Rig rig;
+        rig.watch = &watch;
+        watch.trip("credits");
+        rig.local_silent = true;
+        rig.inside_local = [&rig] { rig.cancelled = true; };  // Stop is pressed as the model on this PC starts
+        const Streamer stream = rig.build();
+        CHECK(!rig.ask(stream) && rig.words.empty());
+        CHECK(rig.claude_calls == 0 && rig.local_calls == 1);
+        CHECK(rig.fell.empty() && rig.announced.empty());
+        CHECK(watch.cooling() && watch.kind() == "credits");
+    }
     // 19. Two replies meet the limit together (the second is asked while the first model is still starting): both are
     // answered by the model on this PC and both carry the note, but the person is told once, by whoever wrote first.
     {
@@ -862,12 +878,18 @@ void check_streamer() {
         CHECK(watch.cooling());
     }
     // 19b. Replies that meet the limit on different threads at the same moment: exactly one of them is told it came first,
-    // every time. (A watch without its lock lets two or more of them in on some rounds.)
+    // every time. The clock takes a couple of milliseconds, as a slow one could, and the watch reads the pause before it
+    // asks the clock: with no lock every thread would be inside at once and read "not cooling", so all eight would be the
+    // first, in the very first round, on any number of cores. The rounds are few because each waits for eight turns of
+    // that clock.
     {
         constexpr int kThreads = 8;
         int wrong_rounds = 0;
-        for (int round = 0; round < 400; ++round) {
-            LimitWatch watch([] { return int64_t{7000000}; });
+        for (int round = 0; round < 25; ++round) {
+            LimitWatch watch([] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                return int64_t{7000000};
+            });
             std::atomic<int> ready{0};
             std::atomic<bool> go{false};
             std::atomic<int> firsts{0};

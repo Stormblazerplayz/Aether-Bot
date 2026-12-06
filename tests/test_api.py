@@ -4738,9 +4738,10 @@ class TeamTurnTests(ServerCase):
         # person's yes in its answer so the lead (who reads it) can ask. The stops stay, and it is not told that it
         # "answers once" (with the project's file tools it has several messages). The lead is not told any of that.
         self.assertIn("The person is not in this conversation, so you cannot ask them anything.", calls[1]["system"])
-        self.assertIn("The three stops stay: for spending money, deleting the person's things or sending anything as "
-                      "them, take the step only if the person already asked for that exact step, and otherwise say in "
-                      "your answer which step needs their yes, because Nora reads it and can ask.", calls[1]["system"])
+        self.assertIn("The three stops stay: for spending money, deleting or overwriting the person's things or sending "
+                      "anything as them, take the step only if the person already asked for that exact step, and "
+                      "otherwise say in your answer which step needs their yes, because Nora reads it and can ask.",
+                      calls[1]["system"])
         self.assertNotIn("answer once", calls[1]["system"])
         self.assertNotIn("so you cannot ask them anything", lead)
         self.assertIn("Tool results:\n[1] hand_off Ada: ok\nAda answered:\n" + TEAM_ANSWER, calls[2]["text"])

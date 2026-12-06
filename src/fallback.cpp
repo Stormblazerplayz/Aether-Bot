@@ -175,8 +175,11 @@ int64_t LimitWatch::now() const { return now_ ? now_() : steady_now_ms(); }
 
 bool LimitWatch::trip(const std::string& kind) {
     std::lock_guard<std::mutex> guard(lock_);
+    // The pause is read before the clock is asked, so a clock that takes a while (a test's) shows two replies that are
+    // both in here at once, if the lock is ever missing: both would read "not cooling" and both would be the first.
+    const int64_t before = until_;
     const int64_t at = now();
-    const bool first = !(until_ > 0 && at < until_);  // decided under the same lock that sets it, so only one is first
+    const bool first = !(before > 0 && at < before);  // decided under the same lock that sets it, so only one is first
     until_ = at + kLimitCoolMs;
     kind_ = kind;
     return first;

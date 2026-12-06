@@ -1215,6 +1215,12 @@
     return state.busy;
   }
 
+  // Whether the page may be moved by something the person did not just do: a new bot's or team's clean page, a new bot's
+  // hello. Nothing may move it while a reply is written or the first message of a clean page is making its chat.
+  function pageIsFree() {
+    return !state.busy && !making;
+  }
+
   // "Ada is still answering. Wait for the reply, or press Stop first." The bot or team that is writing is named, because
   // the page may be showing another one.
   function busyLine() {
@@ -2457,7 +2463,7 @@
       return;
     }
     waitForIntro(chat.id);
-    if (!state.busy && !state.chat && !state.teamId && state.botId === bot.id) {
+    if (pageIsFree() && !state.chat && !state.teamId && state.botId === bot.id) {
       dropOpening();
       state.chat = chat;
       state.chatId = chat.id;
@@ -2852,7 +2858,7 @@
     $('#allBotsOn').checked = saved.allBots;
     const agents = allLookup ? allLookup.agents : [];
     const envs = allLookup ? allLookup.environments : [];
-    fillConsoleSelect($('#allBotsAgent'), agents, [saved.agentId], saved.agentId, 'Choose an agent');
+    fillConsoleSelect($('#allBotsAgent'), withSavedAgent(agents, saved.agentId, saved.agentName), [saved.agentId], saved.agentId, 'Choose an agent');
     fillConsoleSelect($('#allBotsEnv'), envs, [saved.environmentId], saved.environmentId, 'Choose an environment');
     allBotsDirty = false;
     paintAllBots();
@@ -2893,7 +2899,8 @@
       const agents = Array.isArray(data.agents) ? data.agents : [];
       const envs = Array.isArray(data.environments) ? data.environments : [];
       allLookup = { agents: agents, environments: envs };
-      fillConsoleSelect(agent, agents, [state.consoleDefault.agentId], agent.value, 'Choose an agent');
+      fillConsoleSelect(agent, withSavedAgent(agents, state.consoleDefault.agentId, state.consoleDefault.agentName),
+        [state.consoleDefault.agentId], agent.value, 'Choose an agent');
       fillConsoleSelect(env, envs, [state.consoleDefault.environmentId], env.value, 'Choose an environment');
       agent.value = agent.value || AA.pickAgent(agents);
       env.value = AA.pickEnvironment(envs, env.value);
@@ -4465,6 +4472,13 @@
     select.value = chosen && names.has(chosen) ? chosen : '';
   }
 
+  // The saved agent as one of the choices, with its saved name, for when no Find has been made or the Find does not have
+  // it: the choice reads "Lightning", not the id. An environment has no saved name, so it reads as its id until a Find.
+  function withSavedAgent(items, id, name) {
+    if (!id || !name || items.some((item) => item && item.id === id)) return items;
+    return items.concat([{ id: id, name: name }]);
+  }
+
   // The Console controls follow the switch. The choices and Find work only while it is on. The status line says why.
   function syncConsoleControls() {
     const on = $('#botConsoleOn');
@@ -4499,7 +4513,8 @@
     consoleLookup = null; // a lookup is for the key that made it, so the next Find makes a new one
     on.checked = saved.on === true;
     // The saved choices are always offered, even before any Find.
-    fillConsoleSelect(agent, [], [consoleSaved.agentId], consoleSaved.agentId, 'Choose an agent');
+    fillConsoleSelect(agent, withSavedAgent([], consoleSaved.agentId, consoleSaved.agentName), [consoleSaved.agentId],
+      consoleSaved.agentId, 'Choose an agent');
     fillConsoleSelect(env, [], [consoleSaved.environmentId], consoleSaved.environmentId, 'Choose an environment');
     setNote('#botConsoleStatus', '');
     syncConsoleControls();
@@ -4522,7 +4537,8 @@
       const agents = Array.isArray(data.agents) ? data.agents : [];
       const envs = Array.isArray(data.environments) ? data.environments : [];
       consoleLookup = { agents: agents, environments: envs };
-      fillConsoleSelect(agent, agents, [consoleSaved.agentId], agent.value, 'Choose an agent');
+      fillConsoleSelect(agent, withSavedAgent(agents, consoleSaved.agentId, consoleSaved.agentName), [consoleSaved.agentId],
+        agent.value, 'Choose an agent');
       fillConsoleSelect(env, envs, [consoleSaved.environmentId], env.value, 'Choose an environment');
       if (agents.length && envs.length) {
         setNote('#botConsoleStatus', 'Pick an agent and an environment.', 'ok');
@@ -5012,7 +5028,7 @@
         if (body.skills.length) created = await api('/api/bots/' + created.id + '/update', 'POST', { skills: body.skills });
         state.bots.push(created);
         closeBotEditor();
-        if (!state.busy) showEmpty(created.id);
+        if (pageIsFree()) showEmpty(created.id);
         else renderBots();
         toast(created.name + ' is ready.');
         startIntro(created); // the new bot says hello in its own chat, once a key allows it
@@ -5182,7 +5198,7 @@
         ? state.teams.map((t) => (t.id === saved.id ? saved : t))
         : state.teams.concat([saved]);
       closeTeamEditor();
-      if (!editing.id && !state.busy) showEmpty(saved.bots[0], saved.id);
+      if (!editing.id && pageIsFree()) showEmpty(saved.bots[0], saved.id);
       else setChrome();
       toast(editing.id ? 'Saved ' + saved.name + '.' : saved.name + ' is ready.');
     } catch (err) {

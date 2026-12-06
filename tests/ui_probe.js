@@ -1289,6 +1289,13 @@ async function main() {
     check('and a click gives the Console reason, and changes nothing', await page.eval(
       textOf('#toast') + '.includes(' + JSON.stringify(CONSOLE_REASON) + ')') && await page.eval(pills) === 'false/true false/true' &&
       await page.eval(savedSwitches) === '{"think":true,"search":true}', await page.eval(textOf('#toast')));
+    await page.click('#panel-edit');
+    await page.waitFor('!' + $('#bot-editor') + '.hidden');
+    const botLabels = await page.eval('(() => { const label = (id) => { const s = document.querySelector(id); return s.options[s.selectedIndex].textContent; }; ' +
+      'return label("#botConsoleAgent") + "|" + label("#botConsoleEnv"); })()');
+    check('the bot\'s saved agent is a choice by its name and its environment by its id, before any Find', botLabels === 'Lightning|env_011CZxCloud', botLabels);
+    await page.click('#bot-editor [data-close]');
+    await page.waitFor($('#bot-editor') + '.hidden');
     const goneBot = await post('/api/bots/' + consoleBot.id + '/delete', {});
     check('the bot made for this check is deleted again', goneBot.ok === true, goneBot);
     await reload(page);
@@ -2260,6 +2267,42 @@ async function main() {
       check('focusing one with the keyboard says the same', await page.eval(textOf('#bot-companion-hint') + ' === ' + JSON.stringify(ART_SAYS)));
       await page.eval(pill('art-guide') + '.blur()');
       check('and leaving it puts the usual line back', await page.eval(textOf('#bot-companion-hint') + ' === ' + JSON.stringify(COMPANION_HINT)));
+
+      // The line over the pills takes two lines for the usual words and one for what a pill says. If the pills moved for that,
+      // the pointer would be left under the gap below the pill and a press on its lower half would miss. These are real mouse
+      // events: page.click() presses with the page's own click(), so it cannot see where the pointer is.
+      const lay = () => page.eval('(() => { const l = document.querySelector("#bot-companion-list"); const h = document.querySelector("#bot-companion-hint");' +
+        ' return JSON.stringify({ list: l.offsetTop, hint: h.offsetHeight, pills: [...l.children].map((p) => p.offsetTop) }); })()');
+      const lowerHalf = async (id) => JSON.parse(await page.eval('(() => { const r = ' + pill(id) + '.getBoundingClientRect(); return JSON.stringify([r.left + r.width / 2, r.top + r.height * 0.85]); })()'));
+      const still = await lay();
+      let moved = '';
+      for (const row of COMPANIONS) {
+        const at = await lowerHalf(row[0]);
+        await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at[0], y: at[1] });
+        if ((await lay()) !== still) moved += row[0] + ' ';
+      }
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 4, y: 4 });
+      check('pointing at a companion, whichever of the twelve, never moves the pills', moved === '', moved);
+      const gameAt = await lowerHalf('game-master');
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: gameAt[0], y: gameAt[1] });
+      await page.mouse(gameAt[0], gameAt[1]);
+      check('a real press on the lower half of a pill picks that companion', await page.eval(
+        count('#bot-companion-list .companion.on') + ' === 1 && ' + pill('game-master') + '.classList.contains("on") && ' +
+        $('#bot-name') + '.value.startsWith("Game Master")'), await page.eval($('#bot-name') + '.value'));
+      await page.click('#bot-companion-undo');
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 4, y: 4 });
+      // the room is enough for every sentence the line can say, in a wide window and in the narrowest one
+      const heights = async () => JSON.parse(await page.eval('(() => { const h = document.querySelector("#bot-companion-hint"); const keep = h.textContent;' +
+        ' const said = [keep, ...[...document.querySelectorAll("#bot-companion-list .companion")].map((p) => p.getAttribute("aria-label"))];' +
+        ' const sizes = said.map((t) => { h.textContent = t; return h.offsetHeight; }); h.textContent = keep; return JSON.stringify(sizes); })()'));
+      const wide = await heights();
+      await page.size(420, 760);
+      await sleep(400);
+      const narrow = await heights();
+      await page.size(1280, 820);
+      await sleep(400);
+      check('the line over the pills has room for all thirteen sentences it says, in a wide window and a narrow one',
+        wide.length === 13 && narrow.length === 13 && new Set(wide).size === 1 && new Set(narrow).size === 1, JSON.stringify({ wide, narrow }));
 
       // a companion replaces the whole form, and Undo gives back exactly what was typed
       await page.type('#bot-name', 'Mine');
@@ -3848,7 +3891,8 @@ async function main() {
       // ---- a slow engine: the answer to a request comes back after the person has gone on, and what was typed meanwhile is kept
       await forgetDrafts();
       // The page's requests can be held back, the way a slow engine would hold them, and let go when the check is ready.
-      await page.eval(`(() => {
+      // A page that loads again has its own fetch, so it is set up again after a reload.
+      const installHold = () => page.eval(`(() => {
         window.__hold = { rule: null, held: [] };
         const real = window.fetch.bind(window);
         window.fetch = (url, options) => {
@@ -3860,6 +3904,7 @@ async function main() {
           return real(url, options);
         };
       })()`);
+      await installHold();
       const holdNext = (method, pattern) => page.eval('window.__hold.rule = ' + JSON.stringify({ method, pattern }));
       const heldNow = () => page.eval('window.__hold.held.length');
       const letGo = () => page.eval('(() => { window.__hold.rule = null; const held = window.__hold.held.splice(0); held.forEach((go) => go()); return held.length; })()');
@@ -3926,12 +3971,16 @@ async function main() {
       check('a clean page chosen again keeps what was picked on it: the model, the skill, the picture and the words',
         modelPicked !== '' && modelPicked !== modelBefore && kept.model === modelPicked && kept.skills === '1' && kept.pictures === 1 &&
         kept.words === 'Words on the clean page' && kept.clean && (await activeChat()) === '', { modelBefore, modelPicked, kept });
-      // Going to another bot takes them away (a page is its own); the box is emptied first so its words are not kept either
+      // A chat opened from that page does not get the picture that was waiting on it: a page is its own. The box is emptied
+      // first so its words are not kept either.
       await putInBox('');
+      await openChatOf(lightning.id, chatOne);
+      check('a chat opened from that page does not get the picture that was waiting on it', (await activeChat()) === chatOne &&
+        (await page.eval('document.querySelectorAll("#chips .chip").length')) === 0, await page.eval('document.querySelectorAll("#chips .chip").length'));
       await showBot(claudeBot.id);
       await showBot(lightning.id);
       await newPage();
-      check('and another bot\'s page does not get them: a clean page starts with no model picked, no skill and no picture',
+      check('and a new clean page starts with no model picked, no skill and no picture',
         (await page.eval($('#model-select') + '.value')) === modelBefore && await page.eval($('#chat-skill-count') + '.hidden') &&
         (await page.eval('document.querySelectorAll("#chips .chip").length')) === 0);
 
@@ -4078,6 +4127,75 @@ async function main() {
       await post('/api/chats/' + madeHere + '/delete', {});
       await clearToasts();
 
+      // A bot that was just saved asks for its hello as it is saved, and the chat for it comes back a moment later. When
+      // the person has pressed Enter on the new bot's clean page by then, that chat is not the page: the page waits for the
+      // chat the message is making, and the hello's chat stays in the list, empty, for when it is opened.
+      await newPage();
+      await clearToasts();
+      await page.click('#new-bot');
+      await page.waitFor('!' + $('#bot-editor') + '.hidden');
+      await page.type('#bot-name', 'Quick starter');
+      await holdNext('POST', '/api/chats$');
+      await page.click('#bot-save');
+      await page.waitFor('window.__hold.held.length === 1'); // the hello's chat is on its way
+      const quick = (await get('/api/state')).bots.find((b) => b.name === 'Quick starter');
+      await page.waitFor('document.querySelector(".bot-btn.active") && document.querySelector(".bot-btn.active").dataset.botId === ' + JSON.stringify(quick.id));
+      await page.type('#input', 'My own first words');
+      await page.enter();
+      await page.waitFor('window.__hold.held.length === 2'); // and so is the chat the message makes
+      await page.eval('window.__hold.held.shift()()'); // the hello's chat comes back first
+      await sleep(700);
+      check('the hello of a new bot does not take the page while the first message is making its chat', (await activeChat()) === '' &&
+        await page.eval($('#empty') + '.hidden === false'), await activeChat());
+      await letGo();
+      await settle(page).catch(() => {});
+      const quickChat = await activeChat();
+      const quickList = (await get('/api/chats')).chats.filter((c) => c.botId === quick.id);
+      const quickBody = quickChat ? await get('/api/chats/' + quickChat) : { botId: '', messages: [] };
+      const quickOther = quickList.filter((c) => c.id !== quickChat);
+      const quickOtherBody = quickOther.length === 1 ? await get('/api/chats/' + quickOther[0].id) : { messages: [null] };
+      check('the chat the message made is the page, and holds the message once', quickChat !== '' && quickBody.botId === quick.id &&
+        quickBody.messages.filter((m) => m.role === 'user').length === 1 &&
+        (quickBody.messages.find((m) => m.role === 'user') || {}).text === 'My own first words', quickBody);
+      check('and the hello\'s chat is left in the list, empty', quickList.length === 2 && quickOther.length === 1 &&
+        quickOtherBody.messages.length === 0, quickList);
+      await post('/api/bots/' + quick.id + '/delete', {});
+      await reload(page);
+      await page.waitFor(count('#bot-list .bot-btn') + ' === 2');
+      await installHold();
+      await clearToasts();
+
+      // A bot saved while the first message of a clean page is making its chat joins the rail, and the page stays where it
+      // is: the chat that comes back is this page's, and the message goes into it.
+      await newPage();
+      await holdNext('POST', '/api/chats$');
+      await page.type('#input', 'Said while a bot was saved');
+      await page.enter();
+      await page.waitFor('window.__hold.held.length === 1');
+      await page.click('#new-bot');
+      await page.waitFor('!' + $('#bot-editor') + '.hidden');
+      await page.type('#bot-name', 'Saved meanwhile');
+      await page.click('#bot-save');
+      await page.waitFor(count('#bot-list .bot-btn') + ' === 3');
+      await sleep(300);
+      check('a bot saved while the first message is making its chat joins the rail, and the page stays on the bot it was typed to',
+        (await page.eval('document.querySelector(".bot-btn.active").dataset.botId')) === lightning.id &&
+        await page.eval('document.querySelector("#input").value === "Said while a bot was saved"'),
+        await page.eval('document.querySelector(".bot-btn.active").dataset.botId'));
+      await letGo();
+      await settle(page).catch(() => {});
+      const meanwhile = (await get('/api/state')).bots.find((b) => b.name === 'Saved meanwhile');
+      const meanwhileChat = await activeChat();
+      const meanwhileBody = meanwhileChat ? await get('/api/chats/' + meanwhileChat) : { botId: '', messages: [] };
+      check('and the chat that was made belongs to that bot and holds the message once', meanwhileChat !== '' && meanwhileBody.botId === lightning.id &&
+        meanwhileBody.messages.filter((m) => m.role === 'user').length === 1 &&
+        (await page.eval('document.querySelector(".bot-btn.active").dataset.botId')) === lightning.id, meanwhileBody);
+      await post('/api/bots/' + meanwhile.id + '/delete', {});
+      await post('/api/chats/' + meanwhileChat + '/delete', {});
+      await reload(page);
+      await page.waitFor(count('#bot-list .bot-btn') + ' === 2');
+      await clearToasts();
+
       for (const skill of (await get('/api/state')).skills) await post('/api/skills/' + skill.id + '/delete', {});
 
       // ---- the chats made here go, so the checks after this one start from the same place
@@ -4186,6 +4304,12 @@ async function main() {
     check('a saved choice shows on the next open, with its name', await page.eval(
       textOf('#allBotsSummary') + ' === "On. Every bot answers through Lightning, except a team chat and a model on this PC."'),
       await page.eval(textOf('#allBotsSummary')));
+    // Before any Find the saved agent is a choice by the name it was saved with, and the environment (no name is saved for
+    // it) by its id: the form never shows an agent as a string of letters and digits it was saved with.
+    const labelsOf = (agentId, envId) => page.eval('(() => { const label = (id) => { const s = document.querySelector(id); return s.options[s.selectedIndex].textContent; }; ' +
+      'return label(' + JSON.stringify(agentId) + ') + "|" + label(' + JSON.stringify(envId) + '); })()');
+    check('the saved agent is a choice by its name and the saved environment by its id, before any Find', (await labelsOf('#allBotsAgent', '#allBotsEnv')) ===
+      'Lightning|env_011CZxCloud', await labelsOf('#allBotsAgent', '#allBotsEnv'));
     await page.layout('settings, console');
     await page.eval($('#consolePane') + '.scrollIntoView({block: "start"})');
     await page.shot('settings-console');
@@ -5480,6 +5604,16 @@ async function main() {
       await page.shot('boot-failed');
       await page.escape();
       check('Escape leaves the dialog open: it has one way on, Try again', await page.eval('!' + $('#boot') + '.hidden'));
+      // With a window open under the dialog, Escape has nothing to close either: the dialog is what is on top, and Escape
+      // pressed on its own would close Settings, as it does on any other screen.
+      await page.click('#btn-settings');
+      await page.waitFor('!' + $('#settings') + '.hidden');
+      await page.escape();
+      await sleep(200);
+      check('and what is open under the dialog is left alone: Escape closes nothing while it is up', await page.eval(
+        '!' + $('#boot') + '.hidden && !' + $('#settings') + '.hidden'));
+      await page.click('#settings [data-close]');
+      await page.waitFor($('#settings') + '.hidden');
       await page.click('#boot-retry'); // still refused: it fails again, and the button is ready for another go
       await page.waitFor(textOf('#boot-retry') + ' === "Try again" && !' + $('#boot-retry') + '.disabled', 8000);
       check('Try again while it still fails keeps the dialog, with the button ready again', await page.eval('!' + $('#boot') + '.hidden'));

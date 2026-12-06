@@ -982,8 +982,11 @@ textarea#input::placeholder { white-space: nowrap; overflow: hidden; text-overfl
 .swatch:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 @media (max-width: 640px) { .icon-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 .sec-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-8); }
-/* the companions in the New bot window: a pill for each, with its face and its name; the line under them says what the
-   one pointed at is, and after one is chosen the status line says so and offers Undo */
+/* the companions in the New bot window: a pill for each, with its face and its name; the line over them says what the
+   one pointed at is, and after one is chosen the status line says so and offers Undo. The usual line takes two lines and
+   what a pill says takes one, so the room for two stays: the pills must not move away from under the pointer, or a press
+   on the lower half of one would miss it */
+#bot-companion-hint { min-height: 2lh; }
 .companions { display: flex; flex-wrap: wrap; gap: var(--sp-8); margin-top: var(--sp-10); }
 .companion {
   display: inline-flex; align-items: center; gap: var(--sp-8); padding: var(--sp-4) var(--sp-14) var(--sp-4) var(--sp-4); border-radius: var(--r-pill); font-size: var(--fs-label); font-weight: 650;
