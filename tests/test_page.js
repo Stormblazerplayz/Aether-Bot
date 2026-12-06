@@ -41,7 +41,7 @@ const TEAM_IDS = [
 const TEAM_LABEL_ONLY_IDS = ['team-group', 'team-group-title', 'team-mates-title'];
 
 // The scripts at the end of the body, in the order they must load.
-const SCRIPT_ORDER = ['lib', 'icons', 'sounds', 'orb', 'work', 'effects', 'teams', 'research', 'voice', 'companions', 'memory', 'agent', 'demos', 'share', 'app']
+const SCRIPT_ORDER = ['lib', 'icons', 'sounds', 'orb', 'work', 'effects', 'teams', 'research', 'voice', 'companions', 'memory', 'agent', 'demos', 'share', 'skills', 'app']
   .map((name) => `/static/${name}.js`);
 
 // Words no web file may contain. TODO and FIXME count only as whole words, so MAX_TODOS is allowed.
@@ -313,6 +313,11 @@ function serverRoutes(cpp) {
   );
   need(postBody.includes('bot_action(res, id, action, body)'), 'the bot action dispatch');
   for (const x of bot[2].matchAll(/"(\w+)"/g)) add('POST', `${bot[1]}:id/${x[1]}`);
+  // A skill item route: parse_skill_route names its prefix and its actions, and api_post hands them to skill_action.
+  const skillText = need(/bool parse_skill_route\([\s\S]*?\n\}/.exec(code), 'parse_skill_route')[0];
+  const skillPrefix = need(/parse_item_route\(path,\s*"(\/api\/[^"]+\/)"/.exec(skillText), 'the prefix in parse_skill_route')[1];
+  need(postBody.includes('parse_skill_route(path, skill_id, skill_verb)'), 'the skill item POST dispatch');
+  for (const x of skillText.matchAll(/"(\w+)"/g)) add('POST', `${skillPrefix}:id/${x[1]}`);
   return routes;
 }
 
