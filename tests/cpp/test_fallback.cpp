@@ -436,9 +436,11 @@ void check_watch() {
     LimitWatch watch([&clock] { return clock; });
     CHECK(!watch.cooling());
     CHECK(watch.kind().empty());
+    CHECK(!watch.cooling_kind().has_value());  // never tripped: nothing to say
     CHECK(watch.trip("rate"));  // the first no: this is the one that tells the person
     CHECK(watch.cooling());
     CHECK(watch.kind() == "rate");
+    CHECK(watch.cooling_kind() == std::optional<std::string>("rate"));  // while it is being left alone: the limit it said
     clock += kLimitCoolMs - 1;
     CHECK(watch.cooling());  // one millisecond to go
     CHECK(!watch.trip("rate"));  // said again while it is being left alone: not the first (and two more minutes from now)
@@ -446,8 +448,11 @@ void check_watch() {
     CHECK(watch.cooling());
     clock += kLimitCoolMs - 1;
     CHECK(!watch.cooling());  // the two minutes (from the last no) are over: Claude is asked again
+    CHECK(!watch.cooling_kind().has_value());     // over means nothing to say, although kind() still holds the last limit
+    CHECK(watch.kind() == "rate");
     CHECK(watch.trip("credits"));  // and a no after that is a new limit, so it is the first again
     CHECK(watch.cooling() && watch.kind() == "credits");
+    CHECK(watch.cooling_kind() == std::optional<std::string>("credits"));
     clock += 60000;
     CHECK(!watch.trip("rate"));  // said no again: two more minutes from now
     clock += kLimitCoolMs - 1;
@@ -455,6 +460,7 @@ void check_watch() {
     watch.clear();
     CHECK(!watch.cooling());
     CHECK(watch.kind().empty());
+    CHECK(!watch.cooling_kind().has_value());
     watch.clear();  // clearing nothing is fine
     CHECK(!watch.cooling());
     // The default clock is a steady one: a new watch has not been tripped, and one that was is cooling right after.
@@ -485,6 +491,7 @@ struct Rig {
     bool local_writes_first = false;  // writes a few words before it fails
     bool local_silent = false;        // writes nothing and ends without an error
     std::function<void()> inside_local;  // run once as the local model starts, before it writes
+    std::function<void()> inside_choose;  // run once as the hooks are asked which model to carry on with
     int local_calls = 0;
     Json local_request_seen;
     // What the hooks were asked
@@ -516,6 +523,11 @@ struct Rig {
         if (hooks_choose) {
             hooks.choose = [this]() -> std::optional<std::string> {
                 ++chooses;
+                if (inside_choose) {
+                    const std::function<void()> run = std::move(inside_choose);
+                    inside_choose = nullptr;
+                    run();
+                }
                 return pick;
             };
         }
@@ -855,6 +867,39 @@ void check_streamer() {
         CHECK(rig.claude_calls == 0 && rig.local_calls == 1);
         CHECK(rig.fell.empty() && rig.announced.empty());
         CHECK(watch.cooling() && watch.kind() == "credits");
+    }
+    // 18e. While Claude is being left alone, the model on this PC fails and Stop is pressed as it fails: the person asked
+    // to stop, but the model did fail, so the error is still told (both halves) and the pause is forgotten, as in 17.
+    // (Stop only silences a model that ended without a word and without an error.)
+    {
+        LimitWatch watch([&clock] { return clock; });
+        Rig rig;
+        rig.watch = &watch;
+        watch.trip("credits");
+        rig.local_error = UpstreamError{"local", "The local model stopped."};
+        rig.inside_local = [&rig] { rig.cancelled = true; };  // Stop is pressed as the model on this PC starts
+        const Streamer stream = rig.build();
+        const std::optional<UpstreamError> error = rig.ask(stream);
+        CHECK(error && error->kind == "local");
+        CHECK(error && error->message == "Claude is out of credits, and the model on this PC could not carry on. The local model stopped.");
+        CHECK(rig.claude_calls == 0 && rig.local_calls == 1 && rig.words.empty());
+        CHECK(rig.fell.empty() && rig.announced.empty());
+        CHECK(!watch.cooling() && watch.kind().empty());
+    }
+    // 18f. While Claude is being left alone, another reply forgets the pause (its local model failed) just as this one asks
+    // which model to carry on with: this one still carries on, and its note names the limit the pause was for ("credits"),
+    // not a default. The question and the limit are read together, so no other reply can come between them.
+    {
+        LimitWatch watch([&clock] { return clock; });
+        Rig rig;
+        rig.watch = &watch;
+        watch.trip("credits");
+        rig.inside_choose = [&watch] { watch.clear(); };
+        const Streamer stream = rig.build();
+        CHECK(!rig.ask(stream) && rig.words == "Local says hi.");
+        CHECK(rig.claude_calls == 0 && rig.local_calls == 1 && rig.chooses == 1);
+        CHECK((rig.fell == std::vector<std::string>{"qwen3:4b:credits"}));
+        CHECK(rig.announced.empty());  // the person was told by the reply that met the limit, not by this one
     }
     // 19. Two replies meet the limit together (the second is asked while the first model is still starting): both are
     // answered by the model on this PC and both carry the note, but the person is told once, by whoever wrote first.

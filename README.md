@@ -701,8 +701,9 @@ is not running, or no installed model fits this PC well.
 - With the switch off, or with nothing that can carry on, the error under the reply says what happened and
   what to do (turn the switch on, or get Ollama or a model in Local AI), so nobody is left guessing.
 - The switch is saved as `limitFallback` in `settings.json`. For other programs: `GET /api/fallback` says
-  `{"on", "ready", "model", "label", "reason", "note", "cooling", "limit"}`, and `POST /api/fallback` takes
-  `{"on": false}`.
+  `{"on", "ready", "model", "label", "reason", "note", "cooling", "limit"}` (`cooling` is true while Claude is
+  being left alone for two minutes, and `limit` then says which limit it was, `"rate"` or `"credits"`; when
+  Claude is not being left alone `limit` is empty), and `POST /api/fallback` takes `{"on": false}`.
 
 ## Your key and your data
 

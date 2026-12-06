@@ -185,9 +185,12 @@ bool LimitWatch::trip(const std::string& kind) {
     return first;
 }
 
-bool LimitWatch::cooling() const {
+bool LimitWatch::cooling() const { return cooling_kind().has_value(); }
+
+std::optional<std::string> LimitWatch::cooling_kind() const {
     std::lock_guard<std::mutex> guard(lock_);
-    return until_ > 0 && now() < until_;
+    if (!(until_ > 0 && now() < until_)) return std::nullopt;
+    return kind_;
 }
 
 std::string LimitWatch::kind() const {
@@ -238,10 +241,12 @@ Streamer with_fallback(Streamer claude, FallbackHooks hooks) {
             return both;
         };
         // Claude said no a moment ago: the model on this PC answers at once, unless it has gone away since.
-        if (hooks.watch && hooks.watch->cooling() && hooks.choose && hooks.local) {
-            if (const std::optional<std::string> tag = hooks.choose()) {
-                const std::string kind = hooks.watch->kind();
-                return carry_on(*tag, kind.empty() ? std::string("rate") : kind, false);
+        // The limit it said is read together with the question, so the note cannot name another limit than the pause was for.
+        if (hooks.watch && hooks.choose && hooks.local) {
+            if (const std::optional<std::string> kind = hooks.watch->cooling_kind()) {
+                if (const std::optional<std::string> tag = hooks.choose()) {
+                    return carry_on(*tag, kind->empty() ? std::string("rate") : *kind, false);
+                }
             }
         }
         bool wrote = false;

@@ -1381,8 +1381,9 @@ Json App::fallback_status() {
     out.set("label", label);
     out.set("reason", reason);
     out.set("note", note);
-    out.set("cooling", limit_watch_.cooling());
-    out.set("limit", limit_watch_.kind());
+    const std::optional<std::string> pause = limit_watch_.cooling_kind();  // one read: "cooling" and "limit" agree
+    out.set("cooling", pause.has_value());
+    out.set("limit", pause ? *pause : std::string());
     return out;
 }
 

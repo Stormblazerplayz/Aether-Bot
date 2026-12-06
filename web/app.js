@@ -1207,12 +1207,16 @@
 
   // ---- opening, creating and deleting
   function refuseWhileBusy() {
-    if (making) {
-      toast('Your message is still being sent. Try again in a moment.'); // the chat it makes is the page it was typed on
-      return true;
-    }
+    if (refuseWhileMaking()) return true;
     if (state.busy) toast(busyLine());
     return state.busy;
+  }
+
+  // The first message of a clean page is making its chat: the chat that comes back is the page's own, so nothing that
+  // would move the page (another bot or chat, deleting the bot or team that is on it) is done until it is made.
+  function refuseWhileMaking() {
+    if (making) toast('Your message is still being sent. Try again in a moment.');
+    return making;
   }
 
   // Whether the page may be moved by something the person did not just do: a new bot's or team's clean page, a new bot's
@@ -2463,8 +2467,9 @@
       return;
     }
     waitForIntro(chat.id);
-    if (pageIsFree() && !state.chat && !state.teamId && state.botId === bot.id) {
-      dropOpening();
+    // The hello takes the page only when nothing else is going on. A chat the person chose after the bot was saved, and
+    // that is still on its way, is the last choice: the hello's chat waits in the list, empty, for when it is opened.
+    if (pageIsFree() && !opening && !state.chat && !state.teamId && state.botId === bot.id) {
       state.chat = chat;
       state.chatId = chat.id;
       state.draftModel = '';
@@ -5043,6 +5048,7 @@
   }
 
   async function deleteBot() {
+    if (refuseWhileMaking()) return; // the page would be moved off the bot the chat is being made for
     const bot = botById(state.editing.id);
     const count = state.chats.filter((c) => chatBotId(c) === bot.id).length;
     const what = count === 0 ? 'It has no chats.' :
@@ -5210,6 +5216,7 @@
 
   // Deleting a team takes its chats with it. The server refuses while a reply in one of them is still being written.
   async function deleteTeam() {
+    if (refuseWhileMaking()) return; // the page would be moved off the team the chat is being made for
     const editing = state.teamEditing;
     const team = editing && editing.id ? teamById(editing.id) : null;
     if (!team) return;

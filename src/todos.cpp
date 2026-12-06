@@ -328,7 +328,10 @@ std::string TagFilter::finish(bool done) {
         buf_.erase(0, keep == std::string::npos ? buf_.size() : keep);
         trimming_ = false;
     }
-    out += buf_;  // a bit that looked like the start of a tag and was not
+    // A bit that looked like the start of a tag and was not ("<ne" and nothing after it) is text when the reply ended
+    // properly. A reply that was stopped or failed keeps none of it: the person never saw those letters while it
+    // streamed, and where it stopped depends on how the pieces fell.
+    if (done) out += buf_;
     buf_.clear();
     return out;
 }

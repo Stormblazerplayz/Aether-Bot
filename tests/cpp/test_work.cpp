@@ -485,4 +485,23 @@ void test_work() {
     CHECK(cut_off == "Ok\n");
     CHECK(unclosed.ended_open());
     CHECK(unclosed.blocks().size() == 1 && unclosed.blocks()[0] == "45% half");
+
+    // A reply that was stopped or failed in the middle of a tag's name keeps none of the letters the filter held back: the
+    // person never saw them, and where a stop falls depends on how the pieces came. One that ended properly keeps them,
+    // since they were text after all.
+    TagFilter stopped_in_tag = make_progress_filter();
+    std::string stopped_text = stopped_in_tag.feed("Ok\n<prog");
+    CHECK(stopped_text == "Ok\n");
+    stopped_text += stopped_in_tag.finish(false);
+    CHECK(stopped_text == "Ok\n");
+    CHECK(stopped_in_tag.blocks().empty() && !stopped_in_tag.ended_open());
+    TagFilter ended_in_tag = make_progress_filter();
+    std::string ended_text = ended_in_tag.feed("Ok\n<prog");
+    ended_text += ended_in_tag.finish(true);
+    CHECK(ended_text == "Ok\n<prog");
+    TagFilter stopped_in_block = make_progress_filter();  // stopped inside a block: its words are not saved as one
+    std::string stopped_block = stopped_in_block.feed("Ok\n<progress>45% ha");
+    stopped_block += stopped_in_block.finish(false);
+    CHECK(stopped_block == "Ok\n");
+    CHECK(stopped_in_block.ended_open() && stopped_in_block.blocks().empty());
 }

@@ -63,7 +63,11 @@ public:
     // replies that meet the limit together, exactly one is the first and tells the person.
     bool trip(const std::string& kind);
     bool cooling() const;       // is it being left alone right now?
-    std::string kind() const;   // "rate" or "credits": what it said
+    // What it said ("rate" or "credits") when it is being left alone right now, and nothing when it is not. One read under
+    // one lock, so a reply that asks "is it being left alone?" and then "which limit?" cannot be answered by two different
+    // moments (another reply may clear the pause between the two questions).
+    std::optional<std::string> cooling_kind() const;
+    std::string kind() const;   // "rate" or "credits": what it said last (kept after the pause ends, until it is cleared)
     void clear();               // forget it: a new key, the switch was turned on again, or the local model failed
 
 private:

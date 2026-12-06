@@ -4194,6 +4194,151 @@ async function main() {
       await post('/api/chats/' + meanwhileChat + '/delete', {});
       await reload(page);
       await page.waitFor(count('#bot-list .bot-btn') + ' === 2');
+      await installHold();
+      await clearToasts();
+
+      // A chat that was chosen after a bot was saved is the last choice. When the hello's chat comes back while the chosen
+      // chat is still on its way, the hello does not take the page (and does not call the chosen chat off): its chat waits in
+      // the list, empty, and the chosen chat opens.
+      await newPage();
+      await page.click('#new-bot');
+      await page.waitFor('!' + $('#bot-editor') + '.hidden');
+      await page.type('#bot-name', 'Hello gives way');
+      await holdNext('POST', '/api/chats$');
+      await page.click('#bot-save');
+      await page.waitFor('window.__hold.held.length === 1'); // the hello's chat is on its way
+      const polite = (await get('/api/state')).bots.find((b) => b.name === 'Hello gives way');
+      await page.waitFor('document.querySelector(".bot-btn.active") && document.querySelector(".bot-btn.active").dataset.botId === ' + JSON.stringify(polite.id));
+      await holdNext('GET', '/api/chats/[^/]+$'); // the chat chosen next is slow as well; the hello's request stays held
+      // Lightning has chats at this point (chatOne and chatTwo are kept to the end), so choosing it opens its newest one.
+      await page.click('.bot-btn[data-bot-id="' + lightning.id + '"]'); // Lightning's newest chat is on its way
+      await page.waitFor('window.__hold.held.length === 2');
+      await page.eval('window.__hold.held.shift()()'); // the hello's chat comes back first
+      await sleep(700);
+      check('the hello of a new bot does not take the page from a chat that was chosen after the bot was saved', (await activeChat()) === '' &&
+        await page.eval(textOf('#thread') + '.includes("Opening the chat")'), await activeChat());
+      await letGo();
+      await settle(page).catch(() => {});
+      const politeChat = await activeChat();
+      const politeBody = politeChat ? await get('/api/chats/' + politeChat) : { botId: '', messages: [] };
+      const politeList = (await get('/api/chats')).chats.filter((c) => c.botId === polite.id);
+      const politeHello = politeList.length === 1 ? await get('/api/chats/' + politeList[0].id) : { messages: [null] };
+      check('the chat that was chosen opens, on the bot it belongs to', politeChat !== '' && politeBody.botId === lightning.id &&
+        (await page.eval('document.querySelector(".bot-btn.active").dataset.botId')) === lightning.id, politeBody);
+      check('and the hello\'s chat is left in the list, empty, for when it is opened', politeList.length === 1 &&
+        politeList[0].id !== politeChat && politeHello.messages.length === 0, politeList);
+      await post('/api/bots/' + polite.id + '/delete', {});
+      await reload(page);
+      await page.waitFor(count('#bot-list .bot-btn') + ' === 2');
+      await installHold();
+      await clearToasts();
+
+      // While the first message of a clean page makes its chat, the bot that is on the page is not deleted: the chat that
+      // comes back is made for that bot. No question is asked, the person is told, and the bot stays. Once the chat is made,
+      // the bot can be deleted, and its chat goes with it.
+      const doomed = await post('/api/bots', { name: 'Not yet gone', instructions: 'Be brief.' });
+      await reload(page);
+      await page.waitFor(count('#bot-list .bot-btn') + ' === 3');
+      await installHold();
+      await showBot(doomed.id);
+      await newPage();
+      await clearToasts();
+      await holdNext('POST', '/api/chats$');
+      await page.type('#input', 'Said while its bot was being deleted');
+      await page.enter();
+      await page.waitFor('window.__hold.held.length === 1');
+      await page.click('#panel-edit');
+      await page.waitFor('!' + $('#bot-editor') + '.hidden');
+      await page.click('#bot-delete');
+      await sleep(500);
+      const askedAboutBot = await page.eval('!' + $('#confirm') + '.hidden');
+      if (askedAboutBot) await page.click('#confirm-cancel'); // only a page that does not hold back asks
+      check('a bot is not deleted while the first message is making its chat: nothing is asked, and the person is told', !askedAboutBot &&
+        (await page.eval('[...document.querySelectorAll("#toast .toast-text")].map((t) => t.textContent)')).includes(MAKING) &&
+        (await get('/api/state')).bots.some((b) => b.id === doomed.id), askedAboutBot);
+      await letGo();
+      await settle(page).catch(() => {});
+      const doomedChat = await activeChat();
+      const doomedBody = doomedChat ? await get('/api/chats/' + doomedChat) : { botId: '', messages: [] };
+      check('the chat that was made belongs to that bot, and holds the message once', doomedChat !== '' && doomedBody.botId === doomed.id &&
+        doomedBody.messages.filter((m) => m.role === 'user').length === 1, doomedBody);
+      await page.click('#bot-delete');
+      await page.waitFor('!' + $('#confirm') + '.hidden');
+      await page.click('#confirm-ok');
+      await page.waitFor(count('#bot-list .bot-btn') + ' === 2');
+      check('and once it is made, the bot can be deleted, and its chat goes with it', !(await get('/api/state')).bots.some((b) => b.id === doomed.id) &&
+        !(await get('/api/chats')).chats.some((c) => c.id === doomedChat));
+      await clearToasts();
+
+      // The same for a team: it is not deleted while the first message of its clean page is making the team's chat.
+      const heldTeam = await post('/api/teams', { name: 'Held crew', bots: [lightning.id, claudeBot.id] });
+      await reload(page);
+      await page.waitFor(count('#team-list .team-btn') + ' === 1');
+      await installHold();
+      await page.click('#team-list .team-btn[data-team-id="' + heldTeam.id + '"]');
+      await page.waitFor('document.querySelector(".team-btn.active") && document.querySelector(".team-btn.active").dataset.teamId === ' + JSON.stringify(heldTeam.id));
+      await clearToasts();
+      await holdNext('POST', '/api/teams/' + heldTeam.id + '/chats$');
+      await page.type('#input', 'Said while its team was being deleted');
+      await page.enter();
+      await page.waitFor('window.__hold.held.length === 1');
+      await page.click('#panel-edit');
+      await page.waitFor('!' + $('#team-editor') + '.hidden');
+      await page.click('#team-delete');
+      await sleep(500);
+      const askedAboutTeam = await page.eval('!' + $('#confirm') + '.hidden');
+      if (askedAboutTeam) await page.click('#confirm-cancel');
+      check('a team is not deleted while the first message is making its chat: nothing is asked, and the person is told', !askedAboutTeam &&
+        (await page.eval('[...document.querySelectorAll("#toast .toast-text")].map((t) => t.textContent)')).includes(MAKING) &&
+        (await get('/api/state')).teams.some((t) => t.id === heldTeam.id), askedAboutTeam);
+      await letGo();
+      await settle(page).catch(() => {});
+      const heldTeamChat = await activeChat();
+      const heldTeamBody = heldTeamChat ? await get('/api/chats/' + heldTeamChat) : { team: '', messages: [] };
+      check('the chat that was made is the team\'s, and holds the message once', heldTeamChat !== '' && heldTeamBody.team === heldTeam.id &&
+        heldTeamBody.messages.filter((m) => m.role === 'user').length === 1, heldTeamBody);
+      await page.click('#team-delete');
+      await page.waitFor('!' + $('#confirm') + '.hidden');
+      await page.click('#confirm-ok');
+      await page.waitFor($('#team-editor') + '.hidden');
+      check('and once it is made, the team can be deleted, and its chat goes with it', !(await get('/api/state')).teams.some((t) => t.id === heldTeam.id) &&
+        !(await get('/api/chats')).chats.some((c) => c.id === heldTeamChat));
+      await clearToasts();
+
+      // A team saved while the first message of a clean page is making its chat joins the rail, and the page stays where it
+      // is (as a saved bot does): the chat that comes back is this page's, and the message goes into it.
+      await reload(page);
+      await page.waitFor(count('#bot-list .bot-btn') + ' === 2');
+      await installHold();
+      await newPage();
+      await holdNext('POST', '/api/chats$');
+      await page.type('#input', 'Said while a team was saved');
+      await page.enter();
+      await page.waitFor('window.__hold.held.length === 1');
+      await page.click('#new-team');
+      await page.waitFor('!' + $('#team-editor') + '.hidden');
+      await page.type('#team-name', 'Saved crew');
+      await page.eval('(() => { const lead = ' + $('#team-lead') + '; lead.value = ' + JSON.stringify(lightning.id) + '; lead.dispatchEvent(new Event("change")); })()');
+      await page.click('#team-mates input[value="' + claudeBot.id + '"]');
+      await page.click('#team-save');
+      await page.waitFor($('#team-editor') + '.hidden', 8000);
+      await sleep(300);
+      check('a team saved while the first message is making its chat joins the rail, and the page stays on the bot it was typed to',
+        (await page.eval(count('#team-list .team-btn'))) === 1 && (await page.eval('!document.querySelector(".team-btn.active")')) &&
+        (await page.eval('document.querySelector(".bot-btn.active").dataset.botId')) === lightning.id &&
+        await page.eval('document.querySelector("#input").value === "Said while a team was saved"'),
+        await page.eval('document.querySelector(".team-btn.active") ? "the team is on the page" : "the page stayed"'));
+      await letGo();
+      await settle(page).catch(() => {});
+      const savedCrew = (await get('/api/state')).teams.find((t) => t.name === 'Saved crew') || { id: '' };
+      const savedCrewChat = await activeChat();
+      const savedCrewBody = savedCrewChat ? await get('/api/chats/' + savedCrewChat) : { botId: '', team: 'none', messages: [] };
+      check('and the chat that was made is the bot\'s own, not the team\'s, and holds the message once', savedCrewChat !== '' &&
+        savedCrewBody.botId === lightning.id && !savedCrewBody.team && savedCrewBody.messages.filter((m) => m.role === 'user').length === 1, savedCrewBody);
+      await post('/api/teams/' + savedCrew.id + '/delete', {});
+      await post('/api/chats/' + savedCrewChat + '/delete', {});
+      await reload(page);
+      await page.waitFor(count('#bot-list .bot-btn') + ' === 2');
       await clearToasts();
 
       for (const skill of (await get('/api/state')).skills) await post('/api/skills/' + skill.id + '/delete', {});

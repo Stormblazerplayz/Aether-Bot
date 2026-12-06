@@ -827,6 +827,19 @@ static Streamer writes_then_waits(const std::string& words) {
     };
 }
 
+// Like writes_then_waits, but the words reach the turn in one piece, so what the turn makes of them does not depend on
+// how a thread happened to cut them (the turn reads what the request has written every 50 ms or as it arrives).
+static Streamer writes_once_then_waits(const std::string& words) {
+    return [words](const std::string&, const Json&, const std::function<bool(const std::string&)>& on_text,
+                   const std::function<bool()>& cancelled, Usage&) -> std::optional<UpstreamError> {
+        on_text(words);
+        for (int waited = 0; waited < 5000 && !cancelled(); ++waited) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return std::nullopt;
+    };
+}
+
 // Runs a turn whose reply is cut off by Stop. Stop is pressed from the event sink once the visible text ends with
 // `shown`, so Stop always comes after those words have been shown. The test has no timing to race.
 static std::vector<Json> run_until_shown(Store& store, ActiveStreams& active, const Streamer& stream, const Turn& turn,
@@ -904,6 +917,39 @@ static void check_next_choice(Store& store) {
         CHECK(closed_kept[1].at("stopped").boolean());
         CHECK(closed_kept[1].find("next") == nullptr);
         CHECK(closed_kept[1].get_str("text") == "Ready.\nMore");
+    }
+
+    // Stop comes while the reply is in the middle of a tag's name, of the done marker, or just after a "<": the letters
+    // held back were never shown, so a stopped reply does not keep them. The words come in one piece, so the result does
+    // not depend on where a thread would have cut them (the char-by-char test above can fall inside a tag, and then
+    // used to save "Start\n<ne" now and then).
+    for (const char* tail : {"<ne", "<done/", "<", "<done /"}) {
+        const std::string cut_chat = make_chat(store, bot);
+        const Turn cut = start_turn(store, active, kWithKey, kLocalReady, "", cut_chat,
+                                    body_of("{\"text\": \"Stop in a tag\"}"), options);
+        const std::vector<Json> cut_events = run_until_shown(
+            store, active, writes_once_then_waits(std::string("Start\n") + tail), cut, options, "Start\n");
+        CHECK(of_kind(cut_events, "stopped").size() == 1);
+        const std::vector<Json> cut_kept = messages_of(store, cut_chat);
+        CHECK(cut_kept.size() == 2);
+        if (cut_kept.size() == 2) {
+            CHECK(cut_kept[1].at("stopped").boolean());
+            CHECK(cut_kept[1].get_str("text") == "Start\n");
+        }
+    }
+
+    // A reply that ended properly keeps them: the letters were text after all.
+    for (const char* tail : {"<ne", "<done/"}) {
+        const std::string whole_chat = make_chat(store, bot);
+        Script whole_script;
+        whole_script.replies = {std::string("Start\n") + tail};
+        const Streamer whole_stream = scripted(whole_script);
+        const Turn whole = start_turn(store, active, kWithKey, kLocalReady, "", whole_chat,
+                                      body_of("{\"text\": \"End in a tag\"}"), options);
+        run_collect(store, active, whole_stream, whole, options);
+        const std::vector<Json> whole_kept = messages_of(store, whole_chat);
+        CHECK(whole_kept.size() == 2);
+        if (whole_kept.size() == 2) CHECK(whole_kept[1].get_str("text") == std::string("Start\n") + tail);
     }
 }
 

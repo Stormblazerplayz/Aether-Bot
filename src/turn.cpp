@@ -266,7 +266,7 @@ public:
         out = flush_tag(progress_, out, whole);
         out = flush_tag(done_, out, whole);
         std::string held = marker_.feed(out);
-        held += marker_.finish();
+        if (whole) held += marker_.finish();  // a reply that was stopped or failed keeps no bit of a marker it was typing
         out = flush_tag(todo_, held, whole);
         return flush_tag(next_, out, whole);
     }

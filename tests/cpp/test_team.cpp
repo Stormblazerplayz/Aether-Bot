@@ -12,6 +12,7 @@
 #include "check.h"
 #include "config.h"
 #include "json.h"
+#include "prompts.h"
 #include "store.h"
 #include "team.h"
 #include "tests.h"
@@ -276,9 +277,16 @@ static void test_team_texts() {
           "You answer for Lead in the team Team. Give your part of the work only, in plain words. The person is not in "
           "this conversation, so you cannot ask them anything. Where a rule above says to ask, check in or confirm a "
           "plan, do not wait: choose the sensible option and say what you chose in one line. The three stops stay: for "
-          "spending money, deleting or overwriting the person's things or sending anything as them, take the step only "
-          "if the person already asked for that exact step, and otherwise say in your answer which step needs their yes, "
-          "because Lead reads it and can ask. If you cannot go on without something, say so in your answer too.");
+          "spending money, deleting or overwriting something that belongs to the person and that you did not make in this "
+          "job, or sending anything as them, take the step only if the person already asked for that exact step, and "
+          "otherwise say in your answer which step needs their yes, because Lead reads it and can ask. If you cannot go on "
+          "without something, say so in your answer too.");
+    // The teammate's stops are the bot's stops (prompts.cpp), in the same words: a teammate must not be told to hold back
+    // from a file it made itself in this job, and the two texts must not drift apart.
+    const std::string deleting = "deleting or overwriting something that belongs to the person and that you did not make in this job";
+    CHECK(autonomy_instructions(Json()).find(deleting) != std::string::npos);
+    CHECK(teammate_line("Lead", "Team").find(deleting) != std::string::npos);
+    CHECK(teammate_line("Lead", "Team").find("the person's things") == std::string::npos);  // the old, wider wording
     // A teammate with the project's file tools has several messages for its task, so its line must not say it answers once.
     CHECK(teammate_line("Lead", "Team").find("answer once") == std::string::npos);
     CHECK(handoff_message("Lead", "Check the sums") == "Lead hands you this task:\n\nCheck the sums");
