@@ -48,7 +48,9 @@ on your own PC. One small `.exe`, written in C++, with a roster of bots you can 
   problem.
 - **Local AI.** Chat with models on your own PC through Ollama. No key, nothing leaves the PC, and
   the list is sized for a 16 GB machine. See [Local AI](#local-ai).
-- **Chats.** Replies stream in, with Stop and Regenerate. Search, rename and delete.
+- **Chats.** Replies stream in, with Stop and Regenerate. A reply that failed has **Try again**, and an error
+  about the key or about Local AI has a button that opens the right Settings tab. Search, rename and delete.
+  Words you have typed but not sent are kept for each chat and for each bot's clean page, even after a restart.
 - **Formatting.** Markdown, tables, and code blocks with a Copy button.
 - **Images.** Attach, paste or drop up to 4 per message for Claude (PNG, JPEG, GIF, WEBP; 5 MB each,
   8000 pixels a side at most).
@@ -306,7 +308,20 @@ follows the skills that are on for it when a request fits one.
   heading counts them (*5 of 6 on*), and a seventh is refused with a sentence.
 - **One chat** has a **Skills** button under the message box. It turns up to 3 on for that chat, and the bot's own
   skills still apply. On a clean page, skills turned on before the first message go into the chat that message starts.
+- **The "/" menu.** Type `/` alone in the message box and the library comes up as a menu. Add letters to narrow it:
+  capitals, spaces and hyphens do not count, so `/weekly-rep` finds *Weekly report*. **Up** and **Down** move along the
+  rows, **Enter** turns the marked skill on or off for this chat and clears the box, and **Escape** closes the menu and
+  leaves your text. A space or a second slash ends it, so a path such as `/usr/bin` stays plain text. With no skills in
+  the library there is no menu, and a slash is just a slash.
+- **Save as skill.** Under each finished reply, between **Read aloud** and **Regenerate**. It opens **Settings**,
+  **Skills** with the chat's title as the name and the reply as the steps. A reply longer than 2000 characters is cut at
+  a space and the form says so. Change the words if you like, then press **Add skill**: nothing is saved before that,
+  and words you already typed in the form are not replaced without asking.
 - **Escape** closes the list and puts the focus back on the **Skills** button.
+
+![Typing a slash and a letter in the message box: the skills with that letter in their names, one marked](docs/skills-slash-menu.jpg)
+
+![Save as skill: the reply's words in the Skills form, selected name first, to change before Add skill](docs/skills-save-reply.jpg)
 
 ![A bot's editor with five of six skills on](docs/skills-bot-editor.jpg)
 
@@ -677,6 +692,18 @@ is not running, or no installed model fits this PC well.
   and is never shown again. Local AI does not need one.
 - Chats, bots, to-do lists, images and the key are kept in `%LOCALAPPDATA%\Aether`. The files that bots
   write are kept in a folder for each chat inside it.
+- The screen's own choices are kept there too, in `prefs.json`: the work-time slider, the Think and Search
+  switches, the Read aloud and sound settings, the words you typed and did not send, and the hellos that wait for
+  a key. Aether opens its screen at a different address each time, and a window keeps what a page saves for each
+  address, so a page could not find its own saved choices after a restart. The screen keeps a copy in its own
+  storage (reading never waits) and sends every change to Aether a moment later; Aether keeps it on disk and gives
+  it back when the screen opens. If Aether cannot be reached, the screen carries on from its own copy and tries
+  again; after three failed tries it tells you. Choices that were changed and not yet sent are written down in the
+  page, so loading it again does not lose them, and they are sent when the page closes. For other programs:
+  `GET /api/prefs` gives `{"prefs": {name: text}}`, and `POST /api/prefs` takes `{"set": {name: text}}` (a `null`
+  forgets a name) and answers `{"ok": true, "count": N}`. A name is `aether.` and then letters, digits, dots, dashes
+  or underscores, 40 characters at most; at most 24 names, 1 MB a choice and 2 MB in all. A change is kept whole or
+  not at all, and one the engine cannot keep is answered with an error and changes nothing.
 - Aether's own code connects to the Claude API (when you use a Claude model, or a bot on a Console agent),
   to GitHub (to look for and download updates), and to this PC only: its own server and Ollama, on `127.0.0.1`.
   When you press **Get** for a local model, Ollama downloads it from its library. Nothing else.
@@ -797,10 +824,10 @@ node tests/ui_probe.js
 
 The first builds Aether, then runs the C++ tests, the Node tests and the API tests. It also builds a second
 copy numbered 99.0.0 (`build-new\`), which the update tests install over a copy of the first one. To run
-only the Node tests, use this command (all twenty files):
+only the Node tests, use this command (all twenty-one files):
 
 ```powershell
-node --test tests/test_markdown.js tests/test_icons.js tests/test_page.js tests/test_work.js tests/test_sounds.js tests/test_orb.js tests/test_effects.js tests/test_teams.js tests/test_research.js tests/test_voice.js tests/test_companions.js tests/test_memory.js tests/test_agent.js tests/test_demos.js tests/test_share.js tests/test_skills.js tests/test_routines.js tests/test_prompts.js tests/test_jobs.js tests/test_design.js
+node --test tests/test_markdown.js tests/test_icons.js tests/test_page.js tests/test_work.js tests/test_sounds.js tests/test_orb.js tests/test_effects.js tests/test_teams.js tests/test_research.js tests/test_voice.js tests/test_companions.js tests/test_memory.js tests/test_agent.js tests/test_demos.js tests/test_share.js tests/test_skills.js tests/test_routines.js tests/test_prompts.js tests/test_jobs.js tests/test_prefs.js tests/test_design.js
 ```
 
 The second command drives the real window off-screen against the stand-ins, checks every screen and state
@@ -870,8 +897,8 @@ catch a bad sample.
 
 | Folder | What is in it |
 |:--|:--|
-| `src/` | The app: window, local server, Claude and Ollama clients, to-do lists, next-step buttons, bot starter buttons and bot notes, the roles and their default instructions and the autonomy levels (`prompts`), the work timer (`work`), bot tools (`tools`), notices and reminders (`notify`, `reminders`), the Console agent (`console`), teams (`team`), updater, storage |
-| `web/` | The screen: `index.html`, `styles.css` and `effects.css` (the look and the rail motions), `app.js` (the screen's logic), `teams.js` and `teams.css` (the team list and editor), `work.js` (the timer slider and ETA), `research.js` (the Think and Search switches and the checks on what they show), `voice.js` (what Read aloud says, how it is cut up, the saved voice settings), `companions.js` (the twelve companions, how a free name is chosen, how starter lines are checked), `memory.js` (the rules and the sentences for a bot's notes, and the bodies of the changes), `skills.js` (the rules for saved skills: names, steps, and the limits on a bot and a chat), `routines.js` (the rules for routines: names, prompts, times, the limit of 20, and the words for when each one runs next), `prompts.js` (the page's side of a bot's instructions: what the box holds, what is saved, the words above the box and the size count), `jobs.js` (how a to-do list stands, the words for tasks waiting on you, and what Save sends), `sounds.js` (the sounds), `orb.js` (the orb), `effects.js` (the rail motions), `icons.js` (the 15 bot faces) and `lib.js` (Markdown and helpers), built into the exe |
+| `src/` | The app: window, local server, Claude and Ollama clients, to-do lists, next-step buttons, bot starter buttons and bot notes, the roles and their default instructions and the autonomy levels (`prompts`), the screen's saved choices (`prefs`), the work timer (`work`), bot tools (`tools`), notices and reminders (`notify`, `reminders`), the Console agent (`console`), teams (`team`), updater, storage |
+| `web/` | The screen: `index.html`, `styles.css` and `effects.css` (the look and the rail motions), `app.js` (the screen's logic), `teams.js` and `teams.css` (the team list and editor), `work.js` (the timer slider and ETA), `research.js` (the Think and Search switches and the checks on what they show), `voice.js` (what Read aloud says, how it is cut up, the saved voice settings), `companions.js` (the twelve companions, how a free name is chosen, how starter lines are checked), `memory.js` (the rules and the sentences for a bot's notes, and the bodies of the changes), `skills.js` (the rules for saved skills: names, steps, and the limits on a bot and a chat), `routines.js` (the rules for routines: names, prompts, times, the limit of 20, and the words for when each one runs next), `prompts.js` (the page's side of a bot's instructions: what the box holds, what is saved, the words above the box and the size count), `jobs.js` (how a to-do list stands, the words for tasks waiting on you, and what Save sends), `prefs.js` (the screen's side of its saved choices: what it keeps for itself, what it sends to Aether and when), `sounds.js` (the sounds), `orb.js` (the orb), `effects.js` (the rail motions), `icons.js` (the 15 bot faces) and `lib.js` (Markdown and helpers), built into the exe |
 | `presets/` | Lightning's instructions, which a bot builds on when its **Build on Lightning** switch is on |
 | `res/`, `tools/` | The app icon (`aether.ico`, drawn by `tools/make_icon.py` from the numbers in `tools/logo_svg.py`) and Windows resources |
 | `third_party/` | Microsoft's WebView2 loader and its licence |

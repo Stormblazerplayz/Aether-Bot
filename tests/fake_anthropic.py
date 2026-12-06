@@ -3,6 +3,7 @@
 Nothing here talks to the real API. A key is never recorded, only its length.
 Markers in the last user message choose the behaviour:
   [long]        80 pieces with a short pause between them (for Stop)
+  [huge]        a reply of 2660 characters, more than a skill can hold (for Save as skill)
   [markdown]    a reply that uses every Markdown feature the page renders
   [rule]        a reply that is only a line across the page (it has nothing to read aloud)
   [thinking]    a thinking block before the text (it must not show)
@@ -23,6 +24,7 @@ Markers in the last user message choose the behaviour:
   [utf8]        multi-byte characters split across network chunks
   [error-X]     X = auth, forbidden, model, rate, credits, spend, large, bad, server, overloaded
   [flaky]       529 the first time, then a normal reply
+  [bad-once]    400 the first time this message is asked, then a normal reply (a refusal is not retried, so Try again is)
   [midstream]   starts a reply, then sends an error event
   [midstream-limit] starts a reply, then says the rate limit is reached (words are already out, so nothing takes over)
   [drop]        starts a reply, then cuts the connection
@@ -460,6 +462,7 @@ class FakeAnthropic:
         self.delay = delay
         self.calls = []
         self.flaky_seen = set()
+        self.once_seen = set()
         self.next_seen = set()
         self.sessions = {}  # Managed Agents session id -> its event log, attached streams and turn state
         self.sessions_made = 0
@@ -581,6 +584,12 @@ class FakeAnthropic:
                 self.flaky_seen.add(text)
             if first:
                 return self._error(handler, "overloaded")
+        if "[bad-once]" in newest:
+            with self.lock:
+                first = text not in self.once_seen
+                self.once_seen.add(text)
+            if first:
+                return self._error(handler, "bad")
         wrong = self._wrong_setting(body)
         if wrong:
             return self._plain_error(handler, 400, "invalid_request_error", wrong)
@@ -711,6 +720,8 @@ class FakeAnthropic:
             pieces = [scripted[i : i + 5] for i in range(0, len(scripted), 5)]
         elif "[long]" in newest:
             pieces = ["Part %02d of a long reply. " % i for i in range(80)]
+        elif "[huge]" in newest:
+            pieces = ["Step %02d: do the next thing carefully. " % i for i in range(1, 71)]
         elif "[markdown]" in newest:
             pieces = [MARKDOWN[i : i + 17] for i in range(0, len(MARKDOWN), 17)]
         elif "[rule]" in newest:

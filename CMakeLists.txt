@@ -32,7 +32,7 @@ endif()
 
 add_library(aether_core STATIC
   src/app.cpp src/command.cpp src/console.cpp src/fallback.cpp src/http.cpp src/json.cpp src/local_ai.cpp src/messages.cpp
-  src/notify.cpp src/proactive.cpp src/prompts.cpp src/reminders.cpp src/routines.cpp src/settings.cpp src/sha256.cpp src/skills.cpp src/store.cpp src/team.cpp
+  src/notify.cpp src/prefs.cpp src/proactive.cpp src/prompts.cpp src/reminders.cpp src/routines.cpp src/settings.cpp src/sha256.cpp src/skills.cpp src/store.cpp src/team.cpp
   src/todos.cpp src/tools.cpp src/turn.cpp src/updater.cpp src/upstream.cpp src/util.cpp src/vault.cpp src/work.cpp)
 target_include_directories(aether_core PUBLIC src ${AETHER_GENERATED_DIR})
 target_link_libraries(aether_core PUBLIC ws2_32 winhttp bcrypt crypt32)
@@ -61,6 +61,7 @@ set(AETHER_EMBEDDED
   ${CMAKE_CURRENT_SOURCE_DIR}/web/routines.js
   ${CMAKE_CURRENT_SOURCE_DIR}/web/prompts.js
   ${CMAKE_CURRENT_SOURCE_DIR}/web/jobs.js
+  ${CMAKE_CURRENT_SOURCE_DIR}/web/prefs.js
   ${CMAKE_CURRENT_SOURCE_DIR}/presets/lightning.txt
   ${CMAKE_CURRENT_SOURCE_DIR}/third_party/WebView2Loader.dll
   ${CMAKE_CURRENT_SOURCE_DIR}/res/aether.ico
@@ -76,5 +77,5 @@ add_executable(aether_tests
   tests/cpp/test_main.cpp tests/cpp/test_work.cpp tests/cpp/test_settings.cpp tests/cpp/test_notify.cpp
   tests/cpp/test_reminders.cpp tests/cpp/test_tools.cpp tests/cpp/test_command.cpp tests/cpp/test_console.cpp
   tests/cpp/test_engine.cpp tests/cpp/test_team.cpp tests/cpp/test_skills.cpp tests/cpp/test_routines.cpp tests/cpp/test_prompts.cpp
-  tests/cpp/test_fallback.cpp)
+  tests/cpp/test_fallback.cpp tests/cpp/test_prefs.cpp)
 target_link_libraries(aether_tests PRIVATE aether_core)

@@ -208,6 +208,38 @@ test('mute and volume are saved under aether.sound and read back by a fresh load
     assert.equal(load(store).muted(), false);
 });
 
+test('reload() reads the saved settings again, so settings put back after the page loaded are heard', () => {
+    const store = fakeStorage();
+    const S = load(store);
+    assert.equal(S.muted(), false);
+    assert.equal(S.volume(), 0.5);
+    store.setItem('aether.sound', JSON.stringify({ muted: true, volume: 0.25 }));
+    assert.equal(S.muted(), false, 'nothing changes until reload() is called');
+    S.reload();
+    assert.equal(S.muted(), true);
+    assert.equal(S.volume(), 0.25);
+    // broken or missing text goes back to the defaults, as at a first load
+    store.setItem('aether.sound', 'not json');
+    S.reload();
+    assert.equal(S.muted(), false);
+    assert.equal(S.volume(), 0.5);
+    store.data.delete('aether.sound');
+    S.setMuted(true);
+    store.data.delete('aether.sound');
+    S.reload();
+    assert.equal(S.muted(), false, 'a setting forgotten from storage is read as the default');
+    // storage the browser blocks leaves the settings of this page as they are, and never throws
+    const blocked = load({
+        getItem() {
+            throw new Error('blocked');
+        },
+        setItem() {},
+    });
+    blocked.setVolume(0.2);
+    assert.doesNotThrow(() => blocked.reload());
+    assert.equal(blocked.volume(), 0.5, 'a blocked store reads as the defaults');
+});
+
 test('settings that are missing, broken or of the wrong type are read as the defaults', () => {
     const texts = ['not json', '', 'null', '[1, 2]', '"loud"', '{"muted": "yes", "volume": "loud"}'];
     for (const text of texts) {

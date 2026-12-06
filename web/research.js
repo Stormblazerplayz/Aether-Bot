@@ -37,6 +37,13 @@
   // Claude's usage limit: the errors that are one ('rate' after the retries, 'credits' for an empty balance or a
   // spending limit), and who answered in its place (src/fallback.h).
   const LIMIT_KINDS = ['rate', 'credits'];
+  // The errors with a button that goes to where they are mended: the words on it and the Settings tab it opens.
+  const KEY_ACTION = { label: 'Open key settings', tab: 'claude' };
+  const LOCAL_ACTION = { label: 'Open Local AI settings', tab: 'local' };
+  const ERROR_ACTIONS = {
+    auth: KEY_ACTION, forbidden: KEY_ACTION,
+    local_off: LOCAL_ACTION, local_missing: LOCAL_ACTION, local_memory: LOCAL_ACTION, local: LOCAL_ACTION,
+  };
   const FELL_BACK_WHY = { rate: 'Claude is too busy', credits: 'Claude is out of credits' };
   const MAX_MODEL_CHARS = 80;
   const MAX_NOTE_CHARS = 200;
@@ -300,6 +307,13 @@
     return used.think === true || used.search === true ? REFUSED_HINT : '';
   }
 
+  // The button an error can offer, as { label, tab }, or null when there is nothing to open. A key that is not accepted
+  // goes to the key box; a model on this PC that is off, missing or too big goes to Local AI. A rate limit, a lost
+  // connection or a refused request is not mended in Settings, so it gets none (the reply's Try again is for those).
+  function actionFor(kind) {
+    return Object.prototype.hasOwnProperty.call(ERROR_ACTIONS, kind) ? Object.assign({}, ERROR_ACTIONS[kind]) : null;
+  }
+
   // ---- Claude's usage limit, and the model on this PC that carries on
   // Is this error Claude's usage limit?
   function isLimit(kind) {
@@ -365,6 +379,6 @@
     REASONS, SHORT_REASONS, PAUSE_NOTE, REFUSED_HINT, LIMIT_LEAD, LIMIT_TURN_ON, FALLBACK_OFF,
     cleanLine, hostOf, safeUrl, titleOf, sourceList, queryList, thoughtOf,
     spanWords, thoughtLabel, thinkingLabel, switchesFrom, switchesText, reasonFor, shortReasonFor, pillsFor, requestFor,
-    hintFor, isLimit, limitHint, fellBackFrom, fellBackText, fallbackLine,
+    hintFor, actionFor, isLimit, limitHint, fellBackFrom, fellBackText, fallbackLine,
   };
 });

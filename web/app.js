@@ -79,14 +79,18 @@
   const PM = window.AetherPrompts; // a bot's words in the editor: the size meter, the default, and what Save sends, web/prompts.js
   const JB = window.AetherJobs; // how a to-do list stands, and tasks waiting on you, web/jobs.js
   const ME = window.AetherMemory;// the rules and the sentences for a bot's notes, as the engine has them, web/memory.js
+  const AP = window.AetherPrefs; // the page's choices that outlast a restart: kept in the engine, web/prefs.js
   const WORK_KEY = 'aether.work.v1'; // the slider's position: 0 is Off, 1 to 480 minutes, 481 Continuous
   const RESEARCH_KEY = 'aether.research.v1'; // the Think and Search switches, as {"think":false,"search":false}
   const VOICE_KEY = 'aether.voice.v1'; // the Voice settings, as {"voice":"","rate":1,"auto":false}
   const TRY_KEY = 'try'; // the name of the sample that the Try button says; a reply is never called this
   const DRAFT_KEY = 'aether.draft.v1'; // unsent text by chat id, or by 'new:' and the bot id for a chat not made yet
   const INTRO_KEY = 'aether.intro.v1'; // chats whose introduction waits for a key
-  const DRAFT_MS = 300; // a draft is saved this long after the last key press
+  const SOUND_KEY = 'aether.sound'; // mute and volume; web/sounds.js writes this one itself, and the page tells prefs when it has
+  const DRAFT_MS = 300; // a draft is saved this long after the last key press...
+  const DRAFT_LONGEST_MS = 2000; // ...and no key press waits longer than this to be saved, however long the typing goes on
   const DRAFT_MAX_CHARS = 50000; // longer text stays in the composer for this visit only
+  const DRAFT_TOTAL_CHARS = 300000; // all the drafts together, as saved; the oldest go first (the engine keeps up to 1 MB)
   const NOTICE_MS = 5000; // notices are asked for this often, while the page is visible
   const NOTICE_RETRY_MS = 30000; // after a look that failed, the next look waits this long
   const TOAST_MS = 6000; // a notice stays this long unless it is closed or clicked away
@@ -109,6 +113,10 @@
   const state = {
     skills: [],         // the library: [{id, name, text, from}], in the order made
     draftSkills: [],    // skills picked on a clean page, before its chat is made
+    slashOpen: false,   // the Skills box is up because the message box holds a slash and a word
+    slashWord: '',      // the word after the slash: the skills shown are the ones whose names hold it
+    slashAt: 0,         // the row the arrow keys are on
+    slashDismissed: '', // the text Escape or a click away closed the menu for: it does not come back until the text changes
     editingSkill: null, // the library skill open in the Settings form, or null
     routines: [],        // the saved routines: [{id, name, botId, prompt, schedule, enabled, chatId, nextAt, runs}]
     editingRoutine: '',  // the routine open in the Settings form, or ''
@@ -155,6 +163,7 @@
     reading: '', // the name of the reading in progress: a reply's id, or the Try sample; '' when nothing is read
     run: null, // the timed run on screen: {chatId, at, snap}; null when no run is on
     draftTimer: 0, // a draft waiting to be saved
+    draftSince: 0, // when the first key press that waits was made
     draftFor: '', // the chat (or the new chat for a bot) that the waiting draft belongs to
     teams: [], // the teams on this PC, as /api/state and the team routes give them
     teamId: '', // the team on screen: the team of the open chat, or the team picked on a clean page; '' for a bot
@@ -177,12 +186,13 @@
   };
 
   // ---- server calls
-  async function api(path, method, body) {
+  async function api(path, method, body, extra) {
     const init = { method: method || 'GET', headers: { 'X-Aether-Token': TOKEN } };
     if (body !== undefined) {
       init.headers['Content-Type'] = 'application/json';
       init.body = JSON.stringify(body);
     }
+    if (extra && extra.keepalive) init.keepalive = true; // the request goes on when the page closes
     let res;
     try {
       res = await fetch(path, init);
@@ -569,8 +579,15 @@
     }
   }
 
+  // Two looks at the list can be on their way at once (a notice's and a new chat's). The answer that comes second must not
+  // put an older list back, so a look is only drawn when no newer look has been drawn already.
+  let chatsAsked = 0;
+  let chatsShown = 0;
   async function loadChats() {
+    const mine = ++chatsAsked;
     const data = await api('/api/chats');
+    if (mine < chatsShown) return;
+    chatsShown = mine;
     state.chats = data.chats;
     renderChats();
   }
@@ -647,6 +664,7 @@
     const input = $('#input');
     input.value = text;
     autosize();
+    syncSlashMenu(false);
     input.focus();
     input.setSelectionRange(input.value.length, input.value.length);
   }
@@ -735,9 +753,15 @@
         paintReadButton(say);
         foot.appendChild(say);
       }
+      if (!message.error) {
+        const keep = el('button', 'act', 'Save as skill');
+        keep.type = 'button';
+        keep.addEventListener('click', () => saveReplyAsSkill(message));
+        foot.appendChild(keep);
+      }
     }
     if (isLast) {
-      const again = el('button', 'act', 'Regenerate');
+      const again = el('button', 'act', message.error ? 'Try again' : 'Regenerate');
       again.type = 'button';
       again.disabled = state.busy;
       again.addEventListener('click', regenerate);
@@ -755,6 +779,15 @@
     box.appendChild(el('div', '', message || 'Something went wrong.'));
     const hint = R.hintFor(kind, asked, state.fallback);
     if (hint) box.appendChild(el('div', 'err-hint', hint));
+    const action = R.actionFor(kind);
+    if (action) {
+      const row = el('div', 'err-actions');
+      const open = el('button', 'act', action.label);
+      open.type = 'button';
+      open.addEventListener('click', () => openSettings('', action.tab));
+      row.appendChild(open);
+      box.appendChild(row);
+    }
     return box;
   }
 
@@ -1168,8 +1201,18 @@
 
   // ---- opening, creating and deleting
   function refuseWhileBusy() {
-    if (state.busy) toast('Wait for the reply to finish, or press Stop first.');
+    if (state.busy) toast(busyLine());
     return state.busy;
+  }
+
+  // "Ada is still answering. Wait for the reply, or press Stop first." The bot or team that is writing is named, because
+  // the page may be showing another one.
+  function busyLine() {
+    const team = state.busyTeamId ? teamById(state.busyTeamId) : null;
+    const bot = state.busyBotId ? botOf(state.busyBotId) : null;
+    const who = team ? team.name : bot ? bot.name : '';
+    return (who ? shortText(who, 28) + ' is still answering.' : 'A reply is still being written.') +
+      ' Wait for it to finish, or press Stop first.';
   }
 
   // The thread says why it is empty: a chat that is loading, or one that did not open, with a button to try again.
@@ -1180,28 +1223,48 @@
     thread.textContent = '';
     const inner = el('div', 'thread-inner');
     if (retry) {
-      inner.appendChild(errorNode('open', text));
+      const box = errorNode('open', text);
+      const row = el('div', 'err-actions');
       const again = el('button', 'act', 'Try again');
       again.type = 'button';
       again.addEventListener('click', retry);
-      inner.appendChild(again);
+      row.appendChild(again);
+      box.appendChild(row);
+      inner.appendChild(box);
     } else {
       inner.appendChild(el('div', 'chat-empty', text));
     }
     thread.appendChild(inner);
   }
 
+  // A chat is opened by a request, and a person can choose something else before it answers. Every open, every clean page
+  // and every new chat takes the next number, and an answer that comes back for an older number is dropped: the page
+  // shows what was chosen last, not what answered last. opening says that a chat is on its way.
+  let openSeq = 0;
+  let opening = false;
+
+  // Whatever was on its way is not wanted any more.
+  function dropOpening() {
+    openSeq += 1;
+    opening = false;
+  }
+
   async function openChat(id) {
     if (refuseWhileBusy()) return;
+    const mine = ++openSeq;
+    opening = true;
     stopReading(); // a reply of the chat being left is not read on in the next one
     flushDraft(); // the text typed in the chat being left stays with that chat
     showThreadNote('Opening the chat...', null);
     try {
       const chat = await api('/api/chats/' + id);
+      if (mine !== openSeq) return; // something else was chosen while this chat was on its way
+      opening = false;
       state.chat = chat;
       state.chatId = id;
       dropListFlash(); // a note about the list of the chat that was open does not follow you to this one
       state.draftModel = '';
+      state.draftSkills = []; // skills picked on a clean page belong to that page, not to the chat opened now
       state.botId = chatBotId(chat);
       state.teamId = chat.team || ''; // a team's chat opens the team's view
       clearPending();
@@ -1212,6 +1275,8 @@
       runIntro(id); // a hello that waits for a key goes now, if a key is saved
       $('#input').focus();
     } catch (err) {
+      if (mine !== openSeq) return; // the page has moved on: a chat that was left behind has nothing to say
+      opening = false;
       showThreadNote('This chat did not open. ' + err.message, () => openChat(id));
       await loadChats().catch(() => {});
     }
@@ -1219,6 +1284,7 @@
 
   // A clean page for a bot, or for a team when teamId is given: botId is the team's lead then.
   function showEmpty(botId, teamId) {
+    dropOpening(); // a chat that was on its way here is not wanted any more
     stopReading();
     flushDraft(); // the text typed for the chat being left stays with it
     state.chat = null;
@@ -1227,6 +1293,7 @@
     state.botId = botId;
     state.teamId = teamId || '';
     state.draftModel = '';
+    state.draftSkills = []; // a clean page starts with no skills picked
     clearPending();
     setChrome();
     renderThread(false);
@@ -1272,7 +1339,7 @@
   // chats never pile up.
   function startNewChat() {
     if (refuseWhileBusy()) return;
-    if (state.chat) showEmpty(currentBot().id, state.teamId);
+    if (state.chat || opening) showEmpty(currentBot().id, state.teamId); // a chat still on its way is not wanted now
     closeSidebarOnNarrow();
     $('#input').focus();
   }
@@ -1284,6 +1351,7 @@
     const body = { botId: bot.id };
     if (state.draftModel) body.model = state.draftModel;
     const chat = await applyDraftSkills(await api('/api/chats', 'POST', body));
+    dropOpening(); // the chat just made is the page now, whatever was opening
     state.chat = chat;
     state.chatId = chat.id;
     state.botId = bot.id;
@@ -1303,6 +1371,7 @@
         toast(err.message); // the chat is made anyway, on the lead's model
       }
     }
+    dropOpening(); // the chat just made is the page now, whatever was opening
     state.chat = chat;
     state.chatId = chat.id;
     state.botId = chat.botId;
@@ -2022,6 +2091,7 @@
     const sentText = input.value;
     input.value = '';
     autosize();
+    syncSlashMenu(false);
     clearPending();
     stopReading(); // the new reply is on its way: the old one is not read over it
     const sentAtts = attachments.map((a) => ({ id: a.id, name: a.name, mediaType: a.mediaType }));
@@ -2030,6 +2100,7 @@
     const restore = () => {
       input.value = sentText;
       autosize();
+      syncSlashMenu(false);
       state.pending = snapshot;
       renderChips();
     };
@@ -2079,21 +2150,38 @@
     }
   }
 
-  // ---- storage on this PC: the slider, drafts and waiting introductions. A store that is blocked only loses those.
+  // ---- storage on this PC: the slider, the switches, the Voice and sound settings, drafts and waiting introductions.
+  // Aether serves this page from a different port at every start, and the browser keeps its local storage for each
+  // address, so local storage alone would forget all of it at a restart. web/prefs.js keeps the page's copy in local
+  // storage (a read never waits) and sends every change to the engine, which keeps it in prefs.json and gives it back
+  // when the page opens. A blocked local storage only loses what is kept for this visit.
+  const PREFS = AP.create({
+    local: {
+      get: (key) => window.localStorage.getItem(key),
+      set: (key, value) => window.localStorage.setItem(key, value),
+      remove: (key) => window.localStorage.removeItem(key),
+    },
+    remote: {
+      load: async () => (await api('/api/prefs')).prefs,
+      save: (changes, options) => api('/api/prefs', 'POST', { set: changes }, { keepalive: options.keepalive }),
+    },
+    known: [WORK_KEY, RESEARCH_KEY, VOICE_KEY, DRAFT_KEY, INTRO_KEY, SOUND_KEY],
+    onProblem: (text) => toast(text, 'problem'),
+  });
+
   function storeRead(key) {
-    try {
-      return window.localStorage.getItem(key);
-    } catch (err) {
-      return null;
-    }
+    return PREFS.get(key);
   }
 
   function storeWrite(key, value) {
-    try {
-      window.localStorage.setItem(key, value);
-    } catch (err) {
-      // not saved: the page still works for this visit
-    }
+    PREFS.set(key, value);
+  }
+
+  // The choices that outlast a restart come from the engine before anything reads them. This never stops the page from
+  // opening: when the engine does not answer, the page starts from this visit's own storage and the load is tried again.
+  async function loadPrefs() {
+    await PREFS.hydrate();
+    if (window.AetherSounds) window.AetherSounds.reload(); // it read its settings when its file loaded, before the engine's copy was here
   }
 
   // ---- work time: how long a bot may keep working on one message (the slider under the send bar)
@@ -2181,16 +2269,25 @@
     }
   }
 
+  // The oldest drafts go first, when there are more than MAX_DRAFTS or all of them are longer than DRAFT_TOTAL_CHARS. The
+  // draft that was typed last stands last in the map, so it is the last to go.
   function writeDrafts(map) {
     const keys = Object.keys(map);
     while (keys.length > MAX_DRAFTS) delete map[keys.shift()];
+    const cost = (key) => JSON.stringify(key).length + JSON.stringify(map[key]).length + 2;
+    let size = 2;
+    for (const key of keys) size += cost(key);
+    while (keys.length > 1 && size > DRAFT_TOTAL_CHARS) {
+      size -= cost(keys[0]);
+      delete map[keys.shift()];
+    }
     storeWrite(DRAFT_KEY, JSON.stringify(map));
   }
 
   function saveDraft(key, text) {
     const map = readDrafts();
+    delete map[key]; // a draft that is typed again moves to the end: it is the newest
     if (typeof text === 'string' && text.trim() && text.length <= DRAFT_MAX_CHARS) map[key] = text;
-    else delete map[key];
     writeDrafts(map);
   }
 
@@ -2199,13 +2296,16 @@
   function scheduleDraft() {
     clearTimeout(state.draftTimer);
     state.draftFor = draftKey();
-    state.draftTimer = setTimeout(flushDraft, DRAFT_MS);
+    if (!state.draftSince) state.draftSince = Date.now();
+    const wait = Math.min(DRAFT_MS, Math.max(0, state.draftSince + DRAFT_LONGEST_MS - Date.now()));
+    state.draftTimer = setTimeout(flushDraft, wait);
   }
 
   function flushDraft() {
     if (!state.draftTimer) return;
     clearTimeout(state.draftTimer);
     state.draftTimer = 0;
+    state.draftSince = 0;
     saveDraft(state.draftFor, $('#input').value);
   }
 
@@ -2223,6 +2323,7 @@
     if (state.draftTimer && state.draftFor === key) {
       clearTimeout(state.draftTimer);
       state.draftTimer = 0;
+      state.draftSince = 0;
     }
     const map = readDrafts();
     delete map[key];
@@ -2234,6 +2335,8 @@
     const text = readDrafts()[draftKey()];
     $('#input').value = typeof text === 'string' ? text : '';
     autosize();
+    state.slashDismissed = '';
+    syncSlashMenu(false); // a menu left open for the last page's words goes with them
   }
 
   // ---- introductions: a bot made here says hello once, in its own chat; without a key the hello waits for one
@@ -2278,6 +2381,7 @@
     }
     waitForIntro(chat.id);
     if (!state.busy && !state.chat && !state.teamId && state.botId === bot.id) {
+      dropOpening();
       state.chat = chat;
       state.chatId = chat.id;
       state.draftModel = '';
@@ -2360,6 +2464,7 @@
         if (!first) {
           const fresh = items.filter((item) => item && typeof item === 'object' && item.id > state.noticeAfter);
           for (const item of fresh.slice(-TOAST_MAX)) toast(item.text, item.kind, item.title);
+          if (fresh.length) refreshAfterNotice();
         }
         state.noticeAfter = last;
       }
@@ -2369,6 +2474,13 @@
       noticeBusy = false;
       scheduleNotices(wait);
     }
+  }
+
+  // A notice can mean something changed behind the page: a routine ran and made a chat, or finished one. The chat list is
+  // read again, and the routine list too when Settings shows it, so what a toast speaks of is there to open.
+  function refreshAfterNotice() {
+    loadChats().catch(() => {});
+    if (state.tab === 'routines' && !$('#settings').hidden) refreshRoutines();
   }
 
   function startNotices() {
@@ -2780,6 +2892,7 @@
     const on = $('#soundOn');
     if (!on || !window.AetherSounds) return;
     window.AetherSounds.setMuted(!on.checked);
+    PREFS.touch(SOUND_KEY); // sounds.js wrote it in local storage: prefs sends that text to the engine
     if (on.checked) playSound('toggle');
   }
 
@@ -2788,6 +2901,7 @@
     const slider = $('#soundVolume');
     if (!slider || !window.AetherSounds) return;
     window.AetherSounds.setVolume(Number(slider.value) / 100);
+    PREFS.touch(SOUND_KEY);
     paintSoundVolume();
   }
 
@@ -3645,7 +3759,7 @@
 
   function startRoutinePoll() {
     setInterval(() => {
-      if (state.tab === 'routines') refreshRoutines();
+      if (state.tab === 'routines' && !$('#settings').hidden) refreshRoutines();
     }, 15000);
   }
 
@@ -3759,61 +3873,198 @@
     if (open) renderChatSkillPop();
   }
 
+  // The rows of the Skills box: every skill for the button's box, and only the skills the word fits for the slash menu.
   function renderChatSkillPop() {
     const ids = chatSkillIds();
     const list = $('#skill-pop-list');
     list.textContent = '';
-    for (const skill of state.skills) list.append(skillCheck('chat-skill-' + skill.id, skill, ids.includes(skill.id)));
-    $('#skill-pop-hint').textContent = state.skills.length
-      ? SK.countLine(ids.length, SK.MAX_CHAT) + ' on for this chat. The bot\'s own skills still apply.'
-      : 'No skills in the library yet. Write one in Settings, Skills.';
+    const slash = state.slashOpen;
+    const shown = slash ? SK.matching(state.skills, state.slashWord) : state.skills;
+    state.slashAt = Math.max(0, Math.min(state.slashAt, shown.length - 1));
+    shown.forEach((skill, index) => {
+      const row = skillCheck('chat-skill-' + skill.id, skill, ids.includes(skill.id));
+      if (slash && index === state.slashAt) row.classList.add('active');
+      list.append(row);
+    });
+    const active = list.querySelector('.active');
+    if (active) active.scrollIntoView({ block: 'nearest' });
+    let hint = SK.countLine(ids.length, SK.MAX_CHAT) + ' on for this chat. The bot\'s own skills still apply.';
+    if (!state.skills.length) hint = 'No skills in the library yet. Write one in Settings, Skills.';
+    else if (slash && !shown.length) hint = 'No skill has "' + shortText(state.slashWord, 24) + '" in its name. Escape closes this.';
+    else if (slash) hint = SK.countLine(ids.length, SK.MAX_CHAT) + ' on for this chat. Up and Down move, Enter turns one on or off, Escape closes this.';
+    $('#skill-pop-hint').textContent = hint;
   }
 
+  // The Skills button opens the box with every skill, or closes it.
   function toggleSkillPop() {
     const pop = $('#skill-pop');
-    pop.hidden = !pop.hidden;
-    if (!pop.hidden) renderChatSkillPop();
+    if (!pop.hidden) {
+      hideSkillPop();
+      return;
+    }
+    state.slashOpen = false;
+    pop.hidden = false;
     paintChatSkills();
   }
 
-  // The chat's skills box closes on Escape, or on a click outside it, as a menu does.
+  // Closes the Skills box. A slash menu that is closed stays closed for the text in the message box: it comes back when
+  // the text changes, not while it is only being added to.
+  function hideSkillPop() {
+    if (state.slashOpen) {
+      const value = $('#input').value;
+      state.slashDismissed = SK.slashWord(value) === null ? '' : value;
+    }
+    state.slashOpen = false;
+    state.slashWord = '';
+    state.slashAt = 0;
+    $('#skill-pop').hidden = true;
+    paintChatSkills();
+  }
+
+  // The chat's skills box closes on Escape, or on a click outside it, as a menu does. A slash menu is typed into, so a
+  // click in the message box does not close it.
   function closeSkillPopOnOutside(event) {
     const pop = $('#skill-pop');
     if (!pop || pop.hidden) return;
     const escaped = event.type === 'keydown' && event.key === 'Escape';
-    const clickedAway = event.type === 'click' && !pop.contains(event.target) && !event.target.closest('#btnSkills');
+    const inBox = state.slashOpen && event.target.closest && event.target.closest('#input');
+    const clickedAway = event.type === 'click' && !pop.contains(event.target) && !event.target.closest('#btnSkills') && !inBox;
     if (!escaped && !clickedAway) return;
-    pop.hidden = true;
-    paintChatSkills();
-    if (escaped) $('#btnSkills').focus();
+    const fromSlash = state.slashOpen;
+    hideSkillPop();
+    if (escaped) (fromSlash ? $('#input') : $('#btnSkills')).focus();
   }
 
-  async function onChatSkillChange(event) {
-    const box = event.target;
-    if (!box.matches('input[type="checkbox"]')) return;
-    const result = SK.toggle(chatSkillIds(), box.dataset.skill, box.checked, 'chat');
-    if (result.problem) {
-      box.checked = false;
-      setNote('#skill-pop-problem', result.problem, 'err');
-      $('#skill-pop-problem').hidden = false;
-      return;
-    }
-    $('#skill-pop-problem').hidden = true;
+  // Turns one skill on or off for the chat on screen, or for the clean page before its chat is made. Returns '' when it
+  // worked, or the words that say why it did not (three at most for a chat; the engine checks that too).
+  async function setChatSkill(id, on) {
+    const result = SK.toggle(chatSkillIds(), id, on, 'chat');
+    if (result.problem) return result.problem;
     if (!state.chat) {
       state.draftSkills = result.ids; // the first message's chat takes them when it is made
       paintChatSkills();
-      return;
+      return '';
     }
     const chatId = state.chat.id;
     try {
       const updated = await api('/api/chats/' + chatId + '/skills', 'POST', { ids: result.ids });
       if (state.chat && state.chat.id === chatId) state.chat = updated;
       paintChatSkills();
+      return '';
     } catch (err) {
-      box.checked = !box.checked;
-      setNote('#skill-pop-problem', err.message, 'err');
-      $('#skill-pop-problem').hidden = false;
+      return err.message;
     }
+  }
+
+  function showSkillPopProblem(message) {
+    setNote('#skill-pop-problem', message || '', 'err');
+    $('#skill-pop-problem').hidden = !message;
+  }
+
+  async function onChatSkillChange(event) {
+    const box = event.target;
+    if (!box.matches('input[type="checkbox"]')) return;
+    const problem = await setChatSkill(box.dataset.skill, box.checked);
+    if (problem) {
+      box.checked = !box.checked;
+      showSkillPopProblem(problem);
+      return;
+    }
+    showSkillPopProblem('');
+    if (state.slashOpen) finishSlash(); // a skill picked in the slash menu uses up the slash
+  }
+
+  // ---- the "/" menu: a message box that holds a slash and a word shows the skills whose names hold the word
+  // Called whenever the text in the box changes. A box that holds only a slash and a word (/ or /quiz) brings the Skills
+  // box up with the skills the word fits; any other text takes it away again. typed is true for a key press: only typing
+  // brings the menu up, while words put into the box by the page (a draft, a restored message) only close it or follow it.
+  // A library with no skills in it has no menu, so a slash there is plain text.
+  function syncSlashMenu(typed) {
+    const value = $('#input').value;
+    const word = SK.slashWord(value);
+    if (word === null || !state.skills.length) {
+      state.slashDismissed = '';
+      if (state.slashOpen) hideSkillPop();
+      return;
+    }
+    if (!typed && !state.slashOpen) return;
+    if (state.slashDismissed && value.startsWith(state.slashDismissed)) return; // closed for this text
+    state.slashDismissed = '';
+    if (!state.slashOpen || state.slashWord !== word) state.slashAt = 0;
+    state.slashOpen = true;
+    state.slashWord = word;
+    $('#skill-pop').hidden = false;
+    showSkillPopProblem('');
+    paintChatSkills();
+  }
+
+  // The slash and its word are used up: the box is emptied, the menu goes and the caret is back in the box.
+  function finishSlash() {
+    const input = $('#input');
+    input.value = '';
+    autosize();
+    hideSkillPop();
+    scheduleDraft();
+    input.focus();
+  }
+
+  // Keys while the slash menu is up: Up and Down move along the rows, Enter turns the row on or off, Escape closes the
+  // menu and leaves the text. True when the key was the menu's.
+  function slashKey(event) {
+    if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return false;
+    const shown = SK.matching(state.skills, state.slashWord);
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (!shown.length) return false;
+      event.preventDefault();
+      state.slashAt = (state.slashAt + (event.key === 'ArrowDown' ? 1 : shown.length - 1)) % shown.length;
+      paintChatSkills();
+      return true;
+    }
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault(); // "/quiz" is not sent as a message while the menu is up
+      const skill = shown[Math.min(state.slashAt, shown.length - 1)];
+      if (skill) pickSlashSkill(skill.id);
+      return true;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation(); // the menu is the thing on top: the page's own Escape handler has nothing more to close
+      hideSkillPop();
+      return true;
+    }
+    return false;
+  }
+
+  async function pickSlashSkill(id) {
+    const problem = await setChatSkill(id, !chatSkillIds().includes(id));
+    if (problem) {
+      showSkillPopProblem(problem);
+      return;
+    }
+    finishSlash();
+  }
+
+  // "Save as skill": the reply becomes the steps of a new skill. Settings opens on the Skills form with a name and the
+  // steps filled in, to change before Add skill is pressed; nothing is saved until then. Words already typed in the form
+  // are not thrown away without asking.
+  async function saveReplyAsSkill(message) {
+    const steps = SK.stepsFromReply(message.text);
+    const typed = $('#skill-name').value.trim() || $('#skill-text').value.trim();
+    if (typed) {
+      const ok = await confirmBox('The Skills form has words in it that are not saved. Replace them with this reply?', 'Replace', true);
+      if (!ok) return;
+    }
+    openSettings('', 'skills');
+    resetSkillForm();
+    $('#skill-name').value = SK.nameFromReply(state.chat ? state.chat.title : '', state.skills);
+    $('#skill-text').value = steps.text;
+    paintSkillCounter();
+    showSkillProblem(SK.problemWith($('#skill-name').value, steps.text, state.skills, ''));
+    setNote('#skill-status', steps.cut
+      ? 'The reply was longer than ' + SK.MAX_TEXT + ' characters, so the end was left off. Change the words if you like, then press Add skill.'
+      : 'Change the words if you like, then press Add skill.');
+    $('#skill-name').focus();
+    $('#skill-name').select();
   }
 
   // The skills picked before a chat existed go into the chat as it is made.
@@ -5910,11 +6161,13 @@
     const input = $('#input');
     input.addEventListener('input', autosize);
     input.addEventListener('input', scheduleDraft);
+    input.addEventListener('input', () => syncSlashMenu(true));
     $('#workSlider').addEventListener('input', (event) => setWork(event.target.value));
     $('#btnThink').addEventListener('click', () => toggleResearch('think'));
     $('#btnSearch').addEventListener('click', () => toggleResearch('search'));
     $('#intro-key').addEventListener('click', () => openSettings('Add your API key to start chatting.', 'claude'));
     input.addEventListener('keydown', (event) => {
+      if (state.slashOpen && slashKey(event)) return; // the "/" menu has the keys while it is up
       if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
         if (!state.busy) send();
@@ -6183,6 +6436,7 @@
     if (retry.disabled) return;
     retry.disabled = true;
     retry.textContent = 'Trying...';
+    PREFS.hydrate(); // the engine's copy of the page's choices, if it was not here yet; not waited for
     await boot();
   }
 
@@ -6231,6 +6485,7 @@
   }
 
   async function init() {
+    await loadPrefs();
     loadVoice();
     bindEvents();
     loadWork();
@@ -6243,12 +6498,19 @@
     if (state.controller) state.controller.abort();
   });
   window.addEventListener('pagehide', () => {
-    flushDraft(); // a draft typed a moment ago is kept when the page closes
+    flushDraft(); // a draft typed a moment ago is kept when the page closes...
+    PREFS.flush(); // ...and sent to the engine at once, not 400 ms from now
     if (speech) speech.stop(); // and the voice does not go on after the page
   });
   document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      // Out of sight may be the last the page gets (a window that is closed, a tab that is put away): send what waits.
+      flushDraft();
+      PREFS.flush();
+      return;
+    }
     // Back on screen: a look now. A look that is already on its way sets the next one when it ends.
-    if (!document.hidden && !noticeBusy) scheduleNotices(0);
+    if (!noticeBusy) scheduleNotices(0);
   });
 
   // Ollama may have been installed or started outside Aether while this window was in the background.

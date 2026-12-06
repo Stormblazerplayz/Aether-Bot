@@ -1,6 +1,7 @@
 /* Sci-fi sound effects for the whole app, made with Web Audio: oscillators with envelopes and filters, and no audio
  * files. AetherSounds.play(name) plays one of twelve sounds, and a name it does not know does nothing. Mute and volume
- * are saved in localStorage under "aether.sound". The audio context is made by the first sound, not when the page
+ * are saved in localStorage under "aether.sound" (web/prefs.js keeps a copy in the engine, and reload() reads the
+ * settings again after that copy has been put back). The audio context is made by the first sound, not when the page
  * loads. A browser without audio, or one that blocks it, stays silent and never throws.
  * _setContext(factory) is a test hook for tests/test_sounds.js only: the page never calls it.
  * Plain browser JavaScript; tests/test_sounds.js loads it in Node too.
@@ -251,6 +252,14 @@
         return prefs.volume;
     }
 
+    // Reads the saved settings again. The page calls it once the engine's copy of them has been put into local storage
+    // (web/prefs.js), which is after this file has loaded and read its own.
+    function reload() {
+        const fresh = loadPrefs();
+        prefs.muted = fresh.muted;
+        prefs.volume = fresh.volume;
+    }
+
     // Test hook (tests/test_sounds.js only). factory() makes the audio context in place of the browser's; null goes
     // back to the browser's own. The next sound makes a new context with it.
     function setContext(factory) {
@@ -259,5 +268,5 @@
         tried = false;
     }
 
-    return { play, setMuted, muted, setVolume, volume, _setContext: setContext };
+    return { play, setMuted, muted, setVolume, volume, reload, _setContext: setContext };
 });

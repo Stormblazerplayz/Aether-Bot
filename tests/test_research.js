@@ -577,3 +577,36 @@ test('the server notes the page repeats are the ones src/app.cpp writes', () => 
     assert.ok(R.limitHint({ on: true, ready: false, note }).endsWith(note), note);
   }
 });
+
+// ---- what an error can offer: a button to the settings that mend it
+test('actionFor: a key that is not accepted opens the key box, and a model on this PC that cannot answer opens Local AI', () => {
+  for (const kind of ['auth', 'forbidden']) assert.deepEqual(R.actionFor(kind), { label: 'Open key settings', tab: 'claude' }, kind);
+  for (const kind of ['local_off', 'local_missing', 'local_memory', 'local']) {
+    assert.deepEqual(R.actionFor(kind), { label: 'Open Local AI settings', tab: 'local' }, kind);
+  }
+});
+
+test('actionFor: nothing else gets a button, including words that every object happens to have', () => {
+  const none = ['rate', 'credits', 'server', 'network', 'connection', 'storage', 'model', 'bad_request', 'too_large', '', undefined, null, 5,
+    '__proto__', 'constructor', 'toString', 'hasOwnProperty', 'valueOf'];
+  for (const kind of none) assert.equal(R.actionFor(kind), null, String(kind));
+});
+
+test('actionFor: the answer is a copy, so changing it never changes the next one', () => {
+  const first = R.actionFor('auth');
+  first.label = 'changed';
+  first.tab = 'changed';
+  assert.deepEqual(R.actionFor('auth'), { label: 'Open key settings', tab: 'claude' });
+});
+
+test('actionFor: the tabs it names are Settings tabs, and the kinds are kinds the page has a title for', () => {
+  const page = fs.readFileSync(path.join(ROOT, 'web', 'index.html'), 'utf8');
+  const app = fs.readFileSync(path.join(ROOT, 'web', 'app.js'), 'utf8');
+  const block = /const ERROR_TITLES = \{([\s\S]*?)\};/.exec(app);
+  assert.ok(block, 'web/app.js has no ERROR_TITLES');
+  const titled = [...block[1].matchAll(/\b([a-z_]+):/g)].map((found) => found[1]);
+  for (const kind of ['auth', 'forbidden', 'local_off', 'local_missing', 'local_memory', 'local']) {
+    assert.ok(titled.includes(kind), kind + ' has no title on the page');
+    assert.ok(page.includes('data-tab="' + R.actionFor(kind).tab + '"'), kind + ' names a tab Settings does not have');
+  }
+});

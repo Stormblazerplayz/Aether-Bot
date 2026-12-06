@@ -1363,6 +1363,23 @@ class ReplyTests(ServerCase):
         self.assertIn("try again", call["textsAll"])
         self.assertEqual([m["role"] for m in app.chat(chat)["messages"]], ["user", "assistant", "user", "assistant"])
 
+    def test_try_again_takes_back_a_failed_reply_and_asks_the_same_words(self):
+        # The page's Try again button is a regenerate: the saved error goes, and the same words are asked once more.
+        app = self.app
+        chat = app.new_chat()
+        text = "[bad-once] try %s" % chat[:6]
+        self.assertEqual(app.ask(chat, text)[-1]["kind"], "bad_request")
+        messages = app.chat(chat)["messages"]
+        self.assertEqual([m["role"] for m in messages], ["user", "assistant"])
+        self.assertEqual((messages[1]["errorKind"], messages[1]["text"]), ("bad_request", ""))
+        again = app.ask(chat, "", regenerate=True)
+        self.assertEqual(again[-1]["t"], "done")
+        messages = app.chat(chat)["messages"]
+        self.assertEqual([m["role"] for m in messages], ["user", "assistant"])
+        self.assertFalse(messages[1].get("errorKind"))
+        self.assertIn("You said: " + text, messages[1]["text"])
+        self.assertEqual(len(fake.calls_with(text)), 2)  # a bad request is not retried by the engine: one try, one Try again
+
     def test_retry_after_a_busy_server(self):
         app = self.app
         events = app.ask(app.new_chat(), "[flaky] please")
@@ -3212,7 +3229,7 @@ class AssetTests(ServerCase):
 
     def test_each_script_and_style_is_served_with_its_type(self):
         for name in ["app.js", "lib.js", "icons.js", "sounds.js", "orb.js", "work.js", "effects.js", "teams.js",
-                     "research.js", "voice.js", "companions.js", "memory.js", "agent.js", "demos.js", "share.js", "skills.js", "routines.js", "prompts.js", "jobs.js"]:
+                     "research.js", "voice.js", "companions.js", "memory.js", "agent.js", "demos.js", "share.js", "skills.js", "routines.js", "prompts.js", "jobs.js", "prefs.js"]:
             status, headers, data = self.app.request("GET", "/static/" + name, token=False)
             self.assertEqual((status, headers["content-type"]), (200, SCRIPT_TYPE), name)
             self.assertEqual(data, (ROOT / "web" / name).read_bytes(), name + " matches web/")
@@ -3228,7 +3245,7 @@ class AssetTests(ServerCase):
         self.assertEqual(re.findall(r'<link rel="stylesheet" href="/static/([\w.]+)">', page)[:3],
                          ["styles.css", "effects.css", "teams.css"])
         self.assertEqual(re.findall(r'<script src="/static/([\w.]+)"></script>', page),
-                         ["lib.js", "icons.js", "sounds.js", "orb.js", "work.js", "effects.js", "teams.js", "research.js", "voice.js", "companions.js", "memory.js", "agent.js", "demos.js", "share.js", "skills.js", "routines.js", "prompts.js", "jobs.js", "app.js"])
+                         ["lib.js", "icons.js", "sounds.js", "orb.js", "work.js", "effects.js", "teams.js", "research.js", "voice.js", "companions.js", "memory.js", "agent.js", "demos.js", "share.js", "skills.js", "routines.js", "prompts.js", "jobs.js", "prefs.js", "app.js"])
         self.assertLess(page.index("effects.css"), page.index("</head>"))
 
 
@@ -5374,6 +5391,133 @@ def wait_for_run(data, not_pid=None, timeout=40):
             pass
         time.sleep(0.1)
     raise AssertionError("the updated Aether did not start")
+
+
+class PrefsTests(unittest.TestCase):
+    """The page's own choices (the words typed and not sent, the sliders and switches). The page is served from another
+    port at every start and a browser keeps its storage for each address, so the engine keeps these for it."""
+
+    def setUp(self):
+        self.app = Server()
+        self.addCleanup(self.app.close)
+
+    def kept(self, app=None):
+        status, reply = (app or self.app).get("/api/prefs")
+        self.assertEqual(status, 200, reply)
+        return reply["prefs"]
+
+    def send(self, choices, app=None):
+        return (app or self.app).post("/api/prefs", {"set": choices})
+
+    def refused(self, body, why=None):
+        status, reply = self.app.post("/api/prefs", body)
+        self.assertEqual(status, 400, reply)
+        self.assertEqual(reply["code"], "bad_request")
+        if why:
+            self.assertIn(why, reply["error"])
+        return reply
+
+    def test_nothing_is_kept_at_first(self):
+        self.assertEqual(self.app.get("/api/prefs"), (200, {"prefs": {}}))
+
+    def test_choices_are_kept_replaced_and_forgotten(self):
+        self.assertEqual(self.send({"aether.work.v1": "45", "aether.sound": '{"muted":true}'}),
+                         (200, {"ok": True, "count": 2}))
+        self.assertEqual(self.kept(), {"aether.work.v1": "45", "aether.sound": '{"muted":true}'})
+        self.assertEqual(self.send({"aether.work.v1": "90"}), (200, {"ok": True, "count": 2}))  # replaced
+        self.assertEqual(self.kept()["aether.work.v1"], "90")
+        self.assertEqual(self.send({"aether.sound": None}), (200, {"ok": True, "count": 1}))  # null forgets
+        self.assertEqual(self.kept(), {"aether.work.v1": "90"})
+        self.assertEqual(self.send({"aether.never.there": None}), (200, {"ok": True, "count": 1}))
+        self.assertEqual(self.send({"aether.empty": ""}), (200, {"ok": True, "count": 2}))  # empty text is a value
+        self.assertEqual(self.kept()["aether.empty"], "")
+        self.assertEqual(self.app.post("/api/prefs", {"set": {}}), (200, {"ok": True, "count": 2}))
+
+    def test_they_survive_a_restart_and_the_text_comes_back_exactly(self):
+        drafts = json.dumps({"abc": "line one\nline \"two\" \\ \U0001F680 \u00e9\t end", "new:xyz": "x" * 5000})
+        self.send({"aether.draft.v1": drafts, "aether.work.v1": "480", "aether.research.v1": '{"think":true}'})
+        before = self.kept()
+        self.app.close()
+        again = Server(data=self.app.data)
+        self.addCleanup(again.close)
+        self.assertNotEqual(again.token, self.app.token)  # a new run: the page's own token and port are new too
+        self.assertEqual(self.kept(again), before)
+        self.assertEqual(json.loads(self.kept(again)["aether.draft.v1"]), json.loads(drafts))
+        saved = json.loads((self.app.data / "prefs.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved, {"prefs": before})
+
+    def test_a_damaged_file_gives_nothing_and_a_change_puts_it_right(self):
+        self.app.close()
+        (self.app.data / "prefs.json").write_text("{oops", encoding="utf-8")
+        again = Server(data=self.app.data)
+        self.addCleanup(again.close)
+        self.assertEqual(self.kept(again), {})
+        self.assertEqual(self.send({"aether.work.v1": "30"}, again), (200, {"ok": True, "count": 1}))
+        saved = json.loads((self.app.data / "prefs.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved, {"prefs": {"aether.work.v1": "30"}})
+
+    def test_a_file_edited_by_hand_keeps_only_what_is_acceptable(self):
+        self.app.close()
+        edited = {"prefs": {"aether.ok": "fine", "no.prefix": "x", "aether.Upper": "x", "aether.number": 5,
+                            "aether.null": None}}
+        (self.app.data / "prefs.json").write_text(json.dumps(edited), encoding="utf-8")
+        again = Server(data=self.app.data)
+        self.addCleanup(again.close)
+        self.assertEqual(self.kept(again), {"aether.ok": "fine"})
+
+    def test_a_refused_change_changes_nothing(self):
+        self.send({"aether.keep": "kept"})
+        self.refused({}, "Send the choices")
+        self.refused({"set": []}, "Send the choices")
+        self.refused({"set": "aether.x"}, "Send the choices")
+        self.refused({"prefs": {"aether.x": "1"}}, "Send the choices")
+        self.refused({"set": {"draft": "x"}}, "aether.")
+        self.refused({"set": {"aether.": "x"}}, "aether.")
+        self.refused({"set": {"aether.Big": "x"}}, "small letters")
+        self.refused({"set": {"aether.has space": "x"}}, "small letters")
+        self.refused({"set": {"aether." + "a" * 34: "x"}}, "40 characters")
+        for value in [5, True, 1.5, {"a": 1}, ["x"]]:
+            self.refused({"set": {"aether.keep": value}}, "kept as text")
+        # a good entry before a bad one is not kept either
+        self.refused({"set": {"aether.fine": "yes", "aether.bad": 7}}, "kept as text")
+        self.assertEqual(self.kept(), {"aether.keep": "kept"})
+        self.assertEqual(self.app.request("POST", "/api/prefs", b"[1]")[0], 400)
+
+    def test_the_limits(self):
+        biggest = "x" * 1000000
+        self.assertEqual(self.send({"aether.one": biggest}), (200, {"ok": True, "count": 1}))
+        self.refused({"set": {"aether.two": "x" * 1000001}}, "too big")
+        self.assertEqual(self.send({"aether.two": "y" * 999000}), (200, {"ok": True, "count": 2}))
+        self.refused({"set": {"aether.three": "z" * 1000}}, "too big")  # 2,000,000 bytes is the most in all
+        self.assertEqual(self.send({"aether.two": "y"}), (200, {"ok": True, "count": 2}))  # smaller makes room
+        self.assertEqual(self.kept()["aether.one"], biggest)  # the biggest one comes back whole
+        for n in range(22):
+            self.assertEqual(self.send({"aether.k%d" % n: "v"})[0], 200)
+        self.assertEqual(len(self.kept()), 24)
+        self.refused({"set": {"aether.extra": "v"}}, "The most is 24")
+        self.assertEqual(self.send({"aether.k0": None, "aether.extra": "v"}), (200, {"ok": True, "count": 24}))
+
+    def test_a_save_that_fails_is_said_and_changes_nothing(self):
+        self.send({"aether.keep": "kept"})
+        way = self.app.data / "prefs.json.tmp"
+        way.mkdir()  # the file cannot be written while a folder has its temporary name
+        self.addCleanup(lambda: way.exists() and way.rmdir())
+        status, reply = self.send({"aether.keep": "changed", "aether.more": "x"})
+        self.assertEqual((status, reply["code"]), (500, "not_saved"))  # not a refusal: the page may try again
+        self.assertIn("could not be saved", reply["error"])
+        self.assertEqual(self.kept(), {"aether.keep": "kept"})
+        way.rmdir()
+        self.assertEqual(self.send({"aether.keep": "changed", "aether.more": "x"}), (200, {"ok": True, "count": 2}))
+        self.assertEqual(self.kept(), {"aether.keep": "changed", "aether.more": "x"})
+
+    def test_it_needs_the_apps_own_token(self):
+        self.send({"aether.keep": "kept"})
+        self.assertEqual(self.app.request("GET", "/api/prefs", token=False)[0], 403)
+        body = json.dumps({"set": {"aether.keep": "taken"}}).encode()
+        self.assertEqual(self.app.request("POST", "/api/prefs", body, token=False)[0], 403)
+        status, _, _ = self.app.request("POST", "/api/prefs", body, headers={"Origin": "https://evil.example"})
+        self.assertEqual(status, 403)
+        self.assertEqual(self.kept(), {"aether.keep": "kept"})
 
 
 def wait_until(test, what, timeout=20):

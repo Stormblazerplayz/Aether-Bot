@@ -277,6 +277,7 @@ App::App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream
       updater_(std::move(updates), data_dir),
       local_(std::move(local)),
       settings_(data_dir / "settings.json"),
+      prefs_(data_dir / "prefs.json"),
       skills_(data_dir / "skills.json"),
       minute_ms_(minute_ms > 0 ? minute_ms : kMinuteMs),
       reminders_(data_dir / "reminders.json", notifier_, minute_ms_),
@@ -376,6 +377,7 @@ void App::handle(const HttpRequest& req, HttpResponse& res) {
                 else if (name == "routines.js") res.send(200, kScript, assets_.routines_js);
                 else if (name == "prompts.js") res.send(200, kScript, assets_.prompts_js);
                 else if (name == "jobs.js") res.send(200, kScript, assets_.jobs_js);
+                else if (name == "prefs.js") res.send(200, kScript, assets_.prefs_js);
                 else not_found(res);
             } else if (path.rfind("/api/", 0) == 0) {
                 if (!allowed(req, res, true)) return;
@@ -503,6 +505,11 @@ void App::api_get(const HttpRequest& req, HttpResponse& res) {
     if (path == "/api/console/lookup") return find_console(res);
     if (path == "/api/console/default") return send_json(res, 200, console_default_json(settings_.console_default()));
     if (path == "/api/fallback") return send_json(res, 200, fallback_status());
+    if (path == "/api/prefs") {
+        Json body = Json::object();
+        body.set("prefs", prefs_.all());
+        return send_json(res, 200, body);
+    }
     if (path == "/api/teams") {
         Json body = Json::object();
         body.set("teams", store_.teams());
@@ -583,6 +590,7 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
     if (path == "/api/tools") return save_tools(res, body);
     if (path == "/api/console/default") return save_console_default(res, body);
     if (path == "/api/fallback") return save_fallback(res, body);
+    if (path == "/api/prefs") return save_prefs(res, body);
     if (path == "/api/bots") return create_bot(res, body);
     if (path == "/api/chats") return create_chat(res, body);
     if (path == "/api/teams") return create_team(res, body);
@@ -1376,6 +1384,21 @@ Json App::fallback_status() {
     out.set("cooling", limit_watch_.cooling());
     out.set("limit", limit_watch_.kind());
     return out;
+}
+
+// The page's own choices (the words typed and not sent, the sliders and switches): kept in prefs.json so they are
+// still there after a restart, when the page is served from another port.
+void App::save_prefs(HttpResponse& res, const Json& body) {
+    size_t kept = 0;
+    std::string problem;
+    switch (prefs_.update(body, kept, problem)) {
+        case PrefsResult::Refused: return send_error(res, 400, problem, "bad_request");
+        case PrefsResult::NotSaved: return send_error(res, 500, problem, "not_saved");
+        case PrefsResult::Kept: break;
+    }
+    Json ok = ok_json(true);
+    ok.set("count", static_cast<long long>(kept));
+    send_json(res, 200, ok);
 }
 
 // Carry on with a model on this PC when Claude's usage limit is reached: on or off.

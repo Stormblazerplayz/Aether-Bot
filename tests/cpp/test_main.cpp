@@ -1747,6 +1747,7 @@ int main() {
     test_routines();
     test_prompts();
     test_fallback();
+    test_prefs();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

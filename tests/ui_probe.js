@@ -11,9 +11,12 @@
 //   --new-exe (or AETHER_NEW_EXE) is a build of the same source numbered 99.0.0, the one build.ps1 -Test makes in
 //   build-new\. With it the check also goes through an update that works: download, ready, the restart question.
 //   Without it those screens are skipped.
+//
+//   --stop-after TEXT ends the run (cleanly, with the usual summary) right after the first check whose name contains
+//   TEXT. A deliberate break of one rule only needs the run to get as far as the check that guards it.
 'use strict';
 
-const { spawn } = require('node:child_process');
+const { spawn, execSync } = require('node:child_process');
 const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
@@ -32,6 +35,7 @@ const NEW_EXE_ARG = arg('--new-exe', process.env.AETHER_NEW_EXE || '');
 const NEW_EXE = NEW_EXE_ARG && fs.existsSync(path.resolve(NEW_EXE_ARG)) ? path.resolve(NEW_EXE_ARG) : '';
 const SCALE = Number(arg('--scale', '1')) || 1;
 const PYTHON = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+const STOP_AFTER = arg('--stop-after', '');
 
 // A visible colour-gradient PNG, made here so no binary file is needed.
 function gradientPng(width, height) {
@@ -63,9 +67,12 @@ function gradientPng(width, height) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const results = [];
+// Thrown by check() when --stop-after names it: main() cleans up as for any end, then main().catch prints the summary.
+class StopProbe extends Error {}
 function check(name, ok, detail) {
   results.push({ name, ok: !!ok });
   console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail !== undefined && !ok ? '  -> ' + JSON.stringify(detail) : ''));
+  if (STOP_AFTER && name.includes(STOP_AFTER)) throw new StopProbe('stopped after: ' + name);
 }
 
 const freePort = () => new Promise((resolve) => {
@@ -96,6 +103,8 @@ class Page {
     this.next = 1;
     this.waiting = new Map();
     this.errors = [];
+    this.inflight = new Map(); // requests the page has asked for and not had an answer to, for a load that gets stuck
+    this.enginePort = ''; // the engine's port, when the engine is on this machine
     socket.addEventListener('message', (event) => {
       const message = JSON.parse(event.data);
       if (message.id && this.waiting.has(message.id)) {
@@ -103,6 +112,11 @@ class Page {
         this.waiting.delete(message.id);
         if (message.error) reject(new Error(message.error.message));
         else resolve(message.result);
+      } else if (message.method === 'Network.requestWillBeSent') {
+        this.inflight.set(message.params.requestId, message.params.request.method + ' ' +
+          message.params.request.url.replace(/^http:\/\/127\.0\.0\.1:\d+/, ''));
+      } else if (message.method === 'Network.loadingFinished' || message.method === 'Network.loadingFailed') {
+        this.inflight.delete(message.params.requestId);
       } else if (message.method === 'Runtime.exceptionThrown') {
         const detail = message.params.exceptionDetails;
         this.errors.push((detail.exception && detail.exception.description) || detail.text);
@@ -136,11 +150,20 @@ class Page {
 
   async waitFor(expression, ms = 8000) {
     const end = Date.now() + ms;
+    let lastError = '';
     while (Date.now() < end) {
-      if (await this.eval('!!(' + expression + ')')) return true;
+      try {
+        if (await this.eval('!!(' + expression + ')')) return true;
+        lastError = '';
+      } catch (err) {
+        // The page can be between two renders, with the element that is waited for not there for a moment: that is "not yet".
+        // Any other error (the connection to the page is gone) is real.
+        if (!String(err && err.message).startsWith('in page: ')) throw err;
+        lastError = err.message;
+      }
       await sleep(60);
     }
-    throw new Error('waited too long for ' + expression);
+    throw new Error('waited too long for ' + expression + (lastError ? ' (the last try said: ' + lastError.slice(0, 200) + ')' : ''));
   }
 
   click(selector) {
@@ -257,6 +280,7 @@ async function connect(port, wanted) {
   await page.send('Runtime.enable');
   await page.send('Log.enable');
   await page.send('Page.enable');
+  await page.send('Network.enable');
   await page.send('Emulation.setFocusEmulationEnabled', { enabled: true });
   // Read aloud gets a speech engine of our own in every page that loads from here on (tests/speech_stub.js).
   await page.send('Page.addScriptToEvaluateOnNewDocument', { source: SPEECH_STUB });
@@ -281,6 +305,56 @@ async function launch(data, env, size) {
       (fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : ''));
   }
   return { proc, page };
+}
+
+// How the sockets on one local port stood (Linux only: read from /proc/net/tcp and /proc/net/tcp6, because the machine
+// this runs on has no `ss`). A line per socket: its state, then the bytes queued for sending and for reading. The
+// listening socket's read queue is its accept queue: a number above 0 there means the engine is not taking connections.
+const TCP_STATES = { '01': 'ESTAB', '02': 'SYN_SENT', '03': 'SYN_RECV', '04': 'FIN_WAIT1', '05': 'FIN_WAIT2', '06': 'TIME_WAIT',
+  '07': 'CLOSE', '08': 'CLOSE_WAIT', '09': 'LAST_ACK', '0A': 'LISTEN', '0B': 'CLOSING' };
+function socketsOf(port) {
+  const hexPort = Number(port).toString(16).toUpperCase().padStart(4, '0');
+  const lines = [];
+  for (const file of ['/proc/net/tcp', '/proc/net/tcp6']) {
+    let text = '';
+    try {
+      text = fs.readFileSync(file, 'utf8');
+    } catch (err) {
+      continue;
+    }
+    for (const row of text.split('\n').slice(1)) {
+      const cols = row.trim().split(/\s+/);
+      if (cols.length < 5) continue;
+      const local = cols[1].split(':');
+      const remote = cols[2].split(':');
+      if (local[1] !== hexPort && remote[1] !== hexPort) continue;
+      const queues = cols[4].split(':');
+      lines.push((TCP_STATES[cols[3]] || cols[3]) + ' ' + (local[1] === hexPort ? 'engine side' : 'browser side') +
+        ' send-queue ' + parseInt(queues[0], 16) + ' read-queue ' + parseInt(queues[1], 16));
+    }
+  }
+  return lines;
+}
+
+// What a load that is given up on was still waiting for, and how the engine's sockets stood (Linux only), so that a slow
+// start says which request it was stuck on and nothing about it is guessed at later.
+function stuckLoad(page) {
+  const waiting = [...page.inflight.values()];
+  let sockets = [];
+  if (page.enginePort) {
+    try {
+      sockets = socketsOf(page.enginePort);
+    } catch (err) {
+      sockets = [];
+    }
+  }
+  let tally = '';
+  if (sockets.length) {
+    const counts = {};
+    for (const line of sockets) counts[line] = (counts[line] || 0) + 1;
+    tally = '; sockets: ' + Object.keys(counts).sort().map((line) => (counts[line] > 1 ? counts[line] + ' x ' : '') + line).join(' | ');
+  }
+  return ' [still waiting for: ' + (waiting.join(', ') || 'nothing') + tally + ']';
 }
 
 // How many times a page had to be loaded again, over the whole run (the last line of the report says so).
@@ -314,6 +388,7 @@ async function launchInBrowser(data, env, width, height) {
       '--remote-debugging-port=' + port, '--user-data-dir=' + app.profile, '--window-size=' + width + ',' + height, 'about:blank'],
     { stdio: 'ignore', windowsHide: true });
     app.page = await connect(port, (u) => u === 'about:blank' || u.startsWith('http://127.0.0.1'));
+    app.page.enginePort = new URL(url).port;
     await app.page.size(width, height);
     // Once, in 1 of 4 full runs (and in none of 60 plain starts in a row), a page asked a server that had only just
     // started for its files and never got two of them. A page that is not ready after 12 s is loaded again, up to 3
@@ -327,7 +402,8 @@ async function launchInBrowser(data, env, width, height) {
       } catch (err) {
         if (attempt >= 3) throw err;
         pageReloads++;
-        console.log('NOTE the page was not ready after 12 s' + droppedErrors(app.page, marked) + '; loading it again (load ' + (attempt + 1) + ' of 3)');
+        console.log('NOTE the page was not ready after 12 s' + stuckLoad(app.page) + droppedErrors(app.page, marked) + '; loading it again (load ' + (attempt + 1) + ' of 3)');
+        app.page.inflight.clear();
       }
     }
     return app;
@@ -368,13 +444,17 @@ async function reload(page) {
     await page.eval('window.__before_reload = true');
     await page.send('Page.reload');
     try {
+      // Ready is the rail drawn AND the last chat open: a page that is typed into while its chat is still on its way has
+      // the typing taken away again when the chat arrives (it puts its own draft in the box).
       await page.waitFor('!window.__before_reload && document.readyState === "complete" && ' +
-        'document.querySelectorAll("#bot-list .bot-btn").length >= 2', attempt < 3 ? 12000 : 30000);
+        'document.querySelectorAll("#bot-list .bot-btn").length >= 2 && ' +
+        '!/Opening the chat/.test(document.querySelector("#thread").textContent)', attempt < 3 ? 12000 : 30000);
       return;
     } catch (err) {
       if (attempt >= 3) throw err;
       pageReloads++;
-      console.log('NOTE the page was not ready after 12 s' + droppedErrors(page, marked) + '; loading it again (load ' + (attempt + 1) + ' of 3)');
+      console.log('NOTE the page was not ready after 12 s' + stuckLoad(page) + droppedErrors(page, marked) + '; loading it again (load ' + (attempt + 1) + ' of 3)');
+      page.inflight.clear();
     }
   }
 }
@@ -519,6 +599,53 @@ async function main() {
   }, extra);
   let app;
   let page;
+  // The page's own choices (web/prefs.js) are kept in its storage and sent to the engine a moment after each change. A
+  // restart gives the page a new address, and with it new storage, so the engine's copy is the one that outlasts it.
+  // These look at that copy, and change it the way an earlier visit to the page would have left it.
+  const prefsNow = async () => (await get('/api/prefs')).prefs;
+  const pageHolds = (name) => page.eval('localStorage.getItem(' + JSON.stringify(name) + ')');
+  // The page has sent all it holds: none of its changes is left in the journal of what the engine has not confirmed.
+  const sentAll = () => page.waitFor('localStorage.getItem("aether.sync.v1") === null', 10000);
+  // True once the engine holds exactly this text under the name; false when it does not within the time.
+  const prefIs = async (name, text, ms) => {
+    const end = Date.now() + (ms || 6000);
+    for (;;) {
+      if ((await prefsNow())[name] === text) return true;
+      if (Date.now() > end) return false;
+      await sleep(100);
+    }
+  };
+  // True once the engine holds what the page holds under the name (and the page holds something).
+  const prefAgrees = async (name, ms) => {
+    const end = Date.now() + (ms || 6000);
+    for (;;) {
+      const here = await pageHolds(name);
+      if (here !== null && (await prefsNow())[name] === here) return true;
+      if (Date.now() > end) return false;
+      await sleep(100);
+    }
+  };
+  const prefAnswer = (answer, name) => {
+    if (!answer || answer.ok !== true) throw new Error('the engine did not take ' + name + ': ' + JSON.stringify(answer));
+  };
+  // A choice as it was left by another visit: in the engine, once the page has sent its own. The page is loaded again
+  // after this (its choices are read when it opens), so it starts from what the engine holds.
+  const putPref = async (name, text) => {
+    await sentAll();
+    prefAnswer(await post('/api/prefs', { set: { [name]: text } }), name);
+  };
+  // The same for a choice that was forgotten: the engine's copy goes, and so does the page's own.
+  const forgetPref = async (name) => {
+    await sentAll();
+    prefAnswer(await post('/api/prefs', { set: { [name]: null } }), name);
+    await page.eval('localStorage.removeItem(' + JSON.stringify(name) + ')');
+  };
+  // The words kept for every chat go, and the page is loaded again so that it holds none either.
+  const forgetDrafts = async () => {
+    await forgetPref('aether.draft.v1');
+    await reload(page);
+    await page.waitFor(count('#bot-list .bot-btn') + ' === 2');
+  };
   try {
     app = await launch(data, env());
     page = app.page;
@@ -660,6 +787,7 @@ async function main() {
     await page.click('#bot-list .bot-btn:nth-child(2)');
     check('switching bots waits for the reply', await page.eval(
       textOf('#toast') + '.includes("press Stop") && ' + $('.bot-btn.active') + '.dataset.name === "Lightning is answering"'));
+    await page.eval('document.querySelectorAll("#toast .toast-item").forEach((item) => item.click())'); // so the pictures after this one are clean
     await page.click('#notch-bar');
     check('the open notch offers Stop', await page.eval(textOf('#notch-action') + ' === "Stop" && !' + $('#notch-action') + '.hidden'));
     await page.shot('05-streaming-notch-open');
@@ -675,6 +803,8 @@ async function main() {
     // ---- a timed run: the time left shows under the send bar while the run goes on
     await page.eval('(() => { const s = ' + $('#workSlider') + '; s.value = "30";' +
       ' s.dispatchEvent(new Event("input", {bubbles: true})); })()');
+    check('the work time is sent to the engine as well, so a restart keeps it', await prefIs('aether.work.v1', '30'),
+      (await prefsNow())['aether.work.v1']);
     await page.type('#input', '[long] count slowly for a while');
     await page.enter();
     await page.waitFor('!' + $('#etaStrip') + '.hidden', 8000).catch(() => {});
@@ -695,12 +825,17 @@ async function main() {
     await ask(page, '[midstream] go');
     check('a mid-reply failure shows the text and the error', await page.eval(
       '!!' + lastReply + '.querySelector(".md") && !!' + lastReply + '.querySelector(".error-box")'));
+    check('a reply that broke off cannot be saved as a skill, and its last button is Try again', await page.eval(
+      '(() => { const names = [...' + lastReply + '.querySelectorAll(".msg-foot .act")].map((b) => b.textContent);' +
+      ' return !names.includes("Save as skill") && names[names.length - 1] === "Try again"; })()'));
     await ask(page, '[error-rate] go');
     check('an API error is explained', await page.eval(
       lastReply + '.querySelector(".err-kind").textContent === "Rate limit" && ' + lastReply + '.querySelector(".error-box").textContent.includes("Wait a moment")'));
     await page.waitFor($('#notch') + '.dataset.mode === "error"', 4000);
     check('the notch shows the error and what kind it was', await page.eval(
       notch() + ' === "That did not work" && ' + textOf('#notch-meta') + ' === "Rate limit"'));
+    check('a rate limit is not mended in Settings, so its box has no button', await page.eval(
+      '!' + lastReply + '.querySelector(".err-actions")'));
     await page.shot('06-errors');
     await ask(page, '[max-tokens] go');
     check('a cut-off reply says so', await page.eval(lastReply + '.querySelector(".reply-note").textContent.startsWith("Cut off")'));
@@ -711,6 +846,33 @@ async function main() {
     await page.waitFor('!' + $('#btn-send') + '.classList.contains("stop")', 15000);
     await sleep(300);
     check('Regenerate replaces the last reply', await page.eval(count('#thread .msg')) === messagesBefore);
+
+    // ---- a failed reply says what to do: Try again on the reply itself, and the settings that mend a key problem
+    const footList = () => page.eval('[...' + lastReply + '.querySelectorAll(".msg-foot .act")].map((b) => b.textContent).join()');
+    await ask(page, '[bad-once] go');
+    const failedFoot = await footList();
+    check('a reply that failed has Try again in its foot, where a good one has Regenerate, and cannot be saved as a skill',
+      await page.eval('!!' + lastReply + '.querySelector(".error-box")') && failedFoot.split(',').pop() === 'Try again' &&
+      !failedFoot.includes('Save as skill'), failedFoot);
+    const failedCount = await page.eval(count('#thread .msg'));
+    await page.eval('[...document.querySelectorAll("#thread .act")].find((b) => b.textContent === "Try again").click()');
+    await settle(page);
+    const triedFoot = await footList();
+    const tried = await page.eval('({n: ' + count('#thread .msg') + ', error: !!' + lastReply + '.querySelector(".error-box"), ' +
+      'text: ' + lastReply + '.textContent.slice(0, 160)})');
+    check('Try again asks the same thing again: the error gives way to the answer, and the button is Regenerate again',
+      tried.n === failedCount && !tried.error && tried.text.includes('You said:') && tried.text.includes('[bad-once] go') &&
+      triedFoot.split(',').pop() === 'Regenerate' && triedFoot.includes('Save as skill'), {failedCount, tried, triedFoot});
+    await ask(page, '[error-forbidden] go');
+    check('a key problem has a button in its box that opens the key settings', await page.eval(
+      lastReply + '.querySelector(".err-kind").textContent === "Not allowed" && ' +
+      lastReply + '.querySelector(".error-box .err-actions .act").textContent === "Open key settings"'));
+    await page.eval(lastReply + '.querySelector(".error-box .err-actions .act").click()');
+    await page.waitFor('!' + $('#settings') + '.hidden');
+    check('the button opens Settings on the Claude tab, where the key goes', await page.eval(
+      $('#settings .tab.on') + '.dataset.tab === "claude"'));
+    await page.click('#settings [data-close]');
+    await page.waitFor($('#settings') + '.hidden');
 
     const sizes = await page.eval('({s: ' + $('#thread') + '.scrollHeight, c: ' + $('#thread') + '.clientHeight})');
     check('the thread is long enough to scroll', sizes.s > sizes.c + 300, sizes);
@@ -739,11 +901,13 @@ async function main() {
           row.getBoundingClientRect().top >= bar.getBoundingClientRect().bottom - 1;
       })()`), await page.eval(pills));
     await page.click('#btnThink');
-    check('Think turns on, and the choice is saved in the browser', await page.eval(pills) === 'true/false false/false' &&
+    check('Think turns on, and the choice is kept', await page.eval(pills) === 'true/false false/false' &&
       await page.eval(savedSwitches) === '{"think":true,"search":false}', await page.eval(savedSwitches));
     await page.click('#btnSearch');
     check('Search turns on beside it', await page.eval(pills) === 'true/false true/false' &&
       await page.eval(savedSwitches) === '{"think":true,"search":true}', await page.eval(savedSwitches));
+    check('both choices are in the engine too, so a restart keeps them', await prefIs('aether.research.v1', '{"think":true,"search":true}'),
+      (await prefsNow())['aether.research.v1']);
     await page.layout('think and search pills on');
     await page.shot('think-pills');
     await reload(page);
@@ -1003,6 +1167,87 @@ async function main() {
     check('the placeholder keeps to one line, and the box is as tall as for a short name', await page.eval(
       'getComputedStyle(' + $('#input') + ', "::placeholder").whiteSpace === "nowrap" && ' + $('#input') + '.offsetHeight === ' + shortBox),
     await page.eval($('#input') + '.offsetHeight'));
+    // A chat can be slow to open (a big chat on a slow disk). What a person chooses while it is on its way must stand: the
+    // late answer is dropped, a late failure says nothing, and New chat is not undone by it. The page's fetch is wrapped for
+    // this: the request for the chat goes out at once and its answer is held until a check lets it go.
+    const raceBot = await post('/api/bots', { name: 'Race probe', instructions: 'Be brief.' });
+    check('a second bot with no chats is made for this check', !!raceBot.id && raceBot.name === 'Race probe', raceBot);
+    await reload(page);
+    await page.waitFor(count('#thread .msg') + ' > 0', 12000);
+    const slowId = await page.eval('document.querySelector("#chat-list .chat-item").dataset.id');
+    const slowBotId = await page.eval('document.querySelector("#bot-list .bot-btn.active").dataset.botId');
+    const slowBotName = await page.eval(textOf('#panel-name'));
+    check('there is a chat that can be opened slowly', typeof slowId === 'string' && slowId.length > 10 && !!slowBotId && !!slowBotName,
+      slowId + '|' + slowBotId + '|' + slowBotName);
+    const pickBot = (id) => page.eval('[...document.querySelectorAll("#bot-list .bot-btn")].find((b) => b.dataset.botId === ' +
+      JSON.stringify(id) + ').click()');
+    const holdOpening = (id) => page.eval(`(() => {
+      window.__realFetch = window.__realFetch || window.fetch;
+      window.__heldChat = ${JSON.stringify(id)};
+      window.__letGo = null;
+      window.fetch = function (url, options) {
+        const asked = window.__realFetch.apply(this, arguments);
+        const plain = !options || !options.method || options.method === 'GET';
+        if (plain && window.__heldChat && String(url).endsWith('/api/chats/' + window.__heldChat)) {
+          window.__heldChat = '';
+          asked.catch(() => {});
+          return new Promise((resolve, reject) => {
+            window.__letGo = (fail) => (fail ? reject(new TypeError('Failed to fetch')) : asked.then(resolve, reject));
+          });
+        }
+        return asked;
+      };
+      return true;
+    })()`);
+    // The chat is in the list of the bot that has it, so that bot is shown first (on its clean page when clean is true). Then its
+    // request is held, and the chat is clicked.
+    const startSlowOpen = async (clean) => {
+      await pickBot(slowBotId);
+      await page.waitFor('!!document.querySelector(".chat-item[data-id=\\"' + slowId + '\\"]") && ' + textOf('#panel-name') + ' === ' +
+        JSON.stringify(slowBotName), 8000);
+      if (clean) {
+        await page.click('#new-chat');
+        await page.waitFor(onCleanPageOfNow(slowBotName), 4000);
+      }
+      await holdOpening(slowId);
+      await page.click('.chat-item[data-id="' + slowId + '"]');
+      await page.waitFor('window.__letGo !== null', 4000); // the request is on its way, and its answer is held
+    };
+    const onCleanPageOfNow = (name) => textOf('#panel-name') + ' === ' + JSON.stringify(name) + ' && !' + $('#empty') +
+      '.hidden && ' + count('#thread .msg') + ' === 0 && ' + count('#thread .error-box') + ' === 0';
+    const onCleanPageOf = (name) => page.eval(onCleanPageOfNow(name));
+    await startSlowOpen();
+    await pickBot(raceBot.id);
+    await page.waitFor(textOf('#panel-name') + ' === "Race probe"');
+    await page.eval('window.__letGo(false)');
+    await sleep(500);
+    check('a chat that answers after another bot was chosen does not take the page back', await onCleanPageOf('Race probe'),
+      await page.eval(textOf('#panel-name') + ' + "|" + ' + count('#thread .msg')));
+    await startSlowOpen();
+    await pickBot(raceBot.id);
+    await page.waitFor(textOf('#panel-name') + ' === "Race probe"');
+    await page.eval('window.__letGo(true)');
+    await sleep(500);
+    check('a chat that fails to open after another bot was chosen says nothing', await onCleanPageOf('Race probe'),
+      await page.eval(textOf('#panel-name') + ' + "|" + ' + count('#thread .error-box')));
+    await startSlowOpen(true); // from the clean page of the bot that has the chat: a chat is on its way, and nothing is open
+    check('a chat on its way, on a clean page, shows a note that it is opening', await page.eval(
+      textOf('#thread') + '.includes("Opening the chat")'), await page.eval(textOf('#thread')));
+    await page.click('#new-chat');
+    check('New chat pressed then gives the clean page back at once', await onCleanPageOf(slowBotName),
+      await page.eval(textOf('#panel-name') + ' + "|" + ' + count('#thread .msg')));
+    await page.eval('window.__letGo(false)');
+    await sleep(500);
+    check('New chat pressed while a chat is on its way is not undone when the chat arrives', await onCleanPageOf(slowBotName),
+      await page.eval(textOf('#panel-name') + ' + "|" + ' + count('#thread .msg')));
+    await page.eval('(() => { window.fetch = window.__realFetch; window.__realFetch = null; return true; })()');
+    check('the page opens a chat as usual once nothing is held', await (async () => {
+      await page.click('.chat-item[data-id="' + slowId + '"]');
+      await page.waitFor(count('#thread .msg') + ' > 0', 8000).catch(() => {});
+      return page.eval(count('#thread .msg') + ' > 0');
+    })());
+    const goneRace = await post('/api/bots/' + raceBot.id + '/delete', {});
+    check('the second bot made for this check is deleted again', goneRace.ok === true, goneRace);
     const goneLong = await post('/api/bots/' + longBot.id + '/delete', {});
     check('the bot made for this check is deleted again', goneLong.ok === true, goneLong);
     await reload(page);
@@ -2844,6 +3089,153 @@ async function main() {
       check('the first message makes a new chat that has the skill picked before it existed', madeChat !== palChat &&
         sorted(madeSkills) === sorted([idByName("Explain like I'm five")]), madeSkills);
 
+      // ---- the "/" menu: a slash and a word in the message box turn the library into a menu, for the keys and the mouse
+      {
+        const KEYS_HINT = (on) => on + ' of 3 on for this chat. Up and Down move, Enter turns one on or off, Escape closes this.';
+        const PLAIN_HINT = (on) => on + ' of 3 on for this chat. The bot\'s own skills still apply.';
+        const SLASH_P = ['Plan my week', 'Check my spelling', 'Be a pirate', 'Count in Spanish', "Explain like I'm five"];
+        const popNames = () => page.eval('[...document.querySelectorAll("#skill-pop-list .skill-check-label")].map((l) => l.firstChild.textContent).join("|")');
+        const activeName = () => page.eval('(() => { const a = document.querySelector("#skill-pop-list .skill-check.active .skill-check-label");' +
+          ' return a ? a.firstChild.textContent : ""; })()');
+        const menuUp = () => page.eval('!' + $('#skill-pop') + '.hidden');
+        const hint = () => page.eval(textOf('#skill-pop-hint'));
+        const boxHolds = (words) => page.eval($('#input') + '.value === ' + JSON.stringify(words));
+        const caretInBox = () => page.eval('document.activeElement === ' + $('#input'));
+        const clearBox = () => page.eval('(() => { const i = ' + $('#input') + '; i.value = ""; i.dispatchEvent(new Event("input", {bubbles: true})); })()');
+        const slashChat = await page.eval('document.querySelector(".chat-item.active").dataset.id');
+        const messagesNow = await page.eval(count('#thread .msg'));
+        const nothingSent = async () => (await page.eval(count('#thread .msg'))) === messagesNow;
+        const onFor = async () => sorted((await get('/api/chats/' + slashChat)).skills.map((id) => (library.find((skill) => skill.id === id) || { name: id }).name));
+        const down = () => page.key('ArrowDown', 'ArrowDown', 40);
+        const up = () => page.key('ArrowUp', 'ArrowUp', 38);
+        // The box is cleared and the words typed in one go: the menu is up with that many rows when this returns.
+        const slashTo = async (words, rows) => {
+          await page.type('#input', words);
+          await page.waitFor(count('#skill-pop-list .skill-check') + ' === ' + rows + ' && !' + $('#skill-pop') + '.hidden');
+        };
+
+        await page.escape();
+        await page.waitFor($('#skill-pop') + '.hidden');
+        await slashTo('/', 7);
+        check('a slash in the message box brings up every skill, marks the first one, and says which keys to use', (await popNames()) === seven &&
+          (await activeName()) === 'Quiz me' && (await hint()) === KEYS_HINT(1) && await page.eval(
+          $('#skill-pop-list input[data-skill="' + idByName("Explain like I'm five") + '"]') + '.checked'), [await popNames(), await activeName(), await hint()]);
+        await page.send('Input.insertText', { text: 'p' });
+        await page.waitFor(count('#skill-pop-list .skill-check') + ' === 5');
+        check('a word narrows the menu to the skills whose names hold it', (await popNames()) === SLASH_P.join('|') && (await activeName()) === SLASH_P[0],
+          await popNames());
+        await slashTo('/Plan-My', 1);
+        check('capitals, spaces and hyphens do not matter: "/Plan-My" finds Plan my week', (await popNames()) === 'Plan my week' &&
+          (await activeName()) === 'Plan my week', await popNames());
+        await slashTo('/p', 5);
+        await page.waitFor($('#toast') + '.hidden', 12000);  // a notice over the box would hide the menu in the picture
+        await page.layout('slash menu');
+        await page.shot('skills-slash-menu');
+
+        // ---- the keys: Down and Up move the mark and wrap, Enter turns the marked skill on or off
+        await down();
+        await down();
+        check('Down moves the mark along the rows', (await activeName()) === SLASH_P[2], await activeName());
+        await up();
+        await up();
+        await up();
+        check('Up goes back, and past the first row it wraps to the last', (await activeName()) === SLASH_P[4], await activeName());
+        await down();
+        check('and Down past the last row wraps to the first', (await activeName()) === SLASH_P[0], await activeName());
+        await down();
+        await down();
+        await page.enter();
+        await page.waitFor(textOf('#chat-skill-count') + ' === "2"');
+        check('Enter turns the marked skill on for the chat: the box is emptied, the menu is gone, the caret is back in the box, and nothing was sent',
+          await boxHolds('') && !(await menuUp()) && await caretInBox() && await nothingSent() &&
+          (await onFor()) === sorted(["Explain like I'm five", 'Be a pirate']), await onFor());
+        await slashTo('/pir', 1);
+        check('a skill that is on has its box ticked in the menu', await page.eval($('#skill-pop-list input') + '.checked'));
+        await page.enter();
+        await page.waitFor(textOf('#chat-skill-count') + ' === "1"');
+        check('and Enter on it turns it off again', await boxHolds('') && !(await menuUp()) && (await onFor()) === sorted(["Explain like I'm five"]), await onFor());
+
+        // ---- Escape closes the menu for the words in the box, and typing on does not bring it back
+        await slashTo('/', 7);
+        await page.escape();
+        check('Escape closes the menu and leaves the slash, with the caret still in the box', !(await menuUp()) && await boxHolds('/') && await caretInBox());
+        await page.send('Input.insertText', { text: 'q' });
+        await sleep(150);
+        check('typing on does not bring the menu back', !(await menuUp()) && await boxHolds('/q'));
+        await slashTo('/', 7);
+        check('a box cleared and typed into again does', await menuUp());
+
+        // ---- a word no skill has: nothing to pick, so Enter does nothing
+        await page.send('Input.insertText', { text: 'zzz' });
+        await page.waitFor(count('#skill-pop-list .skill-check') + ' === 0');
+        check('a word no skill has shows no rows, and the hint says so', await menuUp() &&
+          (await hint()) === 'No skill has "zzz" in its name. Escape closes this.', await hint());
+        await page.enter();
+        await sleep(300);
+        check('Enter with nothing to pick does nothing: the words stay, the menu stays, and nothing is sent',
+          await boxHolds('/zzz') && await menuUp() && await nothingSent());
+
+        // ---- text that only starts with a slash is plain text
+        await page.send('Input.insertText', { text: ' ' });
+        await sleep(150);
+        check('a space ends the menu: "/zzz " is plain text', !(await menuUp()) && await boxHolds('/zzz '));
+        await slashTo('/usr', 0);
+        await page.send('Input.insertText', { text: '/bin' });
+        await sleep(150);
+        check('and so does a second slash: a path such as /usr/bin stays plain text', !(await menuUp()) && await boxHolds('/usr/bin'));
+
+        // ---- the mouse: a click in the box keeps the menu, a click anywhere else closes it
+        await slashTo('/', 7);
+        await page.click('#input');
+        check('a click in the message box keeps the menu', await menuUp());
+        await page.click('#thread');
+        check('a click anywhere else closes it', !(await menuUp()));
+        await slashTo('/p', 5);
+        await page.escape();
+        await page.click('#btnSkills');
+        await page.waitFor(count('#skill-pop-list .skill-check') + ' === 7');
+        check('the Skills button still opens the whole library for a closed "/p": no row is marked, and the hint is the plain one',
+          (await popNames()) === seven && (await activeName()) === '' && (await hint()) === PLAIN_HINT(1), [await popNames(), await activeName(), await hint()]);
+        await page.click('#btnSkills');
+        check('and it closes the box again', !(await menuUp()));
+
+        // ---- a row clicked in the menu does what Enter does; the fourth skill is refused in the engine's words
+        await slashTo('/sum', 1);
+        await page.click('#skill-pop-list input[data-skill="' + idByName('Summarize') + '"]');
+        await page.waitFor(textOf('#chat-skill-count') + ' === "2"');
+        check('a row clicked in the menu turns the skill on and uses up the slash', await boxHolds('') && !(await menuUp()) &&
+          (await onFor()) === sorted(["Explain like I'm five", 'Summarize']), await onFor());
+        await slashTo('/plan', 1);
+        await page.enter();
+        await page.waitFor(textOf('#chat-skill-count') + ' === "3"');
+        await slashTo('/qui', 1);
+        await page.enter();
+        await page.waitFor('!' + $('#skill-pop-problem') + '.hidden');
+        check('a fourth skill is refused in the engine\'s words: the menu stays, the words stay, and the chat keeps its three',
+          (await page.eval(textOf('#skill-pop-problem'))) === CHAT_FULL && await menuUp() && await boxHolds('/qui') &&
+          (await onFor()) === sorted(["Explain like I'm five", 'Summarize', 'Plan my week']), await onFor());
+        await page.click('#skill-pop-list input[data-skill="' + idByName('Quiz me') + '"]');
+        await sleep(300);
+        check('a click on the same row is refused the same way, and its box goes back to empty', await menuUp() &&
+          !(await page.eval($('#skill-pop-list input') + '.checked')) && (await page.eval(textOf('#skill-pop-problem'))) === CHAT_FULL);
+        await page.send('Input.insertText', { text: 'z' });
+        await sleep(150);
+        check('typing on takes the refusal away', await page.eval($('#skill-pop-problem') + '.hidden') && await boxHolds('/quiz'));
+        await page.escape();
+        await clearBox();
+
+        // ---- a phone-sized window: the menu fits above the box
+        await page.size(420, 760);
+        await sleep(400);
+        await slashTo('/p', 5);
+        await page.layout('420 wide slash menu');
+        await page.shot('skills-slash-menu-phone');
+        await page.escape();
+        await clearBox();
+        await page.size(1280, 820);
+        await sleep(400);
+      }
+
       // ---- a phone-sized window: the Skills box and the Settings list fit
       await page.size(420, 760);
       await sleep(400);
@@ -2888,7 +3280,127 @@ async function main() {
       for (const skill of (await get('/api/state')).skills) await post('/api/skills/' + skill.id + '/delete', {});
       await reload(page);
       await page.waitFor(count('#bot-list .bot-btn') + ' === 2');
+      await page.type('#input', '/');
+      await sleep(250);
+      check('a library with no skills has no "/" menu: the slash is plain text', await page.eval(
+        $('#skill-pop') + '.hidden && ' + $('#input') + '.value === "/"'));
+      await page.eval('(() => { const i = ' + $('#input') + '; i.value = ""; i.dispatchEvent(new Event("input", {bubbles: true})); })()');
       check('no errors in the skill steps', page.errors.length === 0, page.errors);
+    }
+
+    // ---- Save as skill: a reply becomes the steps of a new skill, in the Skills form of Settings, to read and change before it
+    // is kept. Nothing is saved until Add skill is pressed, and words already typed in the form are never thrown away unasked.
+    {
+      const LONG_NOTE = 'The reply was longer than 2000 characters, so the end was left off. Change the words if you like, then press Add skill.';
+      const PLAIN_NOTE = 'Change the words if you like, then press Add skill.';
+      const ASK_REPLACE = 'The Skills form has words in it that are not saved. Replace them with this reply?';
+      const FULL_LIBRARY = 'The library has 30 skills, which is the most. Delete one first.';
+      const savedSkills = async () => (await get('/api/state')).skills;
+      const press = () => page.eval('(() => { const b = [...' + lastReply + '.querySelectorAll(".msg-foot .act")].find((x) => x.textContent === "Save as skill");' +
+        ' if (!b) return false; b.click(); return true; })()');
+      const formOpen = () => page.waitFor('!' + $('#settings') + '.hidden && !' + $('#skillsSettings') + '.hidden');
+      const closeSettings = async () => {
+        await page.click('#settings [data-close]');
+        await page.waitFor($('#settings') + '.hidden');
+      };
+      const form = () => page.eval('({ name: ' + $('#skill-name') + '.value, text: ' + $('#skill-text') + '.value, count: ' + textOf('#skill-text-count') +
+        ', status: ' + textOf('#skill-status') + ', problem: ' + $('#skill-problem') + '.hidden ? "" : ' + textOf('#skill-problem') +
+        ', focus: document.activeElement === ' + $('#skill-name') + ', tab: ' + $('#settings .tab.on') + '.dataset.tab })');
+      const activeChat = () => page.eval('document.querySelector(".chat-item.active") ? document.querySelector(".chat-item.active").dataset.id : ""');
+
+      // ---- a long reply: the steps are cut at a space, below the most a skill can hold, and the form says so
+      await newPage();
+      await ask(page, 'Pasta night guide [huge]');
+      const hugeChat = await activeChat();
+      // The chat gets a plain name first, so the picture of the form does not show the marker the stand-in listens for.
+      await page.eval($('#chat-title') + '.dispatchEvent(new MouseEvent("dblclick", {bubbles: true}))');
+      await page.send('Input.insertText', { text: 'Pasta night guide' });
+      await page.enter();
+      await page.waitFor(textOf('#chat-title') + ' === "Pasta night guide"');
+      const hugeData = await get('/api/chats/' + hugeChat);
+      const hugeReply = (hugeData.messages.filter((m) => m.role === 'assistant').pop() || {}).text || '';
+      const hugeName = [...hugeData.title.replace(/\s+/g, ' ').trim()].slice(0, 40).join('').trim();
+      const secondName = [...hugeName].slice(0, 38).join('').trim() + ' 2';
+      check('the long reply has more than the 2000 characters a skill can hold', hugeReply.length > 2000, hugeReply.length);
+      check('a finished reply has Save as skill in its foot', await press());
+      await formOpen();
+      const first = await form();
+      check('Save as skill opens Settings on the Skills tab, with the chat title as the name and the start of the reply as the steps',
+        first.tab === 'skills' && first.name === hugeName && first.text.startsWith('Step 01: do the next thing carefully. Step 02') &&
+        first.text.length > 1900 && first.text.length <= 2000 && hugeReply.startsWith(first.text), first);
+      check('the steps are cut where a space was, so no word is split, and the box counts them', /\s/.test(hugeReply.charAt(first.text.length)) &&
+        first.count === first.text.length + ' / 2000', [first.count, hugeReply.charAt(first.text.length)]);
+      check('the form says the end was left off, shows no problem, and has the caret in the name', first.status === LONG_NOTE && first.problem === '' && first.focus, first);
+      check('nothing is saved yet', (await savedSkills()).length === 0);
+      await page.layout('save as skill form');
+      await page.shot('skills-save-reply');
+      await page.click('#skill-save');
+      await page.waitFor(textOf('#skill-count') + ' === "1 of 30 saved"');
+      const firstSaved = await savedSkills();
+      check('Add skill keeps it as the form had it', firstSaved.length === 1 && firstSaved[0].name === hugeName && firstSaved[0].text === first.text, firstSaved);
+
+      // ---- the same reply again: the name is made different from the one in the library
+      await closeSettings();
+      check('the reply can be saved again', await press());
+      await formOpen();
+      const again = await form();
+      check('the second name has " 2" on the end, so it is not refused as a repeat', again.name === secondName && again.problem === '' && again.tab === 'skills', again);
+
+      // ---- words typed in the form are not thrown away without asking
+      await page.type('#skill-name', 'My own words');
+      await closeSettings();
+      check('Save as skill again', await press());
+      await page.waitFor('!' + $('#confirm') + '.hidden');
+      check('words in the form are asked about first, and the button says Replace', await page.eval(
+        textOf('#confirm-text') + ' === ' + JSON.stringify(ASK_REPLACE) + ' && ' + textOf('#confirm-ok') + ' === "Replace"'));
+      await page.click('#confirm-cancel');
+      await page.waitFor($('#confirm') + '.hidden');
+      await sleep(250);
+      check('Cancel leaves Settings closed and the words in the form', await page.eval($('#settings') + '.hidden && ' + $('#skill-name') + '.value === "My own words"'));
+      check('Save as skill once more', await press());
+      await page.waitFor('!' + $('#confirm') + '.hidden');
+      await page.click('#confirm-ok');
+      await formOpen();
+      const replaced = await form();
+      check('Replace puts the reply in the form in place of the words', replaced.name === secondName && replaced.text === first.text, replaced);
+      await page.click('#skill-save');
+      await page.waitFor(textOf('#skill-count') + ' === "2 of 30 saved"');
+      await closeSettings();
+
+      // ---- a short reply is kept whole, and the note is the plain one
+      await newPage();
+      await ask(page, 'Say hi');
+      const hiChat = await activeChat();
+      const hiBot = await page.eval('document.querySelector(".bot-btn.active").dataset.botId');
+      check('a short reply has Save as skill too', await press());
+      await formOpen();
+      const hi = await form();
+      check('a short reply is kept whole: the name is the chat title, the steps are the reply, and the note is the plain one',
+        hi.name === 'Say hi' && hi.text === 'You said: Say hi.' && hi.count === '17 / 2000' && hi.status === PLAIN_NOTE && hi.problem === '', hi);
+      await closeSettings();
+
+      // ---- the library is full: the form says so, in the engine's words, before the engine has to
+      for (let n = 3; n <= 30; n++) await post('/api/skills', { name: 'Filler ' + n, text: 'Steps ' + n + '.' });
+      await reload(page);
+      await page.waitFor(count('#bot-list .bot-btn') + ' === 2');
+      await page.eval('(() => { const b = document.querySelector(\'.bot-btn[data-bot-id="' + hiBot + '"]\'); if (b && !b.classList.contains("active")) b.click(); })()');
+      await page.waitFor('!!document.querySelector(\'.chat-item[data-id="' + hiChat + '"]\')', 8000);
+      if ((await activeChat()) !== hiChat) {
+        await page.click('.chat-item[data-id="' + hiChat + '"]');
+        await page.waitFor('document.querySelector(".chat-item.active").dataset.id === ' + JSON.stringify(hiChat));
+      }
+      check('a full library has 30 skills', (await savedSkills()).length === 30);
+      check('Save as skill once the library is full', await press());
+      await formOpen();
+      const full = await form();
+      check('with a full library the form says so at once, and the words are still in it', full.problem === FULL_LIBRARY && full.name === 'Say hi', full);
+      await closeSettings();
+
+      // ---- the library goes, so the checks after this one start from none
+      for (const skill of await savedSkills()) await post('/api/skills/' + skill.id + '/delete', {});
+      await reload(page);
+      await page.waitFor(count('#bot-list .bot-btn') + ' === 2');
+      check('no errors while replies were saved as skills', page.errors.length === 0, page.errors);
     }
 
     // ---- Routines: a bot runs a saved prompt on a schedule. The form says what is wrong, the engine checks it again, a run is
@@ -3066,6 +3578,186 @@ async function main() {
       await page.waitFor(count('#bot-list .bot-btn') + ' === 2');
       check('the routines are gone again and no step made an error', (await get('/api/routines')).routines.length === 0 &&
         page.errors.length === 0, page.errors);
+    }
+
+    // ---- a routine that ran behind the page, and the words typed and not sent. The routine's notice makes the chat list read
+    // again, so the routine's bot opens on the chat the run made; every unsent text stays with its own chat (or its bot's
+    // clean page) through chat switches, bot switches and a reload, and goes when it is sent.
+    {
+      const [lightning, claudeBot] = (await get('/api/state')).bots;
+      const DRAFTS = 'aether.draft.v1';
+      const BUSY = lightning.name + ' is still answering. Wait for it to finish, or press Stop first.';
+      const showBot = async (id) => {
+        await page.eval('(() => { const b = document.querySelector(\'.bot-btn[data-bot-id="' + id + '"]\'); if (b && !b.classList.contains("active")) b.click(); })()');
+        await page.waitFor('document.querySelector(".bot-btn.active") && document.querySelector(".bot-btn.active").dataset.botId === ' + JSON.stringify(id));
+        await sleep(250);
+      };
+      const activeChat = () => page.eval('document.querySelector(".chat-item.active") ? document.querySelector(".chat-item.active").dataset.id : ""');
+      const draftsNow = () => page.eval('JSON.parse(localStorage.getItem(' + JSON.stringify(DRAFTS) + ') || "{}")');
+      const keptAs = (words) => 'Object.values(JSON.parse(localStorage.getItem(' + JSON.stringify(DRAFTS) + ') || "{}")).includes(' + JSON.stringify(words) + ')';
+      // Typed in the box the way a person types, and then saved by the page a moment later
+      const typeAndKeep = async (words) => {
+        await page.type('#input', words);
+        await page.waitFor(keptAs(words));
+      };
+      const boxHolds = (words) => page.eval($('#input') + '.value === ' + JSON.stringify(words));
+      const openChatOf = async (botId, chatId) => {
+        await showBot(botId);
+        if ((await activeChat()) !== chatId) {
+          await page.click('.chat-item[data-id="' + chatId + '"]');
+          await page.waitFor('document.querySelector(".chat-item.active") && document.querySelector(".chat-item.active").dataset.id === ' + JSON.stringify(chatId));
+        }
+        await sleep(250);
+      };
+      const toastTitles = () => page.eval('[...document.querySelectorAll("#toast .toast-title")].map((t) => t.textContent)');
+      const clearToasts = () => page.eval('document.querySelectorAll("#toast .toast-item").forEach((t) => t.click())');
+
+      // ---- a routine runs while another bot is on screen: the notice brings its chat into the list
+      await sleep(800); // the page has read the notices once, so a new one is told as new
+      await showBot(claudeBot.id);
+      await post('/api/routines', { name: 'Stretch break', prompt: 'Remind me to stand up and stretch.', botId: lightning.id,
+        schedule: { kind: 'interval', minutes: 60 } });
+      const stretch = (await get('/api/routines')).routines.find((r) => r.name === 'Stretch break');
+      await post('/api/routines/' + stretch.id + '/run', {});
+      await page.waitFor('[...document.querySelectorAll("#toast .toast-title")].some((t) => t.textContent === "Routine finished: Stretch break")', 16000);
+      check('a run in the background raises a notice that names the routine', (await toastTitles()).includes('Routine finished: Stretch break'), await toastTitles());
+      await sleep(700); // the chat list is read again while the toast is up
+      await showBot(lightning.id);
+      await page.waitFor(textOf('#chat-title') + ' === "Stretch break"', 6000).catch(() => {});
+      check('the routine\'s bot opens on the chat the run made, though the page was on another bot when it ran',
+        (await page.eval(textOf('#chat-title'))) === 'Stretch break' && (await page.eval('!!document.querySelector(".chat-item.active")')), await page.eval(textOf('#chat-title')));
+      const stretchChat = (await get('/api/routines')).routines.find((r) => r.id === stretch.id).chatId;
+      await post('/api/routines/' + stretch.id + '/delete', {});
+      if (stretchChat) await post('/api/chats/' + stretchChat + '/delete', {});
+      await clearToasts();
+      await forgetDrafts(); // the page is loaded again too
+
+      // ---- the words typed on a clean page stay with that bot (each bot has one chat first, so a bot's page opens on a chat)
+      await showBot(lightning.id);
+      await newPage();
+      await ask(page, 'A chat for the first bot');
+      const seedOne = await activeChat();
+      await showBot(claudeBot.id);
+      await newPage();
+      await ask(page, 'A chat for the second bot');
+      const seedTwo = await activeChat();
+      await forgetDrafts();
+      await showBot(lightning.id);
+      await newPage();
+      await typeAndKeep('A thought for Lightning');
+      check('the words typed are sent to the engine as well, under the same name', await prefAgrees(DRAFTS), await pageHolds(DRAFTS));
+      check('words typed on a clean page are kept for that bot', (await draftsNow())['new:' + lightning.id] === 'A thought for Lightning', await draftsNow());
+      await showBot(claudeBot.id);
+      check('another bot\'s page does not show them', await boxHolds(''), await page.eval($('#input') + '.value'));
+      await typeAndKeep('A thought for Claude');
+      await showBot(lightning.id);
+      check('going back to the first bot shows its own page, not the words of the bot left', await boxHolds(''), await page.eval($('#input') + '.value'));
+      await newPage();
+      check('and its clean page gets its words back', await boxHolds('A thought for Lightning'), await page.eval($('#input') + '.value'));
+      await showBot(claudeBot.id);
+      check('so does the other bot', await boxHolds('A thought for Claude'), await page.eval($('#input') + '.value'));
+      check('both are kept in the browser, each under its own name', (await draftsNow()) && Object.values(await draftsNow()).sort().join('|') ===
+        'A thought for Claude|A thought for Lightning', await draftsNow());
+
+      // ---- the words typed in a chat stay with that chat, even when the chat is left a moment after the last key
+      await forgetDrafts();
+      await showBot(lightning.id);
+      await newPage();
+      await ask(page, 'First chat for the drafts');
+      const chatOne = await activeChat();
+      await newPage();
+      await ask(page, 'Second chat for the drafts');
+      const chatTwo = await activeChat();
+      await typeAndKeep('Words for the second chat');
+      await page.click('.chat-item[data-id="' + chatOne + '"]');
+      await page.waitFor('document.querySelector(".chat-item.active").dataset.id === ' + JSON.stringify(chatOne));
+      check('another chat opens with an empty box, and the first chat\'s words wait for it', await boxHolds('') &&
+        (await draftsNow())[chatTwo] === 'Words for the second chat', await draftsNow());
+      await page.type('#input', 'Quick words for the first chat');
+      await page.click('.chat-item[data-id="' + chatTwo + '"]'); // left before the page's short wait to save has run out
+      await page.waitFor('document.querySelector(".chat-item.active").dataset.id === ' + JSON.stringify(chatTwo));
+      check('the second chat has its own words back, and the first chat\'s quick words were kept as it was left', await boxHolds('Words for the second chat') &&
+        (await draftsNow())[chatOne] === 'Quick words for the first chat', await draftsNow());
+      await page.click('.chat-item[data-id="' + chatOne + '"]');
+      await page.waitFor('document.querySelector(".chat-item.active").dataset.id === ' + JSON.stringify(chatOne));
+      check('and the first chat shows them when it is opened again', await boxHolds('Quick words for the first chat'));
+
+      // ---- a reload keeps them, and a send takes them away
+      await openChatOf(lightning.id, chatTwo);
+      await reload(page);
+      await page.waitFor(count('#bot-list .bot-btn') + ' === 2');
+      await openChatOf(lightning.id, chatTwo);
+      check('after the page is loaded again the chat still has its words in the box', await boxHolds('Words for the second chat'), await page.eval($('#input') + '.value'));
+
+      // ---- the engine keeps them as well. A restart gives the page a new address, and a new address has no storage of its
+      // own: the words have to come back from the engine, and so do words typed a moment before the page closed
+      check('the engine holds the words of every chat as the page does', await prefAgrees(DRAFTS), await pageHolds(DRAFTS));
+      const keptWords = await pageHolds(DRAFTS);
+      await sentAll();
+      await page.eval('localStorage.clear()');
+      await reload(page);
+      await openChatOf(lightning.id, chatTwo);
+      check('with the page\'s own storage gone, the words come back from the engine', await boxHolds('Words for the second chat') &&
+        (await pageHolds(DRAFTS)) === keptWords, await pageHolds(DRAFTS));
+      await page.type('#input', 'Words typed as the page closed');
+      await reload(page); // at once: the wait before the words are saved has not run out
+      await openChatOf(lightning.id, chatTwo);
+      check('words typed a moment before the page is loaded again are kept', await boxHolds('Words typed as the page closed'),
+        await page.eval($('#input') + '.value'));
+      check('and the engine has them too', await prefAgrees(DRAFTS), await pageHolds(DRAFTS));
+      await typeAndKeep('Words for the second chat');
+      await page.eval('(() => { const i = ' + $('#input') + '; i.focus(); })()');
+      await page.enter();
+      await settle(page);
+      check('sending them empties the box, and the saved words go once the server has the message', await boxHolds('') &&
+        (await draftsNow())[chatTwo] === undefined && (await draftsNow())[chatOne] === 'Quick words for the first chat', await draftsNow());
+
+      // ---- a reply that is being written: the page stays where it is, and the toast names who is writing
+      await rearm();
+      await page.type('#input', '[hold] keep me waiting');
+      await page.enter();
+      await page.waitFor($('#btn-send') + '.classList.contains("stop")', 8000);
+      await page.click('.bot-btn[data-bot-id="' + claudeBot.id + '"]');
+      await page.waitFor('[...document.querySelectorAll("#toast .toast-text")].some((t) => t.textContent === ' + JSON.stringify(BUSY) + ')', 6000).catch(() => {});
+      check('another bot is refused while a reply is written, and the toast names the bot that is writing', (await page.eval(
+        '[...document.querySelectorAll("#toast .toast-text")].map((t) => t.textContent)')).includes(BUSY) &&
+        (await page.eval('document.querySelector(".bot-btn.active").dataset.botId')) === lightning.id);
+      await clearToasts();
+      await page.click('.chat-item[data-id="' + chatOne + '"]');
+      await page.waitFor('[...document.querySelectorAll("#toast .toast-text")].some((t) => t.textContent === ' + JSON.stringify(BUSY) + ')', 6000).catch(() => {});
+      check('another chat is refused the same way, and the chat on screen stays', (await page.eval(
+        '[...document.querySelectorAll("#toast .toast-text")].map((t) => t.textContent)')).includes(BUSY) && (await activeChat()) === chatTwo);
+      await page.shot('busy-refusal');
+      await release();
+      await settle(page);
+      await rearm();
+      await clearToasts();
+      await page.click('.chat-item[data-id="' + chatOne + '"]');
+      await page.waitFor('document.querySelector(".chat-item.active").dataset.id === ' + JSON.stringify(chatOne));
+      check('once the reply is in, the other chat opens', (await activeChat()) === chatOne);
+
+      // ---- skills picked on a clean page belong to that page, not to the next one
+      await post('/api/skills', { name: 'Draft skill', text: 'Say yes.' });
+      await reload(page);
+      await page.waitFor(count('#bot-list .bot-btn') + ' === 2');
+      await showBot(lightning.id);
+      await newPage();
+      await page.click('#btnSkills');
+      await page.waitFor('!' + $('#skill-pop') + '.hidden');
+      await page.click('#skill-pop-list input');
+      await page.waitFor(textOf('#chat-skill-count') + ' === "1"');
+      await page.escape();
+      await showBot(claudeBot.id);
+      check('a skill picked on a clean page does not follow the person to another bot', await page.eval($('#chat-skill-count') + '.hidden'));
+      await showBot(lightning.id);
+      await newPage();
+      check('and the clean page they come back to starts with none on', await page.eval($('#chat-skill-count') + '.hidden'));
+      for (const skill of (await get('/api/state')).skills) await post('/api/skills/' + skill.id + '/delete', {});
+
+      // ---- the chats made here go, so the checks after this one start from the same place
+      for (const id of [chatOne, chatTwo, seedOne, seedTwo]) await post('/api/chats/' + id + '/delete', {});
+      await forgetDrafts();
+      check('no errors in the routine and draft steps', page.errors.length === 0, page.errors);
     }
 
     // ---- updates: this exe is newer than the stand-in's only release
@@ -3328,6 +4020,7 @@ async function main() {
     await page.click('#soundOn');
     check('switching sound on again stores muted false', await page.eval(
       'JSON.parse(localStorage.getItem("aether.sound")).muted === false'));
+    check('the engine holds the sound settings as the page does', await prefAgrees('aether.sound'), await pageHolds('aether.sound'));
     await page.eval('(() => { const s = ' + $('#soundVolume') + '; s.value = "50";' +
       ' s.dispatchEvent(new Event("input", {bubbles: true})); })()');
     await page.layout('settings, sound');
@@ -3403,8 +4096,8 @@ async function main() {
         const names = [...${lastReply}.querySelectorAll('.msg-foot .act')].map((b) => b.textContent).join();
         return names + '|' + document.querySelectorAll('#thread .msg.user .read-aloud').length + '|' + document.querySelectorAll('#thread .read-aloud').length;
       })()`);
-      check('a finished reply has Read aloud after Copy and before Regenerate, and your own message has none',
-        footNow === 'Copy,Read aloud,Regenerate|0|1', footNow);
+      check('a finished reply has Read aloud after Copy, then Save as skill, then Regenerate, and your own message has none',
+        footNow === 'Copy,Read aloud,Save as skill,Regenerate|0|1', footNow);
       check('the page has the stand-in speech engine, with three voices and nothing said yet',
         await page.eval('window.__speech.voices.length === 3 && window.__speech.heard().length === 0'));
       check('the reply is cut into short pieces for the engine', planPieces.length >= 8 &&
@@ -3631,6 +4324,8 @@ async function main() {
       await openSound();
       await page.click('#voiceAuto');
       check('switching it off is saved', await savedVoice() === '{"voice":"Probe Voz","rate":0.75,"auto":false}', await savedVoice());
+      check('the engine holds the same voice settings, so a restart keeps them', await prefIs('aether.voice.v1', '{"voice":"Probe Voz","rate":0.75,"auto":false}'),
+        (await prefsNow())['aether.voice.v1']);
       await page.escape();
       await page.eval('window.__speech.clear()');
       await ask(page, 'say hi once more');
@@ -3660,13 +4355,13 @@ async function main() {
       await page.escape();
 
       // saved settings that are damaged, or name a voice this PC does not have
-      await page.eval('localStorage.setItem("aether.voice.v1", "{{{ not json")');
+      await putPref('aether.voice.v1', '{{{ not json');
       await reload(page);
       await openSound();
       check('damaged saved settings give the usual ones', await page.eval(
         $('#voicePick') + '.value === "" && ' + $('#voiceRate') + '.value === "1" && !' + $('#voiceAuto') + '.checked'));
       await page.escape();
-      await page.eval('localStorage.setItem("aether.voice.v1", JSON.stringify({ voice: "Voice From Another PC", rate: 1, auto: false }))');
+      await putPref('aether.voice.v1', JSON.stringify({ voice: 'Voice From Another PC', rate: 1, auto: false }));
       await reload(page);
       await openChatNamed(planChat);
       await page.eval('window.__speech.clear()');
@@ -3680,7 +4375,7 @@ async function main() {
       check('Settings > Sound shows Automatic, not an empty box, for a voice this PC no longer has', await page.eval(
         `(() => { const pick = ${$('#voicePick')}; return pick.selectedIndex === 0 && pick.options[pick.selectedIndex].textContent === 'Automatic'; })()`));
       await page.escape();
-      await page.eval('localStorage.removeItem("aether.voice.v1")');
+      await forgetPref('aether.voice.v1');
 
       // an engine with no voices, and a window with no engine at all
       await page.eval('localStorage.setItem("probe.speech", "quiet")');
@@ -3878,6 +4573,29 @@ async function main() {
 
     check('no errors in the page', page.errors.length === 0, page.errors);
 
+    // ---- the page's own choices outlast a restart. The page has a new address after one, and a new address has no storage of
+    // its own, so whatever comes back came from the engine. They are set here the way a person sets them: the work time, the
+    // sound, the speed of the voice, and words typed in the box and not sent.
+    const wordsAtRestart = 'Words left in the box at the restart';
+    await page.eval('(() => { const s = ' + $('#workSlider') + '; s.value = "15";' +
+      ' s.dispatchEvent(new Event("input", {bubbles: true})); })()');
+    await page.click('#btn-settings');
+    await page.click('#tab-sound');
+    await page.waitFor('!' + $('#soundSettings') + '.hidden');
+    await page.eval('(() => { const s = ' + $('#soundVolume') + '; s.value = "35";' +
+      ' s.dispatchEvent(new Event("input", {bubbles: true})); s.dispatchEvent(new Event("change", {bubbles: true})); })()');
+    await page.eval('(() => { const s = ' + $('#voiceRate') + '; s.value = "1.25";' +
+      ' s.dispatchEvent(new Event("input", {bubbles: true})); s.dispatchEvent(new Event("change", {bubbles: true})); })()');
+    await page.escape();
+    await page.type('#input', wordsAtRestart);
+    await page.waitFor('Object.values(JSON.parse(localStorage.getItem("aether.draft.v1") || "{}")).includes(' + JSON.stringify(wordsAtRestart) + ')');
+    await sentAll();
+    const choicesAtRestart = await prefsNow();
+    check('before the restart the engine holds the work time, the sound, the voice, the Think and Search switches and the words',
+      choicesAtRestart['aether.work.v1'] === '15' && /"volume":0\.35/.test(choicesAtRestart['aether.sound'] || '') &&
+      /"rate":1\.25/.test(choicesAtRestart['aether.voice.v1'] || '') && !!choicesAtRestart['aether.research.v1'] &&
+      Object.values(JSON.parse(choicesAtRestart['aether.draft.v1'] || '{}')).includes(wordsAtRestart), choicesAtRestart);
+
     // ---- everything comes back after a restart; Ollama is gone, and a newer (broken) release is on offer
     const botsAtRestart = await page.eval(count('#bot-list .bot-btn'));
     await stop(app);
@@ -3887,6 +4605,33 @@ async function main() {
     check('chats, bots and the key survive a restart', await page.eval(
       $('#key-status') + '.classList.contains("ok") && ' + count('.chat-item') + ' >= 1'));
     check('the chat that was open is open again, on its local model', await page.eval($('#model-select') + '.value === "local:qwen3:4b"'));
+    // the page is at a new address with new storage: what it holds now came from the engine
+    const choicesAfterRestart = await page.eval(`Object.fromEntries(Object.keys(localStorage)
+      .filter((k) => k.startsWith('aether.') && k !== 'aether.sync.v1').sort().map((k) => [k, localStorage.getItem(k)]))`);
+    check('after the restart the page holds every choice it held before, word for word', JSON.stringify(choicesAfterRestart) ===
+      JSON.stringify(Object.fromEntries(Object.keys(choicesAtRestart).sort().map((k) => [k, choicesAtRestart[k]]))), choicesAfterRestart);
+    check('the work time is back on the slider', await page.eval($('#workSlider') + '.value === "15" && ' + textOf('#workLabel') + ' === "15 minutes"'),
+      await page.eval($('#workSlider') + '.value'));
+    check('the words typed and not sent are back in the box', await page.eval($('#input') + '.value === ' + JSON.stringify(wordsAtRestart)),
+      await page.eval($('#input') + '.value'));
+    await page.click('#btn-settings');
+    await page.click('#tab-sound');
+    await page.waitFor('!' + $('#soundSettings') + '.hidden');
+    check('the sound volume and the speed of the voice are back in Settings > Sound', await page.eval(
+      $('#soundVolume') + '.value === "35" && ' + textOf('#soundVolumeLabel') + ' === "35%" && ' + $('#voiceRate') + '.value === "1.25" && ' +
+      textOf('#voiceRateLabel') + ' === "1.25×"'), await page.eval($('#soundVolume') + '.value + " / " + ' + $('#voiceRate') + '.value'));
+    // put back as they were, so the steps after this one start from the usual choices
+    await page.eval('(() => { const s = ' + $('#soundVolume') + '; s.value = "50";' +
+      ' s.dispatchEvent(new Event("input", {bubbles: true})); s.dispatchEvent(new Event("change", {bubbles: true})); })()');
+    await page.eval('(() => { const s = ' + $('#voiceRate') + '; s.value = "1";' +
+      ' s.dispatchEvent(new Event("input", {bubbles: true})); s.dispatchEvent(new Event("change", {bubbles: true})); })()');
+    await page.escape();
+    await page.eval('(() => { const s = ' + $('#workSlider') + '; s.value = "0";' +
+      ' s.dispatchEvent(new Event("input", {bubbles: true})); })()');
+    await page.eval('(() => { const i = ' + $('#input') + '; i.value = ""; i.dispatchEvent(new Event("input", {bubbles: true})); })()');
+    await page.waitFor('!Object.values(JSON.parse(localStorage.getItem("aether.draft.v1") || "{}")).includes(' + JSON.stringify(wordsAtRestart) + ')');
+    await sentAll();
+    check('and the engine forgets the words once they are cleared', !Object.values(JSON.parse((await prefsNow())['aether.draft.v1'] || '{}')).includes(wordsAtRestart));
     await page.waitFor(notch() + ' !== "Ready"', 6000).catch(() => {});
     check('with Ollama gone, the notch says Local AI is off', await page.eval(
       notch() + ' === "Local AI is off" && ' + $('#notch') + '.dataset.mode === "off"'), await page.eval(notch()));
@@ -4487,6 +5232,12 @@ async function main() {
 }
 
 main().catch((err) => {
+  if (err instanceof StopProbe) {
+    const failed = results.filter((r) => !r.ok).length;
+    console.log(`\n${results.length - failed}/${results.length} checks passed (${err.message})`);
+    process.exitCode = failed ? 1 : 0;
+    return;
+  }
   console.error('PROBE FAILED: ' + err.stack);
   process.exitCode = 1;
 });

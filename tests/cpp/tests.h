@@ -14,3 +14,4 @@ void test_skills();
 void test_routines();
 void test_prompts();
 void test_fallback();
+void test_prefs();

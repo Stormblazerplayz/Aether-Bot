@@ -116,6 +116,56 @@
     return chars.length > 90 ? chars.slice(0, 89).join('') + '…' : first;
   }
 
+  // ---- the "/" menu: a message box that holds a slash and a word turns the library into a menu.
+  // Capitals, spaces and hyphens do not matter when a word is looked for: "/weekly-rep" finds "Weekly report".
+  function squash(raw) {
+    return text(raw).toLowerCase().replace(/[\s_-]+/g, '');
+  }
+
+  // The word typed after the slash ('' for a lone slash), or null when the box is not asking for the menu. A space or a
+  // second slash ends it, so a path such as "/usr/bin" or a sentence that starts with a slash stays plain text.
+  function slashWord(value) {
+    const found = /^\/([^\s/]*)$/.exec(text(value));
+    return found ? found[1] : null;
+  }
+
+  // The skills whose names hold the word, in the library's order. No word lists them all.
+  function matching(library, word) {
+    const wanted = squash(word);
+    return (library || []).filter((skill) => !wanted || squash(skill.name).includes(wanted));
+  }
+
+  // ---- a reply kept as a skill
+  // A name for a skill made from a reply: the chat's title as the library keeps names, made different from the names
+  // already there ("Weekly report 2"). A chat with no title gets "Saved reply".
+  function nameFromReply(title, library) {
+    const base = cleanName(title) || 'Saved reply';
+    const names = library || [];
+    let name = base;
+    for (let n = 2; names.some((skill) => sameName(skill.name, name)); n += 1) {
+      const tail = ' ' + n;
+      name = cleanName([...base].slice(0, MAX_NAME - tail.length).join('') + tail);
+    }
+    return name;
+  }
+
+  // The steps for a skill made from a reply: the reply as the library keeps text, cut to the most a skill can hold. The
+  // cut is made at a space or a line break when there is one in the last 100 characters, so a word is not split.
+  // cut says whether anything was left off, so the page can say so.
+  function stepsFromReply(reply) {
+    const clean = cleanText(reply);
+    const chars = [...clean];
+    if (chars.length <= MAX_TEXT) return { text: clean, cut: false };
+    let head = chars.slice(0, MAX_TEXT);
+    for (let i = head.length - 1; i >= head.length - 100; i -= 1) {
+      if (/\s/.test(head[i])) {
+        head = head.slice(0, i);
+        break;
+      }
+    }
+    return { text: cleanText(head.join('')), cut: true };
+  }
+
   return {
     MAX_SKILLS,
     MAX_NAME,
@@ -131,5 +181,9 @@
     toggle,
     onlyKnown,
     previewOf,
+    slashWord,
+    matching,
+    nameFromReply,
+    stepsFromReply,
   };
 });

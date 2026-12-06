@@ -20,6 +20,7 @@
 #include "json.h"
 #include "local_ai.h"
 #include "notify.h"
+#include "prefs.h"
 #include "reminders.h"
 #include "routines.h"
 #include "settings.h"
@@ -58,6 +59,7 @@ struct Assets {
     std::string routines_js;    // the rules for routines (names, prompts, times, the limits) as the page checks them
     std::string prompts_js;     // a bot's words in the editor: the size meter, the default, and what Save sends
     std::string jobs_js;        // a bot's job on the page: how the to-do list stands, and tasks waiting on the person
+    std::string prefs_js;       // the page's side of its saved choices: kept here in the engine, so they outlast a restart
 };
 
 class App {
@@ -92,6 +94,7 @@ private:
     void save_tools(HttpResponse& res, const Json& body);
     void save_console_default(HttpResponse& res, const Json& body);
     void save_fallback(HttpResponse& res, const Json& body);
+    void save_prefs(HttpResponse& res, const Json& body);  // the page's own choices (prefs.h)
     void find_console(HttpResponse& res);
     void create_bot(HttpResponse& res, const Json& body);
     void bot_action(HttpResponse& res, const std::string& bot_id, const std::string& action, const Json& body);
@@ -131,6 +134,7 @@ private:
     LocalAi local_;
     Notifier notifier_;
     Settings settings_;
+    PagePrefs prefs_;
     Skills skills_;
     int64_t minute_ms_;
     Reminders reminders_;

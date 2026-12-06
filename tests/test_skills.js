@@ -105,3 +105,78 @@ test('a library row shows the first line of its steps, cut at 90 characters', ()
   assert.equal(S.previewOf('z'.repeat(200)).slice(-1), '…');
   assert.equal(S.countLine(2, 6), '2 of 6');
 });
+
+// ---- the "/" menu, and a reply kept as a skill
+test('slashWord: the word after a slash, an empty word for a lone slash, and nothing for any other text', () => {
+  assert.equal(S.slashWord('/'), '');
+  assert.equal(S.slashWord('/wee'), 'wee');
+  assert.equal(S.slashWord('/Weekly-report'), 'Weekly-report');
+  assert.equal(S.slashWord('/quiz_me'), 'quiz_me');
+  // A space, a second slash, a line break or anything before the slash means it is not asking for the menu.
+  for (const plain of ['', 'hello', 'hi /quiz', '/ ', '/quiz me', '/usr/bin', '//', ' /quiz', '/quiz\n', '/a\nb', null, undefined, 5]) {
+    assert.equal(S.slashWord(plain), null, JSON.stringify(plain));
+  }
+});
+
+test('matching: names that hold the word, whatever the capitals, spaces and hyphens, in the order of the library', () => {
+  const library = [
+    { id: 'a', name: 'Weekly report' }, { id: 'b', name: 'Quiz me' }, { id: 'c', name: 'Report card' }, { id: 'd', name: 'Quiz-Me Harder' },
+  ];
+  const ids = (word) => S.matching(library, word).map((skill) => skill.id);
+  assert.deepEqual(ids(''), ['a', 'b', 'c', 'd']);
+  assert.deepEqual(ids('REPORT'), ['a', 'c']);
+  assert.deepEqual(ids('weekly-rep'), ['a']);
+  assert.deepEqual(ids('quizme'), ['b', 'd']);
+  assert.deepEqual(ids('quiz_me'), ['b', 'd']);
+  assert.deepEqual(ids('zzz'), []);
+  assert.equal(S.matching(library, 'quiz')[0], library[1], 'the skills themselves come back, not copies');
+  assert.deepEqual(S.matching(undefined, 'a'), []);
+  assert.deepEqual(S.matching(null, ''), []);
+});
+
+test('nameFromReply: the chat title, made different from the names in the library, or "Saved reply"', () => {
+  const library = [{ name: 'Weekly report' }, { name: 'Weekly report 2' }];
+  assert.equal(S.nameFromReply('Trip plan', library), 'Trip plan');
+  assert.equal(S.nameFromReply('weekly  REPORT', library), 'weekly REPORT 3');
+  assert.equal(S.nameFromReply('', []), 'Saved reply');
+  assert.equal(S.nameFromReply('   ', []), 'Saved reply');
+  assert.equal(S.nameFromReply(undefined, [{ name: 'Saved reply' }]), 'Saved reply 2');
+  assert.equal(S.nameFromReply('Trip plan', undefined), 'Trip plan');
+});
+
+test('nameFromReply: a long title is cut to 40 characters, also when the number has to fit, and the library accepts it', () => {
+  const long = 'x'.repeat(60);
+  assert.equal(S.nameFromReply(long, []), 'x'.repeat(40));
+  const taken = S.nameFromReply(long, [{ id: 'q', name: 'x'.repeat(40) }]);
+  assert.equal(taken, 'x'.repeat(38) + ' 2');
+  assert.equal(S.problemWith(taken, 'Steps.', [{ id: 'q', name: 'x'.repeat(40) }], ''), '');
+  // Letters outside the basic range count as one character each, never half.
+  const faces = S.nameFromReply('😀'.repeat(45), [{ name: '😀'.repeat(40) }]);
+  assert.equal([...faces].length, 40);
+  assert.equal(faces, '😀'.repeat(38) + ' 2');
+});
+
+test('stepsFromReply: a reply is kept as the library keeps text, and says whether any of it was left off', () => {
+  assert.deepEqual(S.stepsFromReply('Short\r\n\r\n\r\nreply  '), { text: 'Short\n\nreply', cut: false });
+  assert.deepEqual(S.stepsFromReply(''), { text: '', cut: false });
+  assert.deepEqual(S.stepsFromReply(undefined), { text: '', cut: false });
+  const exact = 'x'.repeat(2000);
+  assert.deepEqual(S.stepsFromReply(exact), { text: exact, cut: false });
+});
+
+test('stepsFromReply: 2000 characters at most, cut at a space when one is near, and the result is always accepted', () => {
+  const noSpace = S.stepsFromReply('x'.repeat(2500));
+  assert.equal(noSpace.cut, true);
+  assert.equal(noSpace.text.length, 2000);
+  const words = S.stepsFromReply('word '.repeat(600));
+  assert.equal(words.cut, true);
+  assert.equal(words.text.length, 1999);
+  assert.ok(words.text.endsWith('word'), 'a word is not split');
+  const lines = S.stepsFromReply(('line of text\n').repeat(300));
+  assert.equal(lines.cut, true);
+  assert.ok(lines.text.length <= 2000 && !/\s$/.test(lines.text), 'nothing is left hanging at the end');
+  assert.ok(['line', 'of', 'text'].includes(lines.text.split(/\s+/).pop()), 'a word is not split');
+  const wide = S.stepsFromReply('😀'.repeat(2500));
+  assert.equal(S.sizeOf(wide.text), 2000);
+  for (const made of [noSpace, words, lines, wide]) assert.equal(S.problemWith('A name', made.text, [], ''), '');
+});
