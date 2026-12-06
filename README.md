@@ -779,6 +779,23 @@ Sign-in and model choice: Grok needs a Telegram account and an xAI account. Aeth
 
 We could not find a source we could open that lists the Grok chat app's current features, so this part is **unverified** as a whole. We did not compare the two apps feature by feature.
 
+### The ten Grok bot perks that were asked for
+
+A request for "the same perks as the Grok bot" came with a list of ten. Each is marked **Built** (made for that request), **Already had** (Aether had it before), **Partly** (some of it, with what is missing named) or **Skipped** (not built, with the reason). The list came with the request; it was not checked against Grok itself.
+
+| # | Perk | Status | In Aether |
+|---|---|---|---|
+| 1 | A lead bot that splits a big job across teammates and puts the results together | Already had | Teams: the lead hands tasks to 1 to 4 teammates, each team chat keeps its own history, and the project board shows the files they wrote. Missing: no @mentions, and a team holds 5 bots (the list said 6) |
+| 2 | Buttons that offer the next step | Already had | The **Be proactive** switch: up to four next-step buttons under the newest reply |
+| 3 | Files, tests and an agent with a console | Partly | File tools in the chat's own folder, `run_tests`, and the opt-in Console agent. Skipped: watching the screen and browsing |
+| 4 | Memory and notes | Partly | The Memory manager, and per-bot notes that a restarted bot reads first. Skipped: facts shared between bots, browser sessions |
+| 5 | A library of skills | Partly | Skills in Settings, switched on per bot or per chat, the `/` menu and **Save as skill**. Skipped: connected apps (MCP) and teaching a skill by recording |
+| 6 | A vault and logged-in browser actions | Skipped | Aether cannot drive a browser, and nothing safe can be built on a vault without that |
+| 7 | Tasks that run on a schedule | Built | Routines: every day at a time or every 15 to 1440 minutes, history, pause, **Run now**. Skipped: routines that start from an event (GitHub, email, a web hook) |
+| 8 | Voice | Partly | **Read aloud** and automatic reading. Skipped: voice input (the Windows web view has no speech recognition) |
+| 9 | Share a bot | Already had | Export a bot to a file and import it; keys, chats and notes never go in |
+| 10 | Approval cards before risky steps | Skipped | No approval cards. The autonomy setting makes a bot stop and ask in the chat before a risky step, and spending money, deleting your things and sending as you always stop to ask, in every mode |
+
 ### What this comparison leaves out
 
 - Price, usage limits and subscription plans for either Grok product.
