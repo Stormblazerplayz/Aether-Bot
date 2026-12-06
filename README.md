@@ -17,6 +17,8 @@ on your own PC. One small `.exe`, written in C++, with a roster of bots you can 
 - **Companions and starter buttons.** Twelve ready-made bots (Study Buddy, Story Maker, Code Coach and nine
   more) fill in the New bot window for you, and any bot can have up to four starter buttons on its clean
   chat page. See [Companions and starter buttons](#companions-and-starter-buttons).
+- **Skills.** Saved step lists, like *Quiz me* or *Check my spelling*. Turn them on for a bot in its editor, or
+  for one chat under the message box. See [Skills](#skills).
 - **The notch.** The pill at the top of the chat shows what is going on: thinking, writing, your
   to-do list, a download, an update, a missing key, an error. Press it for details and its buttons.
 - **To-do lists.** A chat can have a list that the bot keeps for you. See [To-do lists](#to-do-lists).
@@ -215,6 +217,31 @@ and delete them yourself in the bot's editor, under **Memory**.
   `{"change":"add","text":"..."}`, or `"edit"` and `"remove"` with `index` and `was`. A change that finds a
   different note answers `409` with the notes as they are. Notes saved by an older version are tidied when
   they are read.
+
+## Skills
+
+A skill is a saved set of steps for one kind of request, such as *Ask one question at a time* for a quiz. A bot
+follows the skills that are on for it when a request fits one.
+
+![Settings, Skills: the library with seven saved skills](docs/skills-settings.jpg)
+
+- **The library** is in Settings, under **Skills**. It keeps up to 30 skills. A name is at most 40 characters and
+  the steps at most 2000. Names must be unique, and capitals and spacing do not count. Each skill has **Edit** and
+  **Delete**. Delete asks first, and every bot and chat that had the skill stops using it.
+- **A bot** turns skills on in its editor, under **Skills**: a tick box for each library skill, up to 6 on. The
+  heading counts them (*5 of 6 on*), and a seventh is refused with a sentence.
+- **One chat** has a **Skills** button under the message box. It turns up to 3 on for that chat, and the bot's own
+  skills still apply. On a clean page, skills turned on before the first message go into the chat that message starts.
+- **Escape** closes the list and puts the focus back on the **Skills** button.
+
+![A bot's editor with five of six skills on](docs/skills-bot-editor.jpg)
+
+![A chat with three skills on for this chat](docs/skills-chat-pop.jpg)
+
+For other programs: `POST /api/skills` adds a skill from `{"name": "...", "text": "..."}`. `POST
+/api/skills/<id>/update` changes the fields it is sent, `POST /api/skills/<id>/delete` removes a skill, and
+`POST /api/chats/<id>/skills` takes `{"ids": [...]}`. Saving a bot takes `skills`, a list of library ids, at most 6.
+The engine checks every change, and a bad one answers `400` with the reason.
 
 ## The notch
 
@@ -601,7 +628,7 @@ node tests/ui_probe.js
 
 The first builds Aether, then runs the C++ tests, the Node tests and the API tests. It also builds a second
 copy numbered 99.0.0 (`build-new\`), which the update tests install over a copy of the first one. To run
-only the Node tests, use this command (all twelve files):
+only the Node tests, use this command (all sixteen files):
 
 ```powershell
 node --test tests/test_markdown.js tests/test_icons.js tests/test_page.js tests/test_work.js tests/test_sounds.js tests/test_orb.js tests/test_effects.js tests/test_teams.js tests/test_research.js tests/test_voice.js tests/test_companions.js tests/test_memory.js tests/test_agent.js tests/test_demos.js tests/test_share.js tests/test_skills.js
@@ -654,7 +681,7 @@ You do not need these. The tests use them to point Aether at stand-ins.
 | Folder | What is in it |
 |:--|:--|
 | `src/` | The app: window, local server, Claude and Ollama clients, to-do lists, next-step buttons, bot starter buttons and bot notes, the work timer (`work`), bot tools (`tools`), notices and reminders (`notify`, `reminders`), the Console agent (`console`), teams (`team`), updater, storage |
-| `web/` | The screen: `index.html`, `styles.css` and `effects.css` (the look and the rail motions), `app.js` (the screen's logic), `teams.js` and `teams.css` (the team list and editor), `work.js` (the timer slider and ETA), `research.js` (the Think and Search switches and the checks on what they show), `voice.js` (what Read aloud says, how it is cut up, the saved voice settings), `companions.js` (the twelve companions, how a free name is chosen, how starter lines are checked), `memory.js` (the rules and the sentences for a bot's notes, and the bodies of the changes), `sounds.js` (the sounds), `orb.js` (the orb), `effects.js` (the rail motions), `icons.js` (the 15 bot faces) and `lib.js` (Markdown and helpers), built into the exe |
+| `web/` | The screen: `index.html`, `styles.css` and `effects.css` (the look and the rail motions), `app.js` (the screen's logic), `teams.js` and `teams.css` (the team list and editor), `work.js` (the timer slider and ETA), `research.js` (the Think and Search switches and the checks on what they show), `voice.js` (what Read aloud says, how it is cut up, the saved voice settings), `companions.js` (the twelve companions, how a free name is chosen, how starter lines are checked), `memory.js` (the rules and the sentences for a bot's notes, and the bodies of the changes), `skills.js` (the rules for saved skills: names, steps, and the limits on a bot and a chat), `sounds.js` (the sounds), `orb.js` (the orb), `effects.js` (the rail motions), `icons.js` (the 15 bot faces) and `lib.js` (Markdown and helpers), built into the exe |
 | `presets/` | Lightning's instructions, which every bot builds on unless you switch that off |
 | `res/`, `tools/` | The app icon (`aether.ico`, drawn by `tools/make_icon.py` from the numbers in `tools/logo_svg.py`) and Windows resources |
 | `third_party/` | Microsoft's WebView2 loader and its licence |

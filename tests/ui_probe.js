@@ -2352,6 +2352,212 @@ async function main() {
       check('no errors while the notes were managed', page.errors.length === 0, page.errors);
     }
 
+    // ---- Skills: saved steps a bot or a chat turns on. Settings keeps the library, a bot's editor turns on six at most,
+    // and a chat's Skills box turns on three. The limits are refused in the engine's own words.
+    {
+      const BOT_FULL = 'A bot can have up to 6 skills turned on.';
+      const CHAT_FULL = 'A chat can have up to 3 skills turned on.';
+      const DUPLICATE = 'There is already a skill called "Quiz me".';
+      const CONFIRM = 'Delete the skill "Summarize"? Bots and chats that use it stop using it.';
+      const MORE = [
+        ['Summarize', 'Shorten what I paste to five lines.'],
+        ['Plan my week', 'Ask what is due, then make a day-by-day list.'],
+        ['Check my spelling', 'Mark each mistake and give the right word.'],
+        ['Be a pirate', 'Talk like a pirate, but keep the answers correct.'],
+        ['Count in Spanish', 'Count from one to ten in Spanish, then in English.'],
+        ["Explain like I'm five", 'Use short words and one example.'],
+      ];
+      const KEPT = ['Quiz me', 'Summarize', 'Plan my week', 'Check my spelling', 'Be a pirate'];
+      const CHAT_THREE = ['Quiz me', 'Plan my week', 'Be a pirate'];
+      const sorted = (list) => [...list].sort().join('|');
+      const names = () => page.eval('[...document.querySelectorAll("#skill-list .skill-name")].map((n) => n.textContent).join("|")');
+      // Types the steps the way a person does: a line, Enter for a new line, then the next line.
+      const typeSteps = async (steps) => {
+        const lines = steps.split('\n');
+        await page.type('#skill-text', lines[0]);
+        for (const line of lines.slice(1)) {
+          await page.enter();
+          await page.send('Input.insertText', { text: line });
+        }
+      };
+      const addSkill = async (name, steps, total) => {
+        await page.type('#skill-name', name);
+        await typeSteps(steps);
+        await page.click('#skill-save');
+        await page.waitFor(textOf('#skill-count') + ' === ' + JSON.stringify(total + ' of 30 saved'));
+      };
+
+      // ---- Settings > Skills starts empty, and a blank name is refused
+      await page.click('#btn-settings');
+      await page.click('#tab-skills');
+      await page.waitFor('!' + $('#skillsSettings') + '.hidden');
+      check('Skills starts empty: a line says so, the count says 0 of 30 saved, and the button says Add skill', await page.eval(
+        '!' + $('#skill-empty') + '.hidden && ' + textOf('#skill-empty') + ' === "No skills yet. Write one below." && ' +
+        textOf('#skill-count') + ' === "0 of 30 saved" && ' + count('#skill-list .skill-row') + ' === 0 && ' +
+        textOf('#skill-save') + ' === "Add skill" && ' + $('#skill-cancel') + '.hidden'));
+      await page.click('#skill-save');
+      check('a skill with no name is refused, in the engine\'s words', await page.eval(
+        textOf('#skill-problem') + ' === "Give the skill a name." && ' + $('#skill-problem') + '.hidden === false'));
+
+      // ---- the first skill: the steps are counted as they are typed, and the saved row shows the first line
+      await page.type('#skill-name', 'Quiz me');
+      await typeSteps('Ask one question at a time.\nWait for my answer before the next one.');
+      check('the steps box counts its characters as they are typed', await page.eval(textOf('#skill-text-count') + ' === "67 / 2000"'));
+      await page.click('#skill-save');
+      await page.waitFor(textOf('#skill-count') + ' === "1 of 30 saved"');
+      check('Quiz me is saved: its row shows the first line of the steps, the form is cleared, and the status says Skill added.', await page.eval(
+        textOf('#skill-list .skill-preview') + ' === "Ask one question at a time." && ' + textOf('#skill-status') + ' === "Skill added." && ' +
+        $('#skill-name') + '.value === "" && ' + textOf('#skill-text-count') + ' === "0 / 2000"') && (await names()) === 'Quiz me');
+
+      // ---- a name that matches an earlier one in capitals and spaces is refused, and nothing is added
+      await page.type('#skill-name', 'QUIZ me ');
+      await typeSteps('Something else.');
+      await page.click('#skill-save');
+      await page.waitFor(textOf('#skill-problem') + ' === ' + JSON.stringify(DUPLICATE));
+      check('a repeat name is refused, with the name it clashes with, and the library still has one skill', await page.eval(
+        count('#skill-list .skill-row') + ' === 1 && ' + textOf('#skill-count') + ' === "1 of 30 saved"'));
+
+      // ---- six more, each saved the same way
+      for (const [index, [name, steps]] of MORE.entries()) await addSkill(name, steps, index + 2);
+      const seven = ['Quiz me', ...MORE.map(([name]) => name)].join('|');
+      check('seven skills, listed in the order they were added', (await names()) === seven, await names());
+
+      // ---- Edit fills the form; Cancel empties it again and leaves the list alone
+      const library = (await get('/api/state')).skills;
+      const idByName = (name) => library.find((skill) => skill.name === name).id;
+      await page.click('#skill-list button[data-act="edit"][data-skill="' + idByName('Summarize') + '"]');
+      check('Edit fills the form with that skill, and the button says Save changes', await page.eval(
+        $('#skill-name') + '.value === "Summarize" && ' + $('#skill-text') + '.value === "Shorten what I paste to five lines." && ' +
+        textOf('#skill-save') + ' === "Save changes" && ' + $('#skill-cancel') + '.hidden === false'));
+      await page.click('#skill-cancel');
+      check('Cancel empties the form, and the seven skills stay', await page.eval(
+        $('#skill-name') + '.value === "" && ' + textOf('#skill-save') + ' === "Add skill" && ' + $('#skill-cancel') + '.hidden && ' +
+        count('#skill-list .skill-row') + ' === 7'));
+      await page.eval('(() => { if (document.activeElement) document.activeElement.blur(); ' + $('#tab-skills') + '.scrollIntoView({ block: "start" }); })()');
+      await sleep(200);
+      await page.layout('settings, skills');
+      await page.shot('skills-settings');
+      await page.click('#settings [data-close]');
+      await page.waitFor($('#settings') + '.hidden');
+
+      // ---- a new bot's editor lists the seven with none on; the sixth is the most, and a seventh is refused
+      await page.click('#new-bot');
+      await page.waitFor('!' + $('#bot-editor') + '.hidden');
+      await sleep(450);
+      await page.type('#bot-name', 'Skill pal');
+      const tickBot = (name) => page.click('#bot-skill-list input[data-skill="' + idByName(name) + '"]');
+      check('a new bot\'s editor lists all seven skills, with none on', await page.eval(
+        count('#bot-skill-list .skill-check') + ' === 7 && ' + textOf('#bot-skills-count') + ' === "0 of 6 on" && ' +
+        $('#bot-skills-empty') + '.hidden && ' + $('#bot-skills-problem') + '.hidden'));
+      for (const name of [...KEPT, 'Count in Spanish']) await tickBot(name);
+      check('six are on, and the count says 6 of 6 on', await page.eval(textOf('#bot-skills-count') + ' === "6 of 6 on"'));
+      await tickBot("Explain like I'm five");
+      check('a seventh is refused: its box stays empty, the words say the bot is full, and the count stays 6 of 6', await page.eval(
+        textOf('#bot-skills-problem') + ' === ' + JSON.stringify(BOT_FULL) + ' && ' + $('#bot-skills-problem') + '.hidden === false && !' +
+        $('#bot-skill-list input[data-skill="' + idByName("Explain like I'm five") + '"]') + '.checked && ' +
+        textOf('#bot-skills-count') + ' === "6 of 6 on"'));
+      await tickBot('Count in Spanish');
+      check('taking one off brings the count to 5 of 6, and the words go', await page.eval(
+        textOf('#bot-skills-count') + ' === "5 of 6 on" && ' + $('#bot-skills-problem') + '.hidden'));
+      await page.eval($('#bot-skills') + '.scrollIntoView({ block: "center" })');
+      await sleep(200);
+      await page.layout('bot editor, skills');
+      await page.shot('skills-bot-editor');
+      await page.click('#bot-save');
+      await page.waitFor($('#bot-editor') + '.hidden');
+      await settleIntro(page);
+      const pal = (await get('/api/state')).bots.find((bot) => bot.name === 'Skill pal');
+      check('Save keeps the five on the bot', !!pal && sorted(pal.skills) === sorted(KEPT.map(idByName)), pal && pal.skills);
+
+      // ---- the chat's Skills box: three at most, kept on the chat; a fourth is refused
+      const tickChat = (name) => page.click('#skill-pop-list input[data-skill="' + idByName(name) + '"]');
+      await page.click('#btnSkills');
+      await page.waitFor('!' + $('#skill-pop') + '.hidden');
+      check('the Skills box starts with none on, and says the bot\'s own skills still apply', await page.eval(
+        textOf('#skill-pop-hint') + ' === "0 of 3 on for this chat. The bot\'s own skills still apply." && ' +
+        count('#skill-pop-list .skill-check') + ' === 7 && ' + $('#chat-skill-count') + '.hidden'));
+      for (const [index, name] of CHAT_THREE.entries()) {
+        await tickChat(name);
+        await page.waitFor(textOf('#chat-skill-count') + ' === ' + JSON.stringify(String(index + 1)));
+      }
+      check('three are on for this chat: the count shows 3 and the hint says 3 of 3', await page.eval(
+        textOf('#skill-pop-hint') + ' === "3 of 3 on for this chat. The bot\'s own skills still apply."'));
+      await page.waitFor($('#toast') + '.hidden', 12000);  // the "is ready" notice stays 6 seconds and would sit over the reply
+      await page.layout('chat skills box');
+      await page.shot('skills-chat-pop');
+      await tickChat('Summarize');
+      check('a fourth is refused: its box stays empty and the words say the chat is full', await page.eval(
+        textOf('#skill-pop-problem') + ' === ' + JSON.stringify(CHAT_FULL) + ' && ' + $('#skill-pop-problem') + '.hidden === false && !' +
+        $('#skill-pop-list input[data-skill="' + idByName('Summarize') + '"]') + '.checked && ' + textOf('#chat-skill-count') + ' === "3"'));
+      const palChat = await page.eval('document.querySelector(".chat-item.active").dataset.id');
+      const palChatSkills = (await get('/api/chats/' + palChat)).skills;
+      check('the chat keeps those three on the server', sorted(palChatSkills) === sorted(CHAT_THREE.map(idByName)), palChatSkills);
+      await page.escape();
+      check('Escape closes the box and gives the Skills button its focus', await page.eval(
+        $('#skill-pop') + '.hidden && document.activeElement === ' + $('#btnSkills')));
+
+      // ---- a clean page: skills picked before the first message go into the chat that message makes
+      await page.click('#new-chat');
+      await sleep(300);
+      await page.click('#btnSkills');
+      await page.waitFor('!' + $('#skill-pop') + '.hidden');
+      check('a clean page starts with no skills on', await page.eval(
+        textOf('#skill-pop-hint') + ' === "0 of 3 on for this chat. The bot\'s own skills still apply." && ' + $('#chat-skill-count') + '.hidden'));
+      await tickChat("Explain like I'm five");
+      await page.waitFor(textOf('#chat-skill-count') + ' === "1"');
+      await ask(page, 'Make me a quiz about rivers');
+      const madeChat = await page.eval('document.querySelector(".chat-item.active").dataset.id');
+      const madeSkills = (await get('/api/chats/' + madeChat)).skills;
+      check('the first message makes a new chat that has the skill picked before it existed', madeChat !== palChat &&
+        sorted(madeSkills) === sorted([idByName("Explain like I'm five")]), madeSkills);
+
+      // ---- a phone-sized window: the Skills box and the Settings list fit
+      await page.size(420, 760);
+      await sleep(400);
+      await page.escape();
+      await page.waitFor($('#skill-pop') + '.hidden');
+      await page.click('#btnSkills');
+      await page.waitFor('!' + $('#skill-pop') + '.hidden');
+      await page.layout('420 wide chat skills box');
+      await page.escape();
+      await page.click('#btn-settings');
+      await page.click('#tab-skills');
+      await page.waitFor('!' + $('#skillsSettings') + '.hidden');
+      await page.layout('420 wide skills');
+      await page.click('#settings [data-close]');
+      await page.waitFor($('#settings') + '.hidden');
+      await page.size(1280, 820);
+      await sleep(400);
+
+      // ---- Delete asks first; Cancel keeps the skill; Delete takes it out of the bot that used it
+      await page.click('#btn-settings');
+      await page.click('#tab-skills');
+      await page.waitFor('!' + $('#skillsSettings') + '.hidden');
+      await page.click('#skill-list button[data-act="delete"][data-skill="' + idByName('Summarize') + '"]');
+      await page.waitFor('!' + $('#confirm') + '.hidden');
+      check('a delete asks first, and the question names the skill', await page.eval(textOf('#confirm-text') + ' === ' + JSON.stringify(CONFIRM)));
+      await page.click('#confirm-cancel');
+      await page.waitFor($('#confirm') + '.hidden');
+      check('Cancel keeps the skill', await page.eval(count('#skill-list .skill-row') + ' === 7'));
+      await page.click('#skill-list button[data-act="delete"][data-skill="' + idByName('Summarize') + '"]');
+      await page.waitFor('!' + $('#confirm') + '.hidden');
+      await page.click('#confirm-ok');
+      await page.waitFor(textOf('#skill-count') + ' === "6 of 30 saved"');
+      const afterDelete = (await get('/api/state')).bots.find((bot) => bot.name === 'Skill pal');
+      check('Delete removes it from the list and from the bot that used it', await page.eval(
+        count('#skill-list .skill-row') + ' === 6 && ' + textOf('#skill-status') + ' === "Deleted \\"Summarize\\"."') &&
+        sorted(afterDelete.skills) === sorted(KEPT.filter((name) => name !== 'Summarize').map(idByName)), afterDelete.skills);
+      await page.click('#settings [data-close]');
+      await page.waitFor($('#settings') + '.hidden');
+
+      // ---- the bot and the library go, so the roster is back to Lightning and Claude for the checks after this one
+      await post('/api/bots/' + pal.id + '/delete', {});
+      for (const skill of (await get('/api/state')).skills) await post('/api/skills/' + skill.id + '/delete', {});
+      await reload(page);
+      await page.waitFor(count('#bot-list .bot-btn') + ' === 2');
+      check('no errors in the skill steps', page.errors.length === 0, page.errors);
+    }
+
     // ---- updates: this exe is newer than the stand-in's only release
     await page.click('#btn-settings');
     await page.click('#tab-updates');
