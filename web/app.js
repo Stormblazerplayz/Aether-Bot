@@ -489,6 +489,7 @@
     }
     // The rail's motion (web/effects.js) follows the rows it finds. start() does nothing when it already runs.
     if (window.AetherEffects) window.AetherEffects.start();
+    paintFades();
   }
 
   // One round button per team, wearing its lead's icon in a dashed ring, with the number of bots as a badge. A team's
@@ -512,6 +513,7 @@
       button.addEventListener('click', () => selectTeam(team.id));
       list.appendChild(button);
     }
+    paintFades();
   }
 
   function showTip(target) {
@@ -615,7 +617,7 @@
     $('#panel-name').textContent = name;
     $('#panel-sub').textContent = team ? TEAMS.teamLabel(team, botOf) : shortModel(bot.model);
     setSelectValue($('#model-select'), selectedModel());
-    $('#input').placeholder = 'Message ' + name;
+    $('#input').placeholder = 'Message ' + shortText(name, 28);
     $('#hero-avatar').replaceChildren(avatar(bot, 'big'));
     let title = 'What should ' + bot.name + ' help with?';
     if (bot.builtin === 'lightning') title = 'What should we build?';
@@ -5450,6 +5452,7 @@
     const box = $('#todo-list');
     box.textContent = '';
     for (const task of list) box.appendChild(todoRow(task));
+    paintFade(box);
   }
 
   function todoRow(task) {
@@ -5788,7 +5791,7 @@
   }
 
   const anyModalOpen = () => !$('#settings').hidden || !$('#bot-editor').hidden || !$('#team-editor').hidden ||
-    !$('#confirm').hidden;
+    !$('#confirm').hidden || !$('#boot').hidden;
 
   function hasFiles(event) {
     return Array.from((event.dataTransfer && event.dataTransfer.types) || []).indexOf('Files') !== -1;
@@ -5856,7 +5859,7 @@
     $('#notch-second').addEventListener('click', notchButton('second'));
 
     // The to-do list.
-    $('#btn-todo').addEventListener('click', () => setTodoOpen(!state.todoOpen));
+    $('#btn-todo').addEventListener('click', () => (state.todoOpen ? setTodoOpen(false) : openTodo())); // opening folds the notch away first
     $('#btn-project').addEventListener('click', () => setProjectOpen(!state.projectOpen));
     $('#project-close').addEventListener('click', () => setProjectOpen(false));
     $('#project-back').addEventListener('click', closeProjectFile);
@@ -6074,10 +6077,12 @@
     document.addEventListener('click', closeSkillPopOnOutside);
     document.addEventListener('keydown', closeSkillPopOnOutside);
     listen('#bot-note-add-btn', 'click', addNote);
+    listen('#boot-retry', 'click', retryBoot);
 
     // Escape closes the thing on top.
     document.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
+      if (!$('#boot').hidden) return; // the start-up dialog has one way on: Try again
       if (!$('#confirm').hidden) {
         $('#confirm-cancel').click();
       } else if (!$('#bot-editor').hidden) {
@@ -6109,11 +6114,79 @@
     });
   }
 
-  async function init() {
-    loadVoice();
-    bindEvents();
-    loadWork();
-    loadResearch();
+  // The drawers sit between the top bar and the text box, so neither is ever covered. Both change height (a bar that
+  // wraps, a text box that grows with what is typed), so the page measures them and keeps the two numbers on .main,
+  // where the stylesheet reads them as --bar-h and --composer-h.
+  let layoutWatched = false;
+  function watchLayout() {
+    if (layoutWatched) return;
+    layoutWatched = true;
+    const main = $('.main');
+    const bar = $('.topbar');
+    const wrap = $('.composer-wrap');
+    const rails = [$('#bot-list'), $('#team-list'), $('#todo-list')];
+    const measure = () => {
+      main.style.setProperty('--bar-h', (bar.offsetTop + bar.offsetHeight) + 'px');
+      main.style.setProperty('--composer-h', (wrap.offsetHeight ? Math.max(0, main.clientHeight - wrap.offsetTop) : 0) + 'px');
+      paintFades();
+    };
+    measure();
+    rails.forEach((box) => box.addEventListener('scroll', () => paintFade(box), { passive: true }));
+    if (typeof ResizeObserver === 'function') {
+      const watcher = new ResizeObserver(measure);
+      [main, bar, wrap, ...rails].forEach((node) => watcher.observe(node));
+    } else {
+      window.addEventListener('resize', measure);
+    }
+  }
+
+  // A list that scrolls (the bots and the teams in the rail, the tasks in the to-do drawer) fades at the edge that has
+  // more behind it, so it is plain that it can be scrolled. The fade itself is in the stylesheet, on [data-fade].
+  function paintFade(box) {
+    const room = box.scrollHeight - box.clientHeight;
+    const above = room > 2 && box.scrollTop > 2;
+    const below = room > 2 && box.scrollTop < room - 2;
+    box.dataset.fade = above && below ? 'both' : above ? 'top' : below ? 'bottom' : 'none';
+  }
+
+  function paintFades() {
+    for (const id of ['#bot-list', '#team-list', '#todo-list']) paintFade($(id));
+  }
+
+  // ---- start-up
+  // The timers and key handlers start once, however many times start-up is tried.
+  let started = false;
+  function startOnce() {
+    if (started) return;
+    started = true;
+    startRoutinePoll();
+    radioArrows($('#bot-colors'));
+    radioArrows($('#bot-icons'));
+    radioArrows($('#bot-autonomy'));
+    startNotices(); // notices become toasts; not waited for
+  }
+
+  // When the first look at Aether fails, the page says so and offers Try again, instead of a toast that fades and a
+  // screen that never fills. (A chat that only does not open is not this: its own page says so, with its own Try again.)
+  function showBoot(err) {
+    updateKeyStatus();
+    $('#boot-msg').textContent = err && err.message ? err.message : 'Something went wrong.';
+    const retry = $('#boot-retry');
+    retry.disabled = false;
+    retry.textContent = 'Try again';
+    $('#boot').hidden = false;
+    retry.focus();
+  }
+
+  async function retryBoot() {
+    const retry = $('#boot-retry');
+    if (retry.disabled) return;
+    retry.disabled = true;
+    retry.textContent = 'Trying...';
+    await boot();
+  }
+
+  async function boot() {
     try {
       const info = await api('/api/state');
       state.hasKey = info.hasKey;
@@ -6129,35 +6202,41 @@
       state.skills = info.skills || [];
       state.routines = info.routines || [];
       resetRoutineForm();
-      startRoutinePoll();
       state.consoleDefault = AA.normalize(info.consoleDefault);
       $('#about').textContent = 'Aether ' + info.version;
       state.update = info.update;
       fillModels();
       renderUpdate();
       announceUpdate();
+      clearTimeout(state.updateTimer);
       state.updateTimer = setTimeout(pollUpdate, 800);
       renderSwatches();
       renderIconGrid();
       renderRoles();
       renderAutonomy();
-      radioArrows($('#bot-colors'));
-      radioArrows($('#bot-icons'));
-      radioArrows($('#bot-autonomy'));
       updateKeyStatus();
       loadLocal(true); // not waited for: the models on this PC join the pickers when they arrive
-      startNotices(); // notices become toasts; not waited for either
+      startOnce();
       await loadChatsOrSay();
+      setChrome(); // the rail and the header are drawn before the last chat is opened, so a chat that does not open leaves them in place
       if (state.chats.length) {
         await openChat(state.chats[0].id);
       } else {
         showEmpty(LIGHTNING_ID);
       }
+      $('#boot').hidden = true;
     } catch (err) {
-      updateKeyStatus();
-      $('#key-status .txt').textContent = err.message;
-      toast(err.message);
+      showBoot(err);
     }
+  }
+
+  async function init() {
+    loadVoice();
+    bindEvents();
+    loadWork();
+    loadResearch();
+    watchLayout();
+    await boot();
   }
 
   window.addEventListener('beforeunload', () => {

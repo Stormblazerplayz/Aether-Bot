@@ -8,15 +8,15 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 10px;
+    gap: var(--sp-10);
     width: 100%;
     min-height: 0;
-    padding-top: 12px;
+    padding-top: var(--sp-12);
     border-top: 1px solid var(--line);
 }
 
 .team-group-title {
-    font-size: 11px;
+    font-size: var(--fs-micro);
     font-weight: 650;
     letter-spacing: 0.08em;
     text-transform: uppercase;
@@ -27,10 +27,10 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 12px;
+    gap: var(--sp-12);
     width: 100%;
     max-height: 34vh;
-    padding: 6px 0;
+    padding: var(--sp-6) 0;
     overflow-y: auto;
     scrollbar-width: none;
 }
@@ -47,7 +47,7 @@
     border-radius: 50%;
     border: 1.5px dashed rgba(255, 255, 255, 0.3);
     pointer-events: none;
-    transition: border-color 0.25s, border-style 0.25s;
+    transition: border-color var(--dur-2), border-style var(--dur-2);
 }
 
 .team-btn.active::after {
@@ -62,16 +62,16 @@
     bottom: -2px;
     min-width: 20px;
     height: 20px;
-    padding: 0 5px;
+    padding: 0 var(--sp-6);
     display: grid;
     place-items: center;
-    border-radius: 10px;
-    font-size: 11px;
+    border-radius: var(--r-md);
+    font-size: var(--fs-micro);
     font-weight: 700;
     line-height: 1;
-    color: #07060f;
+    color: var(--ink-on-accent);
     background: var(--grad);
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+    box-shadow: var(--drop-1);
     pointer-events: none;
 }
 
@@ -87,12 +87,12 @@
 
 /* A teammate's answer in a team chat: a dashed rule marks words that came by hand-off from another bot. */
 .msg.teammate .reply-body {
-    padding-left: 12px;
+    padding-left: var(--sp-12);
     border-left: 2px dashed var(--line);
 }
 
 .mate-name {
-    font-size: 12.5px;
+    font-size: var(--fs-label);
     font-weight: 650;
     color: var(--ink2);
 }
@@ -100,16 +100,16 @@
 /* The teammate list in the team editor: one row per bot, a row for a bot that cannot join has a hint under its name. */
 .team-mates {
     display: grid;
-    gap: 2px;
-    margin-top: 8px;
+    gap: var(--sp-2);
+    margin-top: var(--sp-8);
 }
 
 .team-mates .team-mate {
     margin: 0;
-    padding: 8px 10px;
+    padding: var(--sp-8) var(--sp-10);
     flex-wrap: wrap;
-    border-radius: 14px;
-    background: rgba(255, 255, 255, 0.03);
+    border-radius: var(--r-lg);
+    background: var(--surface-1);
 }
 
 .team-mate input:disabled {
@@ -124,7 +124,7 @@
 
 .mate-hint {
     flex-basis: 100%;
-    margin: 0 0 0 24px;
+    margin: 0 0 0 var(--sp-24);
 }
 
 #team-count {
@@ -147,14 +147,14 @@
 .project-btn.live {
     color: var(--a1);
     border-color: var(--edge);
-    animation: breathe 1.8s infinite ease-in-out;
+    animation: halo 1.8s infinite ease-in-out;
 }
 
 @media (max-width: 640px) {
     #btn-project {
         width: 34px;
         height: 34px;
-        border-radius: 12px;
+        border-radius: var(--r-lg);
     }
 }
 
@@ -163,14 +163,14 @@
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 6px 10px;
+    gap: var(--sp-6) var(--sp-10);
     margin: 0;
-    padding: 8px 12px;
-    font-size: 12.5px;
+    padding: var(--sp-8) var(--sp-12);
+    font-size: var(--fs-label);
     line-height: 1.4;
     color: var(--amber);
-    background: rgba(255, 207, 112, 0.1);
-    border-radius: 12px;
+    background: var(--amber-fill);
+    border-radius: var(--r-lg);
 }
 
 .project-main {
@@ -178,14 +178,14 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-    gap: 18px;
-    padding-right: 2px;
+    gap: var(--sp-18);
+    padding-right: var(--sp-2);
     overflow-y: auto;
 }
 
 .project-part h3 {
-    margin: 0 0 8px;
-    font-size: 11.5px;
+    margin: 0 0 var(--sp-8);
+    font-size: var(--fs-caption);
     font-weight: 650;
     letter-spacing: 0.08em;
     text-transform: uppercase;
@@ -196,7 +196,7 @@
 .project-files {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: var(--sp-8);
     margin: 0;
     padding: 0;
     list-style: none;
@@ -210,12 +210,12 @@
 .project-task {
     display: flex;
     flex-direction: column;
-    gap: 7px;
+    gap: var(--sp-8);
     min-width: 0;
-    padding: 10px 12px 11px;
-    border-radius: 16px;
+    padding: var(--sp-10) var(--sp-12) var(--sp-12);
+    border-radius: var(--r-xl);
     border: 1px solid var(--line);
-    background: rgba(255, 255, 255, 0.04);
+    background: var(--surface-1);
 }
 
 .project-task[data-status="working"] {
@@ -224,14 +224,14 @@
 }
 
 .project-task[data-status="failed"] {
-    border-color: rgba(255, 111, 142, 0.4);
-    background: rgba(255, 111, 142, 0.07);
+    border-color: var(--danger-line);
+    background: var(--danger-fill);
 }
 
 .task-head {
     display: flex;
     align-items: center;
-    gap: 9px;
+    gap: var(--sp-10);
     min-width: 0;
 }
 
@@ -242,7 +242,7 @@
 .task-name {
     flex: 1;
     min-width: 0;
-    font-size: 13.5px;
+    font-size: var(--fs-small);
     font-weight: 650;
     white-space: nowrap;
     overflow: hidden;
@@ -252,13 +252,13 @@
 .task-status {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--sp-6);
     flex: 0 0 auto;
-    padding: 2px 9px;
-    font-size: 11.5px;
+    padding: var(--sp-2) var(--sp-10);
+    font-size: var(--fs-caption);
     font-weight: 650;
     line-height: 1.4;
-    border-radius: 999px;
+    border-radius: var(--r-pill);
     border: 1px solid var(--line);
     color: var(--ink2);
 }
@@ -294,16 +294,16 @@
 }
 
 .task-status.done {
-    border-color: rgba(111, 240, 168, 0.35);
+    border-color: var(--green-line);
 }
 
 .task-status.failed,
 .mate-state.failed {
-    color: #ffb3c4;
+    color: var(--danger-ink);
 }
 
 .task-status.failed {
-    border-color: rgba(255, 111, 142, 0.4);
+    border-color: var(--danger-line);
 }
 
 .task-status.stopped,
@@ -312,7 +312,7 @@
 }
 
 .task-status.stopped {
-    border-color: rgba(255, 207, 112, 0.35);
+    border-color: var(--amber-line);
 }
 
 /* The task's words are cut at three lines (the tooltip has more); the reader of the chat has them whole. */
@@ -321,7 +321,7 @@
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 3;
     margin: 0;
-    font-size: 13px;
+    font-size: var(--fs-label);
     line-height: 1.45;
     color: var(--ink2);
     overflow: hidden;
@@ -330,14 +330,14 @@
 
 .task-note {
     margin: 0;
-    font-size: 12.5px;
+    font-size: var(--fs-label);
     line-height: 1.4;
     color: var(--muted);
     overflow-wrap: anywhere;
 }
 
 .task-note.err {
-    color: #ffb3c4;
+    color: var(--danger-ink);
 }
 
 /* The files a task wrote, one button each, on the board and under a teammate's answer. */
@@ -345,26 +345,26 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    gap: var(--sp-6);
     min-width: 0;
-    margin-top: 2px;
+    margin-top: var(--sp-2);
 }
 
 .file-chip {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--sp-6);
     max-width: min(100%, 260px);
     min-width: 0;
-    padding: 3px 10px 3px 8px;
-    font: 12px/1.35 ui-monospace, "Cascadia Mono", Consolas, monospace;
+    padding: var(--sp-4) var(--sp-10) var(--sp-4) var(--sp-8);
+    font: var(--fs-caption)/1.35 ui-monospace, "Cascadia Mono", Consolas, monospace;
     color: var(--ink2);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    border-radius: 999px;
+    border-radius: var(--r-pill);
     border: 1px solid var(--line);
-    background: rgba(255, 255, 255, 0.04);
+    background: var(--surface-1);
     cursor: pointer;
 }
 
@@ -373,7 +373,7 @@
     flex: 0 0 auto;
     width: 7px;
     height: 9px;
-    border-radius: 2px;
+    border-radius: var(--r-xs);
     border: 1.5px solid var(--a1);
 }
 
@@ -389,15 +389,15 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: var(--sp-10);
     width: 100%;
     min-width: 0;
-    padding: 8px 12px;
+    padding: var(--sp-8) var(--sp-12);
     text-align: left;
     color: var(--ink);
-    border-radius: 12px;
+    border-radius: var(--r-lg);
     border: 1px solid var(--line);
-    background: rgba(255, 255, 255, 0.04);
+    background: var(--surface-1);
     cursor: pointer;
 }
 
@@ -410,7 +410,7 @@
 .file-path {
     flex: 1;
     min-width: 0;
-    font: 12.5px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace;
+    font: var(--fs-label)/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -418,7 +418,7 @@
 
 .file-size {
     flex: 0 0 auto;
-    font-size: 12px;
+    font-size: var(--fs-caption);
     color: var(--muted);
     font-variant-numeric: tabular-nums;
 }
@@ -429,20 +429,20 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: var(--sp-10);
 }
 
 .project-view-head {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: var(--sp-10);
     min-width: 0;
 }
 
 .project-view-name {
     flex: 1;
     min-width: 0;
-    font: 650 13px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace;
+    font: 650 var(--fs-label)/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -452,35 +452,35 @@
     flex: 1;
     min-height: 90px;
     margin: 0;
-    padding: 12px 14px;
-    font: 12.5px/1.55 ui-monospace, "Cascadia Mono", Consolas, monospace;
+    padding: var(--sp-12) var(--sp-14);
+    font: var(--fs-label)/1.55 ui-monospace, "Cascadia Mono", Consolas, monospace;
     tab-size: 4;
     color: var(--ink);
     white-space: pre-wrap;
     overflow: auto;
     overflow-wrap: anywhere;
-    border-radius: 14px;
+    border-radius: var(--r-lg);
     border: 1px solid var(--line);
-    background: rgba(5, 4, 12, 0.6);
+    background: var(--scrim);
 }
 
 .project-view-note {
     margin: 0;
-    padding: 18px 8px;
+    padding: var(--sp-18) var(--sp-8);
     text-align: center;
-    font-size: 13.5px;
+    font-size: var(--fs-small);
     color: var(--muted);
     overflow-wrap: anywhere;
 }
 
 .project-view-note.err {
-    color: #ffb3c4;
+    color: var(--danger-ink);
 }
 
 .project-view-foot {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--sp-8);
 }
 
 .project-view-foot .muted {
@@ -495,14 +495,14 @@
 }
 
 .msg.teammate.live[data-status="failed"] .reply-body {
-    border-left-color: rgba(255, 111, 142, 0.5);
+    border-left-color: var(--danger-line);
 }
 
 .mate-state {
     display: flex;
     align-items: center;
-    gap: 7px;
-    font-size: 13px;
+    gap: var(--sp-8);
+    font-size: var(--fs-label);
     line-height: 1.4;
     overflow-wrap: anywhere;
 }

@@ -797,10 +797,10 @@ node tests/ui_probe.js
 
 The first builds Aether, then runs the C++ tests, the Node tests and the API tests. It also builds a second
 copy numbered 99.0.0 (`build-new\`), which the update tests install over a copy of the first one. To run
-only the Node tests, use this command (all eighteen files):
+only the Node tests, use this command (all twenty files):
 
 ```powershell
-node --test tests/test_markdown.js tests/test_icons.js tests/test_page.js tests/test_work.js tests/test_sounds.js tests/test_orb.js tests/test_effects.js tests/test_teams.js tests/test_research.js tests/test_voice.js tests/test_companions.js tests/test_memory.js tests/test_agent.js tests/test_demos.js tests/test_share.js tests/test_skills.js tests/test_routines.js tests/test_prompts.js tests/test_jobs.js
+node --test tests/test_markdown.js tests/test_icons.js tests/test_page.js tests/test_work.js tests/test_sounds.js tests/test_orb.js tests/test_effects.js tests/test_teams.js tests/test_research.js tests/test_voice.js tests/test_companions.js tests/test_memory.js tests/test_agent.js tests/test_demos.js tests/test_share.js tests/test_skills.js tests/test_routines.js tests/test_prompts.js tests/test_jobs.js tests/test_design.js
 ```
 
 The second command drives the real window off-screen against the stand-ins, checks every screen and state
@@ -845,6 +845,27 @@ You do not need these. The tests use them to point Aether at stand-ins.
 | `AETHER_UPDATE_BASE` | Address to use instead of GitHub for updates (with `--serve`, this also turns updates on) |
 | `AETHER_UPDATE_AUTO=1` | With `--serve`, check for updates by itself |
 
+## The look
+
+Every screen is drawn from one set of named values at the top of `web/styles.css` (`:root`). A style sheet does not
+write a raw number where a value has a name:
+
+| Group | Names | What they are |
+|:--|:--|:--|
+| Colour | `--bg`, `--ink`, `--muted`, `--panel`, `--surface-1` to `--surface-3`, `--green`, `--amber`, `--danger` (and their `-fill` and `-line` shades) | The night surface, the ink on it, and the three status colours. A bot's own colour is `--a1` and `--a2` |
+| Space | `--sp-2` to `--sp-48` | A 2 px grid for padding, margins and gaps |
+| Corners | `--r-xs` to `--r-3xl`, `--r-pill` | Eight corner sizes |
+| Type | `--fs-nano` (10 px) to `--fs-display` (36 px) | Eleven text sizes |
+| Depth | `--drop-1` to `--drop-4`, `--hi-1` to `--hi-3`, `--focus-ring` | Shadows, the lit top edge of a raised thing, and the ring around a focused control |
+| Motion | `--dur-1` to `--dur-5` (120 to 700 ms), `--ease`, `--spring` | How long a change takes, and its curve |
+| Layers | `--z-bg` to `--z-tip` | What sits in front of what, from the page to a tooltip |
+
+With "reduce motion" on in Windows, every animation and transition stops. `tests/test_design.js` reads the three
+style sheets and fails when a rule writes a raw radius, text size, gap, layer number, duration or colour, when a
+variable is used but never defined, when an animation is defined twice, or when a window width is used that is not one
+of the few Aether designs for. It also checks that the scales above keep their steps, and that each of those rules can
+catch a bad sample.
+
 ## Layout
 
 | Folder | What is in it |
@@ -854,7 +875,7 @@ You do not need these. The tests use them to point Aether at stand-ins.
 | `presets/` | Lightning's instructions, which a bot builds on when its **Build on Lightning** switch is on |
 | `res/`, `tools/` | The app icon (`aether.ico`, drawn by `tools/make_icon.py` from the numbers in `tools/logo_svg.py`) and Windows resources |
 | `third_party/` | Microsoft's WebView2 loader and its licence |
-| `tests/` | The C++ tests (`cpp/`), the API tests (`test_api.py`), the Node tests (`test_*.js`), the screen check (`ui_probe.js`, with `speech_stub.js`, a speech engine that says nothing aloud and keeps a list of what it was asked to say), and stand-ins for Claude, Ollama and GitHub |
+| `tests/` | The C++ tests (`cpp/`), the API tests (`test_api.py`), the Node tests (`test_*.js`, among them `test_design.js` for the look), the screen check (`ui_probe.js`, with `speech_stub.js`, a speech engine that says nothing aloud and keeps a list of what it was asked to say), and stand-ins for Claude, Ollama and GitHub |
 | `docs/` | The pictures in this file |
 | `.github/` | The release workflow |
 

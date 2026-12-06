@@ -285,6 +285,13 @@ async function launch(data, env, size) {
 
 // How many times a page had to be loaded again, over the whole run (the last line of the report says so).
 let pageReloads = 0;
+// A load that is thrown away and done again takes its own errors with it (a file the server never sent, for one): they
+// belong to the load nobody uses, and every "no errors" check after it would repeat them. They are printed in the NOTE
+// line, so nothing a slow start did goes unseen.
+function droppedErrors(page, marked) {
+  const dropped = page.errors.splice(marked);
+  return dropped.length ? ' (it reported: ' + dropped.map((e) => String(e).slice(0, 160)).join(' | ') + ')' : '';
+}
 
 async function launchInBrowser(data, env, width, height) {
   const runFile = path.join(data, 'run.json');
@@ -312,6 +319,7 @@ async function launchInBrowser(data, env, width, height) {
     // started for its files and never got two of them. A page that is not ready after 12 s is loaded again, up to 3
     // times in all, and every reload is printed, so a slow start never passes as a quiet one.
     for (let attempt = 1; ; attempt++) {
+      const marked = app.page.errors.length;
       await app.page.send('Page.navigate', { url });
       try {
         await app.page.waitFor('document.readyState === "complete" && !!document.querySelector("#rail")', attempt < 3 ? 12000 : 30000);
@@ -319,7 +327,7 @@ async function launchInBrowser(data, env, width, height) {
       } catch (err) {
         if (attempt >= 3) throw err;
         pageReloads++;
-        console.log('NOTE the page was not ready after 12 s; loading it again (load ' + (attempt + 1) + ' of 3)');
+        console.log('NOTE the page was not ready after 12 s' + droppedErrors(app.page, marked) + '; loading it again (load ' + (attempt + 1) + ' of 3)');
       }
     }
     return app;
@@ -356,6 +364,7 @@ async function stop(app) {
 // stays, and what lives only in the page goes. A page that is not ready after 12 s is loaded again, like the first load.
 async function reload(page) {
   for (let attempt = 1; ; attempt++) {
+    const marked = page.errors.length;
     await page.eval('window.__before_reload = true');
     await page.send('Page.reload');
     try {
@@ -365,7 +374,7 @@ async function reload(page) {
     } catch (err) {
       if (attempt >= 3) throw err;
       pageReloads++;
-      console.log('NOTE the page was not ready after 12 s; loading it again (load ' + (attempt + 1) + ' of 3)');
+      console.log('NOTE the page was not ready after 12 s' + droppedErrors(page, marked) + '; loading it again (load ' + (attempt + 1) + ' of 3)');
     }
   }
 }
@@ -441,6 +450,19 @@ const headerSpots = `(() => {
   return { notch: [Math.round(slot.left), Math.round(slot.right)],
     leftEnds: Math.round(Math.max(...left.map((b) => b.right))), rightStarts: Math.round(Math.min(...right.map((b) => b.left))) };
 })()`;
+// Where the two drawers sit between the top bar and the text box. A drawer is drawn in the space between them, so it never
+// covers the bar's buttons or the box the next message is typed in. Each drawer is [top, bottom].
+const drawerSpots = `(() => {
+  const box = (e) => e.getBoundingClientRect();
+  const wrap = document.querySelector('.composer-wrap');
+  const out = { barBottom: Math.round(box(document.querySelector('.topbar')).bottom), composerTop: Math.round(wrap.offsetHeight ? box(wrap).top : innerHeight) };
+  for (const id of ['todo-panel', 'project-panel']) {
+    const r = box(document.getElementById(id));
+    out[id] = [Math.round(r.top), Math.round(r.bottom)];
+  }
+  return out;
+})()`;
+const drawerFits = (spots, id) => spots[id][0] >= spots.barBottom && spots[id][1] <= spots.composerTop;
 // The fifteen bot icons, in the order of the picker (config::kBotIcons), and the names the picker gives them.
 const ICON_IDS = ['bolt', 'spark', 'robot', 'book', 'pencil', 'code', 'rocket', 'bulb', 'flask', 'maths', 'music', 'palette', 'game', 'globe', 'paw'];
 const ICON_NAMES = ['Bolt', 'Spark', 'Robot', 'Book', 'Pencil', 'Code', 'Rocket', 'Idea', 'Science', 'Maths', 'Music', 'Art', 'Games', 'World', 'Animals'];
@@ -966,6 +988,26 @@ async function main() {
     check('on a Claude model again, the pills are back as they were saved', await page.eval(pills) === 'true/false true/false' &&
       await page.eval(textOf('#modeNote') + ' === ""'), await page.eval(pills));
 
+    // A bot's name can be 40 letters long. The text box names the bot in its placeholder, so a long name is cut to 28
+    // letters and the placeholder stays on one line: the box is as tall as it is for a short name.
+    const LONG_NAME = 'The Extraordinarily Long Named Assistant';
+    const longBot = await post('/api/bots', { name: LONG_NAME, instructions: 'Be brief.' });
+    check('a bot with a name of 40 letters is made for this check', !!longBot.id && longBot.name === LONG_NAME && LONG_NAME.length === 40, longBot);
+    await reload(page);
+    await watchSends();
+    const shortBox = await page.eval($('#input') + '.offsetHeight');
+    await page.eval('[...document.querySelectorAll("#bot-list .bot-btn")].find((b) => b.dataset.botId === ' + JSON.stringify(longBot.id) + ').click()');
+    await page.waitFor(textOf('#panel-name') + ' === ' + JSON.stringify(LONG_NAME));
+    check('the text box names a bot with a long name by its first 25 letters and dots', await page.eval(
+      $('#input') + '.placeholder === "Message The Extraordinarily Long ..."'), await page.eval($('#input') + '.placeholder'));
+    check('the placeholder keeps to one line, and the box is as tall as for a short name', await page.eval(
+      'getComputedStyle(' + $('#input') + ', "::placeholder").whiteSpace === "nowrap" && ' + $('#input') + '.offsetHeight === ' + shortBox),
+    await page.eval($('#input') + '.offsetHeight'));
+    const goneLong = await post('/api/bots/' + longBot.id + '/delete', {});
+    check('the bot made for this check is deleted again', goneLong.ok === true, goneLong);
+    await reload(page);
+    await watchSends();
+
     // A bot that answers through the Console cannot either. The page only learns of a new bot when it loads, so it loads again.
     const consoleBot = await post('/api/bots', { name: 'Console probe', instructions: 'Do the work.',
       consoleAgent: { on: true, agentId: 'agent_011CZxLightning', environmentId: 'env_011CZxCloud', agentName: 'Lightning' } });
@@ -1076,6 +1118,30 @@ async function main() {
       'getComputedStyle(' + $('#thread') + ').marginRight === "0px"'));
     await page.layout('to-do panel');
     await page.shot('08-todo-panel');
+    const todoSpots = await page.eval(drawerSpots);
+    check('the to-do drawer sits between the top bar and the text box, so it covers neither', drawerFits(todoSpots, 'todo-panel'), todoSpots);
+    check('the page keeps the height of the bar and of the text box for the drawers', await page.eval(
+      '(() => { const m = ' + $('.main') + '.style; return parseInt(m.getPropertyValue("--bar-h")) >= 40 && parseInt(m.getPropertyValue("--composer-h")) >= 40; })()'));
+    // A text box that grows with what is typed takes room from the drawer, which stays above it.
+    await page.eval('(() => { const box = ' + $('#input') + '; box.value = "one\\ntwo\\nthree\\nfour\\nfive\\nsix\\nseven"; box.dispatchEvent(new Event("input", { bubbles: true })); })()');
+    await sleep(500);
+    const grownSpots = await page.eval(drawerSpots);
+    check('a text box that grows with what is typed pushes the drawer up, not under it',
+      drawerFits(grownSpots, 'todo-panel') && grownSpots.composerTop < todoSpots.composerTop && grownSpots['todo-panel'][1] < todoSpots['todo-panel'][1], grownSpots);
+    await page.eval('(() => { const box = ' + $('#input') + '; box.value = ""; box.dispatchEvent(new Event("input", { bubbles: true })); })()');
+    await sleep(400);
+    // In a window too short for a drawer between the bar and the box, the drawer keeps a height where all its parts
+    // show, and its list scrolls, fading at the edge that has more tasks behind it.
+    await page.size(1280, 520);
+    await sleep(800);
+    const squeezed = await page.eval('(() => { const box = ' + $('#todo-list') + '; const panel = ' + $('#todo-panel') + '.getBoundingClientRect(); ' +
+      'const low = Math.max(' + $('#todo-form') + '.getBoundingClientRect().bottom, ' + $('#todo-clear-all') + '.getBoundingClientRect().bottom); ' +
+      'return { fade: box.dataset.fade, room: box.scrollHeight - box.clientHeight, panel: Math.round(panel.height), partsInside: low <= panel.bottom + 1 }; })()');
+    check('in a short window the drawer keeps its parts inside, and its list fades where more tasks wait',
+      squeezed.panel >= 260 && squeezed.partsInside && squeezed.room > 2 && squeezed.fade === 'bottom', squeezed);
+    await page.size(1280, 820);
+    await sleep(800);
+    check('with room for every task the list does not fade', await page.eval($('#todo-list') + '.dataset.fade === "none"'));
     // The notch must not sit on a button or the title at any window width (the to-do notch is one of the widest).
     for (const width of [1920, 1500, 1340, 1300, 1240, 1180, 1170, 1150, 1102, 1101, 1100, 1000, 780, 440]) {
       await page.size(width, 800);
@@ -1083,8 +1149,21 @@ async function main() {
       const spots = await page.eval(headerSpots);
       check('header at ' + width + ' wide: the notch covers nothing', spots.leftEnds <= spots.notch[0] && spots.notch[1] <= spots.rightStarts, spots);
     }
+    // The bots in the rail scroll when the window is too short for all of them, and fade at the edge that has more behind.
+    await page.size(1280, 300);
+    await sleep(800);
+    const railBox = '(() => { const box = ' + $('#bot-list') + '; return { fade: box.dataset.fade, room: box.scrollHeight - box.clientHeight, top: Math.round(box.scrollTop) }; })()';
+    const railShort = await page.eval(railBox);
+    check('a rail too short for its bots fades at the bottom', railShort.room > 2 && railShort.fade === 'bottom', railShort);
+    await page.eval($('#bot-list') + '.scrollTop = 1000');
+    await sleep(500);
+    const railEnd = await page.eval(railBox);
+    check('scrolled to the end, the rail fades at the top instead', railEnd.top > 0 && railEnd.fade === 'top', railEnd);
     await page.size(1280, 820);
-    await sleep(600);
+    await sleep(800);
+    const railFull = await page.eval(railBox);
+    check('with room for every bot the rail does not fade', railFull.fade === 'none', railFull);
+    await sleep(100);
     const chatId = (await get('/api/chats')).chats[0].id;
     // The page shows a change at once and saves it a moment later, so the saved list is read until it matches (4 s at most).
     const waitSaved = async (ok) => {
@@ -1133,6 +1212,17 @@ async function main() {
     check('its button opens the list and closes the notch', await page.eval(
       $('#todo-panel') + '.getAttribute("aria-hidden") === "false" && ' + $('#notch') + '.dataset.open === "false"'));
     await page.escape();
+    await sleep(400);
+    // The notch's card and the drawer would both sit at the top right: opening the list from the bar folds an open
+    // notch up. (The button is activated directly, as the keyboard does, since the open card may be over it.)
+    await page.click('#notch-bar');
+    check('the notch is open again for the next check', await page.eval($('#notch') + '.dataset.open === "true"'));
+    await page.click('#btn-todo');
+    await sleep(400);
+    check('opening the to-do list from the bar folds an open notch up', await page.eval(
+      $('#todo-panel') + '.getAttribute("aria-hidden") === "false" && ' + $('#notch') + '.dataset.open === "false"'));
+    await page.escape();
+    await sleep(400);
 
     // ---- a task that waits for you: the bot marks it [!], goes on with the rest and says what it needs
     await page.click('#new-chat');
@@ -2905,8 +2995,33 @@ async function main() {
       await page.size(420, 760);
       await sleep(400);
       await page.layout('420 wide routines');
+      // On a phone a routine keeps the whole width for its words, with its buttons under them, and the Settings tabs
+      // make an even grid (four to a row, the last row may be shorter) with no word cut off.
+      const phoneRoutines = await page.eval(`(() => {
+        const row = document.querySelector('#routine-list .routine-row');
+        const words = row.querySelector('.routine-words').getBoundingClientRect();
+        const buttons = row.querySelector('.routine-buttons').getBoundingClientRect();
+        const card = document.querySelector('#settings .modal-card').getBoundingClientRect();
+        const tabs = [...document.querySelectorAll('#settings .tabs .tab')].filter((t) => t.getBoundingClientRect().width);
+        const tops = [...new Set(tabs.map((t) => Math.round(t.getBoundingClientRect().top)))];
+        return { words: Math.round(words.width), card: Math.round(card.width), below: buttons.top >= words.bottom - 1,
+          perRow: tops.map((top) => tabs.filter((t) => Math.round(t.getBoundingClientRect().top) === top).length),
+          cut: tabs.filter((t) => t.scrollWidth > t.clientWidth + 1).map((t) => t.textContent.trim()) };
+      })()`);
+      check('on a phone a routine keeps most of the card for its words, with the buttons under them',
+        phoneRoutines.words >= phoneRoutines.card * 0.75 && phoneRoutines.below, phoneRoutines);
+      check('on a phone the Settings tabs make a grid of four to a row, and no tab is cut off',
+        phoneRoutines.perRow.length >= 2 && phoneRoutines.perRow[0] === 4 && Math.max(...phoneRoutines.perRow) === 4 && phoneRoutines.cut.length === 0, phoneRoutines);
       await page.size(1280, 820);
       await sleep(400);
+      const deskRoutines = await page.eval(`(() => {
+        const row = document.querySelector('#routine-list .routine-row');
+        const words = row.querySelector('.routine-words').getBoundingClientRect();
+        const buttons = row.querySelector('.routine-buttons').getBoundingClientRect();
+        const tabs = [...document.querySelectorAll('#settings .tabs .tab')].filter((t) => t.getBoundingClientRect().width);
+        return { besideWords: buttons.left >= words.right - 1, oneRow: new Set(tabs.map((t) => Math.round(t.getBoundingClientRect().top))).size === 1 };
+      })()`);
+      check('on a desktop window the buttons sit beside the words, and the tabs are in one row', deskRoutines.besideWords && deskRoutines.oneRow, deskRoutines);
 
       // ---- Delete asks first; Cancel keeps it; Delete takes it out of the list
       const stretchId = await idOf('Stretch break');
@@ -2963,6 +3078,32 @@ async function main() {
     await page.layout('settings, updates');
     await page.shot('14-updates');
     await page.escape();
+
+    // ---- Settings holds its top edge: the tab row stays where it is while the tabs change height, and in a short
+    // window the card stays inside it, with its Done button
+    {
+      await page.click('#btn-settings');
+      await page.waitFor('!' + $('#settings') + '.hidden');
+      const rowTops = [];
+      for (const tab of ['claude', 'local', 'tools', 'console', 'sound', 'skills', 'routines', 'updates']) {
+        await page.click('#tab-' + tab);
+        await sleep(250);
+        // measured from the card's own top edge, so the card's entrance motion does not count
+        rowTops.push(await page.eval('Math.round(' + $('#settings .tabs') + '.getBoundingClientRect().top - ' +
+          $('#settings .modal-card') + '.getBoundingClientRect().top)'));
+      }
+      check('the Settings tab row stays at the same height on every tab', new Set(rowTops).size === 1, rowTops);
+      await page.size(1280, 480);
+      await sleep(600);
+      const squeezedCard = await page.eval('(() => { const r = ' + $('#settings .modal-card') + '.getBoundingClientRect(); const foot = ' +
+        $('#settings .modal-foot') + '.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), footBottom: Math.round(foot.bottom), height: innerHeight }; })()');
+      check('in a short window the Settings card stays inside it, with its Done button',
+        squeezedCard.top >= 0 && squeezedCard.bottom <= squeezedCard.height && squeezedCard.footBottom <= squeezedCard.height, squeezedCard);
+      await page.shot('settings-short');
+      await page.size(1280, 820);
+      await sleep(400);
+      await page.escape();
+    }
 
     // ---- Bot tools in Settings: saved values load, the switches decide what can change, and a time limit of 4
     // is caught on the page before anything is sent
@@ -4155,8 +4296,24 @@ async function main() {
       for (const width of [640, 480, 420]) {
         await page.size(width, 760);
         await sleep(400);
+        if (chatId === secondId) {
+          // The team chat's bar is the busiest: a longer name, the Project button, and the notch between them. The
+          // avatar and the buttons stay clear of the notch, and its open card stays inside the window.
+          const header = await page.eval(headerSpots);
+          check('at ' + width + ' wide, in a team chat, the avatar and the buttons stay clear of the notch', header.leftEnds <= header.notch[0] && header.notch[1] <= header.rightStarts, header);
+          await page.click('#notch-bar');
+          await sleep(800);
+          const card = await page.eval('(() => { const r = ' + $('#notch') + '.getBoundingClientRect(); return { open: ' + $('#notch') +
+            '.dataset.open, left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), width: innerWidth }; })()');
+          check('at ' + width + ' wide the open notch card is wholly inside the window', card.open === 'true' && card.left >= 0 && card.right <= card.width && card.top >= 0, card);
+          await page.shot('notch-open-' + width);
+          await page.escape();
+          await sleep(500);
+        }
         await openDrawer();
         await sleep(300);
+        const barSpots = await page.eval(drawerSpots);
+        check('at ' + width + ' wide the drawer sits between the top bar and the text box', drawerFits(barSpots, 'project-panel'), barSpots);
         const fit = await page.eval(`(() => {
           const panel = ${PANEL}.getBoundingClientRect();
           const root = document.documentElement;
@@ -4231,6 +4388,53 @@ async function main() {
     await page.waitFor(count('#bot-list .bot-btn') + ' === 2');
     check('Ada is deleted, and the rail is back to two bots', (await get('/api/state')).bots.length === 2);
     check('no errors in the team steps', page.errors.length === 0, page.errors);
+
+    // ---- a start-up that fails: the page says so in words, and Try again gets the person on. The server
+    // is not stopped for this: the page's own requests are refused, the way a program that is not answering would.
+    {
+      const marked = page.errors.length;
+      const blockedLoad = async (patterns, ready) => {
+        await page.send('Network.setBlockedURLs', { urls: patterns });
+        await page.eval('window.__before_reload = true');
+        await page.send('Page.reload');
+        await page.waitFor('!window.__before_reload && document.readyState === "complete" && ' + ready, 20000);
+        await sleep(300);
+      };
+      await page.send('Network.enable');
+      await blockedLoad(['*/api/state*'], '!' + $('#boot') + '.hidden');
+      check('a start-up that fails says so in words and offers Try again, with the keyboard on it', await page.eval(
+        textOf('#boot-title') + ' === "Aether could not start" && ' + textOf('#boot-msg') + ' === "Cannot reach Aether on this PC. Is it still running?" && ' +
+        textOf('#boot-retry') + ' === "Try again" && document.activeElement === ' + $('#boot-retry')),
+      await page.eval(textOf('#boot-title') + ' + "|" + ' + textOf('#boot-msg')));
+      await page.shot('boot-failed');
+      await page.escape();
+      check('Escape leaves the dialog open: it has one way on, Try again', await page.eval('!' + $('#boot') + '.hidden'));
+      await page.click('#boot-retry'); // still refused: it fails again, and the button is ready for another go
+      await page.waitFor(textOf('#boot-retry') + ' === "Try again" && !' + $('#boot-retry') + '.disabled', 8000);
+      check('Try again while it still fails keeps the dialog, with the button ready again', await page.eval('!' + $('#boot') + '.hidden'));
+      await page.send('Network.setBlockedURLs', { urls: [] });
+      await page.click('#boot-retry');
+      await page.waitFor($('#boot') + '.hidden && ' + count('#bot-list .bot-btn') + ' === 2', 12000);
+      check('Try again, once it can, loads the bots and the chat and takes the dialog away', await page.eval(
+        count('#bot-list .bot-btn') + ' === 2 && ' + count('#chat-list .chat-item') + ' > 0 && ' + $('#panel-name') + '.textContent !== ""'));
+      // Only the last chat fails to open: no dialog, the bots are on the rail, and the page of the chat says so with its own
+      // Try again. The person may also just click another bot.
+      await blockedLoad(['*/api/chats/*'], count('#thread .error-box') + ' === 1');
+      check('when only the last chat does not open, its page says so and offers Try again, with the bots on the rail', await page.eval(
+        $('#boot') + '.hidden && ' + count('#bot-list .bot-btn') + ' === 2 && ' +
+        textOf('#thread .error-box') + '.indexOf("This chat did not open.") !== -1 && ' +
+        textOf('#thread .act') + ' === "Try again"'), await page.eval(textOf('#thread .error-box')));
+      await page.shot('boot-chat-failed');
+      await page.send('Network.setBlockedURLs', { urls: [] });
+      await page.click('#thread .act');
+      await page.waitFor(count('#thread .error-box') + ' === 0 && ' + count('#thread .msg') + ' > 0', 12000);
+      check('Try again, once it can, opens the chat', await page.eval(count('#thread .msg') + ' > 0 && ' + $('#boot') + '.hidden'));
+      await page.send('Network.disable');
+      const refused = page.errors.splice(marked);
+      check('the refused requests were the only errors, and no script failed', refused.every((e) => /Failed to load resource|net::ERR_/.test(String(e))), refused);
+      await reload(page);
+      check('a page loaded after that starts as usual, with no dialog', await page.eval($('#boot') + '.hidden && ' + count('#bot-list .bot-btn') + ' === 2'));
+    }
 
     // ---- an update that works: the notch shows the download, then "ready"; the pill and Settings offer the restart
     if (NEW_EXE) {

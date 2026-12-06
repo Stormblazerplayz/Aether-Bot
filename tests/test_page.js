@@ -33,6 +33,8 @@ const CONTRACT_IDS = [
   // a bot's words: the role, how much it decides alone, the box, its line, Reset to default and the meter
   'bot-prompt', 'bot-prompt-title', 'bot-role', 'bot-role-blurb', 'bot-autonomy', 'bot-autonomy-title', 'bot-autonomy-stops',
   'bot-instructions', 'bot-instructions-hint', 'bot-instructions-meter', 'bot-restore',
+  // the start-up dialog: shown when the first look at Aether fails, with Try again (its heading names the dialog for a reader)
+  'boot', 'boot-title', 'boot-msg', 'boot-retry',
 ];
 
 // The team rail and the team editor. Each id appears once in web/index.html. The script reads each one except the
@@ -365,7 +367,7 @@ test('markup contract: each id appears exactly once in web/index.html', () => {
 // Test 1 still checks that each of them appears once.
 const MARKUP_ONLY_IDS = [
   'soundSettings', 'consoleSettings', 'botConsoleNote', 'bot-starters-hint', 'bot-memory-title', 'bot-memory-hint',
-  'bot-prompt', 'bot-prompt-title', 'bot-autonomy-title', 'bot-autonomy-stops',
+  'bot-prompt', 'bot-prompt-title', 'bot-autonomy-title', 'bot-autonomy-stops', 'boot-title',
 ];
 
 test('markup contract: web/app.js reads each id the script needs', () => {
