@@ -4134,7 +4134,7 @@ class LimitFallbackTests(unittest.TestCase):
         # The desktop is told, once.
         items = app.get("/api/notices?after=%d" % cursor)[1]["items"]
         self.assertEqual([(i["title"], i["text"], i["kind"]) for i in items],
-                         [("Carrying on on this PC", "Claude is too busy, so Qwen3 8B on this PC is answering for now.",
+                         [("Using this PC for now", "Claude is too busy, so Qwen3 8B on this PC is answering for now.",
                            "info")])
         status = app.get("/api/fallback")[1]
         self.assertEqual((status["cooling"], status["limit"]), (True, "rate"))
@@ -4267,7 +4267,7 @@ class LimitFallbackTests(unittest.TestCase):
         reply = app.chat(chat)["messages"][-1]
         self.assertEqual((reply["text"], reply["fellBack"]), ("Partial before the crash. ", {"model": "qwen3:8b", "why": "rate"}))
         items = app.get("/api/notices?after=%d" % cursor)[1]["items"]
-        self.assertEqual([i["title"] for i in items], ["Carrying on on this PC"])
+        self.assertEqual([i["title"] for i in items], ["Using this PC for now"])
         self.assertTrue(app.get("/api/fallback")[1]["cooling"])
 
     def test_a_model_on_this_pc_is_not_told_how_to_search(self):

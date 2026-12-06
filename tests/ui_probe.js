@@ -96,6 +96,9 @@ function startStandIn(script, args) {
 const $ = (selector) => 'document.querySelector(' + JSON.stringify(selector) + ')';
 const count = (selector) => 'document.querySelectorAll(' + JSON.stringify(selector) + ').length';
 const textOf = (selector) => $(selector) + '.textContent';
+// What the browser says to a question that reaches a page while that page is being loaded again (seen once in a full run,
+// in the step that blocks the page's requests and reloads it on purpose)
+const MOMENT_OF_LOADING = /^(Inspected target navigated or closed|Execution context was destroyed|Cannot find context with specified id)/;
 
 class Page {
   constructor(socket) {
@@ -157,9 +160,12 @@ class Page {
         lastError = '';
       } catch (err) {
         // The page can be between two renders, with the element that is waited for not there for a moment: that is "not yet".
-        // Any other error (the connection to the page is gone) is real.
-        if (!String(err && err.message).startsWith('in page: ')) throw err;
-        lastError = err.message;
+        // So is a question that reached the page at the very moment it was loaded again (the browser answers it with
+        // MOMENT_OF_LOADING, and it is asked again on the page that comes). Any other error (the connection to the page is
+        // gone) is real. A browser that is really gone answers every try like that: the wait then runs out and says so.
+        const said = String(err && err.message);
+        if (!said.startsWith('in page: ') && !MOMENT_OF_LOADING.test(said)) throw err;
+        lastError = said;
       }
       await sleep(60);
     }
@@ -3892,12 +3898,19 @@ async function main() {
       await forgetDrafts();
       // The page's requests can be held back, the way a slow engine would hold them, and let go when the check is ready.
       // A page that loads again has its own fetch, so it is set up again after a reload.
+      // A request can also be made to fail the way an engine that does not answer would fail it: the next one that fits the
+      // rule is refused, and the one after it goes through.
       const installHold = () => page.eval(`(() => {
-        window.__hold = { rule: null, held: [] };
+        window.__hold = { rule: null, held: [], fail: null };
         const real = window.fetch.bind(window);
         window.fetch = (url, options) => {
           const rule = window.__hold.rule;
+          const fail = window.__hold.fail;
           const method = (options && options.method) || 'GET';
+          if (fail && fail.method === method && new RegExp(fail.pattern).test(String(url))) {
+            window.__hold.fail = null;
+            return Promise.reject(new TypeError('Failed to fetch'));
+          }
           if (rule && rule.method === method && new RegExp(rule.pattern).test(String(url))) {
             return new Promise((resolve) => window.__hold.held.push(() => resolve(real(url, options))));
           }
@@ -3906,6 +3919,7 @@ async function main() {
       })()`);
       await installHold();
       const holdNext = (method, pattern) => page.eval('window.__hold.rule = ' + JSON.stringify({ method, pattern }));
+      const failNext = (method, pattern) => page.eval('window.__hold.fail = ' + JSON.stringify({ method, pattern }));
       const heldNow = () => page.eval('window.__hold.held.length');
       const letGo = () => page.eval('(() => { window.__hold.rule = null; const held = window.__hold.held.splice(0); held.forEach((go) => go()); return held.length; })()');
       const putInBox = (words) => page.eval('(() => { const i = ' + $('#input') + '; i.focus(); i.value = ' + JSON.stringify(words) + '; i.dispatchEvent(new Event("input", { bubbles: true })); })()');
@@ -4123,6 +4137,29 @@ async function main() {
       await page.click('.bot-btn[data-bot-id="' + claudeBot.id + '"]');
       await page.waitFor('document.querySelector(".bot-btn.active").dataset.botId === ' + JSON.stringify(claudeBot.id), 4000).catch(() => {});
       check('and once it is made the page moves on again', (await page.eval('document.querySelector(".bot-btn.active").dataset.botId')) === claudeBot.id);
+      await showBot(lightning.id);
+
+      // The chat for the first message cannot be made (the engine does not answer): the person is told, the words stay in the
+      // box to be sent again, no chat is left behind, and the page is not left shut. This runs while the chat made above still
+      // exists, because choosing the bot again opens its newest chat.
+      const CANNOT_REACH = 'Cannot reach Aether on this PC. Is it still running?';
+      const WORDS_KEPT = 'Words for a chat that cannot be made';
+      await newPage();
+      await clearToasts();
+      const chatsBeforeFail = (await get('/api/chats')).chats.length;
+      await failNext('POST', '/api/chats$');
+      await page.type('#input', WORDS_KEPT);
+      await page.enter();
+      await page.waitFor('[...document.querySelectorAll("#toast .toast-text")].some((t) => t.textContent === ' + JSON.stringify(CANNOT_REACH) + ')', 4000).catch(() => {});
+      check('a chat that cannot be made says so, the words stay in the box and no chat is left behind', (await page.eval(
+        '[...document.querySelectorAll("#toast .toast-text")].map((t) => t.textContent)')).includes(CANNOT_REACH) &&
+        await boxHolds(WORDS_KEPT) && (await get('/api/chats')).chats.length === chatsBeforeFail, await page.eval($('#input') + '.value'));
+      await putInBox(''); // the words were only kept to be sent again: this page is left clean for what follows
+      await page.waitFor('!JSON.parse(localStorage.getItem(' + JSON.stringify(DRAFTS) + ') || "{}")["new:' + lightning.id + '"]', 3000).catch(() => {});
+      await clearToasts();
+      await page.click('.bot-btn[data-bot-id="' + claudeBot.id + '"]');
+      await page.waitFor('document.querySelector(".bot-btn.active").dataset.botId === ' + JSON.stringify(claudeBot.id), 4000).catch(() => {});
+      check('and the page is not left shut: another bot can be chosen', (await page.eval('document.querySelector(".bot-btn.active").dataset.botId')) === claudeBot.id);
       await showBot(lightning.id);
       await post('/api/chats/' + madeHere + '/delete', {});
       await clearToasts();

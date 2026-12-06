@@ -684,7 +684,7 @@ is not running, or no installed model fits this PC well.
   Ollama's servers, not on this PC, and a reply must not leave it.
 - It happens only before Claude has written a word of the reply, so a reply is never half one model and half
   the other. The reply gets a line above it, *Claude is too busy, so Qwen3 4B on this PC answered this
-  one.* (*Claude is out of credits* for a balance), and a notice, *Carrying on on this PC*, shows once for
+  one.* (*Claude is out of credits* for a balance), and a notice, *Using this PC for now*, shows once for
   each limit. Both come when the model on this PC writes its first word, not before.
 - If the model on this PC cannot write anything either (Ollama stopped, not enough memory, or it ends without
   a word), nothing was carried on: there is no line and no notice, Claude is asked again next time, and the
