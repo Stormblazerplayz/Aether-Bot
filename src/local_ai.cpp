@@ -464,6 +464,16 @@ bool LocalAi::engine_running() const {
     return code == 200;
 }
 
+// One entry of Ollama's model list. A cloud model says where it really runs (remote_host or remote_model), and its file
+// is only a few bytes long.
+static InstalledModel installed_from(const Json& m, std::string name) {
+    InstalledModel model;
+    model.name = std::move(name);
+    model.size = m.at("size").integer();
+    model.cloud = !m.get_str("remote_host").empty() || !m.get_str("remote_model").empty();
+    return model;
+}
+
 std::vector<InstalledModel> LocalAi::models_at(const std::string& path) const {
     std::vector<InstalledModel> out;
     int code = 0;
@@ -474,7 +484,7 @@ std::vector<InstalledModel> LocalAi::models_at(const std::string& path) const {
         std::string name = m.get_str("name");
         if (name.empty()) name = m.get_str("model");
         if (name.empty()) continue;
-        out.push_back({name, m.at("size").integer()});
+        out.push_back(installed_from(m, std::move(name)));
     }
     return out;
 }
@@ -488,7 +498,7 @@ std::optional<std::vector<InstalledModel>> LocalAi::installed() const {
     for (const Json& m : j.at("models").items()) {
         std::string name = m.get_str("name");
         if (name.empty()) name = m.get_str("model");
-        if (!name.empty()) out.push_back({name, m.at("size").integer()});
+        if (!name.empty()) out.push_back(installed_from(m, std::move(name)));
     }
     return out;
 }

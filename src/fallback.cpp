@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "config.h"
+#include "prompts.h"
 #include "util.h"
 
 namespace aether {
@@ -20,27 +21,85 @@ bool cannot_chat(const std::string& name) {
     return false;
 }
 
+// Ollama's cloud models are named so ("gpt-oss:120b-cloud", "glm-4.6:cloud"). The model list says so too (see
+// InstalledModel::cloud), which is checked as well, but a name is enough to know.
+bool cloud_name(const std::string& name) {
+    for (const char* tail : {"-cloud", ":cloud"}) {
+        const size_t n = std::char_traits<char>::length(tail);
+        if (name.size() >= n && find_ci(std::string_view(name).substr(name.size() - n), tail) == 0) return true;
+    }
+    return false;
+}
+
 struct Line {
     std::string role;
     std::string text;
 };
 
-// The words of one message: a plain text, or the text blocks of a list of blocks (images and the rest are left out).
+// Where a picture was, for a model that cannot see one: it is told, so it does not make up what the picture showed.
+const char kOnePicture[] = "[A picture was attached here. This model cannot see pictures, so it was left out.]";
+
+std::string pictures_note(size_t count) {
+    if (count == 1) return kOnePicture;
+    return "[" + std::to_string(count) + " pictures were attached here. This model cannot see pictures, so they were left out.]";
+}
+
+// What a local model is told in place of the web rules: it has no search, so it must say so and not pretend.
+const char kNoSearch[] =
+    "Web work: this reply has no web search. You are a model on this PC and cannot look anything up, open a page or "
+    "check a source. When an answer depends on news, prices, dates, versions or a link, say that you cannot check it "
+    "and answer from what you know, with how sure you are. Never write a link, a quote or a number you are not sure "
+    "of.";
+
+// The words of one message: a plain text, or the text blocks of a list of blocks. A picture is left out, and a note says
+// where it was (a message that held only a picture is then not empty, so the turn stays in the conversation).
 std::string words_of(const Json& content) {
     if (content.is_string()) return content.str();
-    std::string text;
+    size_t pictures = 0;
     for (const Json& block : content.items()) {
-        if (block.get_str("type") != "text") continue;
-        const std::string piece = block.get_str("text");
-        if (piece.empty()) continue;
+        if (block.get_str("type") == "image") ++pictures;
+    }
+    std::string text;
+    const auto add = [&text](const std::string& piece) {
+        if (piece.empty()) return;
         if (!text.empty()) text += "\n";
         text += piece;
+    };
+    bool noted = false;
+    for (const Json& block : content.items()) {
+        const std::string type = block.get_str("type");
+        if (type == "text") {
+            add(block.get_str("text"));
+        } else if (type == "image" && !noted) {
+            noted = true;  // one note for the pictures of a message, where the first of them was
+            add(pictures_note(pictures));
+        }
     }
     return text;
 }
 
-int64_t system_now_ms() {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
+// The system text for a model on this PC. A request that was made with Claude's search tool carries the web rules, which
+// tell the bot how to search, read and cite: they go, and the model is told there is no search.
+std::string system_for_local(const Json& request) {
+    std::string system = request.get_str("system");
+    bool searched = false;
+    for (const Json& tool : request.at("tools").items()) {
+        if (tool.get_str("type").rfind("web_search", 0) == 0) searched = true;
+    }
+    const std::string rules = web_instructions();
+    const size_t at = system.find(rules);
+    if (at != std::string::npos) {
+        system.replace(at, rules.size(), kNoSearch);
+    } else if (searched) {
+        if (!trim(system).empty()) system += "\n\n";
+        system += kNoSearch;
+    }
+    return system;
+}
+
+// A steady clock: it does not jump when the PC's clock is set, so Claude is left alone for the time it was meant to be.
+int64_t steady_now_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
         .count();
 }
 
@@ -52,7 +111,7 @@ std::optional<std::string> pick_fallback_model(const std::vector<InstalledModel>
     const InstalledModel* best = nullptr;
     double best_need = 0;
     for (const InstalledModel& model : installed) {
-        if (model.name.empty() || cannot_chat(model.name)) continue;
+        if (model.name.empty() || cannot_chat(model.name) || model.cloud || cloud_name(model.name)) continue;
         const CatalogModel* known = find_catalog_model(model.name);
         const double need = known ? known->need_gb : estimate_need_gb(model.size);
         if (total_gb <= 0 || fit_for(need, total_gb) != Fit::Great) continue;  // only one that is sure to fit
@@ -66,9 +125,9 @@ std::optional<std::string> pick_fallback_model(const std::vector<InstalledModel>
 }
 
 Json local_request(const Json& request, const std::string& tag) {
-    const std::string system = request.get_str("system");
-    // The history, as plain text. A message with nothing left (it held only an image) is dropped, and the turns that
-    // are now side by side with one speaker are joined, so the model sees a plain conversation.
+    const std::string system = system_for_local(request);
+    // The history, as plain text. A message with nothing left is dropped, and the turns that are now side by side with
+    // one speaker are joined, so the model sees a plain conversation.
     std::deque<Line> lines;
     for (const Json& message : request.at("messages").items()) {
         const std::string role = message.get_str("role");
@@ -112,12 +171,15 @@ Json local_request(const Json& request, const std::string& tag) {
     return out;
 }
 
-int64_t LimitWatch::now() const { return now_ ? now_() : system_now_ms(); }
+int64_t LimitWatch::now() const { return now_ ? now_() : steady_now_ms(); }
 
-void LimitWatch::trip(const std::string& kind) {
+bool LimitWatch::trip(const std::string& kind) {
     std::lock_guard<std::mutex> guard(lock_);
-    until_ = now() + kLimitCoolMs;
+    const int64_t at = now();
+    const bool first = !(until_ > 0 && at < until_);  // decided under the same lock that sets it, so only one is first
+    until_ = at + kLimitCoolMs;
     kind_ = kind;
+    return first;
 }
 
 bool LimitWatch::cooling() const {
@@ -136,17 +198,45 @@ void LimitWatch::clear() {
     kind_.clear();
 }
 
+std::string limit_words(const std::string& kind) {
+    return kind == "credits" ? "Claude is out of credits" : "Claude is too busy";
+}
+
 Streamer with_fallback(Streamer claude, FallbackHooks hooks) {
     return [claude = std::move(claude), hooks = std::move(hooks)](
                const std::string& key, const Json& request, const std::function<bool(const std::string&)>& on_text,
                const std::function<bool()>& cancelled, Usage& usage) -> std::optional<UpstreamError> {
-        const auto carry_on = [&](const std::string& tag, const std::string& kind) {
-            if (usage.on_fallback) usage.on_fallback(tag, kind);
-            return hooks.local(key, local_request(request, tag), on_text, cancelled, usage);
+        // The model on this PC writes the reply. Nothing is said about the switch until its first word arrives: the note
+        // on the reply, the notice on the desktop and the pause on Claude all wait for it. A model that fails before it
+        // has written anything has carried nothing on, so Claude is asked again next time, and the person is told both
+        // halves: that Claude said no, and why the model on this PC could not carry on. `trips` is true when Claude has
+        // just said no (the pause starts now) and false when it is already being left alone (the pause runs on).
+        const auto carry_on = [&](const std::string& tag, const std::string& kind, bool trips) -> std::optional<UpstreamError> {
+            bool switched = false;
+            const std::optional<UpstreamError> error = hooks.local(
+                key, local_request(request, tag),
+                [&](const std::string& piece) {
+                    if (!switched && !piece.empty()) {
+                        switched = true;
+                        const bool first = trips && (!hooks.watch || hooks.watch->trip(kind));
+                        if (first && hooks.announce) hooks.announce(tag, kind);
+                        if (usage.on_fallback) usage.on_fallback(tag, kind);
+                    }
+                    return on_text(piece);
+                },
+                cancelled, usage);
+            if (switched || !error) return error;
+            if (!trips && hooks.watch) hooks.watch->clear();  // Claude was being left alone for this model: ask it first next time
+            UpstreamError both = *error;  // the kind stays the local one, so the page can offer Local AI
+            both.message = limit_words(kind) + ", and the model on this PC could not carry on. " + error->message;
+            return both;
         };
-        // Claude said no a moment ago: the local model answers at once, unless it has gone away since.
-        if (hooks.watch && hooks.watch->cooling() && hooks.choose) {
-            if (const std::optional<std::string> tag = hooks.choose()) return carry_on(*tag, hooks.watch->kind());
+        // Claude said no a moment ago: the model on this PC answers at once, unless it has gone away since.
+        if (hooks.watch && hooks.watch->cooling() && hooks.choose && hooks.local) {
+            if (const std::optional<std::string> tag = hooks.choose()) {
+                const std::string kind = hooks.watch->kind();
+                return carry_on(*tag, kind.empty() ? std::string("rate") : kind, false);
+            }
         }
         bool wrote = false;
         const std::optional<UpstreamError> error = claude(
@@ -159,10 +249,7 @@ Streamer with_fallback(Streamer claude, FallbackHooks hooks) {
         if (!error || wrote || !is_usage_limit(*error) || cancelled() || !hooks.choose || !hooks.local) return error;
         const std::optional<std::string> tag = hooks.choose();
         if (!tag) return error;  // nothing to carry on with: the person sees what Claude said
-        const bool first = !hooks.watch || !hooks.watch->cooling();
-        if (hooks.watch) hooks.watch->trip(error->kind);
-        if (first && hooks.announce) hooks.announce(*tag, error->kind);
-        return carry_on(*tag, error->kind);
+        return carry_on(*tag, error->kind, true);
     };
 }
 

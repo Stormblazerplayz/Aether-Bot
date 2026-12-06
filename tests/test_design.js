@@ -14,6 +14,8 @@ const read = (name) => fs.readFileSync(path.join(WEB, name), 'utf8');
 
 // The widths a layout may change at. CSS cannot read a token inside a media query, so the list lives here.
 const BREAKPOINTS = [480, 520, 560, 640, 1100, 1101, 1320, 1340];
+// The same for @container, which asks how wide the top bar is rather than the window (the bar is the container).
+const CONTAINER_BREAKPOINTS = [720, 860];
 // A gap, a padding or a margin above this is a size of the layout (a drawer, a column), not part of the spacing scale.
 const SPACE_LIMIT = 48;
 // An animation this long or longer is an ambient loop and keeps its own length; one under 50 ms is a reset.
@@ -64,7 +66,7 @@ function parse(source) {
       if (depth === 0 && ch === '{') {
         const prelude = buf.trim().replace(/\s+/g, ' ');
         buf = '';
-        if (/^@(media|supports|layer)\b/.test(prelude)) {
+        if (/^@(media|supports|layer|container)\b/.test(prelude)) {
           body(context.concat(prelude));
         } else if (/^@keyframes\b/.test(prelude)) {
           rules.push({ kind: 'keyframes', name: prelude.split(' ')[1], selector: prelude, context, decls: [] });
@@ -166,8 +168,9 @@ function lint(sheets, jsNames) {
         keyframes.set(rule.name, file);
       }
       for (const context of rule.context) {
+        const allowed = /^@container\b/.test(context) ? CONTAINER_BREAKPOINTS : BREAKPOINTS;
         for (const m of context.matchAll(/\((min|max)-width:\s*(\d+)px\)/g)) {
-          if (!BREAKPOINTS.includes(Number(m[2]))) problems.push('breakpoint: ' + file + ': "' + context + '" is not one of ' + BREAKPOINTS.join(', '));
+          if (!allowed.includes(Number(m[2]))) problems.push('breakpoint: ' + file + ': "' + context + '" is not one of ' + allowed.join(', '));
         }
       }
 
@@ -314,6 +317,7 @@ const GOOD = `
        transition: transform var(--dur-2) var(--spring), color 0.01ms; animation: spin 1.2s linear infinite; }
   .b { border-radius: 50%; padding: calc(-1 * var(--sp-8)); font: var(--fs-label)/1.5 serif; margin: 0 100px; }
   @media (max-width: 640px) { .a { padding: 0; } }
+  @media (min-width: 1101px) { @container (max-width: 860px) { .a { padding: 0; } } }
 `;
 const BAD = [
   ['radius', '.x { border-radius: 12px; }'],
@@ -333,6 +337,9 @@ const BAD = [
   ['keyframes-twice', '@keyframes k { to { opacity: 1; } } @keyframes k { to { opacity: 0; } }'],
   ['keyframes-missing', '.x { animation: nothing 1.2s linear infinite; }'],
   ['breakpoint', '@media (max-width: 777px) { .x { padding: 0; } }'],
+  ['breakpoint', '@container (max-width: 777px) { .x { padding: 0; } }'],
+  ['breakpoint', '@container (max-width: 640px) { .x { padding: 0; } }'],
+  ['radius', '@media (min-width: 1101px) { @container (max-width: 860px) { .x { border-radius: 12px; } } }'],
 ];
 
 test('the lint passes a clean sheet', () => {
@@ -352,4 +359,12 @@ test('the reader keeps rules apart, even with quotes, brackets and nested at-rul
   assert.deepEqual(rules[0].context, ['@media (max-width: 640px)']);
   assert.deepEqual(rules[0].decls.map((d) => d.prop), ['content', 'background', 'padding']);
   assert.equal(rules[1].selector, '.c');
+});
+
+test('the reader follows a container query inside a media query, and what comes after it', () => {
+  const rules = parse('@media (min-width: 1101px) { @container (max-width: 860px) { .a { display: none } } .b { color: red } } .c { color: blue }');
+  assert.deepEqual(rules.map((r) => r.selector), ['.a', '.b', '.c']);
+  assert.deepEqual(rules[0].context, ['@media (min-width: 1101px)', '@container (max-width: 860px)']);
+  assert.deepEqual(rules[1].context, ['@media (min-width: 1101px)']);
+  assert.deepEqual(rules[2].context, []);
 });

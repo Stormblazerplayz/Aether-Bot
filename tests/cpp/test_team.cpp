@@ -273,7 +273,11 @@ static void test_team_store(const fs::path& root) {
 // teammate has none.
 static void test_team_texts() {
     CHECK(teammate_line("Lead", "Team") ==
-          "You answer for Lead in the team Team. Give your part of the work only, in plain words.");
+          "You answer for Lead in the team Team. Give your part of the work only, in plain words. You answer once, and "
+          "the person is not in this conversation, so you cannot ask them anything. Where a rule above says to ask, "
+          "check in or confirm a plan, do not wait: choose the sensible option and say what you chose in one line. If "
+          "you cannot go on without something, or a step needs the person's yes, say so in your answer, because Lead "
+          "reads it and can ask.");
     CHECK(handoff_message("Lead", "Check the sums") == "Lead hands you this task:\n\nCheck the sums");
 
     const std::string block =

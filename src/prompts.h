@@ -10,7 +10,8 @@
 //
 // Autonomy. Every bot also has an autonomy level: "ask" (Ask often), "balanced" (Big stuff only, the default) or
 // "full". It decides when the bot stops to ask. Three stops are on at every level and cannot be switched off from
-// here: spending money, deleting or overwriting what belongs to the person, and sending anything as the person. The
+// here: spending money, deleting or overwriting what belongs to the person, and sending anything as the person. At a
+// stop the bot asks first, naming the step, and goes ahead only when the person already asked for that exact step. The
 // rules for the level are sent with every chat, after the bot's own words, so a bot written by hand has them too.
 #pragma once
 
@@ -69,6 +70,12 @@ std::string autonomy_of(const Json& bot);  // autonomy_for with the bot's "auton
 
 // The rules for the bot's level. Begins with "Autonomy:" and ends with the three stops that hold at every level.
 std::string autonomy_instructions(const Json& bot);
+
+// A bot's instructions as the Claude Console agent is told them. The core says a bot has only the tools Aether lists for
+// it, which is true in Aether and false for the agent: it works in its own environment, with the tools that gives it. So
+// that one line says so instead, and every other word is the same. Words without the line (the person's own) are kept as
+// they are.
+std::string console_instructions(std::string_view instructions);
 
 // ---- web work
 

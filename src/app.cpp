@@ -1343,8 +1343,8 @@ FallbackHooks App::fallback_hooks() {
     hooks.announce = [this](const std::string& tag, const std::string& kind) {
         const CatalogModel* known = find_catalog_model(tag);
         const std::string name = known ? known->label : tag;
-        const std::string why = kind == "credits" ? "Claude is out of credits" : "Claude is too busy";
-        notifier_.notify("Carrying on on this PC", why + ", so " + name + " on this PC is answering for now.", "info");
+        notifier_.notify("Carrying on on this PC",
+                         limit_words(kind) + ", so " + name + " on this PC is answering for now.", "info");
     };
     hooks.watch = &limit_watch_;
     return hooks;

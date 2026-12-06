@@ -890,7 +890,7 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
         std::string rules = proactive_instructions(*bot);
         add_part(rules, autonomy_instructions(*bot));
         console_agent.briefing =
-            console_briefing(bot->get_str("name"), lightnings_own ? std::string() : own, notes, rules);
+            console_briefing(bot->get_str("name"), lightnings_own ? std::string() : console_instructions(own), notes, rules);
         console_agent.briefed = first_look.get_str("consoleBriefing");
     }
     turn.console_agent = console_agent;

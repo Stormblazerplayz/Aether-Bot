@@ -106,6 +106,26 @@ test('a companion that waits for you does not carry on without an answer', () =>
   assert.deepEqual(C.PRESETS.filter((p) => p.lightning).map((p) => p.id), ['code-coach'], 'only Code Coach builds on Lightning');
 });
 
+test('a companion that waits for you asks often, and the others use the usual level', () => {
+  // The engine's three levels (src/prompts.cpp). A companion that quizzes or tells a story a scene at a time must not be
+  // told to decide everything itself, which is what "Big stuff only" and "Full" say; "Ask often" is the one that waits.
+  const waiting = ['study-buddy', 'story-maker', 'maths-helper', 'language-partner', 'game-master', 'music-coach', 'art-guide', 'pet-pal'];
+  const planning = ['code-coach', 'science-explorer', 'idea-machine', 'goal-planner'];
+  for (const id of waiting) {
+    assert.equal(C.autonomyOf(C.byId(id)), 'ask', id);
+    assert.equal(C.fieldsOf(C.byId(id), []).autonomy, 'ask', id);
+  }
+  for (const id of planning) {
+    assert.equal(C.autonomyOf(C.byId(id)), 'balanced', id);
+    assert.equal(C.fieldsOf(C.byId(id), []).autonomy, 'balanced', id);
+  }
+  assert.equal(waiting.length + planning.length, C.PRESETS.length);
+  for (const preset of C.PRESETS) assert.ok(['ask', 'balanced', 'full'].includes(C.fieldsOf(preset, []).autonomy), preset.id);
+  // It follows the companion's own switch, not its name: a copy that waits asks, a copy that goes on does not.
+  assert.equal(C.autonomyOf({ proactive: false }), 'ask');
+  assert.equal(C.autonomyOf({ proactive: true }), 'balanced');
+});
+
 test('byId finds a companion and says null for the rest', () => {
   assert.equal(C.byId('study-buddy').name, 'Study Buddy');
   assert.equal(C.byId('pet-pal').icon, 'paw');
@@ -135,9 +155,9 @@ test('freeName gives the name, or the name with the next free number', () => {
 test('fieldsOf gives what the editor fills in, as copies', () => {
   const preset = C.byId('code-coach');
   const fields = C.fieldsOf(preset, ['Code Coach']);
-  assert.deepEqual(Object.keys(fields).sort(), ['color', 'icon', 'instructions', 'lightning', 'name', 'proactive', 'role', 'starters']);
+  assert.deepEqual(Object.keys(fields).sort(), ['autonomy', 'color', 'icon', 'instructions', 'lightning', 'name', 'proactive', 'role', 'starters']);
   assert.equal(fields.role, 'coder');
-  assert.equal('autonomy' in fields, false, 'a companion leaves how much a bot decides alone to the person');
+  assert.equal(fields.autonomy, 'balanced', 'a companion that plans or explains uses the usual level');
   assert.equal(fields.name, 'Code Coach 2');
   assert.equal(fields.icon, 'code');
   assert.equal(fields.color, 'aqua');

@@ -328,6 +328,25 @@ class AllBotsTests(unittest.TestCase):
         _, calls = self.say(chat, "three")
         self.assertEqual(self.posts(calls)[0]["briefings"], [])
 
+    def test_the_agent_is_not_told_it_has_only_the_tools_aether_lists(self):
+        """A role's words say a bot has only the tools Aether lists for it. The agent works in its own environment, with
+        the tools that gives it, so its briefing swaps that one line and keeps every other word of the role."""
+        self.switch_on()
+        coder = self.bot("Cody", instructions=None, role="coder", lightning=False)  # a bot that does not build on Lightning
+        _, calls = self.say(new_chat(self.app, coder), "hi")
+        briefing = self.posts(calls)[0]["briefings"][0]
+        self.assertIn("As a coder", briefing)  # the role's words are what the agent is told to follow
+        self.assertIn("- You have the tools your own environment gives you, and no others. A tool you do not have is "
+                      "not there: do not pretend to run code, open a file, browse a page or send a message.", briefing)
+        self.assertNotIn("Aether lists", briefing)
+        self.assertNotIn("further down", briefing)
+        # The person's own words are told as they are.
+        own = self.bot("Owner", instructions="Always rhyme.")
+        _, calls = self.say(new_chat(self.app, own), "hi")
+        briefing = self.posts(calls)[0]["briefings"][0]
+        self.assertIn("Always rhyme.", briefing)
+        self.assertNotIn("your own environment gives you", briefing)
+
     def test_lightning_is_briefed_with_only_its_rules(self):
         """Lightning is the agent's own prompt, so it is never told who it is or given words of its own. With the
         proactive rules off, the only thing it is briefed with is the autonomy rules every bot follows."""
@@ -341,7 +360,7 @@ class AllBotsTests(unittest.TestCase):
         self.assertEqual(len(post["briefings"]), 1)
         briefing = post["briefings"][0]
         self.assertIn("Autonomy: Big stuff only.", briefing)
-        self.assertIn("never spend money", briefing)
+        self.assertIn("spending money (buying, subscribing or paid services)", briefing)
         self.assertNotIn("Answer as", briefing)
         self.assertNotIn("The person gave this bot these instructions", briefing)
         self.assertNotIn("<next>", briefing)  # the proactive rules are off, so they are not in it

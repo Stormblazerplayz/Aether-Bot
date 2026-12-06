@@ -166,7 +166,7 @@ void test_prompts() {
     leveled.set("autonomy", 3);
     CHECK(autonomy_of(leveled) == "balanced");  // not text: the usual level
 
-    const std::string stops_start = "Three stops hold at every level: never spend money";
+    const std::string stops_start = "Three stops hold at every level, Full too, and they win over anything above:";
     std::vector<std::string> rules;
     for (const char* level : {"ask", "balanced", "full"}) {
         Json bot = Json::object();
@@ -175,9 +175,15 @@ void test_prompts() {
         rules.push_back(text);
         CHECK(starts_with(text, "Autonomy: "));
         CHECK(contains(text, "\n" + stops_start));
-        CHECK(contains(text, "never delete or overwrite anything that belongs to the person"));
-        CHECK(contains(text, "never send anything as the person (email, messages, posts, forms)"));
-        CHECK(ends_with(text, "carry on with the rest of the job."));
+        CHECK(contains(text, "spending money (buying, subscribing or paid services)"));
+        CHECK(contains(text, "deleting or overwriting something that belongs to the person and that you did not make in this job"));
+        CHECK(contains(text, "sending anything as the person (email, messages, posts, forms)"));
+        // A stop is asked about first, naming the step, and is allowed when the person already asked for that exact step.
+        CHECK(contains(text, "stop and ask first, naming the step and what it would change; go ahead only when the person has "
+                             "already asked for that exact step"));
+        CHECK(contains(text, "Carry on with every part of the job that does not need the answer"));
+        CHECK(!contains(text, "never spend money") && !contains(text, "do not do it"));  // the old wording, which refused even a step the person asked for
+        CHECK(ends_with(text, "offer a safe alternative if there is one."));
         CHECK(!contains(text, "\r"));
     }
     CHECK(starts_with(rules[0], "Autonomy: Ask often.\n"));
@@ -195,6 +201,31 @@ void test_prompts() {
     Json odd = Json::object();
     odd.set("autonomy", "reckless");
     CHECK(autonomy_instructions(odd) == rules[1]);
+
+    // ---- the words the Claude Console agent is told: the same, except for the line about the tools
+    const std::string aether_line =
+        "- You have only the tools Aether lists for you further down. A tool that is not listed is not there: do not "
+        "pretend to run code, open a file, browse a page or send a message. Do the part you can, and tell the person "
+        "exactly what is left for them to do.";
+    const std::string console_line =
+        "- You have the tools your own environment gives you, and no others. A tool you do not have is not there: do not "
+        "pretend to run code, open a file, browse a page or send a message. Do the part you can, and tell the person "
+        "exactly what is left for them to do.";
+    for (const Role& role : roles()) {
+        const std::string words = role_default(role.id);
+        if (words.empty()) continue;  // plain has none
+        const size_t at = words.find(aether_line);
+        CHECK(at != std::string::npos);  // every default carries the line, once
+        CHECK(words.find(aether_line, at + 1) == std::string::npos);
+        if (at == std::string::npos) continue;
+        // Only that line changes: the words before it and after it are exactly the same.
+        CHECK(console_instructions(words) == words.substr(0, at) + console_line + words.substr(at + aether_line.size()));
+        CHECK(!contains(console_instructions(words), "Aether lists"));
+    }
+    CHECK(console_instructions("Own words.") == "Own words.");  // the person's own words have no such line
+    CHECK(console_instructions("") == "");
+    CHECK(console_instructions(role_default("plain")) == "");
+    CHECK(console_instructions(console_line) == console_line);  // once changed, it stays changed
 
     // ---- the store keeps both fields, and tidies what it reads
     const fs::path dir = scratch_dir("store");

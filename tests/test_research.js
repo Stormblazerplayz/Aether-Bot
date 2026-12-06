@@ -548,8 +548,8 @@ test('fellBackText: says who answered and why, in the words of the desktop notic
   assert.equal(R.fellBackText({ model: 'my-model:latest', why: 'rate' }), 'Claude is too busy, so my-model:latest on this PC answered this one.');
   assert.equal(R.fellBackText({ model: 'my-model:latest', why: 'rate' }, '  '), 'Claude is too busy, so my-model:latest on this PC answered this one.');
   for (const bad of [undefined, null, 'x', {}, { model: '' }]) assert.equal(R.fellBackText(bad, 'Qwen3 8B'), '', JSON.stringify(bad));
-  // The page and the server say it alike: the two reasons are the ones src/app.cpp puts in its notice.
-  const server = fs.readFileSync(path.join(ROOT, 'src', 'app.cpp'), 'utf8');
+  // The page and the server say it alike: the two reasons are the ones limit_words (src/fallback.cpp) gives the notice.
+  const server = fs.readFileSync(path.join(ROOT, 'src', 'fallback.cpp'), 'utf8');
   assert.ok(server.includes('"Claude is out of credits"') && server.includes('"Claude is too busy"'));
 });
 

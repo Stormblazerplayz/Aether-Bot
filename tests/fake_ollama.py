@@ -74,7 +74,11 @@ class FakeOllama:
                 if self.path == "/api/version":
                     return self._json(200, {"version": fake.version})
                 if self.path == "/api/tags":
-                    rows = [{"name": m["name"], "model": m["name"], "size": m["size"], "digest": "abc"} for m in fake.models]
+                    rows = []
+                    for m in fake.models:  # any other field of a model (a cloud model's remote_host) is passed on as it is
+                        row = {"name": m["name"], "model": m["name"], "size": m["size"], "digest": "abc"}
+                        row.update({k: v for k, v in m.items() if k not in row})
+                        rows.append(row)
                     return self._json(200, {"models": rows})
                 if self.path == "/api/ps":
                     rows = [{"name": n, "model": n, "size": 3000000000, "expires_at": "2099-01-01T00:00:00Z"} for n in fake.loaded]

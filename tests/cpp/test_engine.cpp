@@ -328,6 +328,8 @@ static void check_prompts_in_turn(Store& store) {
     const std::string helper = make("Helper", false, Json(), "helper", "");
     const std::string helper_text = start(helper).request.get_str("system");
     CHECK(helper_text.rfind(role_default("helper"), 0) == 0);
+    CHECK(has_part(helper_text, "- You have only the tools Aether lists for you further down."));
+    CHECK(!has_part(helper_text, "your own environment gives you"));
     CHECK(in_order(helper_text, role_default("helper"), proactive));
     CHECK(in_order(helper_text, proactive, big_stuff));
     CHECK(in_order(helper_text, big_stuff, todo_rules));
@@ -350,9 +352,10 @@ static void check_prompts_in_turn(Store& store) {
     store.update_bot(doer, [](Json& saved) { saved.set("proactive", false); });
     for (const std::string& id : {helper, asker, doer}) {
         const std::string text = start(id).request.get_str("system");
-        CHECK(has_part(text, "never spend money"));
-        CHECK(has_part(text, "never delete or overwrite anything that belongs to the person"));
-        CHECK(has_part(text, "never send anything as the person"));
+        CHECK(has_part(text, "spending money (buying, subscribing or paid services)"));
+        CHECK(has_part(text, "deleting or overwriting something that belongs to the person"));
+        CHECK(has_part(text, "sending anything as the person"));
+        CHECK(has_part(text, "go ahead only when the person has already asked for that exact step"));
     }
     const std::string quiet_text = start(doer).request.get_str("system");
     CHECK(!has_part(quiet_text, proactive));  // switched off
@@ -421,9 +424,16 @@ static void check_prompts_in_turn(Store& store) {
     });
     const std::string remote_briefing = briefing_of(start(remote));
     CHECK(!remote_briefing.empty());
-    CHECK(in_order(remote_briefing, role_default("writer"), "Rules this bot follows:"));
+    // (the agent has its own environment's tools, so the line that lists Aether's tools is swapped, see console_instructions)
+    const std::string writer_for_agent = console_instructions(role_default("writer"));
+    CHECK(writer_for_agent != role_default("writer"));
+    CHECK(in_order(remote_briefing, writer_for_agent, "Rules this bot follows:"));
     CHECK(in_order(remote_briefing, "Rules this bot follows:", full_rules));
-    CHECK(has_part(remote_briefing, "never spend money"));
+    CHECK(has_part(remote_briefing, "spending money (buying, subscribing or paid services)"));
+    // The agent is not told it has only the tools Aether lists: it has the ones its own environment gives it.
+    CHECK(!has_part(remote_briefing, "You have only the tools Aether lists"));
+    CHECK(has_part(remote_briefing, "- You have the tools your own environment gives you, and no others."));
+    CHECK(in_order(remote_briefing, "The person gave this bot these instructions.", "- You have the tools your own environment gives you"));
     CHECK(!has_part(remote_briefing, big_stuff));
 
     // Lightning is the agent itself: its own shipped text is not told back to it, but its level is.

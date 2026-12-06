@@ -114,6 +114,7 @@ struct LocalFailure {
 struct InstalledModel {
     std::string name;
     long long size = 0;
+    bool cloud = false;  // one of Ollama's cloud models: it runs on Ollama's servers, not on this PC
 };
 
 class LocalAi {

@@ -530,6 +530,17 @@ const headerSpots = `(() => {
   return { notch: [Math.round(slot.left), Math.round(slot.right)],
     leftEnds: Math.round(Math.max(...left.map((b) => b.right))), rightStarts: Math.round(Math.min(...right.map((b) => b.left))) };
 })()`;
+// What the top bar shows at this window width: the bar's own width (what its container queries read), whether the orb is
+// drawn, and whether the closed notch shows its side text.
+const barSpots = `(() => {
+  const bar = document.querySelector('.topbar');
+  const css = getComputedStyle(bar);
+  const orb = document.getElementById('chatOrb');
+  const meta = document.getElementById('notch-meta');
+  return { width: innerWidth, bar: Math.round((bar.getBoundingClientRect().width - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight)) * 10) / 10,
+    hasOrb: !!orb.querySelector('canvas'), orb: getComputedStyle(orb).display !== 'none',
+    metaText: meta.textContent.trim(), meta: getComputedStyle(meta).display !== 'none', open: document.getElementById('notch').dataset.open };
+})()`;
 // Where the two drawers sit between the top bar and the text box. A drawer is drawn in the space between them, so it never
 // covers the bar's buttons or the box the next message is typed in. Each drawer is [top, bottom].
 const drawerSpots = `(() => {
@@ -816,6 +827,16 @@ async function main() {
     })()`));
     await page.layout('eta strip');
     await page.shot('eta-strip');
+    // The Working notch of a timed run says "Working" and, beside it, the pass and the time left; neither is cut off.
+    const working = await page.eval(`(() => {
+      const text = ${$('#notch-text')}, meta = ${$('#notch-meta')};
+      const whole = (e) => e.scrollWidth <= e.clientWidth;
+      return { mode: ${$('#notch')}.dataset.mode, text: text.textContent, meta: meta.textContent, shown: getComputedStyle(meta).display !== 'none',
+        textWhole: whole(text), metaWhole: whole(meta), width: Math.round(${$('#notch')}.getBoundingClientRect().width) };
+    })()`);
+    check('the Working notch of a timed run shows its words in full: Working, and the pass with the time left',
+      working.mode === 'working' && working.text === 'Working' && /^(pass [0-9]+|final pass) · .+ left$/.test(working.meta) &&
+      working.shown && working.textWhole && working.metaWhole, working);
     await page.click('#btn-send'); // while the reply runs, the send button is Stop
     await settle(page);
     await page.eval('(() => { const s = ' + $('#workSlider') + '; s.value = "0";' +
@@ -1388,12 +1409,30 @@ async function main() {
     await sleep(800);
     check('with room for every task the list does not fade', await page.eval($('#todo-list') + '.dataset.fade === "none"'));
     // The notch must not sit on a button or the title at any window width (the to-do notch is one of the widest).
+    // The orb steps aside when the bar is under 860 px wide (at windows of 1101 px and more; it is drawn at every width
+    // between that and 481, and not at all at 480 and less), and the closed notch drops its side text under 720 px of bar
+    // (up to 1100 px wide the notch is only its icon). Both follow the bar's own width, not the window's.
+    const orbWrong = [], metaWrong = [];
+    const orbSeen = { drawn: 0, away: 0 }, metaSeen = { shown: 0, hidden: 0 };
     for (const width of [1920, 1500, 1340, 1300, 1240, 1180, 1170, 1150, 1102, 1101, 1100, 1000, 780, 440]) {
       await page.size(width, 800);
       await sleep(750);
       const spots = await page.eval(headerSpots);
       check('header at ' + width + ' wide: the notch covers nothing', spots.leftEnds <= spots.notch[0] && spots.notch[1] <= spots.rightStarts, spots);
+      const bar = await page.eval(barSpots);
+      const wantOrb = width <= 480 ? false : width >= 1101 ? bar.bar > 860 : true;
+      if (!bar.hasOrb || bar.orb !== wantOrb) orbWrong.push(bar);
+      orbSeen[bar.orb ? 'drawn' : 'away']++;
+      if (bar.open === 'false' && bar.metaText) {
+        const wantMeta = width >= 1101 && bar.bar > 720;
+        if (bar.meta !== wantMeta) metaWrong.push(bar);
+        metaSeen[bar.meta ? 'shown' : 'hidden']++;
+      }
     }
+    check('the orb is drawn where the bar has room for it and steps aside where it does not, at every window width',
+      orbWrong.length === 0 && orbSeen.drawn >= 3 && orbSeen.away >= 3, { orbWrong, orbSeen });
+    check('the closed notch shows its side text where the bar has room for it and drops it where it does not',
+      metaWrong.length === 0 && metaSeen.shown >= 2 && metaSeen.hidden >= 2, { metaWrong, metaSeen });
     // The bots in the rail scroll when the window is too short for all of them, and fade at the edge that has more behind.
     await page.size(1280, 300);
     await sleep(800);
@@ -1589,6 +1628,18 @@ async function main() {
     await ask(page, 'thanks, one more thing');
     check('a later reply that ended no job has no card, and the rated one keeps its card so the thumb stays in sight', await page.eval(
       count('#thread .job-card') + ' === 1 && ' + count('#thread .job-card.rated.down') + ' === 1 && !' + lastReply + '.querySelector(".job-card")'));
+    // The card shows the list the reply ended with: a task added afterwards does not change it, or take the card away.
+    await post('/api/chats/' + jobChat + '/todos', { todos: [
+      { text: 'Draw the board', done: true }, { text: 'Pick a colour', done: true }, { text: 'Read the rules', done: true },
+      { text: 'Add a score board', done: false },
+    ] });
+    await page.click('#new-chat');
+    await page.waitFor($('#empty') + '.hidden === false');
+    await page.click('.chat-item[data-id="' + jobChat + '"]');
+    await page.waitFor(count('#thread .job-card') + ' === 1', 6000).catch(() => {});
+    check('a task added after the job ended does not change the card of the reply that ended it', await page.eval(
+      count('#thread .job-card') + ' === 1 && ' + count('#thread .job-card .job-card-list li') + ' === 3 && ' +
+      textOf('#thread .job-card .job-card-count') + ' === "All 3 done"'), await page.eval(textOf('#thread')));
     await page.click('#thread .job-card .thumb.down');
     await page.waitFor(count('#thread .job-card') + ' === 0', 6000);
     check('taking the thumb back from an older reply removes its card', !('rating' in await jobReply(jobChat)) && await page.eval(
@@ -1666,7 +1717,7 @@ async function main() {
       'cards.map(c => c.dataset.level + ":" + c.querySelector("strong").textContent).join("|") === "ask:Ask often|balanced:Big stuff only|full:Full" && ' +
       'cards.every(c => c.tagName === "BUTTON" && c.type === "button" && c.getAttribute("role") === "radio" && c.querySelector(".autonomy-blurb").textContent.length > 20) && ' +
       'cards.map(c => c.getAttribute("aria-checked")).join() === "false,true,false" && cards.map(c => c.tabIndex).join() === "-1,0,-1" && ' +
-      'document.querySelector("#bot-autonomy-stops").textContent.includes("never spends money, never deletes or overwrites your things, and never sends anything as you"); })()'));
+      'document.querySelector("#bot-autonomy-stops").textContent.includes("stops and asks first before it spends money, deletes or overwrites your things, or sends anything as you, unless you already asked for that exact step"); })()'));
     await page.eval($('#bot-autonomy .autonomy-card[data-level="balanced"]') + '.focus()');
     await page.key('ArrowRight', 'ArrowRight', 39);
     check('the right arrow picks the next level and moves to it', await page.eval(
@@ -2164,6 +2215,9 @@ async function main() {
       })()`;
       const formOf = (name, color, icon, lightning, proactive, instructions, starters) =>
         JSON.stringify({ name, color, icon, lightning, proactive, instructions, starters });
+      // The level card that is lit in the form ("ask:true"), which is how much the bot decides alone.
+      const levelNow = () => page.eval('(() => { const on = document.querySelector("#bot-autonomy .autonomy-card.on"); ' +
+        'return on ? on.dataset.level + ":" + on.getAttribute("aria-checked") : ""; })()');
       const pill = (id) => $('#bot-companion-list .companion[data-companion="' + id + '"]');
       // Text into a box the way typing leaves it (the page hears an "input" event).
       const fill = (selector, text) => page.eval('(() => { const e = ' + $(selector) + '; e.value = ' + JSON.stringify(text) +
@@ -2216,6 +2270,7 @@ async function main() {
       await fill('#bot-starters', 'My first button');
       const mine = formOf('Mine', 'amber', 'bulb', false, true, 'My own words.', 'My first button');
       check('before a companion goes in, the form holds what was typed', (await page.eval(formNow)) === mine, await page.eval(formNow));
+      check('and a new bot decides at the usual level, "Big stuff only"', (await levelNow()) === 'balanced:true', await levelNow());
       await page.click('#bot-companion-list .companion[data-companion="study-buddy"]');
       const study = JSON.parse(await page.eval(formNow));
       check('Study Buddy fills in the name, the blue book face, both switches (off) and the four starter buttons', JSON.stringify(Object.assign({}, study, { instructions: '' })) ===
@@ -2232,6 +2287,7 @@ async function main() {
       check('Study Buddy is a Tutor, and without Lightning the line above its words says they are its own', await page.eval(
         $('#bot-role') + '.value === "tutor" && !' + $('#bot-role') + '.disabled && ' +
         textOf('#bot-instructions-hint') + ' === "Your own words. Reset to default puts back the default for the Tutor role."'));
+      check('Study Buddy waits for you, so its level is "Ask often", lit and spoken as the checked button', (await levelNow()) === 'ask:true', await levelNow());
       await page.layout('new bot editor, a companion chosen');
       await page.shot('companions-editor');
       await page.eval($('#bot-starters') + '.scrollIntoView({ block: "center" })');
@@ -2242,12 +2298,15 @@ async function main() {
       check('Undo gives back what was typed, switches and all', (await page.eval(formNow)) === mine, await page.eval(formNow));
       check('and says so, with nothing lit and no more Undo', await page.eval(
         textOf('#bot-companion-said') + ' === "Back to what you had." && ' + count('#bot-companion-list .companion.on') + ' === 0 && ' + $('#bot-companion-undo') + '.hidden'));
+      check('and the level it had before, "Big stuff only"', (await levelNow()) === 'balanced:true', await levelNow());
       check('the counter and the preview went back too: 1 of 4, the bulb, in amber', (await startersNow()) === '1 of 4|true||false' && await page.eval(
         $('#bot-preview .avatar') + '.className.includes("c-amber") && ' + $('#bot-icons .icon-opt[aria-checked="true"]') + '.dataset.icon === "bulb"'));
 
       // two companions in a row, then back one step at a time
       await page.click('#bot-companion-list .companion[data-companion="story-maker"]');
+      check('Story Maker tells a scene at a time, so it asks often too', (await levelNow()) === 'ask:true', await levelNow());
       await page.click('#bot-companion-list .companion[data-companion="code-coach"]');
+      check('Code Coach plans and explains, so a second companion puts the usual level back', (await levelNow()) === 'balanced:true', await levelNow());
       const coach = JSON.parse(await page.eval(formNow));
       check('a second companion replaces the first: Code Coach builds on Lightning and is proactive, in aqua, with the code face', coach.name === 'Code Coach' &&
         coach.color === 'aqua' && coach.icon === 'code' && coach.lightning === true && coach.proactive === true && coach.instructions.length === 637 &&
@@ -2260,6 +2319,7 @@ async function main() {
       check('Undo goes back one step, to Story Maker', story.name === 'Story Maker' && story.icon === 'pencil' && story.color === 'violet' &&
         story.lightning === false && await page.eval(
         textOf('#bot-companion-said') + ' === "Went back one step." && !' + $('#bot-companion-undo') + '.hidden && ' + count('#bot-companion-list .companion.on') + ' === 0'), story);
+      check('and to its level, "Ask often"', (await levelNow()) === 'ask:true', await levelNow());
       await page.click('#bot-companion-undo');
       check('and once more, to what was typed, with no more Undo', (await page.eval(formNow)) === mine && await page.eval(
         textOf('#bot-companion-said') + ' === "Back to what you had." && ' + $('#bot-companion-undo') + '.hidden'));
@@ -3101,6 +3161,10 @@ async function main() {
         const hint = () => page.eval(textOf('#skill-pop-hint'));
         const boxHolds = (words) => page.eval($('#input') + '.value === ' + JSON.stringify(words));
         const caretInBox = () => page.eval('document.activeElement === ' + $('#input'));
+        // The caret stays in the box, so the box itself names the marked row for a screen reader (aria-activedescendant).
+        const pointsAtMark = () => page.eval('(() => { const id = ' + $('#input') + '.getAttribute("aria-activedescendant");' +
+          ' const mark = document.querySelector("#skill-pop-list .skill-check.active input"); return !!id && !!mark && mark.id === id; })()');
+        const pointsAtNothing = () => page.eval('!' + $('#input') + '.hasAttribute("aria-activedescendant")');
         const clearBox = () => page.eval('(() => { const i = ' + $('#input') + '; i.value = ""; i.dispatchEvent(new Event("input", {bubbles: true})); })()');
         const slashChat = await page.eval('document.querySelector(".chat-item.active").dataset.id');
         const messagesNow = await page.eval(count('#thread .msg'));
@@ -3124,6 +3188,8 @@ async function main() {
         await page.waitFor(count('#skill-pop-list .skill-check') + ' === 5');
         check('a word narrows the menu to the skills whose names hold it', (await popNames()) === SLASH_P.join('|') && (await activeName()) === SLASH_P[0],
           await popNames());
+        check('the message box tells a screen reader which row is marked: its aria-activedescendant is that row\'s box', await pointsAtMark(),
+          await page.eval($('#input') + '.getAttribute("aria-activedescendant")'));
         await slashTo('/Plan-My', 1);
         check('capitals, spaces and hyphens do not matter: "/Plan-My" finds Plan my week', (await popNames()) === 'Plan my week' &&
           (await activeName()) === 'Plan my week', await popNames());
@@ -3136,6 +3202,7 @@ async function main() {
         await down();
         await down();
         check('Down moves the mark along the rows', (await activeName()) === SLASH_P[2], await activeName());
+        check('and the pointer moves with the mark', await pointsAtMark());
         await up();
         await up();
         await up();
@@ -3159,6 +3226,7 @@ async function main() {
         await slashTo('/', 7);
         await page.escape();
         check('Escape closes the menu and leaves the slash, with the caret still in the box', !(await menuUp()) && await boxHolds('/') && await caretInBox());
+        check('and the pointer goes with the menu', await pointsAtNothing());
         await page.send('Input.insertText', { text: 'q' });
         await sleep(150);
         check('typing on does not bring the menu back', !(await menuUp()) && await boxHolds('/q'));
@@ -3170,6 +3238,7 @@ async function main() {
         await page.waitFor(count('#skill-pop-list .skill-check') + ' === 0');
         check('a word no skill has shows no rows, and the hint says so', await menuUp() &&
           (await hint()) === 'No skill has "zzz" in its name. Escape closes this.', await hint());
+        check('with no row to mark, the box points at none (not at a row that is gone)', await pointsAtNothing());
         await page.enter();
         await sleep(300);
         check('Enter with nothing to pick does nothing: the words stay, the menu stays, and nothing is sent',
@@ -3714,14 +3783,22 @@ async function main() {
 
       // ---- a reply that is being written: the page stays where it is, and the toast names who is writing
       await rearm();
-      await page.type('#input', '[hold] keep me waiting');
+      await typeAndKeep('[hold] keep me waiting');
       await page.enter();
       await page.waitFor($('#btn-send') + '.classList.contains("stop")', 8000);
+      // The server has the message as soon as it takes the request, while the reply is still being written: the saved words go then
+      await page.waitFor('!' + keptAs('[hold] keep me waiting'), 2500).catch(() => {});
+      check('the saved words go as soon as the server has the message, not when the reply ends', (await draftsNow())[chatTwo] === undefined &&
+        await page.eval($('#btn-send') + '.classList.contains("stop")'), await draftsNow());
       await page.click('.bot-btn[data-bot-id="' + claudeBot.id + '"]');
       await page.waitFor('[...document.querySelectorAll("#toast .toast-text")].some((t) => t.textContent === ' + JSON.stringify(BUSY) + ')', 6000).catch(() => {});
       check('another bot is refused while a reply is written, and the toast names the bot that is writing', (await page.eval(
         '[...document.querySelectorAll("#toast .toast-text")].map((t) => t.textContent)')).includes(BUSY) &&
         (await page.eval('document.querySelector(".bot-btn.active").dataset.botId')) === lightning.id);
+      await page.click('.bot-btn[data-bot-id="' + claudeBot.id + '"]');
+      await sleep(250);
+      check('the same notice twice is one toast, not two', await page.eval(
+        '[...document.querySelectorAll("#toast .toast-text")].filter((t) => t.textContent === ' + JSON.stringify(BUSY) + ').length') === 1);
       await clearToasts();
       await page.click('.chat-item[data-id="' + chatOne + '"]');
       await page.waitFor('[...document.querySelectorAll("#toast .toast-text")].some((t) => t.textContent === ' + JSON.stringify(BUSY) + ')', 6000).catch(() => {});
@@ -3752,6 +3829,169 @@ async function main() {
       await showBot(lightning.id);
       await newPage();
       check('and the clean page they come back to starts with none on', await page.eval($('#chat-skill-count') + '.hidden'));
+
+      // ---- a bot with no chat has a clean page made for it as it is chosen, and that page starts with none on as well
+      const bare = await post('/api/bots', { name: 'No chats yet', instructions: 'Be brief.' });
+      await reload(page);
+      await page.waitFor(count('#bot-list .bot-btn') + ' === 3');
+      await showBot(lightning.id);
+      await newPage();
+      await page.click('#btnSkills');
+      await page.waitFor('!' + $('#skill-pop') + '.hidden');
+      await page.click('#skill-pop-list input');
+      await page.waitFor(textOf('#chat-skill-count') + ' === "1"');
+      await page.escape();
+      await showBot(bare.id);
+      check('a skill picked on a clean page does not follow the person to the clean page of a bot with no chats', await page.eval($('#chat-skill-count') + '.hidden'));
+      await post('/api/bots/' + bare.id + '/delete', {});
+
+      // ---- a slow engine: the answer to a request comes back after the person has gone on, and what was typed meanwhile is kept
+      await forgetDrafts();
+      // The page's requests can be held back, the way a slow engine would hold them, and let go when the check is ready.
+      await page.eval(`(() => {
+        window.__hold = { rule: null, held: [] };
+        const real = window.fetch.bind(window);
+        window.fetch = (url, options) => {
+          const rule = window.__hold.rule;
+          const method = (options && options.method) || 'GET';
+          if (rule && rule.method === method && new RegExp(rule.pattern).test(String(url))) {
+            return new Promise((resolve) => window.__hold.held.push(() => resolve(real(url, options))));
+          }
+          return real(url, options);
+        };
+      })()`);
+      const holdNext = (method, pattern) => page.eval('window.__hold.rule = ' + JSON.stringify({ method, pattern }));
+      const heldNow = () => page.eval('window.__hold.held.length');
+      const letGo = () => page.eval('(() => { window.__hold.rule = null; const held = window.__hold.held.splice(0); held.forEach((go) => go()); return held.length; })()');
+      const putInBox = (words) => page.eval('(() => { const i = ' + $('#input') + '; i.focus(); i.value = ' + JSON.stringify(words) + '; i.dispatchEvent(new Event("input", { bubbles: true })); })()');
+      const chatIs = (id) => 'document.querySelector(".chat-item.active") && document.querySelector(".chat-item.active").dataset.id === ' + JSON.stringify(id);
+      const menuIsUp = () => page.eval('!' + $('#skill-pop') + '.hidden');
+      const skillsOf = async (id) => (await get('/api/chats/' + id)).skills.length;
+
+      // Words typed while another chat is on its way belong to the chat they were typed in: the page saves them before the
+      // other chat's words go into the box, and the wait before they would have been saved is over.
+      await openChatOf(lightning.id, chatTwo);
+      await typeAndKeep('Words waiting in the second chat');
+      await openChatOf(lightning.id, chatOne);
+      await holdNext('GET', '/api/chats/' + chatTwo + '$');
+      await page.click('.chat-item[data-id="' + chatTwo + '"]');
+      await page.waitFor('window.__hold.held.length === 1');
+      await putInBox('Typed while the second chat was on its way');
+      await letGo();
+      await page.waitFor(chatIs(chatTwo));
+      await sleep(700);
+      check('words typed while another chat is on its way stay with the chat they were typed in', (await draftsNow())[chatOne] === 'Typed while the second chat was on its way' &&
+        (await draftsNow())[chatTwo] === 'Words waiting in the second chat' && await boxHolds('Words waiting in the second chat'), await draftsNow());
+
+      // The last choice wins: the page that is already open is chosen again while another chat is on its way.
+      await openChatOf(lightning.id, chatOne);
+      await holdNext('GET', '/api/chats/' + chatTwo + '$');
+      await page.click('.chat-item[data-id="' + chatTwo + '"]');
+      await page.waitFor('window.__hold.held.length === 1');
+      await page.click('.bot-btn[data-bot-id="' + lightning.id + '"]');
+      await letGo();
+      await sleep(500);
+      check('choosing the chat that is open again takes back the chat on its way: the page stays as it was', (await activeChat()) === chatOne &&
+        await page.eval('!document.querySelector("#thread .chat-empty")'), await activeChat());
+      await newPage();
+      await holdNext('GET', '/api/chats/' + chatTwo + '$');
+      await page.click('.chat-item[data-id="' + chatTwo + '"]');
+      await page.waitFor('window.__hold.held.length === 1');
+      await page.click('.bot-btn[data-bot-id="' + lightning.id + '"]');
+      await letGo();
+      await sleep(500);
+      check('and the same for a clean page: it stays clean', (await activeChat()) === '' && await page.eval('!' + $('#empty') + '.hidden'), await activeChat());
+
+      // A message is not sent while the page is about to change under it. The words stay in the box.
+      const OPENING = 'A chat is still opening. Try again in a moment.';
+      await openChatOf(lightning.id, chatOne);
+      const wordsInOne = (await get('/api/chats/' + chatOne)).messages.length;
+      await holdNext('GET', '/api/chats/' + chatTwo + '$');
+      await page.click('.chat-item[data-id="' + chatTwo + '"]');
+      await page.waitFor('window.__hold.held.length === 1');
+      await clearToasts();
+      await putInBox('Sent too soon');
+      await page.enter();
+      await page.waitFor('[...document.querySelectorAll("#toast .toast-text")].some((t) => t.textContent === ' + JSON.stringify(OPENING) + ')', 4000).catch(() => {});
+      await sleep(300);
+      check('Enter while a chat is on its way says so, and sends nothing', (await page.eval('[...document.querySelectorAll("#toast .toast-text")].map((t) => t.textContent)')).includes(OPENING) &&
+        (await get('/api/chats/' + chatOne)).messages.length === wordsInOne && await boxHolds('Sent too soon'));
+      await letGo();
+      await page.waitFor(chatIs(chatTwo));
+      await clearToasts();
+
+      // A skill picked from the "/" menu is saved by the engine, and the person has gone on by the time it is done: the
+      // words in the box now (another chat's, or what was typed since) are not wiped out by the slash that was used up.
+      await openChatOf(lightning.id, chatOne);
+      await putInBox('');
+      await page.type('#input', '/');
+      await page.waitFor('!' + $('#skill-pop') + '.hidden');
+      await holdNext('POST', '/api/chats/' + chatOne + '/skills$');
+      await page.enter();
+      await page.waitFor('window.__hold.held.length === 1');
+      await page.click('.chat-item[data-id="' + chatTwo + '"]');
+      await page.waitFor(chatIs(chatTwo));
+      await letGo();
+      await sleep(700);
+      check('a skill picked from the "/" menu and saved after the person moved to another chat leaves that chat\'s words alone', await boxHolds('Words waiting in the second chat') &&
+        (await draftsNow())[chatTwo] === 'Words waiting in the second chat' && (await skillsOf(chatOne)) === 1, await draftsNow());
+      await post('/api/chats/' + chatOne + '/skills', { ids: [] });
+      await openChatOf(lightning.id, chatOne);
+      await putInBox('');
+      await page.type('#input', '/');
+      await page.waitFor('!' + $('#skill-pop') + '.hidden');
+      await holdNext('POST', '/api/chats/' + chatOne + '/skills$');
+      await page.click('#skill-pop-list input');
+      await page.waitFor('window.__hold.held.length === 1');
+      await page.send('Input.insertText', { text: 'd' });
+      await letGo();
+      await sleep(700);
+      check('and a word typed while the pick is being saved is not wiped out by it', await boxHolds('/d') && await menuIsUp() && (await skillsOf(chatOne)) === 1,
+        await page.eval($('#input') + '.value'));
+      await page.escape();
+      await post('/api/chats/' + chatOne + '/skills', { ids: [] });
+
+      // Words too long to be saved for later stay in the box of their chat while Aether is open, and the person is told.
+      await openChatOf(lightning.id, chatOne);
+      await putInBox('x'.repeat(50001));
+      await sleep(700);
+      check('words over the limit are not saved for later', (await draftsNow())[chatOne] === undefined && JSON.stringify(await draftsNow()).length < 50000, Object.keys(await draftsNow()));
+      await clearToasts();
+      await page.click('.chat-item[data-id="' + chatTwo + '"]');
+      await page.waitFor(chatIs(chatTwo));
+      await page.waitFor('[...document.querySelectorAll("#toast .toast-text")].some((t) => /too long to save for later/.test(t.textContent))', 4000).catch(() => {});
+      check('leaving the chat says so', await page.eval('[...document.querySelectorAll("#toast .toast-text")].some((t) => /too long to save for later/.test(t.textContent))'));
+      await page.click('.chat-item[data-id="' + chatOne + '"]');
+      await page.waitFor(chatIs(chatOne));
+      check('and they are in the box again when the chat is opened again', (await page.eval($('#input') + '.value.length')) === 50001);
+      await putInBox('');
+      await clearToasts();
+
+      // The first message of a clean page makes its chat first, and that takes a moment: Enter pressed again does not send
+      // it twice, and words typed meanwhile are the next message's.
+      await newPage();
+      const chatsBefore = (await get('/api/chats')).chats.length;
+      await holdNext('POST', '/api/chats$');
+      await page.type('#input', 'First message, once only');
+      await page.enter();
+      await page.waitFor('window.__hold.held.length === 1');
+      await putInBox('First message, once only and the next words');
+      await sleep(600); // longer than the page's wait before it saves: the clean page's saved words are the longer ones
+      await page.enter();
+      await sleep(200);
+      check('Enter pressed again while the chat is being made does not send the message twice', (await heldNow()) === 1, await heldNow());
+      await letGo();
+      await settle(page);
+      const madeChat = await activeChat();
+      check('one chat is made, and the message is in it once', (await get('/api/chats')).chats.length === chatsBefore + 1 &&
+        (await get('/api/chats/' + madeChat)).messages.filter((m) => m.role === 'user').length === 1 &&
+        (await get('/api/chats/' + madeChat)).messages.find((m) => m.role === 'user').text === 'First message, once only', await activeChat());
+      check('the words typed while it was being made stay in the box', await boxHolds(' and the next words'), await page.eval($('#input') + '.value'));
+      await page.waitFor(keptAs(' and the next words'), 3000).catch(() => {});
+      check('and are kept with the chat that was made, not with the clean page they were typed on', (await draftsNow())[madeChat] === ' and the next words' &&
+        (await draftsNow())['new:' + lightning.id] === undefined, await draftsNow());
+      await post('/api/chats/' + madeChat + '/delete', {});
+
       for (const skill of (await get('/api/state')).skills) await post('/api/skills/' + skill.id + '/delete', {});
 
       // ---- the chats made here go, so the checks after this one start from the same place

@@ -49,7 +49,7 @@ def lightning_text():
 TODO_RULES = "To-do list:"
 PROACTIVE_RULES = "Be proactive:"  # how the rules for a proactive bot begin
 AUTONOMY_RULES = "Autonomy:"  # how the rules for a bot's autonomy level begin
-STOPS_END = "carry on with the rest of the job."  # the last words of the autonomy rules, at every level
+STOPS_END = "offer a safe alternative if there is one."  # the last words of the autonomy rules, at every level
 
 
 def built_on_lightning(name, own="", base=None):
@@ -929,8 +929,11 @@ class RoleAndAutonomyTests(ServerCase):
     LEVELS = [("ask", "Ask often"), ("balanced", "Big stuff only"), ("full", "Full")]
     LEVEL_LINES = {"ask": "Autonomy: Ask often.\n", "balanced": "Autonomy: Big stuff only.\n",
                    "full": "Autonomy: Full.\n"}
-    STOPS = ["never spend money", "never delete or overwrite anything that belongs to the person",
-             "never send anything as the person"]
+    STOPS = ["spending money (buying, subscribing or paid services)",
+             "deleting or overwriting something that belongs to the person and that you did not make in this job",
+             "sending anything as the person (email, messages, posts, forms)",
+             "stop and ask first, naming the step and what it would change; go ahead only when the person has already "
+             "asked for that exact step"]
 
     def state(self):
         return self.app.get("/api/state")[1]
@@ -4207,12 +4210,79 @@ class LimitFallbackTests(unittest.TestCase):
 
     def test_the_model_on_this_pc_can_fail_too(self):
         app = self.app
+        cursor = app.get("/api/notices?after=-1")[1]["last"]
         chat = app.new_chat()
         events = app.ask(chat, "[error-rate] [memory] big")
-        self.assertEqual([(n["model"], n["why"]) for n in self.notes(events)], [("qwen3:8b", "rate")])
+        # It failed before it wrote a word, so nothing was carried on: no note, no notice, and Claude is not left alone.
+        self.assertEqual(self.notes(events), [])
         self.assertEqual((events[-1]["t"], events[-1]["kind"]), ("error", "local_memory"))
+        self.assertEqual(events[-1]["message"],
+                         "Claude is too busy, and the model on this PC could not carry on. "
+                         "This PC does not have enough free memory for that model right now. "
+                         "Close other apps, or pick a smaller model.")
         reply = app.chat(chat)["messages"][-1]
         self.assertEqual((reply["errorKind"], reply["text"]), ("local_memory", ""))
+        self.assertEqual(reply["error"], events[-1]["message"])
+        self.assertNotIn("fellBack", reply)
+        self.assertEqual(app.get("/api/notices?after=%d" % cursor)[1]["items"], [])
+        status = app.get("/api/fallback")[1]
+        self.assertEqual((status["cooling"], status["limit"]), (False, ""))
+        # So the next reply asks Claude first, and when it answers, it answers.
+        claude_before = len(fake.calls)
+        events = app.ask(app.new_chat(), "back again")
+        self.assertEqual(len(fake.calls), claude_before + 1)
+        self.assertEqual(self.notes(events), [])
+        self.assertEqual(text_of(events), "You said: back again.")
+
+    def test_a_model_that_crashes_after_a_word_has_still_carried_on(self):
+        app = self.app
+        cursor = app.get("/api/notices?after=-1")[1]["last"]
+        chat = app.new_chat()
+        events = app.ask(chat, "[error-rate] [midstream] go")
+        self.assertEqual([(n["model"], n["why"]) for n in self.notes(events)], [("qwen3:8b", "rate")])
+        self.assertEqual(text_of(events), "Partial before the crash. ")
+        # Its own error shows as it is: words are out, and Claude's limit was a fact.
+        self.assertEqual((events[-1]["t"], events[-1]["kind"], events[-1]["message"]),
+                         ("error", "local", "llama runner process has terminated: exit status 2"))
+        reply = app.chat(chat)["messages"][-1]
+        self.assertEqual((reply["text"], reply["fellBack"]), ("Partial before the crash. ", {"model": "qwen3:8b", "why": "rate"}))
+        items = app.get("/api/notices?after=%d" % cursor)[1]["items"]
+        self.assertEqual([i["title"] for i in items], ["Carrying on on this PC"])
+        self.assertTrue(app.get("/api/fallback")[1]["cooling"])
+
+    def test_a_model_on_this_pc_is_not_told_how_to_search(self):
+        app = self.app
+        chat = app.new_chat()
+        ollama_before = len(self.ollama.calls)
+        events = app.ask(chat, "[error-rate] what is in the news", search=True)
+        self.assertEqual([(n["model"], n["why"]) for n in self.notes(events)], [("qwen3:8b", "rate")])
+        # Claude was given the web rules; the model on this PC is told it has no search instead.
+        sent = fake.calls_with("what is in the news")
+        self.assertIn("Search in rounds", sent[0]["system"])
+        system = self.ollama.calls[ollama_before]["system"]
+        self.assertNotIn("Search in rounds", system)
+        self.assertNotIn("searches in one reply", system)
+        self.assertEqual(system.count("Web work:"), 1)
+        self.assertIn("has no web search", system)
+        self.assertEqual(system.split("Web work:")[0], sent[0]["system"].split("Web work:")[0])  # the bot's words are the same
+
+    def test_a_picture_is_left_out_and_the_model_is_told(self):
+        app = self.app
+        note = "[A picture was attached here. This model cannot see pictures, so it was left out.]"
+        up = app.upload(PNG)[1]
+        # The limit is reached with a picture and words together: the note says where the picture was.
+        chat = app.new_chat()
+        before = len(self.ollama.calls)
+        events = app.ask(chat, "[error-rate] what is this", attachments=[{"id": up["id"], "name": "shot.png"}])
+        self.assertEqual([(n["model"], n["why"]) for n in self.notes(events)], [("qwen3:8b", "rate")])
+        self.assertEqual(self.ollama.calls[before]["text"], note + "\n[error-rate] what is this")
+        # And a picture alone, sent while Claude is being left alone, is still a turn the model answers.
+        before = len(self.ollama.calls)
+        events = app.ask(chat, "", attachments=[{"id": up["id"], "name": "again.png"}])
+        self.assertEqual(events[-1]["t"], "done")
+        self.assertEqual(self.ollama.calls[before]["text"], note)
+        self.assertEqual(self.ollama.calls[before]["roles"][-1], "user")
+        self.assertEqual(text_of(events), "You said: %s." % note)
 
     def test_the_switch_turns_it_off(self):
         app = self.app
@@ -4310,6 +4380,23 @@ class LimitFallbackNowhereToGoTests(unittest.TestCase):
         app, ollama = self.start([], "16")
         self.assertEqual(app.get("/api/fallback")[1]["reason"], "no_model")
         self.shows_claudes_words(app, ollama)
+
+    def test_ollamas_cloud_models_are_not_on_this_pc(self):
+        # A cloud model runs on Ollama's servers, and its file is a few bytes long, so by size alone it would fit best of
+        # all. It never carries a reply on, whether its name says what it is or only the list does.
+        app, ollama = self.start([{"name": "gpt-oss:120b-cloud", "size": 384},
+                                  {"name": "mystery:7b", "size": 4100000000, "remote_host": "https://ollama.com:443"},
+                                  {"name": "puzzle:7b", "size": 4100000000, "remote_model": "puzzle:671b"}],
+                                 "16")
+        body = app.get("/api/fallback")[1]
+        self.assertEqual((body["ready"], body["model"], body["reason"]), (False, "", "no_model"))
+        self.shows_claudes_words(app, ollama)
+        # A real model beside them is found as before.
+        other, _ = self.start([{"name": "gpt-oss:20b-cloud", "size": 384}, {"name": "puzzle:7b", "size": 4100000000,
+                                                                              "remote_model": "puzzle:671b"},
+                               {"name": "qwen3:4b", "size": 2497293918}], "16")
+        body = other.get("/api/fallback")[1]
+        self.assertEqual((body["ready"], body["model"]), (True, "qwen3:4b"))
 
     def test_ollama_is_not_installed(self):
         app = Server(env={"AETHER_OLLAMA_BASE": "http://127.0.0.1:%d" % free_port(), "AETHER_RAM_GB": "16",
@@ -4627,6 +4714,12 @@ class TeamTurnTests(ServerCase):
         self.assertEqual(calls[1]["text"], "Nora hands you this task:\n\n[team-task] Add 40 and 2.")
         self.assertIn("You answer for Nora in the team Crew. Give your part of the work only, in plain words.",
                       calls[1]["system"])
+        # A teammate answers once and the person is not in the conversation: it is told it cannot ask, and to say what
+        # it needs in its answer so the lead (who reads it) can ask. The lead is not told that.
+        self.assertIn("You answer once, and the person is not in this conversation, so you cannot ask them anything.",
+                      calls[1]["system"])
+        self.assertIn("say so in your answer, because Nora reads it and can ask.", calls[1]["system"])
+        self.assertNotIn("so you cannot ask them anything", lead)
         self.assertIn("Tool results:\n[1] hand_off Ada: ok\nAda answered:\n" + TEAM_ANSWER, calls[2]["text"])
         self.assertEqual(tool_results(events), [("hand_off Ada", True)])
         handoffs = [e for e in events if e["t"] == "handoff"]

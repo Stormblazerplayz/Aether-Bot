@@ -89,7 +89,8 @@
   const SOUND_KEY = 'aether.sound'; // mute and volume; web/sounds.js writes this one itself, and the page tells prefs when it has
   const DRAFT_MS = 300; // a draft is saved this long after the last key press...
   const DRAFT_LONGEST_MS = 2000; // ...and no key press waits longer than this to be saved, however long the typing goes on
-  const DRAFT_MAX_CHARS = 50000; // longer text stays in the composer for this visit only
+  const DRAFT_MAX_CHARS = 50000; // longer text is not saved for the next visit: it is held in memory, for this one
+  const MAX_HELD = 5; // how many of those long drafts are held at once; the oldest go first
   const DRAFT_TOTAL_CHARS = 300000; // all the drafts together, as saved; the oldest go first (the engine keeps up to 1 MB)
   const NOTICE_MS = 5000; // notices are asked for this often, while the page is visible
   const NOTICE_RETRY_MS = 30000; // after a look that failed, the next look waits this long
@@ -165,6 +166,7 @@
     draftTimer: 0, // a draft waiting to be saved
     draftSince: 0, // when the first key press that waits was made
     draftFor: '', // the chat (or the new chat for a bot) that the waiting draft belongs to
+    heldDrafts: new Map(), // draft key -> words too long to save for the next visit, kept until Aether is closed
     teams: [], // the teams on this PC, as /api/state and the team routes give them
     teamId: '', // the team on screen: the team of the open chat, or the team picked on a clean page; '' for a bot
     busyTeamId: null, // the team whose reply is being written, or null
@@ -254,14 +256,18 @@
 
   // A toast is a short note at the top right: a notice from the server, or a word from the page. Up to TOAST_MAX stay
   // on screen, and the oldest goes when another comes. Each goes after TOAST_MS, when its close button is pressed, or
-  // when it is clicked. A title, when there is one, shows in bold above the words. The sound follows the kind.
+  // when it is clicked. A title, when there is one, shows in bold above the words. The sound follows the kind. The same
+  // note twice (a second "Saved Study buddy.", a busy refusal pressed again) is one note: the new one replaces the old.
   function toast(message, kind, title) {
     const box = $('#toast');
     const text = shortText(message, MAX_TOAST_CHARS);
     const heading = shortText(title, MAX_TOAST_TITLE_CHARS);
     if (!box || (!text && !heading)) return;
     const tone = kind === 'reminder' || kind === 'problem' ? kind : '';
+    const key = tone + '\n' + heading + '\n' + text;
+    for (const old of Array.from(box.children)) if (old.dataset.key === key) dismissToast(old);
     const item = el('div', 'toast-item' + (tone ? ' ' + tone : ''));
+    item.dataset.key = key;
     item.title = 'Click to dismiss';
     const words = el('div', 'toast-words');
     if (heading) words.appendChild(el('strong', 'toast-title', heading));
@@ -1260,11 +1266,11 @@
       const chat = await api('/api/chats/' + id);
       if (mine !== openSeq) return; // something else was chosen while this chat was on its way
       opening = false;
+      leaveDraft(); // words typed while the chat was on its way still belong to the page being left
       state.chat = chat;
       state.chatId = id;
       dropListFlash(); // a note about the list of the chat that was open does not follow you to this one
       state.draftModel = '';
-      state.draftSkills = []; // skills picked on a clean page belong to that page, not to the chat opened now
       state.botId = chatBotId(chat);
       state.teamId = chat.team || ''; // a team's chat opens the team's view
       clearPending();
@@ -1286,7 +1292,7 @@
   function showEmpty(botId, teamId) {
     dropOpening(); // a chat that was on its way here is not wanted any more
     stopReading();
-    flushDraft(); // the text typed for the chat being left stays with it
+    leaveDraft(); // the text typed for the chat being left stays with it
     state.chat = null;
     state.chatId = null;
     dropListFlash();
@@ -1300,8 +1306,16 @@
     loadDraft();
   }
 
+  // The page on screen is chosen again while another chat is on its way: that chat is called off, and the page stays
+  // as it was. The last choice wins.
+  async function backToThisPage() {
+    if (state.chat) await openChat(state.chat.id);
+    else showEmpty(state.botId, state.teamId);
+  }
+
   async function selectBot(id) {
     if (!state.teamId && id === currentBot().id) {
+      if (opening) await backToThisPage();
       closeSidebarOnNarrow();
       return;
     }
@@ -1321,6 +1335,7 @@
     const team = teamById(id);
     if (!team) return;
     if (state.teamId === id) {
+      if (opening) await backToThisPage();
       closeSidebarOnNarrow();
       return;
     }
@@ -1997,6 +2012,7 @@
         throw error;
       }
       started = true;
+      if (payload.onStarted) payload.onStarted(); // the server has the message: the words typed for it are not a draft any more
       const parser = L.createLineParser((event) => onEvent(turn, event));
       const decoder = new TextDecoder();
       const reader = res.body.getReader();
@@ -2063,8 +2079,25 @@
     return true;
   }
 
+  // The first message of a clean page makes the chat before it is sent, and Enter pressed again in that moment must not
+  // send the same words twice.
+  let sending = false;
+
   async function send() {
-    if (state.busy) return;
+    if (state.busy || sending) return;
+    if (opening) {
+      toast('A chat is still opening. Try again in a moment.'); // the page is about to change under the words
+      return;
+    }
+    sending = true;
+    try {
+      await sendTyped();
+    } finally {
+      sending = false;
+    }
+  }
+
+  async function sendTyped() {
     const input = $('#input');
     const text = input.value.trim();
     if (state.pending.some((p) => p.uploading)) {
@@ -2080,16 +2113,21 @@
     }
     const snapshot = state.pending.slice();
     const draftBefore = draftKey(); // the chat, or the new chat for this bot, that the words were typed for
+    const sentText = input.value; // what the box held when Enter was pressed: this is the message
+    const wasClean = !state.chat;
     flushDraft(); // what is typed now is kept before the composer is emptied
     try {
-      if (!state.chat) await createChat();
+      if (wasClean) await createChat();
     } catch (err) {
       toast(err.message);
       return;
     }
     if (!state.chat) return;
-    const sentText = input.value;
-    input.value = '';
+    // The clean page's words are the message now. Words typed while the chat was being made are the next message's: they
+    // stay in the box, and are kept with the chat that was made.
+    if (wasClean) forgetDraft(draftBefore);
+    input.value = input.value.startsWith(sentText) ? input.value.slice(sentText.length) : input.value;
+    if (input.value) scheduleDraft();
     autosize();
     syncSlashMenu(false);
     clearPending();
@@ -2098,17 +2136,19 @@
     state.chat.messages.push({ id: 'local', role: 'user', text, attachments: sentAtts });
     const turn = startTurnUI(true);
     const restore = () => {
-      input.value = sentText;
+      // Words typed since stay too, after the ones that did not go.
+      input.value = input.value ? sentText + '\n' + input.value : sentText;
+      scheduleDraft(); // the words are in the box of the page that is on screen now: they are kept with it
       autosize();
       syncSlashMenu(false);
       state.pending = snapshot;
       renderChips();
     };
     playSound('send');
-    const result = await runTurn(turn, {
+    await runTurn(turn, {
       body: Object.assign({ text, attachments: sentAtts, work: workRequest() }, researchFields()), restore,
+      onStarted: () => dropDraft(draftBefore, sentText), // the draft goes once the server has the message, not when the reply ends
     });
-    if (result.started) dropDraft(draftBefore, sentText); // the draft goes only once the server has the message
   }
 
   // A next-step button was pressed: its words go out as the next message. The composer is left exactly as it was,
@@ -2287,7 +2327,15 @@
   function saveDraft(key, text) {
     const map = readDrafts();
     delete map[key]; // a draft that is typed again moves to the end: it is the newest
-    if (typeof text === 'string' && text.trim() && text.length <= DRAFT_MAX_CHARS) map[key] = text;
+    state.heldDrafts.delete(key);
+    if (typeof text === 'string' && text.trim()) {
+      if (text.length <= DRAFT_MAX_CHARS) {
+        map[key] = text;
+      } else {
+        state.heldDrafts.set(key, text); // too long for the file the engine keeps: held in memory, until Aether is closed
+        while (state.heldDrafts.size > MAX_HELD) state.heldDrafts.delete(state.heldDrafts.keys().next().value);
+      }
+    }
     writeDrafts(map);
   }
 
@@ -2309,6 +2357,16 @@
     saveDraft(state.draftFor, $('#input').value);
   }
 
+  // The page is being left for another one, and the box is about to hold that page's words. What is typed stays with this
+  // page. Words too long to be saved for the next visit stay for this one, and the person is told that.
+  function leaveDraft() {
+    flushDraft();
+    if ($('#input').value.length > DRAFT_MAX_CHARS) {
+      toast('Those words are too long to save for later (the limit is ' + DRAFT_MAX_CHARS.toLocaleString('en-US') +
+        ' letters). They stay with this chat only until you close Aether.', 'problem');
+    }
+  }
+
   // Taken away once the server has the message, and only when the saved text is still the text that was sent.
   function dropDraft(key, text) {
     const map = readDrafts();
@@ -2316,6 +2374,7 @@
       delete map[key];
       writeDrafts(map);
     }
+    if (state.heldDrafts.get(key) === text) state.heldDrafts.delete(key);
   }
 
   // A chat that is deleted takes its draft with it, including a draft that is still waiting to be saved.
@@ -2325,6 +2384,7 @@
       state.draftTimer = 0;
       state.draftSince = 0;
     }
+    state.heldDrafts.delete(key);
     const map = readDrafts();
     delete map[key];
     writeDrafts(map);
@@ -2332,7 +2392,9 @@
 
   // The composer shows the draft of the chat it now belongs to, and nothing else.
   function loadDraft() {
-    const text = readDrafts()[draftKey()];
+    const key = draftKey();
+    const saved = readDrafts()[key];
+    const text = typeof saved === 'string' ? saved : state.heldDrafts.get(key);
     $('#input').value = typeof text === 'string' ? text : '';
     autosize();
     state.slashDismissed = '';
@@ -3871,6 +3933,7 @@
     const open = !$('#skill-pop').hidden;
     $('#btnSkills').setAttribute('aria-expanded', open ? 'true' : 'false');
     if (open) renderChatSkillPop();
+    else $('#input').removeAttribute('aria-activedescendant');
   }
 
   // The rows of the Skills box: every skill for the button's box, and only the skills the word fits for the slash menu.
@@ -3888,6 +3951,10 @@
     });
     const active = list.querySelector('.active');
     if (active) active.scrollIntoView({ block: 'nearest' });
+    // The caret stays in the message box while the keys move the mark, so the box tells a screen reader which row is marked.
+    const marked = active && active.querySelector('input');
+    if (marked) $('#input').setAttribute('aria-activedescendant', marked.id);
+    else $('#input').removeAttribute('aria-activedescendant');
     let hint = SK.countLine(ids.length, SK.MAX_CHAT) + ' on for this chat. The bot\'s own skills still apply.';
     if (!state.skills.length) hint = 'No skills in the library yet. Write one in Settings, Skills.';
     else if (slash && !shown.length) hint = 'No skill has "' + shortText(state.slashWord, 24) + '" in its name. Escape closes this.';
@@ -3964,6 +4031,7 @@
   async function onChatSkillChange(event) {
     const box = event.target;
     if (!box.matches('input[type="checkbox"]')) return;
+    const before = boxAndPage();
     const problem = await setChatSkill(box.dataset.skill, box.checked);
     if (problem) {
       box.checked = !box.checked;
@@ -3971,7 +4039,7 @@
       return;
     }
     showSkillPopProblem('');
-    if (state.slashOpen) finishSlash(); // a skill picked in the slash menu uses up the slash
+    if (state.slashOpen) finishSlashIf(before); // a skill picked in the slash menu uses up the slash
   }
 
   // ---- the "/" menu: a message box that holds a slash and a word shows the skills whose names hold the word
@@ -4008,6 +4076,18 @@
     input.focus();
   }
 
+  // What the box holds and which page it belongs to, noted when a skill is picked. The pick is saved by the engine, and
+  // the person can type on, or choose another chat, before that is done.
+  function boxAndPage() {
+    return { words: $('#input').value, key: draftKey() };
+  }
+
+  // The same as finishSlash, but only when the box still holds the words it held when the pick began. Words typed since,
+  // or another chat's words, are not wiped out.
+  function finishSlashIf(before) {
+    if ($('#input').value === before.words && draftKey() === before.key) finishSlash();
+  }
+
   // Keys while the slash menu is up: Up and Down move along the rows, Enter turns the row on or off, Escape closes the
   // menu and leaves the text. True when the key was the menu's.
   function slashKey(event) {
@@ -4036,12 +4116,13 @@
   }
 
   async function pickSlashSkill(id) {
+    const before = boxAndPage();
     const problem = await setChatSkill(id, !chatSkillIds().includes(id));
     if (problem) {
       showSkillPopProblem(problem);
       return;
     }
-    finishSlash();
+    finishSlashIf(before);
   }
 
   // "Save as skill": the reply becomes the steps of a new skill. Settings opens on the Skills form with a name and the

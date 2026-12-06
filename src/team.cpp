@@ -136,8 +136,13 @@ std::string team_block(std::string_view team_name, const std::vector<TeamMember>
 }
 
 std::string teammate_line(std::string_view lead_name, std::string_view team_name) {
-    return "You answer for " + std::string(lead_name) + " in the team " + std::string(team_name) +
-           ". Give your part of the work only, in plain words.";
+    const std::string lead(lead_name);
+    return "You answer for " + lead + " in the team " + std::string(team_name) +
+           ". Give your part of the work only, in plain words. You answer once, and the person is not in this "
+           "conversation, so you cannot ask them anything. Where a rule above says to ask, check in or confirm a "
+           "plan, do not wait: choose the sensible option and say what you chose in one line. If you cannot go on "
+           "without something, or a step needs the person's yes, say so in your answer, because " +
+           lead + " reads it and can ask.";
 }
 
 std::string handoff_message(std::string_view lead_name, std::string_view task) {

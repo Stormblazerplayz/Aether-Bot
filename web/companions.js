@@ -274,11 +274,22 @@
     return base;
   }
 
+  // How much a companion decides alone. One that waits for you (it quizzes, tells a story a scene at a time, runs a game)
+  // asks often: it checks in at every step, which is the job. Its words must not be undone by "keep going on your own". The
+  // ones that plan or explain use the usual level, "Big stuff only" (the same word as the engine's kDefaultAutonomy).
+  const WAITING_AUTONOMY = 'ask';
+  const USUAL_AUTONOMY = 'balanced';
+
+  function autonomyOf(preset) {
+    return preset.proactive ? USUAL_AUTONOMY : WAITING_AUTONOMY;
+  }
+
   // The editor fields a companion fills in: what the page puts into the form (and what a bot saved from it holds).
   function fieldsOf(preset, names) {
     return {
       name: freeName(preset.name, names), color: preset.color, icon: preset.icon, lightning: preset.lightning,
-      proactive: preset.proactive, role: preset.role, instructions: preset.instructions, starters: preset.starters.slice(),
+      proactive: preset.proactive, role: preset.role, autonomy: autonomyOf(preset), instructions: preset.instructions,
+      starters: preset.starters.slice(),
     };
   }
 
@@ -331,7 +342,7 @@
   }
 
   return {
-    MAX_NAME, MAX_INSTRUCTIONS, MAX_STARTERS, MAX_STARTER, PRESETS, byId, freeName, fieldsOf, cleanLine, startersFrom,
+    MAX_NAME, MAX_INSTRUCTIONS, MAX_STARTERS, MAX_STARTER, PRESETS, byId, freeName, autonomyOf, fieldsOf, cleanLine, startersFrom,
     starterText,
   };
 });

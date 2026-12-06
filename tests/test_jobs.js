@@ -228,6 +228,40 @@ test('the card is honest about tasks that are not done', () => {
   assert.equal(card.line, '1 of 3 done · 1 waiting on you');
 });
 
+test('the card shows the list the reply ended with, not the list as it stands later', () => {
+  // The reply ticked the last of three tasks and saved that list. The person then added a fourth task.
+  const later = FINISHED.concat([task('d', 'Add a score board', false)]);
+  const mine = reply({ todoAfter: FINISHED });
+  assert.equal(J.endsJob({ todos: later }, mine), true); // the live list has a task open, but this reply still ended its job
+  const card = J.cardFor({ todos: later }, mine, true);
+  assert.equal(card.rows.length, 3);
+  assert.deepEqual(card.rows.map((row) => row.text), ['Draw the board', 'Pick a colour', 'Read the rules']);
+  assert.equal(card.line, 'All 3 done');
+  assert.equal(card.more, 0);
+  // A thumb stays on the old card as it was given, with the old list.
+  const rated = J.cardFor({ todos: later }, reply({ todoAfter: FINISHED, rating: 'up' }), false);
+  assert.equal(rated.rows.length, 3);
+  assert.equal(rated.line, 'All 3 done');
+  assert.equal(rated.thanks, 'Glad it helped.');
+});
+
+test('a reply whose own list was not finished did not end the job, whatever the list says now', () => {
+  assert.equal(J.endsJob({ todos: FINISHED }, reply({ todoAfter: LIST })), false);
+  assert.equal(J.cardFor({ todos: FINISHED }, reply({ todoAfter: LIST }), true), null);
+  // A reply that cleared the list ended nothing either.
+  assert.equal(J.endsJob({ todos: FINISHED }, reply({ todoAfter: [] })), false);
+  // The list a reply saved that is not a list (a file edited by hand) is ignored: the list as it stands is used.
+  for (const bad of ['x', 5, null, {}, true]) assert.equal(J.endsJob({ todos: FINISHED }, reply({ todoAfter: bad })), true, JSON.stringify(bad));
+  assert.equal(J.cardFor({ todos: FINISHED }, reply({ todoAfter: 'x' }), true).rows.length, 3);
+});
+
+test('a timed run that finished without changing the list shows the list as it stands', () => {
+  const run = reply({ todosChanged: undefined, ended: { reason: 'finished', timed: true } });
+  const card = J.cardFor({ todos: FINISHED }, run, true);
+  assert.equal(card.rows.length, 3);
+  assert.equal(card.line, 'All 3 done');
+});
+
 test('the card has no rows for a job without a list, and counts the rows it leaves out', () => {
   const bare = J.cardFor({ todos: [] }, reply({ todosChanged: undefined, ended: { reason: 'finished', timed: true } }), true);
   assert.deepEqual([bare.rows, bare.more, bare.line], [[], 0, '']);

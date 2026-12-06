@@ -141,14 +141,14 @@ Under the role, the editor has three cards:
 | **Big stuff only** (the default) | Decides small and medium choices itself, says what it chose in one line and keeps going. Asks only when a wrong guess would waste a lot of work or lock you in. |
 | **Full** | Takes the job and finishes it without waiting for answers. Makes every choice itself and lists the choices in its final summary so you can change them. |
 
-**Three stops hold at every level**, and the editor says so under the cards. The bot never spends money
-(no buying, subscribing or paid services), never deletes or overwrites anything that is yours, and never
-sends anything as you (email, messages, posts, forms). When a step needs one of them it does not do it: it
-says what the step would do and why it is needed, offers a safe alternative if there is one, and carries on
-with the rest of the job.
+**Three stops hold at every level**, Full too, and the editor says so under the cards. Before the bot spends
+money (buying, subscribing or paid services), deletes or overwrites something of yours that it did not make in
+the job, or sends anything as you (email, messages, posts, forms), it stops and asks first, naming the step and
+what it would change. It goes ahead only when you already asked for that exact step. It carries on with every
+part of the job that does not need your answer, and offers a safe alternative if there is one.
 
 The level is sent with every chat, after the proactive rules and before the skills, the work timer and the
-tools, and costs 150 to 210 tokens. It is saved with the bot as `autonomy` (`ask`, `balanced` or `full`).
+tools, and costs about 200 to 250 tokens. It is saved with the bot as `autonomy` (`ask`, `balanced` or `full`).
 The local server refuses any other word with a sentence, and a bot file edited by hand to hold another is
 put back to the default when it is read.
 
@@ -234,6 +234,9 @@ in for you. Change anything you like, then press **Create bot**.
   Explorer, Idea Machine and Goal Planner are proactive. The other eight have both switches off, so the bot
   is told only its own instructions. Each companion's instructions are short and plain: who it is, how it
   works, and a handful of rules (450 to 700 characters).
+- **So is how much it decides alone.** The eight that wait for you (a quiz, a story one scene at a time, a
+  game) are set to **Ask often**, because checking in is their job. The four that plan or explain use
+  **Big stuff only**. The cards in the form show which, and you can change it before you press **Create bot**.
 - **Each companion has a role** (Study Buddy, Maths Helper, Language Partner, Science Explorer, Music Coach
   and Art Guide are Tutors; Story Maker is a Writer; Code Coach a Coder; Goal Planner a Planner; Game Master,
   Idea Machine and Pet Pal are Helpers). The companion's own words replace the role's default, and **Reset to
@@ -578,6 +581,9 @@ without its own switch answers through the agent you choose there. Each bot keep
 and notes: Aether sends them to the agent as a briefing, and sends the briefing again when they change.
 
 - A bot's own switch always wins over the switch for all bots.
+- The agent has its own tools, so the briefing changes one line of a role's words: "You have only the tools
+  Aether lists for you further down" becomes "You have the tools your own environment gives you, and no
+  others". Every other word is the same, and words you wrote yourself are sent as they are.
 - Team chats and models that run on this PC never use the Console agent.
 ![The Console part of Settings: the switch for all bots is on, with Lightning chosen](docs/console.jpg)
 
@@ -602,6 +608,10 @@ The rules are these:
 - **Without files**: a teammate answers once, with no tools and no chat history. Its answer shows as a card
   in the team chat, and the lead gets it back in its next message. An answer over 4,000 characters is cut,
   and ` [cut]` is added to the end.
+- A teammate is told it answers once and that you are not in its conversation, so it cannot ask you anything.
+  Where its own level says to ask or to confirm a plan, it picks the sensible option and says what it chose. If
+  it cannot go on without something, or a step needs your yes (the three stops above), it says so in its answer,
+  and the lead reads that and asks you.
 - **With files** (Settings, **Bot tools**, "Let bots read and write files in each chat's folder" on): the team
   chat has one **project folder**. A teammate can read, write and list files there, and it sees what the others
   made. It gets up to 4 messages for one task: after each one, the tools it asked for run and their results come
@@ -669,17 +679,24 @@ is not running, or no installed model fits this PC well.
 
 - Only Ollama that is already running is used, and only a model that **fits well** (the table above). Aether
   starts nothing and downloads nothing for this. Of the models that fit, the biggest answers, because a
-  bigger model writes better.
+  bigger model writes better. Ollama's cloud models (the ones named `-cloud`) are never used: they run on
+  Ollama's servers, not on this PC, and a reply must not leave it.
 - It happens only before Claude has written a word of the reply, so a reply is never half one model and half
   the other. The reply gets a line above it, *Claude is too busy, so Qwen3 4B on this PC answered this
   one.* (*Claude is out of credits* for a balance), and a notice, *Carrying on on this PC*, shows once for
-  each limit.
+  each limit. Both come when the model on this PC writes its first word, not before.
+- If the model on this PC cannot write anything either (Ollama stopped, not enough memory), nothing was
+  carried on: there is no line and no notice, Claude is asked again next time, and the error says both
+  halves, *Claude is too busy, and the model on this PC could not carry on*, then why.
 - After a limit, Aether leaves Claude alone for two minutes, so the next replies, and the later passes of a
   timed run, come from the model on this PC at once. Then Claude is asked again. Turning the switch on or
   off, or saving a new key, asks Claude again at once.
 - The model on this PC reads the text of the chat, as much of the end of it as fits 8192 tokens. It does
-  not get pictures, thinking or web search. A bot on the Console agent and a bot on a local model do not
-  fall back, and a teammate in a team chat falls back without a line of its own.
+  not get thinking or web search, and it cannot see pictures: it is told where a picture was (a turn that
+  held only a picture stays, as that note) and, when Search was on, that this reply has no web search, in
+  place of the rules for searching and citing, so it does not make up sources. A bot on the Console agent and
+  a bot on a local model do not fall back, and a teammate in a team chat falls back without a line of its
+  own.
 - With the switch off, or with nothing that can carry on, the error under the reply says what happened and
   what to do (turn the switch on, or get Ollama or a model in Local AI), so nobody is left guessing.
 - The switch is saved as `limitFallback` in `settings.json`. For other programs: `GET /api/fallback` says
@@ -889,9 +906,9 @@ write a raw number where a value has a name:
 
 With "reduce motion" on in Windows, every animation and transition stops. `tests/test_design.js` reads the three
 style sheets and fails when a rule writes a raw radius, text size, gap, layer number, duration or colour, when a
-variable is used but never defined, when an animation is defined twice, or when a window width is used that is not one
-of the few Aether designs for. It also checks that the scales above keep their steps, and that each of those rules can
-catch a bad sample.
+variable is used but never defined, when an animation is defined twice, or when a window width (or, for the few rules
+that ask how wide the top bar is, a bar width) is used that is not one of the few Aether designs for. It also checks that
+the scales above keep their steps, and that each of those rules can catch a bad sample.
 
 ## Layout
 

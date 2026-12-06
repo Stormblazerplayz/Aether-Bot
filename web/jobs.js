@@ -115,6 +115,10 @@
   // The thumb saved on a reply: 'up', 'down', or '' (none, or anything else a hand-edited file holds).
   const ratingOf = (message) => (message && (message.rating === 'up' || message.rating === 'down') ? message.rating : '');
 
+  // The list a reply ended with. A reply that changed the list saved a copy of it (todoAfter), so an older reply keeps the
+  // list it ended with while the live list moves on. A reply that did not change the list shows the list as it stands.
+  const listFor = (chat, message) => (message && Array.isArray(message.todoAfter) ? message.todoAfter : chat && chat.todos);
+
   // Did this reply end a job? A timed run that ended with "the bot says it is finished", or the reply that ticked the
   // last task of a list. A plain answer is not a job, so an `ended` note that is not from a timed run never counts. A
   // stopped or failed reply, a teammate's answer and a reply with nothing to show are not the end of a job. A reply that
@@ -124,18 +128,19 @@
     if (message.error || message.stopped || message.hidden || message.from) return false;
     const ended = message.ended && typeof message.ended === 'object' ? message.ended : null;
     if (ended && ended.reason === 'finished' && ended.timed === true) return true;
-    const s = stats(chat && chat.todos);
+    const s = stats(listFor(chat, message));
     return message.todosChanged === true && s.total > 0 && s.done === s.total;
   }
 
   // The card for a reply, or null when it has none. The newest reply of the chat that ended a job gets one (isEnd, and
-  // not while the bot is writing); so does any reply the person rated, so a thumb stays visible.
+  // not while the bot is writing); so does any reply the person rated, so a thumb stays visible. The card shows the list
+  // the reply ended with.
   // rows: the tasks, at most CARD_ROWS, each { text, done, waiting }; more: how many are left out.
   function cardFor(chat, message, isEnd) {
     if (!endsJob(chat, message)) return null;
     const rating = ratingOf(message);
     if (!rating && !isEnd) return null;
-    const tasks = tasksOf(chat && chat.todos);
+    const tasks = tasksOf(listFor(chat, message));
     const rows = tasks.slice(0, CARD_ROWS).map((task) => ({ text: String(task.text || ''), done: !!task.done, waiting: isWaiting(task) }));
     return {
       title: CARD_TITLE,

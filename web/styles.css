@@ -379,7 +379,9 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 /* The slot keeps room for the notch in the bar, so a long chat title ends in "..." instead of running
  * under it. --nw is the notch's resting width in each mode; the open notch floats over the bar. */
 .notch-slot { --nw: 190px; --w: var(--nw); position: relative; width: var(--w); height: 38px; justify-self: center; transition: width var(--dur-4) var(--ease); }
-.notch-slot[data-mode="thinking"], .notch-slot[data-mode="writing"], .notch-slot[data-mode="working"] { --nw: 250px; }
+.notch-slot[data-mode="thinking"], .notch-slot[data-mode="writing"] { --nw: 250px; }
+/* Working shows its pass and the time left ("final pass · 29 min 30 s left"), so it is the widest of the busy modes */
+.notch-slot[data-mode="working"] { --nw: 290px; }
 .notch-slot[data-mode="todo"], .notch-slot[data-mode="update"], .notch-slot[data-mode="download"],
 .notch-slot[data-mode="nokey"], .notch-slot[data-mode="local"], .notch-slot[data-mode="off"] { --nw: 280px; }
 .notch-slot[data-mode="error"] { --nw: 320px; }
@@ -392,6 +394,16 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 }
 @media (min-width: 1101px) and (max-width: 1320px) {
   .pick { max-width: 190px; }
+}
+/* With the chat list open beside it the bar is narrow, and the notch (which then shrinks) is better with its words alone
+ * than with its words cut in two. They are back in the full text of the open notch and in the strip under the text box.
+ * The bar is the container (see .topbar). 720 is 290 (the Working notch) plus the 430 kept for the rest of the bar: under it
+ * that notch is narrower than its words ("Working", "final pass · 29 min 30 s left") are wide. The orb steps aside at a
+ * width of its own: see .chat-orb. */
+@media (min-width: 1101px) {
+  @container (max-width: 720px) {
+    .notch:not([data-open="true"]) .notch-meta { display: none; }
+  }
 }
 .notch {
   position: absolute; left: 50%; top: 0; z-index: var(--z-notch); width: var(--w); max-width: calc(100vw - 24px); overflow: hidden;
@@ -434,7 +446,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .notch-icon .chip.warn { background: var(--amber); }
 .notch-icon .chip.acc { background: var(--grad); }
 .notch-text { flex: 1 1 0; min-width: 0; font-size: var(--fs-small); font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.notch-meta { flex: 0 1 auto; min-width: 0; max-width: 46%; font-size: var(--fs-caption); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.notch-meta { flex: 0 1 auto; min-width: 0; max-width: 62%; font-size: var(--fs-caption); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .notch[data-mode="update"] .notch-meta { color: var(--a1); font-weight: 700; }
 .notch[data-mode="error"] .notch-meta { color: var(--danger-ink); }
 .notch-body { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--dur-4) var(--ease); }
@@ -948,6 +960,9 @@ textarea#input::placeholder { white-space: nowrap; overflow: hidden; text-overfl
 .field input:disabled { opacity: 0.55; cursor: not-allowed; }
 .field select { height: 44px; padding: 0 var(--sp-12); border-radius: var(--r-lg); background: var(--raised-solid); border: 1px solid var(--line); color: var(--ink); max-width: 260px; text-overflow: ellipsis; }
 .field select:disabled { opacity: 0.55; cursor: not-allowed; }
+/* the New team dialog: air between the fields, and the Lead select as wide as the Name box above it */
+#team-editor .modal-sec > .field { margin-top: var(--sp-12); }
+#team-editor .field select { width: 100%; max-width: none; }
 .modal-sec h3.pick-title { margin: var(--sp-16) 0 0; font-size: var(--fs-label); font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
 .swatches { display: flex; flex-wrap: wrap; gap: var(--sp-12); margin-top: var(--sp-10); }
 .swatch { width: 30px; height: 30px; padding: 0; border-radius: 50%; border: 2px solid transparent; box-shadow: inset 0 -3px 5px rgba(0, 0, 0, 0.25), inset 0 2px 2px rgba(255, 255, 255, 0.45); transition: transform var(--dur-2) var(--spring); }
@@ -1037,7 +1052,10 @@ textarea#input::placeholder { white-space: nowrap; overflow: hidden; text-overfl
 .autonomy-name { font-size: var(--fs-small); color: var(--ink); overflow-wrap: anywhere; }
 .autonomy-blurb { font-size: var(--fs-label); line-height: 1.4; overflow-wrap: anywhere; }
 .autonomy-card:hover { transform: translateY(-2px); border-color: var(--edge); background: var(--surface-2); }
-.autonomy-card.on { border-color: var(--ink); background: var(--surface-3); box-shadow: inset 0 0 0 1px var(--edge); }
+/* The chosen card wears the bot's colour; the focus ring stays white and apart from it, so a card that has focus is never
+   mistaken for the one that is chosen. */
+.autonomy-card.on { border-color: var(--a1); background: var(--tint); box-shadow: inset 0 0 0 1px var(--a1); }
+.autonomy-card.on .autonomy-name { color: var(--a1); }
 .autonomy-card.on .autonomy-blurb { color: var(--ink2); }
 .autonomy-card:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 #bot-autonomy-stops { margin-top: var(--sp-8); }
@@ -1060,6 +1078,8 @@ textarea#input::placeholder { white-space: nowrap; overflow: hidden; text-overfl
 }
 /* the Bot tools pane: each text field starts a new group under the switches, and its hint sits right under it */
 #toolsSettings > .field { margin-top: var(--sp-16); }
+/* the two Console panes (Settings, and a bot's own editor): the Agent and Environment lists get air above them, like the rows around */
+#consolePane > .field, #consoleSettings > .field { margin-top: var(--sp-12); }
 #toolsTestWarn { margin: var(--sp-6) 0 0; }
 .modal-sec textarea {
   width: 100%; margin-top: var(--sp-8); padding: var(--sp-10) var(--sp-14); resize: vertical; border-radius: var(--r-lg);
@@ -1181,7 +1201,7 @@ textarea#input::placeholder { white-space: nowrap; overflow: hidden; text-overfl
 .toast-item {
   display: flex; align-items: flex-start; gap: var(--sp-8); width: 100%;
   font: inherit; font-size: var(--fs-label); line-height: 1.4; text-align: left; color: var(--ink); cursor: pointer; pointer-events: auto;
-  max-width: 100%; padding: var(--sp-10) var(--sp-8) var(--sp-10) var(--sp-16); border-radius: var(--r-xl); background: var(--panel-deep); border: 1px solid var(--edge);
+  max-width: 100%; padding: var(--sp-10) var(--sp-8) var(--sp-10) var(--sp-16); border-radius: var(--r-xl); background: var(--panel-solid); border: 1px solid var(--edge);
   box-shadow: var(--drop-2), 0 0 24px -8px var(--glow); animation: rise var(--dur-2) var(--ease);
   overflow-wrap: anywhere;
 }
@@ -1202,6 +1222,13 @@ textarea#input::placeholder { white-space: nowrap; overflow: hidden; text-overfl
 .chat-orb { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; pointer-events: none; }
 .chat-orb .orb-canvas { flex: 0 0 auto; display: block; }
 .chat-orb:empty { display: none; }
+/* With the chat list open beside it the bar is narrow, and the chat title needs the room more than the orb does: under 860 px
+   of bar the orb is not drawn. This comes after the rule above because a container query adds no weight of its own. */
+@media (min-width: 1101px) {
+  @container (max-width: 860px) {
+    .chat-orb { display: none; }
+  }
+}
 
 /* updates */
 .meter { height: 7px; margin: var(--sp-12) 0 0; border-radius: var(--r-pill); background: var(--surface-2); overflow: hidden; }

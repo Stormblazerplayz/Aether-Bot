@@ -14,6 +14,7 @@
 #include "fallback.h"
 #include "json.h"
 #include "local_ai.h"
+#include "prompts.h"
 #include "tests.h"
 #include "turn.h"
 #include "upstream.h"
@@ -60,6 +61,10 @@ void check_errors() {
     CHECK(error_for_status(500, "").kind == "server");
     CHECK(error_for_status(529, "").kind == "server");
     CHECK(error_for_status(413, "").kind == "too_large");
+
+    CHECK(limit_words("credits") == "Claude is out of credits");
+    CHECK(limit_words("rate") == "Claude is too busy");
+    CHECK(limit_words("") == "Claude is too busy");
 
     // Only the rate limit and the empty balance are "no more for now".
     CHECK(is_usage_limit(UpstreamError{"rate", "x"}));
@@ -117,6 +122,22 @@ void check_pick() {
     CHECK(pick && *pick == "Qwen3:8B");
     // An empty name is skipped.
     CHECK(pick_fallback_model({installed("", 1)}, 16) == std::nullopt);
+
+    // Ollama's cloud models run on Ollama's servers, not on this PC, and a reply must not leave it. Their files are a few
+    // bytes long, so by size alone they would fit best of all: they are skipped by name and by what the list says.
+    CHECK(pick_fallback_model({installed("gpt-oss:120b-cloud", 0.0000004)}, 16) == std::nullopt);
+    CHECK(pick_fallback_model({installed("glm-4.6:cloud", 0.0000004)}, 16) == std::nullopt);
+    CHECK(pick_fallback_model({installed("Kimi-K2:1T-CLOUD", 0.0000004)}, 16) == std::nullopt);
+    InstalledModel remote = installed("mystery:7b", 4.1);
+    remote.cloud = true;  // not named like one, but the list says where it runs
+    CHECK(pick_fallback_model({remote}, 16) == std::nullopt);
+    pick = pick_fallback_model({installed("aaa-cloud", 0.0000004), remote, installed("qwen3:4b", 2.5)}, 16);
+    CHECK(pick && *pick == "qwen3:4b");  // a real model on this PC is still found beside them
+    // A name that only has "cloud" in it somewhere is an ordinary model.
+    pick = pick_fallback_model({installed("cloudy:7b", 4.1)}, 16);
+    CHECK(pick && *pick == "cloudy:7b");
+    pick = pick_fallback_model({installed("cloud-llama:7b", 4.1)}, 16);
+    CHECK(pick && *pick == "cloud-llama:7b");
 }
 
 // ---- the request a local model is given
@@ -172,7 +193,19 @@ Json claude_request(const std::string& system, Json messages) {
     return request;
 }
 
+// The request of a reply that had no search: no tools, no thinking.
+Json plain_request(const std::string& system, Json messages) {
+    Json request = Json::object();
+    request.set("model", "claude-opus-5-5");
+    request.set("max_tokens", 64000);
+    request.set("system", system);
+    request.set("messages", std::move(messages));
+    return request;
+}
+
 std::string text_of(const Json& m) { return m.at("content").items().at(0).get_str("text"); }
+
+const char kPictureNote[] = "[A picture was attached here. This model cannot see pictures, so it was left out.]";
 
 std::string marked(const char* marker, size_t length) {
     std::string text = marker;
@@ -184,35 +217,76 @@ void check_request() {
     Json messages = Json::array();
     messages.push(message("user", blocks({image_block(), text_block("first")})));
     messages.push(message("assistant", Json("answer")));  // a plain string, not a list of blocks
-    messages.push(message("user", blocks({image_block()})));  // only an image: nothing for a local model to read
+    messages.push(message("user", blocks({image_block()})));  // only a picture: a local model is told it was there
     messages.push(message("user", blocks({text_block("second")})));
     messages.push(message("user", blocks({text_block("third")})));
     const Json out = local_request(claude_request("You are a helper.", std::move(messages)), "qwen3:4b");
     CHECK(out.get_str("model") == "qwen3:4b");
-    CHECK(out.get_str("system") == "You are a helper.");
+    // The bot's own words come first and whole. The request was made with Claude's search tool, which this model has not,
+    // so it is told so (see check_search_rules).
+    CHECK(out.get_str("system").rfind("You are a helper.", 0) == 0);
+    CHECK(contains(out.get_str("system"), "has no web search"));
     CHECK(out.at("max_tokens").integer(0) == config::kMaxOutputTokens);
     // Thinking, effort and web search are Claude's own and stay behind.
     CHECK(out.find("thinking") == nullptr && out.find("output_config") == nullptr && out.find("tools") == nullptr);
     CHECK(out.at("messages").size() == 3);
     if (out.at("messages").size() == 3) {
         const std::vector<Json>& list = out.at("messages").items();
-        CHECK(list[0].get_str("role") == "user" && text_of(list[0]) == "first");  // the image is left out
+        // The picture is left out, and a note says where it was.
+        CHECK(list[0].get_str("role") == "user" && text_of(list[0]) == std::string(kPictureNote) + "\nfirst");
         CHECK(list[1].get_str("role") == "assistant" && text_of(list[1]) == "answer");
-        // The empty message went, and the two that were then side by side are one turn.
-        CHECK(list[2].get_str("role") == "user" && text_of(list[2]) == "second\n\nthird");
+        // The turn that held only a picture is the note, and the three that were then side by side are one turn.
+        CHECK(list[2].get_str("role") == "user" &&
+              text_of(list[2]) == std::string(kPictureNote) + "\n\nsecond\n\nthird");
         for (const Json& m : list) {
             CHECK(m.at("content").is_array() && m.at("content").size() == 1);
             CHECK(m.at("content").items().at(0).get_str("type") == "text");
         }
     }
 
-    // Text blocks of one message are put together.
+    // Text blocks of one message are put together, with the note where the picture was.
     messages = Json::array();
     messages.push(message("user", blocks({text_block("one"), image_block(), text_block("two")})));
-    const Json joined = local_request(claude_request("", std::move(messages)), "llama3.2:3b");
+    const Json joined = local_request(plain_request("", std::move(messages)), "llama3.2:3b");
     CHECK(joined.at("messages").size() == 1);
-    if (joined.at("messages").size() == 1) CHECK(text_of(joined.at("messages").items()[0]) == "one\ntwo");
-    CHECK(joined.get_str("system") == "");
+    if (joined.at("messages").size() == 1) {
+        CHECK(text_of(joined.at("messages").items()[0]) == "one\n" + std::string(kPictureNote) + "\ntwo");
+    }
+    CHECK(joined.get_str("system") == "");  // no search tool, no web rules: nothing is added
+
+    // Pictures: one note for the pictures of a message, saying how many, where the first of them was.
+    messages = Json::array();
+    messages.push(message("user", blocks({image_block(), text_block("look"), image_block(), image_block()})));
+    const Json several = local_request(plain_request("", std::move(messages)), "qwen3:4b");
+    CHECK(several.at("messages").size() == 1);
+    if (several.at("messages").size() == 1) {
+        CHECK(text_of(several.at("messages").items()[0]) ==
+              "[3 pictures were attached here. This model cannot see pictures, so they were left out.]\nlook");
+    }
+    // A picture alone is still a turn: the model is asked about it, and says it cannot see it.
+    messages = Json::array();
+    messages.push(message("user", blocks({text_block("hi")})));
+    messages.push(message("assistant", Json("hello")));
+    messages.push(message("user", blocks({image_block()})));
+    const Json only = local_request(plain_request("", std::move(messages)), "qwen3:4b");
+    CHECK(only.at("messages").size() == 3);
+    if (only.at("messages").size() == 3) {
+        CHECK(only.at("messages").items()[2].get_str("role") == "user");
+        CHECK(text_of(only.at("messages").items()[2]) == kPictureNote);
+    }
+    messages = Json::array();
+    messages.push(message("user", blocks({image_block()})));
+    const Json lone = local_request(plain_request("", std::move(messages)), "qwen3:4b");
+    CHECK(lone.at("messages").size() == 1);
+    if (lone.at("messages").size() == 1) CHECK(text_of(lone.at("messages").items()[0]) == kPictureNote);
+    // A message with nothing in it at all (no text, no picture) still goes.
+    messages = Json::array();
+    messages.push(message("user", blocks({text_block("hi")})));
+    messages.push(message("assistant", blocks({text_block("")})));
+    messages.push(message("user", blocks({text_block("again")})));
+    const Json blank = local_request(plain_request("", std::move(messages)), "qwen3:4b");
+    CHECK(blank.at("messages").size() == 1);
+    if (blank.at("messages").size() == 1) CHECK(text_of(blank.at("messages").items()[0]) == "hi\n\nagain");
 
     // Nothing to say: no messages at all, and a model still gets asked about nothing rather than the call failing.
     const Json none = local_request(claude_request("s", Json::array()), "qwen3:4b");
@@ -259,34 +333,34 @@ void check_trimming() {
     // A short system text leaves 18000 - 1000 = 17000 characters for the history. The five turns are 20000: the oldest
     // goes (16000 left), and then the history starts with the assistant's turn, which goes too, so a person's turn is
     // first. What is kept: [u2] [a2] [u3] = 12000.
-    Json out = local_request(claude_request(std::string(1000, 's'), long_history()), "qwen3:4b");
+    Json out = local_request(plain_request(std::string(1000, 's'), long_history()), "qwen3:4b");
     CHECK((starts_of(out) == std::vector<std::string>{"[u2]", "[a2]", "[u3]"}));
     CHECK(out.get_str("system").size() == 1000);  // the system text is never cut
 
     // No system text: 18000 characters of room, so one turn goes (16000) and the history starts at [a1], so [a1] goes too.
-    out = local_request(claude_request("", long_history()), "qwen3:4b");
+    out = local_request(plain_request("", long_history()), "qwen3:4b");
     CHECK((starts_of(out) == std::vector<std::string>{"[u2]", "[a2]", "[u3]"}));
 
     // A long system text (17000) leaves 1000, but the history keeps at least 3000 and the newest turn always stays: the
     // turns go one at a time while there is more than one, down to [u3] alone (4000).
-    out = local_request(claude_request(std::string(17000, 's'), long_history()), "qwen3:4b");
+    out = local_request(plain_request(std::string(17000, 's'), long_history()), "qwen3:4b");
     CHECK((starts_of(out) == std::vector<std::string>{"[u3]"}));
     CHECK(out.get_str("system").size() == 17000);
     CHECK(text_of(out.at("messages").items().at(0)).size() == 4000);  // the newest turn is whole
     // A system text longer than the whole allowance leaves no room at all, and the same rule holds.
-    out = local_request(claude_request(std::string(25000, 's'), long_history()), "qwen3:4b");
+    out = local_request(plain_request(std::string(25000, 's'), long_history()), "qwen3:4b");
     CHECK((starts_of(out) == std::vector<std::string>{"[u3]"}));
 
     // The edge: a system text of 2000 leaves 16000. A history of exactly 16000 is kept whole, and one character more
     // loses its oldest turn (and then the assistant turn that would have led).
-    out = local_request(claude_request(std::string(2000, 's'), history_of({{"[u1]", 4000},
+    out = local_request(plain_request(std::string(2000, 's'), history_of({{"[u1]", 4000},
                                                                           {"[a1]", 4000},
                                                                           {"[u2]", 4000},
                                                                           {"[a2]", 3000},
                                                                           {"[u3]", 1000}})),
                         "qwen3:4b");
     CHECK((starts_of(out) == std::vector<std::string>{"[u1]", "[a1]", "[u2]", "[a2]", "[u3]"}));
-    out = local_request(claude_request(std::string(2000, 's'), history_of({{"[u1]", 4000},
+    out = local_request(plain_request(std::string(2000, 's'), history_of({{"[u1]", 4000},
                                                                           {"[a1]", 4000},
                                                                           {"[u2]", 4000},
                                                                           {"[a2]", 3000},
@@ -298,6 +372,59 @@ void check_trimming() {
     CHECK(config::kLocalHistoryChars == 20000);
 }
 
+// ---- the web rules
+
+size_t count_of(const std::string& hay, const std::string& needle) {
+    size_t n = 0;
+    for (size_t at = hay.find(needle); at != std::string::npos; at = hay.find(needle, at + needle.size())) ++n;
+    return n;
+}
+
+void check_search_rules() {
+    const std::string rules = web_instructions();
+    CHECK(contains(rules, "Search in rounds") && contains(rules, "searches in one reply"));  // what a model with search gets
+    const std::string head = "You are a helper.\n\n";
+    const std::string tail = "\n\nTo-do rules.";
+    Json messages = Json::array();
+    messages.push(message("user", blocks({text_block("hi")})));
+
+    // A request made with Claude's search tool carries the web rules. A model on this PC has no search, so the rules give
+    // way, in the same place, to one line that says so.
+    Json out = local_request(claude_request(head + rules + tail, messages), "qwen3:4b");
+    std::string system = out.get_str("system");
+    CHECK(system.rfind(head, 0) == 0);
+    CHECK(system.size() > tail.size() && system.compare(system.size() - tail.size(), tail.size(), tail) == 0);
+    CHECK(!contains(system, "Search in rounds") && !contains(system, "searches in one reply"));
+    CHECK(!contains(system, "Use it for anything that can change"));
+    CHECK(count_of(system, "has no web search") == 1);
+    CHECK(contains(system, "cannot look anything up") && contains(system, "Never write a link, a quote or a number"));
+
+    // The tool without the rules in the text: the line is added at the end.
+    out = local_request(claude_request("Be kind.", messages), "qwen3:4b");
+    system = out.get_str("system");
+    CHECK(system.rfind("Be kind.\n\n", 0) == 0 && count_of(system, "has no web search") == 1);
+    // An empty system text: just the line, with no blank lines in front of it.
+    out = local_request(claude_request("", messages), "qwen3:4b");
+    CHECK(out.get_str("system").rfind("Web work: this reply has no web search", 0) == 0);
+    // Some other tool is not a search: nothing is added.
+    Json other = plain_request("Be kind.", messages);
+    Json tool = Json::object();
+    tool.set("type", "computer_use");
+    Json tools = Json::array();
+    tools.push(std::move(tool));
+    other.set("tools", std::move(tools));
+    CHECK(local_request(other, "qwen3:4b").get_str("system") == "Be kind.");
+
+    // A reply that had no search: its system text goes as it is.
+    out = local_request(plain_request("Be kind.", messages), "qwen3:4b");
+    CHECK(out.get_str("system") == "Be kind.");
+    out = local_request(plain_request("", messages), "qwen3:4b");
+    CHECK(out.get_str("system") == "");
+    // The rules never reach a model on this PC, even when a request carries them without the tool.
+    out = local_request(plain_request(head + rules + tail, messages), "qwen3:4b");
+    CHECK(!contains(out.get_str("system"), "Search in rounds") && count_of(out.get_str("system"), "has no web search") == 1);
+}
+
 // ---- how long Claude is left alone
 
 void check_watch() {
@@ -306,17 +433,20 @@ void check_watch() {
     LimitWatch watch([&clock] { return clock; });
     CHECK(!watch.cooling());
     CHECK(watch.kind().empty());
-    watch.trip("rate");
+    CHECK(watch.trip("rate"));  // the first no: this is the one that tells the person
     CHECK(watch.cooling());
     CHECK(watch.kind() == "rate");
     clock += kLimitCoolMs - 1;
     CHECK(watch.cooling());  // one millisecond to go
+    CHECK(!watch.trip("rate"));  // said again while it is being left alone: not the first (and two more minutes from now)
     clock += 1;
-    CHECK(!watch.cooling());  // the two minutes are over: Claude is asked again
-    watch.trip("credits");
+    CHECK(watch.cooling());
+    clock += kLimitCoolMs - 1;
+    CHECK(!watch.cooling());  // the two minutes (from the last no) are over: Claude is asked again
+    CHECK(watch.trip("credits"));  // and a no after that is a new limit, so it is the first again
     CHECK(watch.cooling() && watch.kind() == "credits");
     clock += 60000;
-    watch.trip("rate");  // said no again: two more minutes from now
+    CHECK(!watch.trip("rate"));  // said no again: two more minutes from now
     clock += kLimitCoolMs - 1;
     CHECK(watch.cooling());
     watch.clear();
@@ -324,11 +454,20 @@ void check_watch() {
     CHECK(watch.kind().empty());
     watch.clear();  // clearing nothing is fine
     CHECK(!watch.cooling());
-    // The system clock is the default: a new watch has not been tripped, and one that was is cooling right after.
+    // The default clock is a steady one: a new watch has not been tripped, and one that was is cooling right after.
     LimitWatch real;
     CHECK(!real.cooling());
-    real.trip("rate");
+    CHECK(real.trip("rate"));
     CHECK(real.cooling());
+    CHECK(!real.trip("credits"));
+    CHECK(real.kind() == "credits");
+    // A clock that starts at nothing still works: a watch is "not tripped" by never having been, not by the time.
+    int64_t zero = 0;
+    LimitWatch early([&zero] { return zero; });
+    CHECK(!early.cooling());
+    CHECK(early.trip("rate") && early.cooling());
+    zero = kLimitCoolMs;
+    CHECK(!early.cooling());
 }
 
 // ---- the streamer
@@ -340,6 +479,9 @@ struct Rig {
     int claude_calls = 0;
     // What the local model does
     std::optional<UpstreamError> local_error;
+    bool local_writes_first = false;  // writes a few words before it fails
+    bool local_silent = false;        // writes nothing and ends without an error
+    std::function<void()> inside_local;  // run once as the local model starts, before it writes
     int local_calls = 0;
     Json local_request_seen;
     // What the hooks were asked
@@ -348,6 +490,7 @@ struct Rig {
     std::vector<std::string> announced;
     // What the request's own callback heard
     std::vector<std::string> fell;
+    size_t words_at_fell = std::string::npos;  // how many words the reply had when its note came
     std::string words;
     std::optional<UpstreamError> result;
     bool cancelled = false;
@@ -378,6 +521,13 @@ struct Rig {
                                  const std::function<bool()>&, Usage& usage) -> std::optional<UpstreamError> {
                 ++local_calls;
                 local_request_seen = request;
+                if (inside_local) {
+                    const std::function<void()> run = std::move(inside_local);
+                    inside_local = nullptr;
+                    run();
+                }
+                if (local_silent) return std::nullopt;
+                if (local_writes_first) on_text("Loc");
                 if (local_error) return local_error;
                 on_text("Local says hi.");
                 usage.stop_reason = "end_turn";
@@ -395,8 +545,12 @@ struct Rig {
     std::optional<UpstreamError> ask(const Streamer& stream) {
         words.clear();
         fell.clear();
+        words_at_fell = std::string::npos;
         Usage usage;
-        usage.on_fallback = [this](const std::string& tag, const std::string& kind) { fell.push_back(tag + ":" + kind); };
+        usage.on_fallback = [this](const std::string& tag, const std::string& kind) {
+            fell.push_back(tag + ":" + kind);
+            words_at_fell = words.size();
+        };
         Json messages = Json::array();
         messages.push(message("user", blocks({text_block("Hello")})));
         result = stream(
@@ -438,8 +592,10 @@ void check_streamer() {
         CHECK(watch.cooling() && watch.kind() == "rate");
         // The local model got the request made for it.
         CHECK(rig.local_request_seen.get_str("model") == "qwen3:4b");
-        CHECK(rig.local_request_seen.get_str("system") == "You are a helper.");
+        CHECK(rig.local_request_seen.get_str("system").rfind("You are a helper.", 0) == 0);
+        CHECK(contains(rig.local_request_seen.get_str("system"), "has no web search"));  // the request had Claude's search
         CHECK(rig.local_request_seen.at("messages").size() == 1);
+        CHECK(rig.words_at_fell == 0);  // the note came before the first word
         CHECK(rig.local_request_seen.find("thinking") == nullptr && rig.local_request_seen.find("tools") == nullptr);
         // 3. The next reply goes straight to the local model, with no new note on the desktop.
         CHECK(!rig.ask(stream));
@@ -547,7 +703,8 @@ void check_streamer() {
         rig.claude_error.reset();  // and Claude has recovered
         CHECK(!rig.ask(stream) && rig.words == "Claude says hi.");
     }
-    // 13. The local model fails too: its error is the one that shows.
+    // 13. The local model fails too, before it has written a word: nothing was carried on, so nothing is said about a
+    // switch (no note, no notice) and Claude is not left alone. The error is the local one, with what Claude said in front.
     {
         LimitWatch watch([&clock] { return clock; });
         Rig rig;
@@ -556,8 +713,18 @@ void check_streamer() {
         rig.local_error = UpstreamError{"local", "The local model stopped."};
         const Streamer stream = rig.build();
         const std::optional<UpstreamError> error = rig.ask(stream);
-        CHECK(error && error->kind == "local" && error->message == "The local model stopped.");
-        CHECK(rig.local_calls == 1);
+        CHECK(error && error->kind == "local");
+        CHECK(error && error->message == "Claude is too busy, and the model on this PC could not carry on. The local model stopped.");
+        CHECK(rig.local_calls == 1 && rig.words.empty());
+        CHECK(rig.fell.empty() && rig.announced.empty() && !watch.cooling() && watch.kind().empty());
+        // The next reply asks Claude first, and when it answers, it answers.
+        rig.claude_error.reset();
+        CHECK(!rig.ask(stream) && rig.words == "Claude says hi." && rig.claude_calls == 2 && rig.local_calls == 1);
+        // An empty balance says so.
+        rig.claude_error = UpstreamError{"credits", "Out of credits."};
+        const std::optional<UpstreamError> broke = rig.ask(stream);
+        CHECK(broke && broke->message == "Claude is out of credits, and the model on this PC could not carry on. The local model stopped.");
+        CHECK(rig.fell.empty() && rig.announced.empty() && !watch.cooling());
     }
     // 14. Without the hooks it needs, a usage limit simply shows.
     {
@@ -595,6 +762,93 @@ void check_streamer() {
             [] { return false; }, usage);
         CHECK(!error && words == "Local says hi." && usage.output_tokens == 6);
     }
+    // 16. The local model writes some words and then fails: the switch was made (it had begun), so the note and the notice
+    // are there and Claude is left alone, and the error is the local one as it is.
+    {
+        LimitWatch watch([&clock] { return clock; });
+        Rig rig;
+        rig.watch = &watch;
+        rig.claude_error = UpstreamError{"rate", "Rate limit reached."};
+        rig.local_writes_first = true;
+        rig.local_error = UpstreamError{"local", "The local model stopped."};
+        const Streamer stream = rig.build();
+        const std::optional<UpstreamError> error = rig.ask(stream);
+        CHECK(error && error->kind == "local" && error->message == "The local model stopped.");
+        CHECK(rig.words == "Loc" && rig.words_at_fell == 0);
+        CHECK((rig.fell == std::vector<std::string>{"qwen3:4b:rate"}));
+        CHECK((rig.announced == std::vector<std::string>{"qwen3:4b:rate"}));
+        CHECK(watch.cooling() && watch.kind() == "rate");
+    }
+    // 17. While Claude is being left alone, the local model fails before a word: the pause is forgotten, so Claude is asked
+    // first next time, and the error says which limit it was.
+    {
+        LimitWatch watch([&clock] { return clock; });
+        Rig rig;
+        rig.watch = &watch;
+        rig.claude_error = UpstreamError{"credits", "Out of credits."};
+        const Streamer stream = rig.build();
+        CHECK(!rig.ask(stream) && watch.cooling() && rig.claude_calls == 1);
+        rig.local_error = UpstreamError{"local_off", "Ollama is not running."};  // it went away between two replies
+        const std::optional<UpstreamError> error = rig.ask(stream);
+        CHECK(error && error->kind == "local_off");
+        CHECK(error && error->message == "Claude is out of credits, and the model on this PC could not carry on. Ollama is not running.");
+        CHECK(rig.claude_calls == 1 && rig.local_calls == 2);  // Claude was not asked: it had just said no
+        CHECK(rig.fell.empty() && rig.announced.size() == 1);   // the one notice was for the first reply
+        CHECK(!watch.cooling() && watch.kind().empty());
+        rig.claude_error.reset();
+        CHECK(!rig.ask(stream) && rig.words == "Claude says hi." && rig.claude_calls == 2);
+    }
+    // 18. A local model that ends without a word and without an error has carried nothing on either: no note, no pause.
+    {
+        LimitWatch watch([&clock] { return clock; });
+        Rig rig;
+        rig.watch = &watch;
+        rig.claude_error = UpstreamError{"rate", "Rate limit reached."};
+        rig.local_silent = true;
+        const Streamer stream = rig.build();
+        CHECK(!rig.ask(stream));
+        CHECK(rig.words.empty() && rig.local_calls == 1);
+        CHECK(rig.fell.empty() && rig.announced.empty() && !watch.cooling());
+    }
+    // 19. Two replies meet the limit together (the second is asked while the first model is still starting): both are
+    // answered by the model on this PC and both carry the note, but the person is told once, by whoever wrote first.
+    {
+        LimitWatch watch([&clock] { return clock; });
+        Rig first, second;
+        first.watch = &watch;
+        second.watch = &watch;
+        first.claude_error = UpstreamError{"rate", "Rate limit reached."};
+        second.claude_error = UpstreamError{"rate", "Rate limit reached."};
+        const Streamer other = second.build();
+        first.inside_local = [&] { CHECK(!second.ask(other)); };
+        const Streamer stream = first.build();
+        CHECK(!first.ask(stream));
+        CHECK(first.words == "Local says hi." && second.words == "Local says hi.");
+        CHECK(first.claude_calls == 1 && second.claude_calls == 1);  // neither knew yet that Claude had said no
+        CHECK((first.fell == std::vector<std::string>{"qwen3:4b:rate"}));
+        CHECK((second.fell == std::vector<std::string>{"qwen3:4b:rate"}));
+        CHECK(first.announced.size() + second.announced.size() == 1);
+        CHECK(second.announced.size() == 1);  // the second wrote its first word before the first did
+        CHECK(watch.cooling());
+    }
+    // 20. A reply that goes straight to the local model (Claude is being left alone) does not start the two minutes again:
+    // they run from the first no, so Claude is tried again when they are over, even in a long talk.
+    {
+        LimitWatch watch([&clock] { return clock; });
+        Rig rig;
+        rig.watch = &watch;
+        rig.claude_error = UpstreamError{"rate", "Rate limit reached."};
+        const Streamer stream = rig.build();
+        CHECK(!rig.ask(stream));  // the first no, at this moment
+        for (int i = 0; i < 5; ++i) {
+            clock += kLimitCoolMs / 5 - 1;
+            CHECK(!rig.ask(stream) && rig.words == "Local says hi.");
+        }
+        CHECK(rig.claude_calls == 1 && watch.cooling());
+        clock += 5;  // a little more than the two minutes since the first no
+        rig.claude_error.reset();
+        CHECK(!rig.ask(stream) && rig.words == "Claude says hi." && rig.claude_calls == 2);
+    }
 }
 
 }  // namespace
@@ -604,6 +858,7 @@ void test_fallback() {
     check_pick();
     check_request();
     check_trimming();
+    check_search_rules();
     check_watch();
     check_streamer();
 }
