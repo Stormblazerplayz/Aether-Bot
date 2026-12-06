@@ -245,6 +245,8 @@ class FakeOllama:
             elif "[next]" in text:
                 for i in range(0, len(NEXT_TEXT), 4):
                     piece(NEXT_TEXT[i:i + 4], 0)
+            elif "[silent]" in text:
+                pass  # ends at once: no word and no error
             elif "[length]" in text:
                 piece("This reply was cut")
                 reason = "length"

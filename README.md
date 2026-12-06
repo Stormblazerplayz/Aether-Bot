@@ -45,7 +45,8 @@ on your own PC. One small `.exe`, written in C++, with a roster of bots you can 
   until you switch it on. See [The Console agent](#the-console-agent).
 - **Teams.** A lead bot hands tasks to 1 to 4 teammates and writes the final answer. See [Teams](#teams).
 - **An orb in each bot chat** shows what the bot is doing: idle, thinking, writing, working, done or a
-  problem.
+  problem. It steps aside when the top bar is narrow (the chat list open on a small window), so the chat's
+  title keeps its room.
 - **Local AI.** Chat with models on your own PC through Ollama. No key, nothing leaves the PC, and
   the list is sized for a 16 GB machine. See [Local AI](#local-ai).
 - **Chats.** Replies stream in, with Stop and Regenerate. A reply that failed has **Try again**, and an error
@@ -608,7 +609,7 @@ The rules are these:
 - **Without files**: a teammate answers once, with no tools and no chat history. Its answer shows as a card
   in the team chat, and the lead gets it back in its next message. An answer over 4,000 characters is cut,
   and ` [cut]` is added to the end.
-- A teammate is told it answers once and that you are not in its conversation, so it cannot ask you anything.
+- A teammate is told that you are not in its conversation, so it cannot ask you anything.
   Where its own level says to ask or to confirm a plan, it picks the sensible option and says what it chose. If
   it cannot go on without something, or a step needs your yes (the three stops above), it says so in its answer,
   and the lead reads that and asks you.
@@ -685,9 +686,9 @@ is not running, or no installed model fits this PC well.
   the other. The reply gets a line above it, *Claude is too busy, so Qwen3 4B on this PC answered this
   one.* (*Claude is out of credits* for a balance), and a notice, *Carrying on on this PC*, shows once for
   each limit. Both come when the model on this PC writes its first word, not before.
-- If the model on this PC cannot write anything either (Ollama stopped, not enough memory), nothing was
-  carried on: there is no line and no notice, Claude is asked again next time, and the error says both
-  halves, *Claude is too busy, and the model on this PC could not carry on*, then why.
+- If the model on this PC cannot write anything either (Ollama stopped, not enough memory, or it ends without
+  a word), nothing was carried on: there is no line and no notice, Claude is asked again next time, and the
+  error says both halves, *Claude is too busy, and the model on this PC could not carry on*, then why.
 - After a limit, Aether leaves Claude alone for two minutes, so the next replies, and the later passes of a
   timed run, come from the model on this PC at once. Then Claude is asked again. Turning the switch on or
   off, or saving a new key, asks Claude again at once.

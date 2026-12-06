@@ -225,10 +225,13 @@ Streamer with_fallback(Streamer claude, FallbackHooks hooks) {
                     return on_text(piece);
                 },
                 cancelled, usage);
-            if (switched || !error) return error;
+            if (switched) return error;
+            if (!error && cancelled()) return error;  // the person pressed Stop before a word: there is nothing to explain
             if (!trips && hooks.watch) hooks.watch->clear();  // Claude was being left alone for this model: ask it first next time
-            UpstreamError both = *error;  // the kind stays the local one, so the page can offer Local AI
-            both.message = limit_words(kind) + ", and the model on this PC could not carry on. " + error->message;
+            // The kind stays the local one, so the page can offer Local AI. A model that ends with no word and no error has
+            // carried nothing on either, and the person is told so instead of being shown a blank reply.
+            UpstreamError both = error ? *error : UpstreamError{"local", "It ended without writing a word."};
+            both.message = limit_words(kind) + ", and the model on this PC could not carry on. " + both.message;
             return both;
         };
         // Claude said no a moment ago: the model on this PC answers at once, unless it has gone away since.

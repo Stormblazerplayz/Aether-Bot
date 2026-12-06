@@ -1,11 +1,13 @@
 // Tests for carrying on with a model on this PC when Claude's usage limit is reached: which Claude errors count, which
 // installed model is picked, how the request is made for it, how long Claude is left alone, and the streamer that ties
 // them together. The two models are scripted stand-ins, so nothing leaves this PC.
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -798,7 +800,8 @@ void check_streamer() {
         rig.claude_error.reset();
         CHECK(!rig.ask(stream) && rig.words == "Claude says hi." && rig.claude_calls == 2);
     }
-    // 18. A local model that ends without a word and without an error has carried nothing on either: no note, no pause.
+    // 18. A local model that ends without a word and without an error has carried nothing on either: no note, no pause,
+    // and the person is told both halves instead of being shown a blank reply.
     {
         LimitWatch watch([&clock] { return clock; });
         Rig rig;
@@ -806,9 +809,36 @@ void check_streamer() {
         rig.claude_error = UpstreamError{"rate", "Rate limit reached."};
         rig.local_silent = true;
         const Streamer stream = rig.build();
-        CHECK(!rig.ask(stream));
+        const std::optional<UpstreamError> error = rig.ask(stream);
+        CHECK(error && error->kind == "local");
+        CHECK(error && error->message == "Claude is too busy, and the model on this PC could not carry on. It ended without writing a word.");
         CHECK(rig.words.empty() && rig.local_calls == 1);
         CHECK(rig.fell.empty() && rig.announced.empty() && !watch.cooling());
+    }
+    // 18b. The same silence after the person pressed Stop has nothing to explain: no error.
+    {
+        LimitWatch watch([&clock] { return clock; });
+        Rig rig;
+        rig.watch = &watch;
+        rig.claude_error = UpstreamError{"rate", "Rate limit reached."};
+        rig.local_silent = true;
+        rig.inside_local = [&rig] { rig.cancelled = true; };  // Stop is pressed as the model on this PC starts
+        const Streamer stream = rig.build();
+        CHECK(!rig.ask(stream) && rig.words.empty() && rig.local_calls == 1);
+        CHECK(rig.fell.empty() && rig.announced.empty() && !watch.cooling());
+    }
+    // 18c. While Claude is being left alone, a silent model forgets the pause too, and the error names the limit it was.
+    {
+        LimitWatch watch([&clock] { return clock; });
+        Rig rig;
+        rig.watch = &watch;
+        watch.trip("credits");
+        rig.local_silent = true;
+        const Streamer stream = rig.build();
+        const std::optional<UpstreamError> error = rig.ask(stream);
+        CHECK(error && error->kind == "local");
+        CHECK(error && error->message == "Claude is out of credits, and the model on this PC could not carry on. It ended without writing a word.");
+        CHECK(rig.claude_calls == 0 && rig.local_calls == 1 && !watch.cooling());
     }
     // 19. Two replies meet the limit together (the second is asked while the first model is still starting): both are
     // answered by the model on this PC and both carry the note, but the person is told once, by whoever wrote first.
@@ -830,6 +860,31 @@ void check_streamer() {
         CHECK(first.announced.size() + second.announced.size() == 1);
         CHECK(second.announced.size() == 1);  // the second wrote its first word before the first did
         CHECK(watch.cooling());
+    }
+    // 19b. Replies that meet the limit on different threads at the same moment: exactly one of them is told it came first,
+    // every time. (A watch without its lock lets two or more of them in on some rounds.)
+    {
+        constexpr int kThreads = 8;
+        int wrong_rounds = 0;
+        for (int round = 0; round < 400; ++round) {
+            LimitWatch watch([] { return int64_t{7000000}; });
+            std::atomic<int> ready{0};
+            std::atomic<bool> go{false};
+            std::atomic<int> firsts{0};
+            std::vector<std::thread> threads;
+            for (int i = 0; i < kThreads; ++i) {
+                threads.emplace_back([&] {
+                    ++ready;
+                    while (!go.load()) std::this_thread::yield();
+                    if (watch.trip("rate")) ++firsts;
+                });
+            }
+            while (ready.load() < kThreads) std::this_thread::yield();
+            go = true;
+            for (std::thread& thread : threads) thread.join();
+            if (firsts.load() != 1 || !watch.cooling()) ++wrong_rounds;
+        }
+        CHECK(wrong_rounds == 0);
     }
     // 20. A reply that goes straight to the local model (Claude is being left alone) does not start the two minutes again:
     // they run from the first no, so Claude is tried again when they are over, even in a long talk.

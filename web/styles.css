@@ -397,8 +397,8 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 }
 /* With the chat list open beside it the bar is narrow, and the notch (which then shrinks) is better with its words alone
  * than with its words cut in two. They are back in the full text of the open notch and in the strip under the text box.
- * The bar is the container (see .topbar). 720 is 290 (the Working notch) plus the 430 kept for the rest of the bar: under it
- * that notch is narrower than its words ("Working", "final pass · 29 min 30 s left") are wide. The orb steps aside at a
+ * The bar is the container (see .topbar). 720 is 290 (the Working notch) plus the 430 kept for the rest of the bar: at 720 px
+ * of bar or less that notch is narrower than its words ("Working", "final pass · 29 min 30 s left") are wide. The orb steps aside at a
  * width of its own: see .chat-orb. */
 @media (min-width: 1101px) {
   @container (max-width: 720px) {
@@ -1222,8 +1222,8 @@ textarea#input::placeholder { white-space: nowrap; overflow: hidden; text-overfl
 .chat-orb { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; pointer-events: none; }
 .chat-orb .orb-canvas { flex: 0 0 auto; display: block; }
 .chat-orb:empty { display: none; }
-/* With the chat list open beside it the bar is narrow, and the chat title needs the room more than the orb does: under 860 px
-   of bar the orb is not drawn. This comes after the rule above because a container query adds no weight of its own. */
+/* With the chat list open beside it the bar is narrow, and the chat title needs the room more than the orb does: at 860 px
+   of bar or less the orb is not drawn. This comes after the rule above because a container query adds no weight of its own. */
 @media (min-width: 1101px) {
   @container (max-width: 860px) {
     .chat-orb { display: none; }

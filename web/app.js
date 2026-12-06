@@ -797,8 +797,8 @@
     return box;
   }
 
-  // "Here's what you got": the card under the reply a job ended with. It shows the list as it stands and asks whether
-  // this is what the person asked for; the thumb is kept with the reply (POST /api/chats/<id>/rate). Null when the reply
+  // "Here's what you got": the card under the reply a job ended with. It shows the list that reply ended with and asks
+  // whether this is what the person asked for; the thumb is kept with the reply (POST /api/chats/<id>/rate). Null when the reply
   // did not end a job (the rules are in web/jobs.js).
   function jobCardNode(message, isEnd) {
     const card = JB.cardFor(state.chat, message, isEnd);
@@ -1207,6 +1207,10 @@
 
   // ---- opening, creating and deleting
   function refuseWhileBusy() {
+    if (making) {
+      toast('Your message is still being sent. Try again in a moment.'); // the chat it makes is the page it was typed on
+      return true;
+    }
     if (state.busy) toast(busyLine());
     return state.busy;
   }
@@ -1307,15 +1311,16 @@
   }
 
   // The page on screen is chosen again while another chat is on its way: that chat is called off, and the page stays
-  // as it was. The last choice wins.
-  async function backToThisPage() {
-    if (state.chat) await openChat(state.chat.id);
-    else showEmpty(state.botId, state.teamId);
+  // as it was, with the model, the skills and the pictures that were picked on it and the words in its box. The last
+  // choice wins. (Nothing is loaded again: the page was never changed, only its thread showed the note.)
+  function backToThisPage() {
+    dropOpening();
+    renderThread(false);
   }
 
   async function selectBot(id) {
     if (!state.teamId && id === currentBot().id) {
-      if (opening) await backToThisPage();
+      if (opening) backToThisPage();
       closeSidebarOnNarrow();
       return;
     }
@@ -1335,7 +1340,7 @@
     const team = teamById(id);
     if (!team) return;
     if (state.teamId === id) {
-      if (opening) await backToThisPage();
+      if (opening) backToThisPage();
       closeSidebarOnNarrow();
       return;
     }
@@ -1402,7 +1407,10 @@
       await api('/api/chats/' + chat.id + '/delete', 'POST', {});
       forgetDraft(chat.id);
       forgetIntro(chat.id);
-      if (state.chatId === chat.id) showEmpty(chatBotId(chat), chat.team || '');
+      if (state.chatId === chat.id) {
+        $('#input').value = ''; // the words in the box go with the chat: they are not "left" for later
+        showEmpty(chatBotId(chat), chat.team || '');
+      }
       await loadChats();
     } catch (err) {
       toast(err.message);
@@ -2080,8 +2088,10 @@
   }
 
   // The first message of a clean page makes the chat before it is sent, and Enter pressed again in that moment must not
-  // send the same words twice.
+  // send the same words twice. `making` is the part of that moment in which the chat is being made: the page must not be
+  // moved to another bot or chat then, because the chat that comes back is this page's, and the message goes into it.
   let sending = false;
+  let making = false;
 
   async function send() {
     if (state.busy || sending) return;
@@ -2117,10 +2127,15 @@
     const wasClean = !state.chat;
     flushDraft(); // what is typed now is kept before the composer is emptied
     try {
-      if (wasClean) await createChat();
+      if (wasClean) {
+        making = true;
+        await createChat();
+      }
     } catch (err) {
       toast(err.message);
       return;
+    } finally {
+      making = false;
     }
     if (!state.chat) return;
     // The clean page's words are the message now. Words typed while the chat was being made are the next message's: they

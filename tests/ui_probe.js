@@ -1409,9 +1409,9 @@ async function main() {
     await sleep(800);
     check('with room for every task the list does not fade', await page.eval($('#todo-list') + '.dataset.fade === "none"'));
     // The notch must not sit on a button or the title at any window width (the to-do notch is one of the widest).
-    // The orb steps aside when the bar is under 860 px wide (at windows of 1101 px and more; it is drawn at every width
-    // between that and 481, and not at all at 480 and less), and the closed notch drops its side text under 720 px of bar
-    // (up to 1100 px wide the notch is only its icon). Both follow the bar's own width, not the window's.
+    // The orb steps aside when the bar is 860 px wide or less (at windows of 1101 px and more; it is drawn at every width
+    // between that and 481, and not at all at 480 and less), and the closed notch drops its side text at 720 px of bar or
+    // less (up to 1100 px wide the notch is only its icon). Both follow the bar's own width, not the window's.
     const orbWrong = [], metaWrong = [];
     const orbSeen = { drawn: 0, away: 0 }, metaSeen = { shown: 0, hidden: 0 };
     for (const width of [1920, 1500, 1340, 1300, 1240, 1180, 1170, 1150, 1102, 1101, 1100, 1000, 780, 440]) {
@@ -3185,7 +3185,7 @@ async function main() {
           (await activeName()) === 'Quiz me' && (await hint()) === KEYS_HINT(1) && await page.eval(
           $('#skill-pop-list input[data-skill="' + idByName("Explain like I'm five") + '"]') + '.checked'), [await popNames(), await activeName(), await hint()]);
         await page.send('Input.insertText', { text: 'p' });
-        await page.waitFor(count('#skill-pop-list .skill-check') + ' === 5');
+        await page.waitFor(count('#skill-pop-list .skill-check') + ' === 5', 4000).catch(() => {}); // the check below says what it found
         check('a word narrows the menu to the skills whose names hold it', (await popNames()) === SLASH_P.join('|') && (await activeName()) === SLASH_P[0],
           await popNames());
         check('the message box tells a screen reader which row is marked: its aria-activedescendant is that row\'s box', await pointsAtMark(),
@@ -3901,6 +3901,39 @@ async function main() {
       await letGo();
       await sleep(500);
       check('and the same for a clean page: it stays clean', (await activeChat()) === '' && await page.eval('!' + $('#empty') + '.hidden'), await activeChat());
+      // It keeps what was picked on it too: the model, the skills, the picture waiting to be sent and the words in the box. The
+      // chat on its way is only called off; nothing on the page is made again.
+      await newPage();
+      const modelBefore = await page.eval($('#model-select') + '.value');
+      const modelPicked = await page.eval('(() => { const s = ' + $('#model-select') + '; const other = [...s.options].find((o) => o.value !== s.value && !o.value.startsWith("local:")); ' +
+        'if (!other) return ""; s.value = other.value; s.dispatchEvent(new Event("change")); return s.value; })()');
+      await page.click('#btnSkills');
+      await page.waitFor('!' + $('#skill-pop') + '.hidden');
+      await page.click('#skill-pop-list input');
+      await page.waitFor(textOf('#chat-skill-count') + ' === "1"');
+      await page.escape();
+      await attach(image);
+      await page.waitFor($('#chips .chip') + ' && !' + $('#chips .chip.busy'));
+      await putInBox('Words on the clean page');
+      await holdNext('GET', '/api/chats/' + chatTwo + '$');
+      await page.click('.chat-item[data-id="' + chatTwo + '"]');
+      await page.waitFor('window.__hold.held.length === 1');
+      await page.click('.bot-btn[data-bot-id="' + lightning.id + '"]');
+      await letGo();
+      await sleep(500);
+      const kept = await page.eval('(() => ({ model: ' + $('#model-select') + '.value, skills: ' + textOf('#chat-skill-count') + ', pictures: document.querySelectorAll("#chips .chip").length, ' +
+        'words: ' + $('#input') + '.value, clean: !' + $('#empty') + '.hidden }))()');
+      check('a clean page chosen again keeps what was picked on it: the model, the skill, the picture and the words',
+        modelPicked !== '' && modelPicked !== modelBefore && kept.model === modelPicked && kept.skills === '1' && kept.pictures === 1 &&
+        kept.words === 'Words on the clean page' && kept.clean && (await activeChat()) === '', { modelBefore, modelPicked, kept });
+      // Going to another bot takes them away (a page is its own); the box is emptied first so its words are not kept either
+      await putInBox('');
+      await showBot(claudeBot.id);
+      await showBot(lightning.id);
+      await newPage();
+      check('and another bot\'s page does not get them: a clean page starts with no model picked, no skill and no picture',
+        (await page.eval($('#model-select') + '.value')) === modelBefore && await page.eval($('#chat-skill-count') + '.hidden') &&
+        (await page.eval('document.querySelectorAll("#chips .chip").length')) === 0);
 
       // A message is not sent while the page is about to change under it. The words stay in the box.
       const OPENING = 'A chat is still opening. Try again in a moment.';
@@ -3967,6 +4000,31 @@ async function main() {
       await putInBox('');
       await clearToasts();
 
+      // A chat that is deleted takes the words in its box with it: nothing is kept for a chat that is gone, and nothing is
+      // said about its words being too long to save.
+      const deleteOpenChatWith = async (words) => {
+        await newPage();
+        await ask(page, 'A chat that goes');
+        const gone = await activeChat();
+        await putInBox(words);
+        await sleep(700);
+        await clearToasts();
+        await page.click('.chat-item[data-id="' + gone + '"] .ci-del');
+        await page.click('#confirm-ok');
+        await page.waitFor('!document.querySelector(\'.chat-item[data-id="' + gone + '"]\')');
+        await sleep(500);
+        return { gone, drafts: await draftsNow(), box: await page.eval($('#input') + '.value'), still: !(await page.eval($('#empty') + '.hidden')),
+          toasts: await page.eval('[...document.querySelectorAll("#toast .toast-text")].map((t) => t.textContent)') };
+      };
+      const goneShort = await deleteOpenChatWith('Words in a chat that is deleted');
+      check('the words in the box of a chat that is deleted go with it, and nothing is kept for a chat that is gone',
+        goneShort.still && goneShort.box === '' && goneShort.drafts[goneShort.gone] === undefined &&
+        !Object.values(goneShort.drafts).includes('Words in a chat that is deleted'), goneShort);
+      const goneLong = await deleteOpenChatWith('x'.repeat(50001));
+      check('and long words say nothing about being too long to save',
+        goneLong.still && goneLong.box === '' && !goneLong.toasts.some((t) => /too long to save for later/.test(t)), goneLong.toasts);
+      await clearToasts();
+
       // The first message of a clean page makes its chat first, and that takes a moment: Enter pressed again does not send
       // it twice, and words typed meanwhile are the next message's.
       await newPage();
@@ -3991,6 +4049,34 @@ async function main() {
       check('and are kept with the chat that was made, not with the clean page they were typed on', (await draftsNow())[madeChat] === ' and the next words' &&
         (await draftsNow())['new:' + lightning.id] === undefined, await draftsNow());
       await post('/api/chats/' + madeChat + '/delete', {});
+
+      // While the first message of a clean page makes its chat, the page is not moved to another bot: the chat that comes
+      // back is this page's, and the message goes into it. The person is told, and the page stays where it is.
+      const MAKING = 'Your message is still being sent. Try again in a moment.';
+      await newPage();
+      await clearToasts();
+      await holdNext('POST', '/api/chats$');
+      await page.type('#input', 'Said on the clean page of the first bot');
+      await page.enter();
+      await page.waitFor('window.__hold.held.length === 1');
+      await page.click('.bot-btn[data-bot-id="' + claudeBot.id + '"]');
+      await page.waitFor('[...document.querySelectorAll("#toast .toast-text")].some((t) => t.textContent === ' + JSON.stringify(MAKING) + ')', 4000).catch(() => {});
+      check('another bot is refused while the first message is making its chat, and the person is told', (await page.eval(
+        '[...document.querySelectorAll("#toast .toast-text")].map((t) => t.textContent)')).includes(MAKING) &&
+        (await page.eval('document.querySelector(".bot-btn.active").dataset.botId')) === lightning.id);
+      await letGo();
+      await settle(page);
+      const madeHere = await activeChat();
+      const madeBody = madeHere ? await get('/api/chats/' + madeHere) : { botId: '', messages: [] };
+      check('the chat that was made belongs to the bot it was typed to, is the one on screen, and holds the message once', madeHere !== '' &&
+        madeBody.botId === lightning.id && madeBody.messages.filter((m) => m.role === 'user').length === 1 &&
+        (await page.eval('document.querySelector(".bot-btn.active").dataset.botId')) === lightning.id, madeBody);
+      await page.click('.bot-btn[data-bot-id="' + claudeBot.id + '"]');
+      await page.waitFor('document.querySelector(".bot-btn.active").dataset.botId === ' + JSON.stringify(claudeBot.id), 4000).catch(() => {});
+      check('and once it is made the page moves on again', (await page.eval('document.querySelector(".bot-btn.active").dataset.botId')) === claudeBot.id);
+      await showBot(lightning.id);
+      await post('/api/chats/' + madeHere + '/delete', {});
+      await clearToasts();
 
       for (const skill of (await get('/api/state')).skills) await post('/api/skills/' + skill.id + '/delete', {});
 

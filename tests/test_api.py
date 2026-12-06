@@ -4234,6 +4234,26 @@ class LimitFallbackTests(unittest.TestCase):
         self.assertEqual(self.notes(events), [])
         self.assertEqual(text_of(events), "You said: back again.")
 
+    def test_a_model_that_ends_without_a_word_has_failed_too(self):
+        app = self.app
+        cursor = app.get("/api/notices?after=-1")[1]["last"]
+        chat = app.new_chat()
+        events = app.ask(chat, "[error-rate] [silent] go")
+        # No word and no error: nothing was carried on, so no note and no notice, and the person is told, not shown a
+        # blank reply.
+        self.assertEqual(self.notes(events), [])
+        self.assertEqual((events[-1]["t"], events[-1]["kind"]), ("error", "local"))
+        self.assertEqual(events[-1]["message"],
+                         "Claude is too busy, and the model on this PC could not carry on. "
+                         "It ended without writing a word.")
+        reply = app.chat(chat)["messages"][-1]
+        self.assertEqual((reply["errorKind"], reply["text"]), ("local", ""))
+        self.assertEqual(reply["error"], events[-1]["message"])
+        self.assertNotIn("fellBack", reply)
+        self.assertEqual(app.get("/api/notices?after=%d" % cursor)[1]["items"], [])
+        status = app.get("/api/fallback")[1]
+        self.assertEqual((status["cooling"], status["limit"]), (False, ""))
+
     def test_a_model_that_crashes_after_a_word_has_still_carried_on(self):
         app = self.app
         cursor = app.get("/api/notices?after=-1")[1]["last"]
@@ -4714,11 +4734,14 @@ class TeamTurnTests(ServerCase):
         self.assertEqual(calls[1]["text"], "Nora hands you this task:\n\n[team-task] Add 40 and 2.")
         self.assertIn("You answer for Nora in the team Crew. Give your part of the work only, in plain words.",
                       calls[1]["system"])
-        # A teammate answers once and the person is not in the conversation: it is told it cannot ask, and to say what
-        # it needs in its answer so the lead (who reads it) can ask. The lead is not told that.
-        self.assertIn("You answer once, and the person is not in this conversation, so you cannot ask them anything.",
-                      calls[1]["system"])
-        self.assertIn("say so in your answer, because Nora reads it and can ask.", calls[1]["system"])
+        # The person is not in the team's conversation: a teammate is told it cannot ask, and to say what needs the
+        # person's yes in its answer so the lead (who reads it) can ask. The stops stay, and it is not told that it
+        # "answers once" (with the project's file tools it has several messages). The lead is not told any of that.
+        self.assertIn("The person is not in this conversation, so you cannot ask them anything.", calls[1]["system"])
+        self.assertIn("The three stops stay: for spending money, deleting the person's things or sending anything as "
+                      "them, take the step only if the person already asked for that exact step, and otherwise say in "
+                      "your answer which step needs their yes, because Nora reads it and can ask.", calls[1]["system"])
+        self.assertNotIn("answer once", calls[1]["system"])
         self.assertNotIn("so you cannot ask them anything", lead)
         self.assertIn("Tool results:\n[1] hand_off Ada: ok\nAda answered:\n" + TEAM_ANSWER, calls[2]["text"])
         self.assertEqual(tool_results(events), [("hand_off Ada", True)])
@@ -4858,6 +4881,9 @@ class ProjectTurnTests(ServerCase):
         self.assertNotIn("\nDone so far:", first["system"])
         self.assertIn("<tool>\nname: write_file\npath: index.html\n---\nThe whole file.\n</tool>\n", first["system"])
         self.assertIn("You have 4 messages for this task.", first["system"])
+        # ...so the words that tell it the person is away must not also say it answers once.
+        self.assertIn("The person is not in this conversation, so you cannot ask them anything.", first["system"])
+        self.assertNotIn("answer once", first["system"])
         # Her second message carries what her tool did, then the way to go on.
         second = mates[1]
         self.assertEqual(second["roles"], ["user", "assistant", "user"])
