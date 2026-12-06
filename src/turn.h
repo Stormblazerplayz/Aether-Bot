@@ -21,6 +21,7 @@
 #include "notify.h"
 #include "reminders.h"
 #include "settings.h"
+#include "skills.h"
 #include "store.h"
 #include "todos.h"
 #include "upstream.h"
@@ -71,6 +72,7 @@ struct TurnOptions {
     Streamer local_stream;                                // a teammate on a model on this PC
     ConsoleDefault console_default;                       // the Console agent that answers every bot, when switched on
     std::function<std::optional<std::string>()> get_key;  // the saved key (nothing if none); throws if unreadable
+    const Skills* skills = nullptr;  // the skill library: the skills a bot or a chat holds are read from it
 };
 
 // One teammate in a team chat: its bot, its model, and the instructions it answers with.

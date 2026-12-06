@@ -785,6 +785,10 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
     const Json lightning_entry = lightning_bot ? *lightning_bot : Json();
     std::string system_text = bot ? compose_instructions(*bot, lightning_entry, lightning) : std::string();
     add_part(system_text, proactive_instructions(bot ? *bot : Json()));
+    if (options.skills) {
+        const std::vector<Skill> own = bot ? options.skills->pick(skill_ids_of(bot->at("skills"))) : std::vector<Skill>();
+        add_part(system_text, skills_block(own, options.skills->pick(skill_ids_of(chat.at("skills")))));
+    }
     if (plan.on) add_part(system_text, work_instructions(plan, local));
     if (tools_on) add_part(system_text, tools_instructions(options.tools, local, notes));
     // The teammates keep their own model and instructions, and each answers for the lead. The lead's team block lists
@@ -802,6 +806,9 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
         entry.model = config::is_any_model(own_model) ? own_model : std::string(config::kDefaultModel);
         entry.local = config::is_local_model(entry.model);
         entry.system = compose_instructions(mate, lightning_entry, lightning);
+        if (options.skills) {
+            add_part(entry.system, skills_block(options.skills->pick(skill_ids_of(mate.at("skills"))), {}));
+        }
         add_part(entry.system, teammate_line(lead_name, team_name));
         listed.push_back(TeamMember{entry.name, bot_instructions(mate, lightning)});
         teammates.push_back(entry);

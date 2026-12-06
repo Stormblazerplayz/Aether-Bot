@@ -2887,7 +2887,7 @@ class AssetTests(ServerCase):
 
     def test_each_script_and_style_is_served_with_its_type(self):
         for name in ["app.js", "lib.js", "icons.js", "sounds.js", "orb.js", "work.js", "effects.js", "teams.js",
-                     "research.js", "voice.js", "companions.js", "memory.js", "agent.js", "demos.js", "share.js"]:
+                     "research.js", "voice.js", "companions.js", "memory.js", "agent.js", "demos.js", "share.js", "skills.js"]:
             status, headers, data = self.app.request("GET", "/static/" + name, token=False)
             self.assertEqual((status, headers["content-type"]), (200, SCRIPT_TYPE), name)
             self.assertEqual(data, (ROOT / "web" / name).read_bytes(), name + " matches web/")
@@ -2903,7 +2903,7 @@ class AssetTests(ServerCase):
         self.assertEqual(re.findall(r'<link rel="stylesheet" href="/static/([\w.]+)">', page)[:3],
                          ["styles.css", "effects.css", "teams.css"])
         self.assertEqual(re.findall(r'<script src="/static/([\w.]+)"></script>', page),
-                         ["lib.js", "icons.js", "sounds.js", "orb.js", "work.js", "effects.js", "teams.js", "research.js", "voice.js", "companions.js", "memory.js", "agent.js", "demos.js", "share.js", "app.js"])
+                         ["lib.js", "icons.js", "sounds.js", "orb.js", "work.js", "effects.js", "teams.js", "research.js", "voice.js", "companions.js", "memory.js", "agent.js", "demos.js", "share.js", "skills.js", "app.js"])
         self.assertLess(page.index("effects.css"), page.index("</head>"))
 
 
@@ -4256,6 +4256,146 @@ class ProjectTurnTests(ServerCase):
             self.assertEqual((got, json.loads(data)), (status, {"error": words, "code": code}), name)
         self.assertEqual(get("notes.txt", "0" * 32)[0], 404)  # a chat that does not exist has no files
         self.assertEqual(app.request("GET", "/api/chats/%s/file/notes.txt" % chat, token=False)[0], 403)
+
+
+class SkillTests(unittest.TestCase):
+    """The skill library: what it keeps, its limits, the bots and chats that turn skills on, and what a reply is told."""
+
+    def setUp(self):
+        self.app = Server()
+        self.app.save_key()
+        self.addCleanup(self.app.close)
+
+    def make_skill(self, name, text="Do the step."):
+        status, reply = self.app.post("/api/skills", {"name": name, "text": text})
+        assert status == 200, reply
+        return reply["skills"][-1]  # a new skill goes at the end of the library
+
+    def test_library_starts_empty_and_state_shows_the_limits(self):
+        status, state = self.app.get("/api/state")
+        self.assertEqual(status, 200)
+        self.assertEqual(state["skills"], [])
+        self.assertEqual(state["skillLimits"], {"maxSkills": 30, "maxBot": 6, "maxChat": 3, "nameChars": 40,
+                                                "textChars": 2000})
+
+    def test_create_keeps_the_words_cleaned_and_refuses_the_rest(self):
+        app = self.app
+        quiz = self.make_skill("  Quiz   me ", "Ask one question.\r\n\r\n\r\nWait for my answer.")
+        self.assertRegex(quiz["id"], r"^[0-9a-f]{32}$")
+        self.assertEqual(quiz["name"], "Quiz me")
+        self.assertEqual(quiz["text"], "Ask one question.\n\nWait for my answer.")
+        self.assertEqual(quiz["from"], "")
+        cases = [
+            ({"name": "quiz ME", "text": "Other."}, 'There is already a skill called "Quiz me".'),
+            ({"name": "   ", "text": "Steps."}, "Give the skill a name."),
+            ({"name": "Blank", "text": " \n "}, "Write what the bot should do when it uses this skill."),
+            ({"name": "Long", "text": "x" * 2001}, "What the bot should do can be up to 2000 characters."),
+            ({"name": 5, "text": "Steps."}, "The name and the steps must be text."),
+        ]
+        for body, message in cases:
+            status, reply = app.post("/api/skills", body)
+            self.assertEqual((status, reply["error"]), (400, message), body)
+        status, state = app.get("/api/state")
+        self.assertEqual([skill["name"] for skill in state["skills"]], ["Quiz me"])
+
+    def test_update_renames_and_edits_and_delete_removes(self):
+        app = self.app
+        quiz = self.make_skill("Quiz me")
+        other = self.make_skill("Summarise")
+        status, reply = app.post("/api/skills/%s/update" % quiz["id"], {"name": "Quiz me well"})
+        self.assertEqual(status, 200, reply)
+        renamed = next(skill for skill in reply["skills"] if skill["id"] == quiz["id"])
+        self.assertEqual((renamed["name"], renamed["text"]), ("Quiz me well", quiz["text"]))
+        status, reply = app.post("/api/skills/%s/update" % quiz["id"], {"name": "summarise"})
+        self.assertEqual((status, reply["error"]), (400, 'There is already a skill called "Summarise".'))
+        status, reply = app.post("/api/skills/%s/update" % quiz["id"], {"text": "New steps."})
+        self.assertEqual(status, 200, reply)
+        edited = next(skill for skill in reply["skills"] if skill["id"] == quiz["id"])
+        self.assertEqual((edited["name"], edited["text"]), ("Quiz me well", "New steps."))
+        self.assertEqual(app.post("/api/skills/%s/update" % ("0" * 32), {"name": "Nobody"})[0], 404)
+        status, reply = app.post("/api/skills/%s/delete" % quiz["id"])
+        self.assertEqual(status, 200, reply)
+        self.assertEqual([skill["id"] for skill in reply["skills"]], [other["id"]])
+        self.assertEqual(app.post("/api/skills/%s/delete" % quiz["id"])[0], 404)
+
+    def test_library_holds_thirty_and_no_more(self):
+        for number in range(1, 31):
+            self.make_skill("Skill %d" % number, "Steps %d." % number)
+        status, reply = self.app.post("/api/skills", {"name": "Skill 31", "text": "Steps 31."})
+        self.assertEqual((status, reply["error"]),
+                         (400, "The library has 30 skills, which is the most. Delete one first."))
+
+    def test_a_bot_holds_at_most_six_skills_and_only_library_ones(self):
+        app = self.app
+        ids = [self.make_skill("Step %d" % number)["id"] for number in range(1, 8)]
+        bot = make_bot(app, "Tutor")
+        url = "/api/bots/%s/update" % bot["id"]
+        status, reply = app.post(url, {"skills": ids})
+        self.assertEqual((status, reply["error"]), (400, "A bot can have up to 6 skills turned on."))
+        status, reply = app.post(url, {"skills": ["0" * 32]})
+        self.assertEqual((status, reply["error"]), (400, "One of those skills is not in the library."))
+        status, reply = app.post(url, {"skills": "Step 1"})
+        self.assertEqual((status, reply["error"]), (400, "Send the bot's skills as a list."))
+        status, reply = app.post(url, {"skills": ids[:6]})
+        self.assertEqual(status, 200, reply)
+        saved = next(row for row in app.get("/api/state")[1]["bots"] if row["id"] == bot["id"])
+        self.assertEqual(saved["skills"], ids[:6])
+
+    def test_a_chat_holds_at_most_three_skills_and_only_library_ones(self):
+        app = self.app
+        ids = [self.make_skill("Chat %d" % number)["id"] for number in range(1, 5)]
+        chat = app.new_chat()
+        url = "/api/chats/%s/skills" % chat
+        status, reply = app.post(url, {"ids": ids})
+        self.assertEqual((status, reply["error"]), (400, "A chat can have up to 3 skills turned on."))
+        status, reply = app.post(url, {"ids": ["0" * 32]})
+        self.assertEqual((status, reply["error"]), (400, "One of those skills is not in the library."))
+        status, reply = app.post(url, {"ids": ids[:3]})
+        self.assertEqual(status, 200, reply)
+        self.assertEqual(reply["skills"], ids[:3])
+
+    def test_a_new_chat_starts_with_no_skills_and_its_view_always_has_the_list(self):
+        app = self.app
+        chat = app.new_chat()
+        status, view = app.get("/api/chats/%s" % chat)
+        self.assertEqual(status, 200, view)
+        self.assertEqual(view["skills"], [])
+
+    def test_the_system_text_carries_the_bot_and_chat_skills_once(self):
+        app = self.app
+        own = self.make_skill("Own steps", "Use a bullet list.")
+        for_chat = self.make_skill("Chat steps", "Answer in one line.")
+        bot = make_bot(app, "Tutor")
+        app.post("/api/bots/%s/update" % bot["id"], {"skills": [own["id"]]})
+
+        text = system_after(app, app.new_chat(botId=bot["id"]))
+        self.assertIn("Your own skills", text)
+        self.assertIn("## Own steps\nUse a bullet list.", text)
+        self.assertNotIn("turned these skills on for this chat", text)
+
+        chat = app.new_chat(botId=bot["id"])
+        self.assertEqual(app.post("/api/chats/%s/skills" % chat, {"ids": [for_chat["id"], own["id"]]})[0], 200)
+        text = system_after(app, chat)
+        self.assertIn("turned these skills on for this chat", text)
+        self.assertIn("## Chat steps\nAnswer in one line.", text)
+        self.assertEqual(text.count("## Own steps\n"), 1)
+        self.assertNotIn("Your own skills", text)
+
+    def test_deleting_a_skill_takes_it_out_of_bots_and_chats(self):
+        app = self.app
+        keep = self.make_skill("Keep me", "Keep steps.")
+        drop = self.make_skill("Drop me", "Drop steps.")
+        bot = make_bot(app, "Tutor")
+        app.post("/api/bots/%s/update" % bot["id"], {"skills": [drop["id"], keep["id"]]})
+        chat = app.new_chat(botId=bot["id"])
+        app.post("/api/chats/%s/skills" % chat, {"ids": [drop["id"]]})
+        self.assertIn("## Drop me\n", system_after(app, chat))
+        self.assertEqual(app.post("/api/skills/%s/delete" % drop["id"])[0], 200)
+        saved = next(row for row in app.get("/api/state")[1]["bots"] if row["id"] == bot["id"])
+        self.assertEqual(saved["skills"], [keep["id"]])
+        text = system_after(app, chat)
+        self.assertNotIn("Drop me", text)
+        self.assertIn("## Keep me\nKeep steps.", text)
 
 
 def wait_for_run(data, not_pid=None, timeout=40):

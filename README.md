@@ -517,6 +517,35 @@ You can also publish a release yourself (tag `v1.0.1`); the workflow then attach
 The version of the exe is the number you give. A normal build uses `project(Aether VERSION ...)`
 in `CMakeLists.txt`, and nothing else in the code mentions a version.
 
+## Compared with Grok
+
+Grok is xAI's assistant. This section compares Aether with the Grok bot in Telegram and the Grok chat app. The Grok facts come from third-party write-ups, not xAI's own pages (we could not open those). Anything marked **unverified** was not checked. Sources: [TechCrunch on the Telegram deal](https://techcrunch.com/2025/05/28/xai-to-pay-300m-in-telegram-integrate-grok-into-app) and [TechRadar on the Telegram integration](https://www.techradar.com/computing/artificial-intelligence/telegram-gets-some-ai-integration-but-you-may-not-love-the-source). Grok was never run in this project.
+
+### Grok bot (Telegram)
+
+| Feature | Has it? | How it works in Grok | Aether | Aether is weaker | Aether is ahead |
+|---|---|---|---|---|---|
+| Chat with an AI | Yes | Inside Telegram chats; pinned at the top of the chat list | Its own desktop window, with a bot rail and chat list | Needs a Windows PC; no phone app | Works offline with local AI (Ollama) |
+| Several bots with their own look and rules | No (one Grok bot; Telegram warns about fake ones) | One assistant | 15 icons, 12 ready-made companions, per-bot instructions, teams | Desktop app only; phone-width layout checked in a 420 px window, not on a phone | Bots are yours to shape |
+| Summaries of unread messages and PDFs or links | Reported (unverified) | Summaries inside Telegram | Not built | Missing | Not applicable |
+| Rewrite or restyle a message | Reported (unverified) | Rewrites in Telegram | Not built | Missing | Not applicable |
+| Web search with sources | Unverified | Unverified | Search switch with Searched chips and Sources | None known | Shows the sources it used |
+| Keeps notes or memory per bot | Unverified | Unverified | Memory manager: see, add, edit, delete | None known | You can see and edit every note |
+| Share a bot without keys | Unverified | Unverified | Export and import a bot file; keys, chats and notes never go in | None known | Keys stay on your PC |
+
+Sign-in and model choice: Grok needs a Telegram account and an xAI account. Aether needs a Claude key, or no key at all when the local AI runs on your PC.
+
+### Grok chat app
+
+We could not find a source we could open that lists the Grok chat app's current features, so this part is **unverified** as a whole. We did not compare the two apps feature by feature.
+
+### What this comparison leaves out
+
+- Price, usage limits and subscription plans for either Grok product.
+- Answer quality, speed and accuracy. Grok was never run, so no test here says which answers better.
+- Image and video generation, voice in Grok, and any Grok feature not named in the sources above.
+- Anything about how xAI keeps or uses data. Read xAI's own policy before deciding.
+
 ## Build it
 
 You need Windows 10 or 11 (x64) with the WebView2 Runtime (already part of Windows 11),
@@ -575,7 +604,7 @@ copy numbered 99.0.0 (`build-new\`), which the update tests install over a copy 
 only the Node tests, use this command (all twelve files):
 
 ```powershell
-node --test tests/test_markdown.js tests/test_icons.js tests/test_page.js tests/test_work.js tests/test_sounds.js tests/test_orb.js tests/test_effects.js tests/test_teams.js tests/test_research.js tests/test_voice.js tests/test_companions.js tests/test_memory.js
+node --test tests/test_markdown.js tests/test_icons.js tests/test_page.js tests/test_work.js tests/test_sounds.js tests/test_orb.js tests/test_effects.js tests/test_teams.js tests/test_research.js tests/test_voice.js tests/test_companions.js tests/test_memory.js tests/test_agent.js tests/test_demos.js tests/test_share.js tests/test_skills.js
 ```
 
 The second command drives the real window off-screen against the stand-ins, checks every screen and state

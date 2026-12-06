@@ -23,3 +23,4 @@
 #define IDR_AGENTJS 219
 #define IDR_DEMOSJS 220
 #define IDR_SHAREJS 221
+#define IDR_SKILLSJS 222

@@ -13,10 +13,10 @@ const ROOT = path.join(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-// The sixteen files the page is made of. Each one is embedded in the app and listed in the build files.
+// The files the page is made of. Each one is embedded in the app and listed in the build files.
 const WEB_FILES = [
   'index.html', 'styles.css', 'effects.css', 'teams.css', 'lib.js', 'icons.js',
-  'sounds.js', 'orb.js', 'work.js', 'effects.js', 'teams.js', 'research.js', 'voice.js', 'companions.js', 'memory.js', 'agent.js', 'demos.js', 'share.js', 'app.js',
+  'sounds.js', 'orb.js', 'work.js', 'effects.js', 'teams.js', 'research.js', 'voice.js', 'companions.js', 'memory.js', 'agent.js', 'demos.js', 'share.js', 'skills.js', 'app.js',
 ];
 
 // The markup contract. Each id appears once in web/index.html, and web/app.js reads it.

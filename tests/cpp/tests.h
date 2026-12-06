@@ -10,3 +10,4 @@ void test_command();
 void test_console();
 void test_engine();
 void test_team();
+void test_skills();

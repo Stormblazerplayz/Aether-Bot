@@ -74,8 +74,22 @@ bool parse_item_route(const std::string& path, std::string_view prefix,
 }
 
 bool parse_chat_route(const std::string& path, std::string& id, std::string& action) {
-    return parse_item_route(path, "/api/chats/", {"update", "delete", "stop", "messages", "todos", "files"}, id,
-                            action);
+    return parse_item_route(path, "/api/chats/", {"update", "delete", "stop", "messages", "todos", "files", "skills"},
+                            id, action);
+}
+
+// /api/skills/<skill id>/update or /delete. The action is required here.
+bool parse_skill_route(const std::string& path, std::string& id, std::string& action) {
+    return parse_item_route(path, "/api/skills/", {"update", "delete"}, id, action) && !action.empty();
+}
+
+// The bot's or chat's skill list with one skill taken out (a list that held no such id comes back as it was).
+Json without_skill(const Json& list, const std::string& skill_id) {
+    Json out = Json::array();
+    for (const Json& item : list.items()) {
+        if (!(item.is_string() && item.str() == skill_id)) out.push(item);
+    }
+    return out;
 }
 
 // /api/chats/<chat id>/file/<path in the chat's folder>. file is the path as the page sent it (not yet cleaned).
@@ -247,6 +261,7 @@ App::App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream
       updater_(std::move(updates), data_dir),
       local_(std::move(local)),
       settings_(data_dir / "settings.json"),
+      skills_(data_dir / "skills.json"),
       minute_ms_(minute_ms > 0 ? minute_ms : kMinuteMs),
       reminders_(data_dir / "reminders.json", notifier_, minute_ms_),
       assets_(std::move(assets)),
@@ -336,6 +351,7 @@ void App::handle(const HttpRequest& req, HttpResponse& res) {
                 else if (name == "agent.js") res.send(200, kScript, assets_.agent_js);
                 else if (name == "demos.js") res.send(200, kScript, assets_.demos_js);
                 else if (name == "share.js") res.send(200, kScript, assets_.share_js);
+                else if (name == "skills.js") res.send(200, kScript, assets_.skills_js);
                 else not_found(res);
             } else if (path.rfind("/api/", 0) == 0) {
                 if (!allowed(req, res, true)) return;
@@ -398,6 +414,14 @@ Json App::state() {
     body.set("models", std::move(models));
     body.set("bots", std::move(bots));
     body.set("teams", store_.teams());
+    body.set("skills", skills_.list());
+    Json limits = Json::object();
+    limits.set("maxSkills", static_cast<long long>(kMaxSkills));
+    limits.set("maxBot", static_cast<long long>(kMaxBotSkills));
+    limits.set("maxChat", static_cast<long long>(kMaxChatSkills));
+    limits.set("nameChars", static_cast<long long>(kSkillNameChars));
+    limits.set("textChars", static_cast<long long>(kSkillTextChars));
+    body.set("skillLimits", std::move(limits));
     body.set("colors", std::move(colors));
     body.set("icons", std::move(icons));
     body.set("update", updater_.status());
@@ -479,6 +503,10 @@ void App::api_get(const HttpRequest& req, HttpResponse& res) {
 
 void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) {
     const std::string& path = req.path;
+    if (path == "/api/skills") return create_skill(res, body);
+    std::string skill_id;
+    std::string skill_verb;
+    if (parse_skill_route(path, skill_id, skill_verb)) return skill_action(res, skill_id, skill_verb, body);
     if (path == "/api/key") return save_key(res, body);
     if (path == "/api/key/clear") {
         std::lock_guard<std::mutex> guard(key_lock_);
@@ -556,6 +584,21 @@ void App::bot_action(HttpResponse& res, const std::string& bot_id, const std::st
         checked.set("consoleAgent", current->at("consoleAgent"));
         std::string problem = apply_bot_fields(body, checked);
         if (!problem.empty()) return send_error(res, 400, problem, "bad_request");
+        // The bot's skills: ids from the library, at most kMaxBotSkills of them.
+        if (const Json* ids = body.find("skills")) {
+            if (!ids->is_array()) return send_error(res, 400, "Send the bot's skills as a list.", "bad_request");
+            const std::vector<std::string> wanted = skill_ids_of(*ids);
+            if (wanted.size() > kMaxBotSkills) {
+                return send_error(res, 400, "A bot can have up to " + std::to_string(kMaxBotSkills) + " skills turned on.",
+                                  "bad_request");
+            }
+            if (skills_.known(wanted).size() != wanted.size()) {
+                return send_error(res, 400, "One of those skills is not in the library.", "bad_request");
+            }
+            Json list = Json::array();
+            for (const std::string& id : wanted) list.push(id);
+            checked.set("skills", std::move(list));
+        }
         // A Console bot gets no Aether tools, so it cannot hand work to a teammate or lead a team.
         if (checked.at("consoleAgent").at("on").boolean() && store_.team_of_bot(bot_id)) {
             const Json* named = checked.find("name");
@@ -661,6 +704,71 @@ void App::create_team(HttpResponse& res, const Json& body) {
     std::vector<std::string> ids;
     for (const Json& id : bots.items()) ids.push_back(id.str());
     send_json(res, 200, store_.create_team(name, ids));
+}
+
+// The whole library, as the page keeps it.
+Json App::skills_reply() const {
+    Json reply = Json::object();
+    reply.set("skills", skills_.list());
+    return reply;
+}
+
+// A new skill from the page's name and steps. The library's rules (name, steps, the limit) say what is wrong with it.
+void App::create_skill(HttpResponse& res, const Json& body) {
+    const Json* name_field = body.find("name");
+    const Json* text_field = body.find("text");
+    if ((name_field && !name_field->is_string()) || (text_field && !text_field->is_string())) {
+        return send_error(res, 400, "The name and the steps must be text.", "bad_request");
+    }
+    const std::string name = name_field ? name_field->str() : std::string();
+    const std::string text = text_field ? text_field->str() : std::string();
+    Skill made;
+    std::string problem;
+    if (!skills_.add(name, text, "", made, problem)) return send_error(res, 400, problem, "bad_request");
+    send_json(res, 200, skills_reply());
+}
+
+// A skill's own routes: update (its name or steps, the fields given) and delete. Deleting takes the skill out of every
+// bot and chat that held it. Throws NotFound for a skill that is not in the library.
+void App::skill_action(HttpResponse& res, const std::string& skill_id, const std::string& action, const Json& body) {
+    if (action == "update") {
+        const Json* name_field = body.find("name");
+        const Json* text_field = body.find("text");
+        if ((name_field && !name_field->is_string()) || (text_field && !text_field->is_string())) {
+            return send_error(res, 400, "The name and the steps must be text.", "bad_request");
+        }
+        const std::string name = name_field ? name_field->str() : std::string();
+        const std::string text = text_field ? text_field->str() : std::string();
+        const std::string* name_ptr = name_field ? &name : nullptr;
+        const std::string* text_ptr = text_field ? &text : nullptr;
+        Skill saved;
+        std::string problem;
+        if (!skills_.update(skill_id, name_ptr, text_ptr, saved, problem)) {
+            return send_error(res, 400, problem, "bad_request");
+        }
+        return send_json(res, 200, skills_reply());
+    }
+    if (action == "delete") {
+        if (!skills_.remove(skill_id)) throw NotFound();
+        const Json all_bots = store_.bots();
+        for (const Json& bot : all_bots.items()) {
+            const std::vector<std::string> held = skill_ids_of(bot.at("skills"));
+            if (std::find(held.begin(), held.end(), skill_id) == held.end()) continue;
+            store_.update_bot(bot.get_str("id"), [&](Json& saved) {
+                saved.set("skills", without_skill(saved.at("skills"), skill_id));
+            });
+        }
+        const Json all_chats = store_.list_chats();
+        for (const Json& chat : all_chats.items()) {
+            const std::vector<std::string> held = skill_ids_of(chat.at("skills"));
+            if (std::find(held.begin(), held.end(), skill_id) == held.end()) continue;
+            store_.mutate_chat(chat.get_str("id"), [&](Json& saved) {
+                saved.set("skills", without_skill(saved.at("skills"), skill_id));
+            });
+        }
+        return send_json(res, 200, skills_reply());
+    }
+    not_found(res);
 }
 
 // A team's own routes: update (its name and bots), delete (with its team chats), and chats (a new chat, led by the
@@ -865,6 +973,7 @@ TurnOptions App::turn_options() {
     options.console_default = settings_.console_default();
     options.notifier = &notifier_;
     options.reminders = &reminders_;
+    options.skills = &skills_;
     // A teammate answers the same way the lead does: Claude with the saved key, or a model on this PC.
     options.claude_stream = [this](const std::string& key, const Json& request,
                                    const std::function<bool(const std::string&)>& on_text,
@@ -916,6 +1025,22 @@ Streamer App::streamer_for(const Turn& turn, const std::string& chat_id) {
 }
 
 void App::chat_action(HttpResponse& res, const std::string& chat_id, const std::string& action, const Json& body) {
+    if (action == "skills") {
+        // The skills turned on for this chat: ids from the library, at most kMaxChatSkills of them.
+        const Json* ids = body.find("ids");
+        if (!ids || !ids->is_array()) return send_error(res, 400, "Send the chat's skills as a list.", "bad_request");
+        const std::vector<std::string> wanted = skill_ids_of(*ids);
+        if (wanted.size() > kMaxChatSkills) {
+            return send_error(res, 400, "A chat can have up to " + std::to_string(kMaxChatSkills) + " skills turned on.",
+                              "bad_request");
+        }
+        if (skills_.known(wanted).size() != wanted.size()) {
+            return send_error(res, 400, "One of those skills is not in the library.", "bad_request");
+        }
+        Json list = Json::array();
+        for (const std::string& id : wanted) list.push(id);
+        return send_json(res, 200, store_.mutate_chat(chat_id, [&](Json& chat) { chat.set("skills", list); }));
+    }
     if (action == "messages") {
         // The fields this route reads are checked here. start_turn checks the text, the chat's state and the key.
         const Json* intro = body.find("intro");

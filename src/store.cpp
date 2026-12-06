@@ -6,6 +6,7 @@
 #include "config.h"
 #include "messages.h"
 #include "proactive.h"
+#include "skills.h"
 #include "team.h"
 #include "todos.h"
 #include "tools.h"
@@ -52,9 +53,20 @@ static Json new_bot(const std::string& id, const std::string& name, const std::s
     bot.set("instructions", std::move(instructions));
     bot.set("starters", std::move(starters));
     bot.set("notes", Json::array());
+    bot.set("skills", Json::array());               // the library skills the bot has turned on (ids)
     bot.set("consoleAgent", tidy_console(Json()));  // off until the person turns it on
     bot.set("created", now_iso());
     return bot;
+}
+
+// The skill ids a bot has turned on: valid ids, no repeats, in order, at most kMaxBotSkills. Whether each one is still
+// in the library is checked where the skill is used.
+static Json tidy_bot_skills(const Json& saved) {
+    Json list = Json::array();
+    for (const std::string& id : skill_ids_of(saved)) {
+        if (list.items().size() < kMaxBotSkills) list.push(id);
+    }
+    return list;
 }
 
 // A saved bot with every field present and valid.
@@ -88,6 +100,7 @@ static Json tidy_bot(const Json& saved) {
     Json notes = Json::array();
     for (const std::string& note : bot_notes(saved)) notes.push(note);
     bot.set("notes", std::move(notes));
+    bot.set("skills", tidy_bot_skills(saved.at("skills")));
     bot.set("consoleAgent", tidy_console(saved.at("consoleAgent")));
     bot.set("created", saved.get_str("created"));
     return bot;
@@ -370,6 +383,7 @@ Json Store::create_chat(const std::string& bot_id, const std::string& model, con
     chat.set("todos", Json::array());
     chat.set("tasks", Json::array());  // a team chat keeps a record of each task handed to a teammate
     chat.set("consoleSession", "");    // made by the first Lightning turn that uses the Console
+    chat.set("skills", Json::array()); // the library skills turned on for this chat (ids, at most three)
     write_chat(chat);
     return chat;
 }
@@ -386,6 +400,8 @@ Json Store::get_chat(const std::string& id) const {
     chat.set("consoleSession", chat.get_str("consoleSession"));           // and no Console session
     const Json* tasks = chat.find("tasks");
     if (!tasks || !tasks->is_array()) chat.set("tasks", Json::array());   // and no task records (a team's hand-offs)
+    const Json* chat_skills = chat.find("skills");
+    if (!chat_skills || !chat_skills->is_array()) chat.set("skills", Json::array());  // and no skills turned on
     return chat;
 }
 

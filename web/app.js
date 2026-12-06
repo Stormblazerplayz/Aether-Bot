@@ -72,7 +72,8 @@
   const DM = window.AetherDemos; // the fixed example conversations on the empty page (read-only), web/demos.js
   const SH = window.AetherShare; // a bot as a file, and a file read back into the editor, web/share.js
   const AA = window.AetherAgent; // the Console choice for every bot: its rules and sentences, web/agent.js
-  const ME = window.AetherMemory; // the rules and the sentences for a bot's notes, as the engine has them, web/memory.js
+  const SK = window.AetherSkills; // the skill rules and the limits, as the engine has them, web/skills.js
+  const ME = window.AetherMemory;// the rules and the sentences for a bot's notes, as the engine has them, web/memory.js
   const WORK_KEY = 'aether.work.v1'; // the slider's position: 0 is Off, 1 to 480 minutes, 481 Continuous
   const RESEARCH_KEY = 'aether.research.v1'; // the Think and Search switches, as {"think":false,"search":false}
   const VOICE_KEY = 'aether.voice.v1'; // the Voice settings, as {"voice":"","rate":1,"auto":false}
@@ -101,6 +102,9 @@
   const MAX_INTROS = 20; // chats whose introduction may wait for a key
 
   const state = {
+    skills: [],         // the library: [{id, name, text, from}], in the order made
+    draftSkills: [],    // skills picked on a clean page, before its chat is made
+    editingSkill: null, // the library skill open in the Settings form, or null
     hasKey: false,
     keyError: null,
     models: [],
@@ -579,6 +583,7 @@
   }
 
   function setChrome() {
+    paintChatSkills();
     const chat = state.chat;
     const bot = currentBot();
     const team = currentTeam();
@@ -1183,7 +1188,7 @@
     const bot = currentBot();
     const body = { botId: bot.id };
     if (state.draftModel) body.model = state.draftModel;
-    const chat = await api('/api/chats', 'POST', body);
+    const chat = await applyDraftSkills(await api('/api/chats', 'POST', body));
     state.chat = chat;
     state.chatId = chat.id;
     state.botId = bot.id;
@@ -1195,7 +1200,7 @@
   // The server makes a team's chat, led by the team's first bot on that bot's model. A model picked on the clean page
   // is set on the new chat afterwards, because the server does not take a model when it makes the chat.
   async function createTeamChat(team) {
-    let chat = await api('/api/teams/' + team.id + '/chats', 'POST', {});
+    let chat = await applyDraftSkills(await api('/api/teams/' + team.id + '/chats', 'POST', {}));
     if (state.draftModel && state.draftModel !== chat.model) {
       try {
         chat = await api('/api/chats/' + chat.id + '/update', 'POST', { model: state.draftModel });
@@ -2321,6 +2326,7 @@
       $('#' + tab.getAttribute('aria-controls')).hidden = !on; // each tab names its own pane
     }
     if (name === 'local') loadLocal();
+    if (name === 'skills') renderSkillList();
     if (name === 'updates') {
       renderUpdate();
       pollUpdate();
@@ -3080,6 +3086,269 @@
     });
   }
 
+  // ---- skills: the library (Settings), a bot's skills (its editor) and a chat's skills (under the message box)
+  function skillById(id) {
+    return state.skills.find((skill) => skill.id === id) || null;
+  }
+
+  // One row of a list of skills with a box to turn it on or off: the name, and the first line of its steps.
+  function skillCheck(id, skill, checked) {
+    const item = el('li', 'skill-check');
+    const box = el('input');
+    box.type = 'checkbox';
+    box.id = id;
+    box.checked = checked;
+    box.dataset.skill = skill.id;
+    const label = el('label', 'skill-check-label', skill.name);
+    label.htmlFor = id;
+    label.append(el('span', 'skill-check-preview muted small', SK.previewOf(skill.text)));
+    item.append(box, label);
+    return item;
+  }
+
+  function showSkillProblem(message) {
+    $('#skill-problem').hidden = !message;
+    setNote('#skill-problem', message || '', 'err');
+  }
+
+  function paintSkillCounter() {
+    $('#skill-text-count').textContent = SK.sizeOf($('#skill-text').value) + ' / ' + SK.MAX_TEXT;
+  }
+
+  // The library rows in Settings: the name, the first line of the steps, and Edit and Delete.
+  function renderSkillList() {
+    const list = $('#skill-list');
+    list.textContent = '';
+    for (const skill of state.skills) {
+      const row = el('li', 'skill-row');
+      const words = el('span', 'skill-words');
+      words.append(el('strong', 'skill-name', skill.name), el('span', 'skill-preview muted small', SK.previewOf(skill.text)));
+      const edit = el('button', 'act', 'Edit');
+      edit.type = 'button';
+      edit.dataset.act = 'edit';
+      edit.dataset.skill = skill.id;
+      edit.setAttribute('aria-label', 'Edit ' + skill.name);
+      const remove = el('button', 'act danger', 'Delete');
+      remove.type = 'button';
+      remove.dataset.act = 'delete';
+      remove.dataset.skill = skill.id;
+      remove.setAttribute('aria-label', 'Delete ' + skill.name);
+      row.append(words, edit, remove);
+      list.append(row);
+    }
+    $('#skill-empty').hidden = state.skills.length > 0;
+    $('#skill-count').textContent = SK.countLine(state.skills.length, SK.MAX_SKILLS) + ' saved';
+  }
+
+  function editSkill(id) {
+    const skill = skillById(id);
+    if (!skill) return;
+    state.editingSkill = id;
+    $('#skill-name').value = skill.name;
+    $('#skill-text').value = skill.text;
+    $('#skill-save').textContent = 'Save changes';
+    $('#skill-cancel').hidden = false;
+    paintSkillCounter();
+    showSkillProblem('');
+    setNote('#skill-status', '');
+    $('#skill-name').focus();
+  }
+
+  function resetSkillForm() {
+    state.editingSkill = null;
+    $('#skill-form').reset();
+    $('#skill-save').textContent = 'Add skill';
+    $('#skill-cancel').hidden = true;
+    paintSkillCounter();
+    showSkillProblem('');
+  }
+
+  // Add or save the form. The page checks the words first; the engine checks them again and has the last word.
+  async function saveSkill(event) {
+    event.preventDefault();
+    const name = $('#skill-name').value;
+    const steps = $('#skill-text').value;
+    const editing = state.editingSkill ? skillById(state.editingSkill) : null;
+    if (state.editingSkill && !editing) {
+      resetSkillForm();
+      setNote('#skill-status', 'That skill was deleted, so nothing was changed.', 'err');
+      return;
+    }
+    const problem = SK.problemWith(name, steps, state.skills, editing ? editing.id : '');
+    if (problem) {
+      showSkillProblem(problem);
+      return;
+    }
+    const button = $('#skill-save');
+    button.disabled = true;
+    try {
+      const reply = editing
+        ? await api('/api/skills/' + editing.id + '/update', 'POST', { name, text: steps })
+        : await api('/api/skills', 'POST', { name, text: steps });
+      state.skills = reply.skills;
+      resetSkillForm();
+      renderSkillList();
+      paintChatSkills();
+      setNote('#skill-status', editing ? 'Changes saved.' : 'Skill added.', 'ok');
+    } catch (err) {
+      showSkillProblem(err.message);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  function onSkillListClick(event) {
+    const button = event.target.closest('button[data-skill]');
+    if (!button) return;
+    if (button.dataset.act === 'edit') editSkill(button.dataset.skill);
+    if (button.dataset.act === 'delete') deleteSkill(button.dataset.skill);
+  }
+
+  // Deleting takes the skill out of every bot and chat that held it, so the page drops it from what it has too.
+  async function deleteSkill(id) {
+    const skill = skillById(id);
+    if (!skill) return;
+    const ok = await confirmBox('Delete the skill "' + skill.name + '"? Bots and chats that use it stop using it.', 'Delete skill');
+    if (!ok) return;
+    try {
+      const reply = await api('/api/skills/' + id + '/delete', 'POST');
+      state.skills = reply.skills;
+      state.bots = state.bots.map((bot) => (bot.skills || []).includes(id)
+        ? Object.assign({}, bot, { skills: bot.skills.filter((item) => item !== id) }) : bot);
+      if (state.chat && (state.chat.skills || []).includes(id)) {
+        state.chat = Object.assign({}, state.chat, { skills: state.chat.skills.filter((item) => item !== id) });
+      }
+      state.draftSkills = state.draftSkills.filter((item) => item !== id);
+      if (state.editingSkill === id) resetSkillForm();
+      renderSkillList();
+      paintChatSkills();
+      setNote('#skill-status', 'Deleted "' + skill.name + '".', 'ok');
+    } catch (err) {
+      setNote('#skill-status', err.message, 'err');
+    }
+  }
+
+  // A bot's skills in its editor: the library as boxes, six at most. The choice waits in the editor until Save.
+  function startSkills(bot) {
+    state.editing.skills = SK.onlyKnown(bot ? bot.skills : [], state.skills);
+    paintBotSkills();
+  }
+
+  function paintBotSkills() {
+    const chosen = state.editing ? state.editing.skills || [] : [];
+    const list = $('#bot-skill-list');
+    list.textContent = '';
+    for (const skill of state.skills) list.append(skillCheck('bot-skill-' + skill.id, skill, chosen.includes(skill.id)));
+    $('#bot-skills-empty').hidden = state.skills.length > 0;
+    $('#bot-skills-count').textContent = SK.countLine(chosen.length, SK.MAX_BOT) + ' on';
+    showBotSkillsProblem('');
+  }
+
+  function showBotSkillsProblem(message) {
+    $('#bot-skills-problem').hidden = !message;
+    setNote('#bot-skills-problem', message || '', 'err');
+  }
+
+  function onBotSkillChange(event) {
+    const box = event.target;
+    if (!box.matches('input[type="checkbox"]') || !state.editing) return;
+    const result = SK.toggle(state.editing.skills || [], box.dataset.skill, box.checked, 'bot');
+    if (result.problem) {
+      box.checked = false;
+      showBotSkillsProblem(result.problem);
+      return;
+    }
+    state.editing.skills = result.ids;
+    showBotSkillsProblem('');
+    $('#bot-skills-count').textContent = SK.countLine(result.ids.length, SK.MAX_BOT) + ' on';
+  }
+
+  // A chat's skills: the chat's own list, or the draft list before its chat is made. Three at most.
+  function chatSkillIds() {
+    const ids = state.chat ? state.chat.skills : state.draftSkills;
+    return SK.onlyKnown(ids || [], state.skills);
+  }
+
+  function paintChatSkills() {
+    const ids = chatSkillIds();
+    const count = $('#chat-skill-count');
+    count.hidden = ids.length === 0;
+    count.textContent = String(ids.length);
+    const open = !$('#skill-pop').hidden;
+    $('#btnSkills').setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) renderChatSkillPop();
+  }
+
+  function renderChatSkillPop() {
+    const ids = chatSkillIds();
+    const list = $('#skill-pop-list');
+    list.textContent = '';
+    for (const skill of state.skills) list.append(skillCheck('chat-skill-' + skill.id, skill, ids.includes(skill.id)));
+    $('#skill-pop-hint').textContent = state.skills.length
+      ? SK.countLine(ids.length, SK.MAX_CHAT) + ' on for this chat. The bot\'s own skills still apply.'
+      : 'No skills in the library yet. Write one in Settings, Skills.';
+  }
+
+  function toggleSkillPop() {
+    const pop = $('#skill-pop');
+    pop.hidden = !pop.hidden;
+    if (!pop.hidden) renderChatSkillPop();
+    paintChatSkills();
+  }
+
+  // The chat's skills box closes on Escape, or on a click outside it, as a menu does.
+  function closeSkillPopOnOutside(event) {
+    const pop = $('#skill-pop');
+    if (!pop || pop.hidden) return;
+    const escaped = event.type === 'keydown' && event.key === 'Escape';
+    const clickedAway = event.type === 'click' && !pop.contains(event.target) && !event.target.closest('#btnSkills');
+    if (!escaped && !clickedAway) return;
+    pop.hidden = true;
+    paintChatSkills();
+    if (escaped) $('#btnSkills').focus();
+  }
+
+  async function onChatSkillChange(event) {
+    const box = event.target;
+    if (!box.matches('input[type="checkbox"]')) return;
+    const result = SK.toggle(chatSkillIds(), box.dataset.skill, box.checked, 'chat');
+    if (result.problem) {
+      box.checked = false;
+      setNote('#skill-pop-problem', result.problem, 'err');
+      $('#skill-pop-problem').hidden = false;
+      return;
+    }
+    $('#skill-pop-problem').hidden = true;
+    if (!state.chat) {
+      state.draftSkills = result.ids; // the first message's chat takes them when it is made
+      paintChatSkills();
+      return;
+    }
+    const chatId = state.chat.id;
+    try {
+      const updated = await api('/api/chats/' + chatId + '/skills', 'POST', { ids: result.ids });
+      if (state.chat && state.chat.id === chatId) state.chat = updated;
+      paintChatSkills();
+    } catch (err) {
+      box.checked = !box.checked;
+      setNote('#skill-pop-problem', err.message, 'err');
+      $('#skill-pop-problem').hidden = false;
+    }
+  }
+
+  // The skills picked before a chat existed go into the chat as it is made.
+  async function applyDraftSkills(chat) {
+    const ids = SK.onlyKnown(state.draftSkills, state.skills);
+    state.draftSkills = [];
+    if (!ids.length) return chat;
+    try {
+      return await api('/api/chats/' + chat.id + '/skills', 'POST', { ids });
+    } catch (err) {
+      toast(err.message); // the chat is made anyway, without the skills
+      return chat;
+    }
+  }
+
   function openBotEditor(bot) {
     const used = state.bots.length;
     state.editing = {
@@ -3110,6 +3379,7 @@
     setNote('#bot-msg', '');
     loadConsoleControls(bot || null);
     startMemory(bot || null);
+    startSkills(bot || null);
     updateEditorPreview();
     $('#bot-editor').hidden = false;
     $('#bot-editor .modal-card').scrollTop = 0;
@@ -3861,6 +4131,7 @@
     };
     if (!(saved && saved.builtin === 'lightning')) body.lightning = $('#bot-lightning').checked;
     body.proactive = $('#bot-proactive').checked;
+    body.skills = state.editing.skills || [];
     // Unchanged built-in text is kept as "built-in", so it stays current.
     if (saved && saved.builtin === 'lightning' && normalized(instructions) === normalized(saved.defaultInstructions)) {
       body.instructions = null;
@@ -3903,7 +4174,9 @@
         renderThread(true);
         toast('Saved ' + updated.name + '.');
       } else {
-        const created = await api('/api/bots', 'POST', body);
+        let created = await api('/api/bots', 'POST', body);
+        // A new bot is made first, then given its skills (the create route takes no skills).
+        if (body.skills.length) created = await api('/api/bots/' + created.id + '/update', 'POST', { skills: body.skills });
         state.bots.push(created);
         closeBotEditor();
         if (!state.busy) showEmpty(created.id);
@@ -5246,6 +5519,16 @@
     listen('#bot-notes', 'click', onNoteClick);
     listen('#bot-memory', 'input', onMemoryInput);
     listen('#bot-memory', 'keydown', onMemoryKey);
+    listen('#skill-list', 'click', onSkillListClick);
+    listen('#skill-form', 'submit', saveSkill);
+    listen('#skill-cancel', 'click', resetSkillForm);
+    listen('#skill-text', 'input', paintSkillCounter);
+    listen('#skill-name', 'input', () => showSkillProblem(''));
+    listen('#bot-skill-list', 'change', onBotSkillChange);
+    listen('#btnSkills', 'click', toggleSkillPop);
+    listen('#skill-pop-list', 'change', onChatSkillChange);
+    document.addEventListener('click', closeSkillPopOnOutside);
+    document.addEventListener('keydown', closeSkillPopOnOutside);
     listen('#bot-note-add-btn', 'click', addNote);
 
     // Escape closes the thing on top.
@@ -5296,6 +5579,7 @@
       state.icons = info.icons;
       state.bots = info.bots;
       state.teams = info.teams || [];
+      state.skills = info.skills || [];
       state.consoleDefault = AA.normalize(info.consoleDefault);
       $('#about').textContent = 'Aether ' + info.version;
       state.update = info.update;

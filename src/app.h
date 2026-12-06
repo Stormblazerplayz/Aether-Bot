@@ -19,6 +19,7 @@
 #include "notify.h"
 #include "reminders.h"
 #include "settings.h"
+#include "skills.h"
 #include "store.h"
 #include "turn.h"
 #include "updater.h"
@@ -49,6 +50,7 @@ struct Assets {
     std::string agent_js;       // the Console agent for every bot: what the page suggests, and which chats it answers
     std::string demos_js;       // the fixed example conversations on the empty page (read-only, nothing is sent)
     std::string share_js;       // a bot as a file, and a file read back into the bot editor (never keys or chats)
+    std::string skills_js;      // the rules for saved skills (limits, sentences, on and off) as the page checks them
 };
 
 class App {
@@ -86,6 +88,9 @@ private:
     void bot_action(HttpResponse& res, const std::string& bot_id, const std::string& action, const Json& body);
     void create_chat(HttpResponse& res, const Json& body);
     void create_team(HttpResponse& res, const Json& body);
+    void create_skill(HttpResponse& res, const Json& body);
+    void skill_action(HttpResponse& res, const std::string& skill_id, const std::string& action, const Json& body);
+    Json skills_reply() const;  // the whole library, as the page keeps it
     void team_action(HttpResponse& res, const std::string& team_id, const std::string& action, const Json& body);
     void install_update(HttpResponse& res);
     void local_action(HttpResponse& res, const std::string& action, const Json& body);
@@ -103,6 +108,7 @@ private:
     LocalAi local_;
     Notifier notifier_;
     Settings settings_;
+    Skills skills_;
     int64_t minute_ms_;
     Reminders reminders_;
     std::function<void()> quit_;

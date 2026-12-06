@@ -2552,6 +2552,18 @@ async function main() {
     await page.click('#bot-editor [data-close]');
     await page.waitFor($('#bot-editor') + '.hidden');
 
+    // The bot this section saved goes again, so the later sections see the bots they expect.
+    await page.click('#bot-list .bot-btn[data-bot-id="' + savedShared.id + '"]');
+    await page.waitFor($('.bot-btn.active') + '.dataset.botId === ' + JSON.stringify(savedShared.id));
+    await page.click('#panel-edit');
+    await page.waitFor('!' + $('#bot-editor') + '.hidden');
+    await page.click('#bot-delete');
+    await page.waitFor('!' + $('#confirm') + '.hidden');
+    await page.click('#confirm-ok');
+    await page.waitFor(count('#bot-list .bot-btn') + ' === ' + botsBeforeShare);
+    check('the shared bot is deleted again, and the rail is as it was before the section', (await get('/api/state')).bots.length === botsBeforeShare &&
+      !(await get('/api/state')).bots.some((b) => b.id === savedShared.id));
+
     // ---- Sound in Settings: the volume shows as a percentage, and the switch is kept
     await page.eval('(() => { const s = ' + $('#soundVolume') + '; s.value = "30";' +
       ' s.dispatchEvent(new Event("input", {bubbles: true}));' +

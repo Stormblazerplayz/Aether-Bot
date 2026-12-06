@@ -198,7 +198,17 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/></svg>
             <span>Search</span>
           </button>
+          <button id="btnSkills" class="mode-pill" type="button" aria-expanded="false" aria-controls="skill-pop" title="Turn library skills on for this chat (up to 3)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11l3 3v13H5zM9 11h6M9 15h6M9 8h2"/></svg>
+            <span>Skills</span>
+            <span id="chat-skill-count" class="pill-count" hidden></span>
+          </button>
           <span id="modeNote" class="mode-note" role="status"></span>
+        </div>
+        <div id="skill-pop" class="skill-pop" role="group" aria-label="Skills for this chat" hidden>
+          <p id="skill-pop-hint" class="muted small"></p>
+          <ul id="skill-pop-list" class="skill-check-list"></ul>
+          <p id="skill-pop-problem" class="note err" role="alert" hidden></p>
         </div>
         <div class="work-row">
           <label class="work-label" for="workSlider">Work time</label>
@@ -300,6 +310,7 @@
       <button id="tab-tools" class="tab" type="button" role="tab" aria-selected="false" aria-controls="toolsSettings" data-tab="tools">Bot tools</button>
       <button id="tab-console" class="tab" type="button" role="tab" aria-selected="false" aria-controls="consolePane" data-tab="console">Console</button>
       <button id="tab-sound" class="tab" type="button" role="tab" aria-selected="false" aria-controls="soundSettings" data-tab="sound">Sound</button>
+      <button id="tab-skills" class="tab" type="button" role="tab" aria-selected="false" aria-controls="skillsSettings" data-tab="skills">Skills</button>
       <button id="tab-updates" class="tab" type="button" role="tab" aria-selected="false" aria-controls="pane-updates" data-tab="updates">Updates<span id="tab-dot" class="tab-dot" hidden></span></button>
     </div>
 
@@ -440,6 +451,26 @@
       <p id="toolsStatus" class="note status-line" role="status" aria-live="polite"></p>
     </section>
 
+    <section id="skillsSettings" class="pane" role="tabpanel" aria-labelledby="tab-skills" hidden>
+      <div class="sec-head">
+        <h3>Skills</h3>
+        <span id="skill-count" class="muted small"></span>
+      </div>
+      <p class="muted small">Saved steps a bot follows when a request fits them. Turn them on for a bot in its editor, or for one chat with the Skills button under the message box.</p>
+      <p id="skill-empty" class="muted small" hidden>No skills yet. Write one below.</p>
+      <ol id="skill-list" class="skill-list"></ol>
+      <form id="skill-form" class="skill-form" autocomplete="off">
+        <label class="field">Name <input id="skill-name" type="text" maxlength="40" placeholder="For example: Quiz me" aria-describedby="skill-problem"></label>
+        <label class="field">What the bot should do <textarea id="skill-text" rows="6" maxlength="2000" placeholder="For example: Ask one question at a time. Wait for my answer before the next one." aria-describedby="skill-text-count skill-problem"></textarea></label>
+        <span id="skill-text-count" class="note-counter muted small">0 / 2000</span>
+        <p id="skill-problem" class="note err" role="alert" hidden></p>
+        <div class="skill-actions">
+          <button id="skill-cancel" class="act" type="button" hidden>Cancel</button>
+          <button id="skill-save" class="btn small" type="submit">Add skill</button>
+        </div>
+      </form>
+      <p id="skill-status" class="note" role="status" aria-live="polite"></p>
+    </section>
     <section id="soundSettings" class="pane" role="tabpanel" aria-labelledby="tab-sound" hidden>
       <div class="sec-head">
         <h3>Sound</h3>
@@ -530,6 +561,16 @@
       <p id="bot-starters-hint" class="muted small">Shown on this bot's clean chat page. One per line, up to 4, 80 characters each. A line that ends with a colon, like "Review this code:", leaves the message box open for you to finish it. Empty means the usual ideas.</p>
       <textarea id="bot-starters" rows="4" aria-describedby="bot-starters-hint bot-starters-problem" placeholder="For example: Quiz me on fractions"></textarea>
       <p id="bot-starters-problem" class="note err" hidden></p>
+    </section>
+    <section id="bot-skills" class="modal-sec" aria-labelledby="bot-skills-title">
+      <div class="sec-head">
+        <h3 id="bot-skills-title">Skills</h3>
+        <span id="bot-skills-count" class="muted small"></span>
+      </div>
+      <p class="muted small">Library skills this bot follows in every chat, up to 6. Write new ones in Settings, Skills.</p>
+      <p id="bot-skills-empty" class="muted small" hidden>No skills in the library yet.</p>
+      <ul id="bot-skill-list" class="skill-check-list"></ul>
+      <p id="bot-skills-problem" class="note err" role="alert" hidden></p>
     </section>
     <section id="bot-memory" class="modal-sec" aria-labelledby="bot-memory-title">
       <div class="sec-head">
@@ -666,6 +707,7 @@
 <script src="/static/agent.js"></script>
 <script src="/static/demos.js"></script>
 <script src="/static/share.js"></script>
+<script src="/static/skills.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>
