@@ -949,11 +949,21 @@
   }
 
   // One tool as a chip: green when it worked, red when it did not. A failed one says so in its words, so the colour is
-  // not the only sign. The summary is the tooltip. Null when there is no name to show.
+  // not the only sign. The summary is the tooltip. A page a bot opened is a link to that page instead (research.js has
+  // checked its address), and the tooltip says what it will open. Null when there is no name to show.
   function toolChip(tool) {
     if (!tool || typeof tool !== 'object') return null;
     const label = shortText(tool.label || tool.name, 120);
     if (!label) return null;
+    const page = R.toolPage(tool);
+    if (page) {
+      const link = el('a', 'tool-chip ok page', label);
+      link.href = page.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.title = page.tip;
+      return link;
+    }
     const chip = el('span', 'tool-chip ' + (tool.ok ? 'ok' : 'fail'), label + (tool.ok ? '' : ' (failed)'));
     const summary = shortText(tool.summary, 300);
     if (summary) chip.title = summary;
@@ -2740,6 +2750,7 @@
     const fields = {
       on: $('#toolsOn'),
       files: $('#toolsFiles'),
+      web: $('#toolsWeb'),
       tests: $('#toolsTests'),
       notify: $('#toolsNotify'),
       command: $('#toolsTestCommand'),
@@ -2749,12 +2760,13 @@
     return Object.keys(fields).every((key) => fields[key]) ? fields : null;
   }
 
-  // The switches decide what can change. The files and tests switches need tools on. The command and the time limit
-  // need tests on too. The notices switch stays on.
+  // The switches decide what can change. The files, web and tests switches need tools on. The command and the time
+  // limit need tests on too. The notices switch stays on.
   function syncToolsForm() {
     const f = toolsFields();
     if (!f) return;
     f.files.disabled = !f.on.checked;
+    f.web.disabled = !f.on.checked;
     f.tests.disabled = !f.on.checked;
     f.command.disabled = !f.on.checked || !f.tests.checked;
     f.seconds.disabled = !f.on.checked || !f.tests.checked;
@@ -2766,6 +2778,7 @@
     if (!f || !data || typeof data !== 'object') return;
     f.on.checked = data.enabled === true;
     f.files.checked = data.files === true;
+    f.web.checked = data.web === true;
     f.tests.checked = data.tests === true;
     f.notify.checked = data.notifications === true;
     f.command.value = typeof data.testCommand === 'string' ? data.testCommand : '';
@@ -2793,7 +2806,7 @@
     setNote('#toolsStatus', '');
   }
 
-  // Saves all six tool settings. The time limit is checked here first, so the server gets only whole numbers in range.
+  // Saves all seven tool settings. The time limit is checked here first, so the server gets only whole numbers in range.
   async function saveTools() {
     const f = toolsFields();
     if (!f) return;
@@ -2815,6 +2828,7 @@
         testCommand: f.command.value,
         testSeconds: seconds,
         notifications: f.notify.checked,
+        web: f.web.checked,
       });
       if (sentAt === toolsEdits) {
         toolsDirty = false;

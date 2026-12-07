@@ -4,7 +4,9 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <atomic>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <system_error>
@@ -23,6 +25,7 @@
 #include "turn.h"
 #include "upstream.h"
 #include "util.h"
+#include "web.h"
 
 using namespace aether;
 
@@ -362,16 +365,41 @@ static void check_prompts_in_turn(Store& store) {
     CHECK(has_part(quiet_text, full_rules));  // the level stays
 
     // The web rules go only on a reply that has the search tool: after the level, before the to-do rules, and not with
-    // Search off or on a model that runs on this PC.
-    const std::string web = web_instructions();
+    // Search off or on a model that runs on this PC. With Settings letting bots open pages (the default) they are the
+    // rules that also tell how to read a page; with Web off in Settings they are the rules for search alone.
+    const std::string web = web_instructions(true);
+    const std::string web_plain = web_instructions(false);
+    CHECK(web != web_plain);
     const auto start_with = [&](const std::string& bot_id, const std::string& extra) {
         const std::string chat = make_chat(store, bot_id);
         return start_only(store, active, kWithKey, kLocalReady, chat, body_of("{\"text\": \"hi\"" + extra + "}"), options);
     };
     const std::string searching = start_with(helper, ", \"search\": true").request.get_str("system");
     CHECK(has_part(searching, web));
+    CHECK(!has_part(searching, web_plain));
     CHECK(in_order(searching, big_stuff, web));
     CHECK(in_order(searching, web, todo_rules));
+    for (const bool tools_on : {true, false}) {
+        TurnOptions variant = options;
+        variant.tools.enabled = tools_on;
+        variant.tools.web = false;  // Web off in Settings: search is the same, but the bot has no page tool
+        const std::string chat = make_chat(store, helper);
+        const std::string text = start_only(store, active, kWithKey, kLocalReady, chat,
+                                            body_of("{\"text\": \"hi\", \"search\": true}"), variant)
+                                     .request.get_str("system");
+        CHECK(has_part(text, web_plain) && !has_part(text, web));
+        CHECK(!has_part(text, "read_page"));
+    }
+    {
+        TurnOptions no_tools = options;
+        no_tools.tools.enabled = false;  // tools off in Settings: no read_page, so no rules about reading pages either
+        const std::string chat = make_chat(store, helper);
+        const std::string text = start_only(store, active, kWithKey, kLocalReady, chat,
+                                            body_of("{\"text\": \"hi\", \"search\": true}"), no_tools)
+                                     .request.get_str("system");
+        CHECK(has_part(text, web_plain) && !has_part(text, web) && !has_part(text, "read_page"));
+    }
+    CHECK(has_part(searching, "- read_page:"));  // the tools list offers it, so the rules are not talking about a tool it lacks
     CHECK(!has_part(start_with(helper, ", \"search\": false").request.get_str("system"), "Web work:"));
     CHECK(!has_part(start_with(helper, "").request.get_str("system"), "Web work:"));
     const std::string local_chat = make_chat(store, helper, "local:qwen3:4b");
@@ -1586,6 +1614,362 @@ static void check_fallback_note(Store& store) {
     if (local_stored.size() == 2) CHECK(local_stored[1].find("fellBack") == nullptr);
 }
 
+// ---- reading web pages (read_page)
+
+namespace {
+
+// A stand-in for the web: pages by address, and every address that was really fetched.
+struct EngineSite {
+    std::map<std::string, WebFetch> pages;
+    std::vector<std::string> asked;
+
+    void html(const std::string& url, const std::string& body) {
+        WebFetch page;
+        page.ok = true;
+        page.status = 200;
+        page.final_url = url;
+        page.content_type = "text/html";
+        page.body = body;
+        pages[url] = page;
+    }
+    WebFetchFn fn() {
+        return [this](const std::string& url, const WebPolicy&, const std::atomic<bool>*) {
+            asked.push_back(url);
+            WebFetch missing;
+            missing.problem = "That page was not found (error 404).";
+            WebAddress address;
+            std::string problem;
+            if (!parse_web_address(url, address, problem)) return missing;
+            const auto it = pages.find(address_text(address));
+            return it == pages.end() ? missing : it->second;
+        };
+    }
+};
+
+}  // namespace
+
+// One reply that reads a page: the bot says what it will do, asks for a page, and answers once the page came back.
+static std::function<void(int, const Reports::Say&, Usage&)> reads_then_answers(const std::string& block) {
+    return [block](int pass, const Reports::Say& say, Usage&) {
+        if (pass == 0) {
+            say("Let me read it.\n<tool>\n" + block + "\n</tool>\n");
+        } else {
+            say("Done reading.");
+        }
+    };
+}
+
+static void check_web_pages(Store& store) {
+    const std::string bot = make_bot(store);
+    ActiveStreams active;
+    int64_t clock = 1000;
+    Notifier notifier;
+    EngineSite site;
+    site.html("https://example.com/", "<title>Home</title><h1>Welcome</h1><p>See <a href='/docs'>the docs</a>.</p>");
+    site.html("https://example.com/docs", "<title>Docs</title><p>All about the docs.</p>");
+    site.html("https://news.example/story", "<title>The story</title><p>The home team won 3 to 1.</p>");
+    std::string big;
+    for (int i = 0; i < 60; ++i) {
+        big += "<p>Paragraph number " + std::to_string(i) +
+               " has some filler words to take up room in the page so it is long enough to split. " +
+               std::string(60, 'z') + "</p>";
+    }
+    site.html("https://example.com/big", "<title>Big</title>" + big);
+    TurnOptions options = options_for(clock, notifier);
+    options.web_fetch = site.fn();
+
+    // The person writes an address and the bot reads it: the chip says which page, the page's words go to the bot in the
+    // next pass, and the addresses the page showed are saved with those words.
+    Reports reports;
+    reports.act = reads_then_answers("read_page\nhttps://example.com/");
+    Streamer stream = reporting(reports);
+    const std::string chat = make_chat(store, bot);
+    const Turn turn = start_turn(store, active, kWithKey, kLocalReady, "", chat,
+                                 body_of("{\"text\": \"What is on https://example.com/ ?\"}"), options);
+    CHECK(turn.tools_on);
+    std::vector<Json> events = run_collect(store, active, stream, turn, options);
+    CHECK(reports.calls == 2);
+    CHECK(has_part(reports.requests[0].get_str("system"), "- read_page: open a web page and read it as plain text."));
+    CHECK(!has_part(reports.requests[0].get_str("system"), "Web work:"));  // no search, so no web rules
+    std::vector<Json> tools = of_kind(events, "tool");
+    CHECK(tools.size() == 1);
+    if (tools.size() == 1) {
+        CHECK(tools[0].get_str("name") == "read_page" && tools[0].at("ok").boolean());
+        CHECK(tools[0].get_str("label") == "read_page example.com" && tools[0].get_str("summary") == "Read example.com");
+        CHECK(tools[0].get_str("url") == "https://example.com/" && tools[0].get_str("title") == "Home");
+    }
+    std::vector<Json> stored = messages_of(store, chat);
+    CHECK(stored.size() == 4);
+    if (stored.size() == 4) {
+        const Json& chips = stored[1].at("tools");
+        CHECK(chips.size() == 1);
+        if (chips.size() == 1) {
+            const Json& chip = chips.items()[0];
+            CHECK(chip.get_str("name") == "read_page" && chip.at("ok").boolean());
+            CHECK(chip.get_str("label") == "read_page example.com" && chip.get_str("summary") == "Read example.com");
+            CHECK(chip.get_str("url") == "https://example.com/" && chip.get_str("title") == "Home");
+        }
+        const Json& hidden = stored[2];
+        CHECK(hidden.at("hidden").boolean() && hidden.get_str("kind") == "tools");
+        CHECK(has_part(hidden.get_str("text"), "[1] read_page example.com: ok\nPage: Home\nAddress: https://example.com/\n"));
+        CHECK(has_part(hidden.get_str("text"), "See the docs [link 1]."));
+        // What the page showed is saved with the reply that read it (so every way a run can end keeps it), not with the
+        // hidden message that carries the page's words on.
+        const Json& seen = stored[1].at("seen");
+        CHECK(seen.size() == 2);
+        if (seen.size() == 2) {
+            CHECK(seen.items()[0].str() == "https://example.com/");
+            CHECK(seen.items()[1].str() == "https://example.com/docs");
+        }
+        CHECK(hidden.find("seen") == nullptr);
+        CHECK(stored[0].find("seen") == nullptr && stored[3].find("seen") == nullptr);
+    }
+    CHECK(site.asked.size() == 1);
+
+    // A later reply in the same chat may open what that page showed (the docs address), but link numbers belong to one
+    // reply: "link 1" now names nothing.
+    Reports later;
+    later.act = reads_then_answers("name: read_page\nurl: https://example.com/docs");
+    stream = reporting(later);
+    const Turn second = start_turn(store, active, kWithKey, kLocalReady, "", chat,
+                                   body_of("{\"text\": \"And the docs page?\"}"), options);
+    events = run_collect(store, active, stream, second, options);
+    tools = of_kind(events, "tool");
+    CHECK(tools.size() == 1);
+    if (tools.size() == 1) {
+        CHECK(tools[0].at("ok").boolean() && tools[0].get_str("url") == "https://example.com/docs");
+        CHECK(tools[0].get_str("title") == "Docs" && tools[0].get_str("label") == "read_page example.com/docs");
+    }
+    CHECK(site.asked.size() == 2 && site.asked[1] == "https://example.com/docs");
+    Reports numbers;
+    numbers.act = reads_then_answers("name: read_page\nlink: 1");
+    stream = reporting(numbers);
+    const Turn third = start_turn(store, active, kWithKey, kLocalReady, "", chat,
+                                  body_of("{\"text\": \"Open link 1 again\"}"), options);
+    events = run_collect(store, active, stream, third, options);
+    tools = of_kind(events, "tool");
+    CHECK(tools.size() == 1);
+    if (tools.size() == 1) {
+        CHECK(!tools[0].at("ok").boolean() && tools[0].find("url") == nullptr);
+        CHECK(has_part(tools[0].get_str("summary"), "No page has been read yet, so there are no link numbers"));
+        CHECK(tools[0].get_str("label") == "read_page link 1");
+    }
+    CHECK(site.asked.size() == 2);
+
+    // An address nobody showed the bot is turned down before anything is fetched, and nothing is saved as seen.
+    const std::string loose_chat = make_chat(store, bot);
+    Reports loose;
+    loose.act = reads_then_answers("read_page\nhttps://evil.example/steal?data=1");
+    stream = reporting(loose);
+    const Turn refused = start_turn(store, active, kWithKey, kLocalReady, "", loose_chat,
+                                    body_of("{\"text\": \"Hello\"}"), options);
+    events = run_collect(store, active, stream, refused, options);
+    tools = of_kind(events, "tool");
+    CHECK(tools.size() == 1);
+    if (tools.size() == 1) {
+        CHECK(!tools[0].at("ok").boolean() && tools[0].find("url") == nullptr && tools[0].find("title") == nullptr);
+        CHECK(has_part(tools[0].get_str("summary"), "was not given by the person, found by a search or shown on a page you read"));
+        CHECK(!has_part(tools[0].get_str("summary"), "evil.example"));
+    }
+    stored = messages_of(store, loose_chat);
+    CHECK(stored.size() == 4);
+    if (stored.size() == 4) CHECK(stored[1].find("seen") == nullptr && stored[2].find("seen") == nullptr);
+    CHECK(site.asked.size() == 2);
+
+    // A page a search found may be opened in the same reply, and the web rules then teach the pages form.
+    const std::string search_chat = make_chat(store, bot);
+    Reports found;
+    found.act = [](int pass, const Reports::Say& say, Usage& usage) {
+        if (pass != 0) {
+            say("The home team won.");
+            return;
+        }
+        say("Let me look.\n");
+        if (usage.on_search) usage.on_search("who won the match");
+        if (usage.on_sources) usage.on_sources(std::vector<Source>{page("https://news.example/story", "The story")});
+        say("<tool>\nread_page\nhttps://news.example/story\n</tool>\n");
+    };
+    stream = reporting(found);
+    const Turn searching = start_turn(store, active, kWithKey, kLocalReady, "", search_chat,
+                                      body_of("{\"text\": \"Who won?\", \"search\": true}"), options);
+    CHECK(searching.search && searching.tools_on);
+    events = run_collect(store, active, stream, searching, options);
+    CHECK(found.calls == 2);
+    CHECK(has_part(found.requests[0].get_str("system"), web_instructions(true)));
+    CHECK(!has_part(found.requests[0].get_str("system"), web_instructions(false)));
+    tools = of_kind(events, "tool");
+    CHECK(tools.size() == 1);
+    if (tools.size() == 1) {
+        CHECK(tools[0].at("ok").boolean() && tools[0].get_str("url") == "https://news.example/story");
+        CHECK(tools[0].get_str("title") == "The story" && tools[0].get_str("summary") == "Read news.example/story");
+    }
+    CHECK(site.asked.size() == 3 && site.asked[2] == "https://news.example/story");
+
+    // The Web switch off in Settings: the bot is not told about the tool, and a block for it is turned down.
+    TurnOptions off = options_for(clock, notifier);
+    off.tools.web = false;
+    off.web_fetch = site.fn();
+    const std::string off_chat = make_chat(store, bot);
+    Reports off_reports;
+    off_reports.act = reads_then_answers("read_page\nhttps://example.com/");
+    stream = reporting(off_reports);
+    const Turn switched_off = start_turn(store, active, kWithKey, kLocalReady, "", off_chat,
+                                         body_of("{\"text\": \"Read https://example.com/\"}"), off);
+    CHECK(switched_off.tools_on);
+    events = run_collect(store, active, stream, switched_off, off);
+    CHECK(!has_part(off_reports.requests[0].get_str("system"), "read_page"));
+    tools = of_kind(events, "tool");
+    CHECK(tools.size() == 1);
+    if (tools.size() == 1) {
+        CHECK(!tools[0].at("ok").boolean() && tools[0].get_str("summary") == "Reading web pages is off in Settings.");
+        CHECK(tools[0].find("url") == nullptr);
+    }
+    CHECK(site.asked.size() == 3);
+    // With the search on but the web switch off, the plain rules are sent (the bot cannot open what a search finds).
+    Reports off_search;
+    off_search.act = [](int, const Reports::Say& say, Usage&) { say("No pages for me."); };
+    stream = reporting(off_search);
+    const Turn off_searching = start_turn(store, active, kWithKey, kLocalReady, "", make_chat(store, bot),
+                                          body_of("{\"text\": \"Who won?\", \"search\": true}"), off);
+    run_collect(store, active, stream, off_searching, off);
+    CHECK(has_part(off_search.requests[0].get_str("system"), web_instructions(false)));
+    CHECK(!has_part(off_search.requests[0].get_str("system"), "read_page"));
+
+    // A model on this PC reads smaller parts of a page than Claude does (the same page is two parts for Claude).
+    const std::string local_chat = make_chat(store, bot, "local:qwen3:4b");
+    Reports local;
+    local.act = reads_then_answers("read_page\nhttps://example.com/big");
+    stream = reporting(local);
+    const Turn on_pc = start_turn(store, active, kNoKey, kLocalReady, "", local_chat,
+                                  body_of("{\"text\": \"Read https://example.com/big\"}"), options);
+    CHECK(on_pc.local && on_pc.tools_on);
+    events = run_collect(store, active, stream, on_pc, options);
+    tools = of_kind(events, "tool");
+    CHECK(tools.size() == 1);
+    if (tools.size() == 1) CHECK(tools[0].get_str("summary") == "Read example.com/big (part 1 of 4)");
+    const std::string claude_chat = make_chat(store, bot);
+    Reports claude;
+    claude.act = reads_then_answers("read_page\nhttps://example.com/big");
+    stream = reporting(claude);
+    const Turn on_claude = start_turn(store, active, kWithKey, kLocalReady, "", claude_chat,
+                                      body_of("{\"text\": \"Read https://example.com/big\"}"), options);
+    events = run_collect(store, active, stream, on_claude, options);
+    tools = of_kind(events, "tool");
+    CHECK(tools.size() == 1);
+    if (tools.size() == 1) CHECK(tools[0].get_str("summary") == "Read example.com/big (part 1 of 2)");
+
+    // A reply that fell back to a model on this PC (Claude's usage limit) reads the pages after that smaller too.
+    const std::string fell_chat = make_chat(store, bot);
+    Reports fell;
+    fell.act = [](int pass, const Reports::Say& say, Usage& usage) {
+        if (pass != 0) {
+            say("Done reading.");
+            return;
+        }
+        if (usage.on_fallback) usage.on_fallback("qwen3:4b", "rate");
+        say("Let me read it.\n<tool>\nread_page\nhttps://example.com/big\n</tool>\n");
+    };
+    stream = reporting(fell);
+    const Turn limited = start_turn(store, active, kWithKey, kLocalReady, "", fell_chat,
+                                    body_of("{\"text\": \"Read https://example.com/big\"}"), options);
+    events = run_collect(store, active, stream, limited, options);
+    tools = of_kind(events, "tool");
+    CHECK(tools.size() == 1);
+    if (tools.size() == 1) CHECK(tools[0].get_str("summary") == "Read example.com/big (part 1 of 4)");
+
+    // A search can find more pages than the reply lists as sources (kMaxSources). The bot may still open any of the first
+    // kMaxFoundUrls pages it found, listed or not, and no others.
+    for (int i = 0; i < 120; ++i) {
+        const std::string n = std::to_string(i);
+        site.html("https://found.example/p" + n, "<title>Found " + n + "</title><p>Result number " + n + ".</p>");
+    }
+    const std::string crowded_chat = make_chat(store, bot);
+    Reports crowd;
+    crowd.act = [](int pass, const Reports::Say& say, Usage& usage) {
+        if (pass != 0) {
+            say("That is what I found.");
+            return;
+        }
+        say("Let me look.\n");
+        if (usage.on_search) usage.on_search("lots of pages");
+        if (usage.on_sources) {
+            std::vector<Source> results;
+            for (int i = 0; i < 120; ++i) {
+                const std::string n = std::to_string(i);
+                results.push_back(Source{"https://found.example/p" + n, "Found " + n, false});
+            }
+            usage.on_sources(results);
+        }
+        say("<tool>\nread_page\nhttps://found.example/p99\n</tool>\n"
+            "<tool>\nread_page\nhttps://found.example/p100\n</tool>\n"
+            "<tool>\nread_page\nhttps://found.example/p11\n</tool>\n");
+    };
+    stream = reporting(crowd);
+    const size_t asked_before = site.asked.size();
+    const Turn crowded = start_turn(store, active, kWithKey, kLocalReady, "", crowded_chat,
+                                    body_of("{\"text\": \"Find me pages\", \"search\": true}"), options);
+    events = run_collect(store, active, stream, crowded, options);
+    tools = of_kind(events, "tool");
+    CHECK(tools.size() == 3);
+    if (tools.size() == 3) {
+        CHECK(tools[0].at("ok").boolean() && tools[0].get_str("url") == "https://found.example/p99");  // the 100th found
+        CHECK(!tools[1].at("ok").boolean() && tools[1].find("url") == nullptr);  // the 101st is more than is kept
+        CHECK(has_part(tools[1].get_str("summary"),
+                       "was not given by the person, found by a search or shown on a page you read"));
+        CHECK(tools[2].at("ok").boolean() && tools[2].get_str("url") == "https://found.example/p11");  // found, not listed
+    }
+    CHECK(site.asked.size() == asked_before + 2);
+    stored = messages_of(store, crowded_chat);
+    CHECK(stored.size() >= 2);
+    if (stored.size() >= 2) CHECK(stored[1].at("sources").size() == config::kMaxSources);
+
+    // A run that ends right after a page was read (Stop pressed while the next page loads) saves no message for the pages'
+    // words, yet what the pages showed stays on the reply, so a later reply in the chat may open it.
+    const std::string halted_chat = make_chat(store, bot);
+    Reports halted_reports;
+    halted_reports.act = [](int pass, const Reports::Say& say, Usage&) {
+        if (pass == 0) {
+            say("Let me read both.\n<tool>\nread_page\nhttps://example.com/\n</tool>\n"
+                "<tool>\nread_page\nhttps://example.com/docs\n</tool>\n");
+        } else {
+            say("Done reading.");
+        }
+    };
+    stream = reporting(halted_reports);
+    const Turn halted = start_turn(store, active, kWithKey, kLocalReady, "", halted_chat,
+                                   body_of("{\"text\": \"What is on https://example.com/ ?\"}"), options);
+    TurnOptions stopping = options;
+    stopping.web_fetch = [&site, &halted](const std::string& url, const WebPolicy& policy, const std::atomic<bool>* cancel) {
+        WebFetch got = site.fn()(url, policy, cancel);
+        if (url == "https://example.com/docs") halted.cancel->store(true);  // Stop is pressed while the second page loads
+        return got;
+    };
+    events = run_collect(store, active, stream, halted, stopping);
+    CHECK(halted_reports.calls == 1);  // nothing more was asked of the model
+    stored = messages_of(store, halted_chat);
+    CHECK(stored.size() == 2);  // no hidden message carries the page words on
+    if (stored.size() == 2) {
+        CHECK(stored[1].at("tools").size() == 2);
+        const Json& shown = stored[1].at("seen");
+        CHECK(shown.size() == 2);
+        if (shown.size() == 2) {
+            CHECK(shown.items()[0].str() == "https://example.com/");
+            CHECK(shown.items()[1].str() == "https://example.com/docs");
+        }
+    }
+    Reports resumed;
+    resumed.act = reads_then_answers("read_page\nhttps://example.com/docs");
+    stream = reporting(resumed);
+    const Turn after = start_turn(store, active, kWithKey, kLocalReady, "", halted_chat,
+                                  body_of("{\"text\": \"Carry on with the docs\"}"), options);
+    events = run_collect(store, active, stream, after, options);
+    tools = of_kind(events, "tool");
+    CHECK(tools.size() == 1);
+    if (tools.size() == 1) {
+        CHECK(tools[0].at("ok").boolean() && tools[0].get_str("url") == "https://example.com/docs");
+    }
+}
+
 void test_engine() {
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / ("aether-test-engine-" + new_id());
     std::filesystem::create_directories(dir);
@@ -1598,6 +1982,7 @@ void test_engine() {
         check_work_parsing(store);
         check_filters(store);
         check_tools(store);
+        check_web_pages(store);
         check_timed_runs(store);
         check_stop(store);
         check_regenerate(store);

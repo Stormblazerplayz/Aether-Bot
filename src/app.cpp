@@ -1263,6 +1263,7 @@ TurnOptions App::turn_options() {
     options.notifier = &notifier_;
     options.reminders = &reminders_;
     options.skills = &skills_;
+    options.web_policy = web_policy_;
     // A teammate answers the same way the lead does: Claude with the saved key (and a model on this PC when Claude's
     // usage limit is reached), or a model on this PC.
     options.claude_stream = claude_streamer();

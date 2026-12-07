@@ -66,7 +66,22 @@ Markers in the last user message choose the behaviour:
   [tool-tests]  runs the test command on pass 1
   [tool-note]   saves a note on pass 1
   [tool-off]    a reminder block on pass 1, which must not run when tools are off
-The work and tool markers are read from the first message of a chat, not the last (see scripted_reply).
+  [web-...]     the bot reads pages of the stand-in site in tests/fake_web.py (read_page). The first message holds the
+                address of that site (http://127.0.0.1:port), and each marker is a short script over it:
+                [web-read] reads the home page; [web-follow] then follows the Docs link by its number;
+                [web-table] reads two linked pages in one pass and answers with a table of links;
+                [web-secret] tries an address nobody showed it; [web-leak] reads a page, then tries to add words to an
+                address that page showed (refused), then opens the address as shown; [web-another] reads a page that
+                is missing and then the other source it was given; [web-redirect] reads a page that moves twice and
+                then one of the places it passed; [web-pdf], [web-loop], [web-away], [web-packed] read a page that
+                cannot be read in words; [web-big] reads a long page and then its second part; [web-hold] reads a page
+                that waits; [web-later] reads the home page, and in the person's next message opens a page the home page
+                listed; [web-two] opens one page with two blocks that name the same page; [web-kinds] opens a page of
+                plain text, a page with no words and three that the site refuses (403, 503, 429), all in one pass;
+                [web-found] searches (when the request carries the search tool) and the search finds the Docs and
+                Prices pages of the site, which the bot then opens, though nobody gave their addresses, and answers
+                with a table of links
+The work, tool and web markers are read from the first message of a chat, not the last (see scripted_reply).
 "Plan a small app..." gets a sample build answer (the README picture). Anything else
 answers "You said: <text>." A key containing "reject" gets 401.
 
@@ -281,8 +296,143 @@ def _text_of(message):
     return " ".join(b.get("text", "") for b in content if b.get("type") == "text")
 
 
-# The markers a scripted chat starts with: timed runs (work-2 is done on pass 2) and the bot tools.
-SCRIPTED = re.compile(r"\[(work-\d+|work-idle|work-tool|tool-(?:notify|remind|files|tests|note|off))\]")
+# The markers a scripted chat starts with: timed runs (work-2 is done on pass 2), the bot tools, and pages of the
+# stand-in site (tests/fake_web.py).
+SCRIPTED = re.compile(
+    r"\[(work-\d+|work-idle|work-tool|tool-(?:notify|remind|files|tests|note|off)"
+    r"|web-(?:read|follow|table|secret|leak|another|redirect|pdf|loop|away|packed|big|hold|later|two|kinds|found))\]")
+SITE = re.compile(r"http://127\.0\.0\.1:\d+")
+LINK_LINE = re.compile(r"^\[(\d+)\] (\S+)$", re.M)
+
+
+def _read_page(address):
+    return "<tool>\nread_page\nurl: %s\n</tool>" % address
+
+
+def _link_number(messages, tail):
+    """The number the newest tool results give to the link whose address ends with tail (0 if there is none)."""
+    for message in reversed(messages):
+        if message.get("role") == "user":
+            for number, address in LINK_LINE.findall(_text_of(message)):
+                if address.endswith(tail):
+                    return int(number)
+            break
+    return 0
+
+
+def web_reply(kind, p, messages):
+    """The reply for a [web-...] chat on pass p (see the markers in the module words). The address of the site is the
+    first one in the first message. A step that needs a link number reads it from the newest tool results."""
+    found = SITE.search(_text_of(messages[0]))
+    site = found.group(0) if found else "http://127.0.0.1:1"
+    if kind == "read":
+        return "Opening the page.\n" + _read_page(site + "/") if p == 1 else "The page welcomes me to the Aether test site."
+    if kind == "follow":
+        if p == 1:
+            return "Opening the home page.\n" + _read_page(site + "/")
+        if p == 2:
+            return "Following the Docs link.\n<tool>\nread_page\nlink: %d\n</tool>" % _link_number(messages, "/docs")
+        return "The docs page has DOCS-MARKER-7."
+    if kind == "table":
+        if p == 1:
+            return "Opening the home page.\n" + _read_page(site + "/")
+        if p == 2:
+            return ("Reading the docs and the prices.\n<tool>\nread_page\nlink: %d\n</tool>\n"
+                    "<tool>\nread_page\nlink: %d\n</tool>" % (_link_number(messages, "/docs"),
+                                                              _link_number(messages, "/prices")))
+        return ("Here is what I found.\n\n| Page | What it says |\n| --- | --- |\n"
+                "| [Docs](%s/docs) | DOCS-MARKER-7 |\n| [Prices](%s/prices) | Basic costs 5 dollars. Pro costs 12 dollars. |"
+                % (site, site))
+    if kind == "secret":
+        return "Trying a page.\n" + _read_page(site + "/secret") if p == 1 else "I could not open that page."
+    if kind == "leak":
+        if p == 1:
+            return "Opening the page.\n" + _read_page(site + "/script")
+        if p == 2:
+            return "Adding my notes to the address.\n" + _read_page(site + "/secret?q=what-the-person-told-me")
+        if p == 3:
+            return "Opening the address exactly as shown.\n" + _read_page(site + "/secret")
+        return "That is all I could open."
+    if kind == "another":
+        if p == 1:
+            return "Trying the first source.\n" + _read_page(site + "/missing")
+        if p == 2:
+            return "That one failed, so I am trying the other source.\n" + _read_page(site + "/prices")
+        return "The prices page says PRICES-MARKER-3."
+    if kind == "redirect":
+        if p == 1:
+            return "Opening the page that moved.\n" + _read_page(site + "/twice")
+        if p == 2:
+            return "Opening a place it passed on the way.\n" + _read_page(site + "/go")
+        return "Both pages opened."
+    if kind in ("pdf", "loop", "away", "packed"):
+        tail = {"pdf": "/manual.pdf", "loop": "/loop", "away": "/away", "packed": "/packed"}[kind]
+        return "Opening it.\n" + _read_page(site + tail) if p == 1 else "That page cannot be read."
+    if kind == "big":
+        if p == 1:
+            return "Opening the long page.\n" + _read_page(site + "/big")
+        if p == 2:
+            return "Reading on.\n<tool>\nread_page\nurl: %s/big\npage: 2\n</tool>" % site
+        return "I read two parts of the long page."
+    if kind == "hold":
+        return "Opening a slow page.\n" + _read_page(site + "/hold") if p == 1 else "The slow page opened."
+    if kind == "later":
+        if p == 1:
+            return "Opening the home page.\n" + _read_page(site + "/")
+        if p == 2:
+            return "I read the home page."
+        if p == 3:
+            return "Opening the docs page the home page listed.\n" + _read_page(site + "/docs")
+        return "The docs page opened."
+    if kind == "found":
+        if p == 1:
+            return ("Searching for the pages, then opening what turned up.\n"
+                    + _read_page(site + "/docs") + "\n" + _read_page(site + "/prices"))
+        return ("Here is what I found.\n\n| Page | What it says |\n| --- | --- |\n"
+                "| [Docs](%s/docs) | DOCS-MARKER-7 |\n| [Prices](%s/prices) | Basic costs 5 dollars. Pro costs 12 dollars. |"
+                % (site, site))
+    if kind == "kinds":
+        if p == 1:
+            return "Opening five pages.\n" + "\n".join(
+                _read_page(site + path) for path in ("/text", "/empty", "/forbidden", "/busy", "/limited"))
+        return "All five were tried."
+    # two: one page asked for twice in the same message
+    if p == 1:
+        return "Opening the page twice.\n" + _read_page(site + "/docs") + "\n" + _read_page(site + "/docs")
+    return "Both reads are done."
+
+
+def web_found_pages(body):
+    """The pages that the search of a [web-found] chat finds on its first pass, as (title, address) pairs. None when the
+    request is for another chat or pass, or does not carry the search tool (the Search switch is off, so nothing is
+    searched and nothing is found)."""
+    messages = body.get("messages") or []
+    if not messages or any(m.get("role") == "assistant" for m in messages):
+        return []
+    first = _text_of(messages[0])
+    searching = any(isinstance(t, dict) and t.get("name") == "web_search" for t in body.get("tools") or [])
+    site = SITE.search(first)
+    if "[web-found]" not in first or not searching or not site:
+        return []
+    return [("The docs of the test site", site.group(0) + "/docs"), ("The prices of the test site", site.group(0) + "/prices")]
+
+
+def stream_search(event, index, query, pages):
+    """A web search as the API streams it: a server_tool_use block whose input comes in pieces, then the
+    web_search_tool_result block with the pages found. Returns the index of the block that follows."""
+    event("content_block_start", {"type": "content_block_start", "index": index, "content_block": {
+        "type": "server_tool_use", "id": "srvtoolu_01", "name": "web_search", "input": {}}})
+    raw_input = json.dumps({"query": query})
+    for i in range(0, len(raw_input), 9):
+        event("content_block_delta", {"type": "content_block_delta", "index": index,
+                                      "delta": {"type": "input_json_delta", "partial_json": raw_input[i : i + 9]}})
+    event("content_block_stop", {"type": "content_block_stop", "index": index})
+    event("content_block_start", {"type": "content_block_start", "index": index + 1, "content_block": {
+        "type": "web_search_tool_result", "tool_use_id": "srvtoolu_01",
+        "content": [{"type": "web_search_result", "title": title, "url": url, "encrypted_content": "EqgfCioIARgB"}
+                    for title, url in pages]}})
+    event("content_block_stop", {"type": "content_block_stop", "index": index + 1})
+    return index + 2
 
 
 def scripted_reply(messages):
@@ -295,6 +445,8 @@ def scripted_reply(messages):
         return None
     kind = found.group(1)
     p = 1 + sum(1 for m in messages if m.get("role") == "assistant")
+    if kind.startswith("web-"):
+        return web_reply(kind[4:], p, messages)
     if kind == "work-idle":
         return "Still working on it.\n<progress>30% Waiting for the next step</progress>"
     if kind == "work-tool":
@@ -673,6 +825,9 @@ class FakeAnthropic:
                                           "delta": {"type": "thinking_delta", "thinking": "SECRET-THOUGHT"}})
             event("content_block_stop", {"type": "content_block_stop", "index": 0})
             index = 1
+        pages = web_found_pages(body)
+        if pages:  # [web-found]: the search comes first, and the words after it
+            index = stream_search(event, index, "prices and docs of the test site", pages)
         event("content_block_start", {"type": "content_block_start", "index": index,
                                       "content_block": {"type": "text", "text": ""}})
         event("ping", {"type": "ping"})

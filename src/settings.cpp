@@ -33,6 +33,7 @@ Json tool_settings_json(const ToolSettings& settings) {
     out.set("testCommand", settings.test_command);
     out.set("testSeconds", settings.test_seconds);
     out.set("notifications", settings.notifications);
+    out.set("web", settings.web);
     return out;
 }
 
@@ -47,6 +48,7 @@ ToolSettings tool_settings_from_json(const Json& value) {
     settings.files = flag("files", settings.files);
     settings.tests = flag("tests", settings.tests);
     settings.notifications = flag("notifications", settings.notifications);
+    settings.web = flag("web", settings.web);
     settings.test_command = clean_command(value.at("testCommand"));
     const Json& seconds = value.at("testSeconds");
     if (seconds.is_number()) settings.test_seconds = clamp_seconds(seconds.integer(settings.test_seconds));
@@ -65,6 +67,7 @@ bool apply_tool_settings(const Json& patch, ToolSettings& settings, std::string&
         {"files", &next.files},
         {"tests", &next.tests},
         {"notifications", &next.notifications},
+        {"web", &next.web},
     };
     for (const auto& [key, field] : switches) {
         const Json* v = patch.find(key);

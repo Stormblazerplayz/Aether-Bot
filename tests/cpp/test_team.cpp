@@ -413,14 +413,14 @@ static void test_unknown_tool_names() {
     const ToolResult plain = run_block("frobnicate", chat);
     CHECK(!plain.ok);
     CHECK(plain.text == "There is no tool called frobnicate. The tools are: notify, remind, clock, calc, dice, note, "
-                        "write_file, read_file, list_files, run_tests.");
+                        "write_file, read_file, list_files, run_tests, read_page.");
     HandoffRecord sent;
     ToolContext team = team_chat_context(sent);
     team.settings.enabled = true;
     const ToolResult in_team = run_block("frobnicate", team);
     CHECK(!in_team.ok);
     CHECK(in_team.text == "There is no tool called frobnicate. The tools are: notify, remind, clock, calc, dice, note, "
-                          "write_file, read_file, list_files, run_tests, hand_off.");
+                          "write_file, read_file, list_files, run_tests, read_page, hand_off.");
     CHECK(sent.jobs.empty());
 }
 

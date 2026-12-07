@@ -426,6 +426,38 @@ void check_search_rules() {
     // The rules never reach a model on this PC, even when a request carries them without the tool.
     out = local_request(plain_request(head + rules + tail, messages), "qwen3:4b");
     CHECK(!contains(out.get_str("system"), "Search in rounds") && count_of(out.get_str("system"), "has no web search") == 1);
+
+    // The bot can also open pages (the read_page tool works whichever model writes the reply): the pages form of the
+    // rules gives way to a notice that still allows a page the person wrote or a page listed, in the same place.
+    const std::string page_rules = web_instructions(true);
+    CHECK(page_rules != rules && contains(page_rules, "read_page"));
+    for (const bool with_tool : {true, false}) {
+        const Json request = with_tool ? claude_request(head + page_rules + tail, messages)
+                                       : plain_request(head + page_rules + tail, messages);
+        out = local_request(request, "qwen3:4b");
+        system = out.get_str("system");
+        CHECK(system.rfind(head, 0) == 0);
+        CHECK(system.size() > tail.size() && system.compare(system.size() - tail.size(), tail.size(), tail) == 0);
+        CHECK(!contains(system, "Search in rounds") && !contains(system, "A search finds sources and read_page opens"));
+        CHECK(!contains(system, "A reply can open 40 pages at most."));
+        CHECK(count_of(system, "Web work:") == 1 && count_of(system, "has no web search") == 1);
+        CHECK(contains(system, "You can open a page with read_page, but only an address the person wrote or a link a page "
+                               "you read listed."));
+        CHECK(!contains(system, "cannot look anything up, open a page or check a source"));  // the notice without pages
+        CHECK(contains(system, "Never write a link, a quote or a number you are not sure of."));
+    }
+    // With the tool and no rules in the text, the tools list in the text says which notice: read_page is named there.
+    out = local_request(claude_request("Be kind. Tools: calc, read_page.", messages), "qwen3:4b");
+    system = out.get_str("system");
+    CHECK(system.rfind("Be kind. Tools: calc, read_page.\n\n", 0) == 0 && count_of(system, "has no web search") == 1);
+    CHECK(contains(system, "You can open a page with read_page") && !contains(system, "open a page or check a source"));
+    out = local_request(claude_request("Be kind. Tools: calc.", messages), "qwen3:4b");
+    CHECK(contains(out.get_str("system"), "cannot look anything up, open a page or check a source"));
+    CHECK(!contains(out.get_str("system"), "You can open a page with read_page"));
+    // A reply that had no search keeps its text: the pages rules cannot be there without the search tool in a real
+    // request, and nothing is added when there is no search tool and no rules.
+    out = local_request(plain_request("Be kind. Tools: calc, read_page.", messages), "qwen3:4b");
+    CHECK(out.get_str("system") == "Be kind. Tools: calc, read_page.");
 }
 
 // ---- how long Claude is left alone

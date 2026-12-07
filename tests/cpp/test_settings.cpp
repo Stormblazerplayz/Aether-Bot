@@ -36,11 +36,13 @@ void test_settings() {
     // ---- the defaults, and how they are shown to the page
     ToolSettings defaults;
     CHECK(defaults.enabled && defaults.files && defaults.notifications);
+    CHECK(defaults.web);  // bots may open web pages unless the person turns it off
     CHECK(!defaults.tests && defaults.test_command.empty());
     CHECK(defaults.test_seconds == 60);
     Json shown = tool_settings_json(defaults);
-    CHECK(shown.keys().size() == 6);
+    CHECK(shown.keys().size() == 7);
     CHECK(shown.at("enabled").boolean() && shown.at("files").boolean() && shown.at("notifications").boolean());
+    CHECK(shown.at("web").is_bool() && shown.at("web").boolean());
     CHECK(!shown.at("tests").boolean() && shown.get_str("testCommand").empty());
     CHECK(shown.at("testSeconds").integer() == 60);
     CHECK(tool_settings_from_json(Json()).test_seconds == 60);  // not an object: the defaults
@@ -51,15 +53,19 @@ void test_settings() {
     wrong.set("files", 1);
     wrong.set("tests", "yes");
     wrong.set("notifications", Json());
+    wrong.set("web", 0);
     wrong.set("testSeconds", "30");
     const ToolSettings fallback = tool_settings_from_json(wrong);
     CHECK(fallback.enabled && fallback.files && fallback.notifications);
+    CHECK(fallback.web);  // not a true or a false: the default, on
     CHECK(!fallback.tests && fallback.test_seconds == 60);
     CHECK(saved_with("testSeconds", Json(1)).test_seconds == 5);
     CHECK(saved_with("testSeconds", Json(9999)).test_seconds == 600);
     CHECK(saved_with("testSeconds", Json(120)).test_seconds == 120);
     CHECK(saved_with("testCommand", Json("  python -m unittest  ")).test_command == "python -m unittest");
     CHECK(saved_with("testCommand", Json(5)).test_command.empty());
+    CHECK(!saved_with("web", Json(false)).web);  // a saved "off" is read back as off, not forgotten
+    CHECK(saved_with("web", Json(true)).web);
     CHECK(!saved_with("tests", Json(true)).tests);  // no command, so no tests
     Json armed_saved = Json::object();
     armed_saved.set("tests", true);
@@ -79,6 +85,15 @@ void test_settings() {
     CHECK(apply_tool_settings(patch_of("enabled", Json(false)), current, problem) && !current.enabled);
     CHECK(apply_tool_settings(Json::object(), current, problem));  // nothing to change is fine
     CHECK(apply_tool_settings(patch_of("theme", Json("dark")), current, problem));  // a key this does not know
+
+    // The web switch: a true or a false, nothing else.
+    ToolSettings web_now;
+    CHECK(apply_tool_settings(patch_of("web", Json(false)), web_now, problem) && !web_now.web);
+    CHECK(web_now.enabled && web_now.files);  // the other switches stay as they were
+    CHECK(apply_tool_settings(patch_of("web", Json(true)), web_now, problem) && web_now.web);
+    CHECK(!apply_tool_settings(patch_of("web", Json("off")), web_now, problem) && web_now.web);
+    CHECK(problem.find("\"web\"") != std::string::npos);
+    CHECK(!apply_tool_settings(patch_of("web", Json(0)), web_now, problem) && web_now.web);
 
     // The time limit: a whole number of seconds from 5 to 600.
     ToolSettings timing;
@@ -136,6 +151,18 @@ void test_settings() {
         CHECK(!settings.tools().files);
         Settings again(dir / "settings.json");  // read back after a restart
         CHECK(!again.tools().files && again.tools().enabled);
+    }
+    {
+        // The web switch is saved, read back after a restart, and can be switched on again.
+        Settings settings(dir / "web-settings.json");
+        ToolSettings result;
+        CHECK(settings.update_tools(patch_of("web", Json(false)), result, problem));
+        CHECK(!result.web && result.enabled && result.files);
+        Settings again(dir / "web-settings.json");
+        CHECK(!again.tools().web && again.tools().files);
+        CHECK(again.update_tools(patch_of("web", Json(true)), result, problem) && result.web);
+        Settings third(dir / "web-settings.json");
+        CHECK(third.tools().web);
     }
     {
         // Other keys in the file are kept when the tools change.

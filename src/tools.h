@@ -1,5 +1,5 @@
 // Tools a bot can use while it answers: show a notification, set a reminder, tell the time, calculate, roll dice, keep a
-// note, write, read and list files in the chat's own folder, and run the person's tests.
+// note, write, read and list files in the chat's own folder, run the person's tests, and open web pages.
 //
 // A bot calls a tool the way it keeps the to-do list: with a block of plain text at the start of a line, so every
 // model can do it, Claude or a small one on this PC.
@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -34,6 +35,7 @@
 #include "store.h"
 #include "team.h"
 #include "todos.h"
+#include "web.h"
 
 namespace aether {
 
@@ -78,6 +80,11 @@ struct ToolResult {
     std::string text;     // what the bot is told
     std::string summary;  // one short line for the person
     std::string path;     // write_file, when the file was written: its cleaned path in the folder
+    // read_page, when a page was read: its address (after redirects) and title for the chip, and the addresses the bot
+    // was shown by it (the turn engine saves them, so a later reply may open them too).
+    std::string url;
+    std::string title;
+    std::vector<std::string> seen;
 };
 
 // What a hand_off got back: the teammate's answer, or why there is none. Stop and a failed answer both come back here,
@@ -114,6 +121,11 @@ struct ToolContext {
     // A teammate's own context while it works on a task: it may write, read and list files in the team's folder, and
     // every other tool is turned down.
     bool teammate = false;
+    // read_page: the pages this reply has read and the addresses it may open (see web.h), shared by all its passes. The
+    // turn engine makes it; without one the tool says it is not available. web_fetch gets a page (the real fetch when
+    // empty; the tests give their own).
+    std::shared_ptr<WebSession> web;
+    WebFetchFn web_fetch;
 };
 
 ToolResult run_tool(const ToolCall& call, ToolContext& ctx);

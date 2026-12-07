@@ -79,6 +79,9 @@ public:
     // came due while the app was closed is shown as well.
     void set_desktop_notifier(Notifier::Desktop show) { notifier_.set_desktop(std::move(show)); }
 
+    // Tests only (AETHER_WEB_ALLOW_LOCAL): lets a bot read a stand-in site on this PC. Set it before start().
+    void set_web_policy(WebPolicy policy) { web_policy_ = policy; }
+
     std::string url() const;  // http://127.0.0.1:port/
     const std::filesystem::path& data_dir() const { return store_.root(); }
 
@@ -137,6 +140,7 @@ private:
     PagePrefs prefs_;
     Skills skills_;
     int64_t minute_ms_;
+    WebPolicy web_policy_;
     Reminders reminders_;
     Routines routines_;
     std::mutex routine_lock_;                // guards routine_busy_ and routine_stop_

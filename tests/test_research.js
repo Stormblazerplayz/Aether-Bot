@@ -268,6 +268,77 @@ test('sourceList: an unsafe address never comes through, whatever the title says
   assert.deepEqual(out, [page('https://ok.example/', '<b>bold</b> title', false)]);
 });
 
+// ---- the pages a bot opened (a tool chip that links to the page)
+
+test('toolPage: a page that was opened gives its address, site, title and tooltip', () => {
+  assert.deepEqual(R.toolPage({ name: 'read_page', ok: true, url: 'https://example.com/docs?x=1', title: 'The docs' }), {
+    url: 'https://example.com/docs?x=1', host: 'example.com', title: 'The docs',
+    tip: 'The docs · https://example.com/docs?x=1',
+  });
+  // No title: the site's name stands in, and the tooltip is then just the address (the name would say it twice).
+  assert.deepEqual(R.toolPage({ ok: true, url: 'https://www.Example.com/a' }), {
+    url: 'https://www.Example.com/a', host: 'example.com', title: 'example.com', tip: 'https://www.Example.com/a',
+  });
+  assert.equal(R.toolPage({ ok: true, url: BASE, title: '  example.com  ' }).tip, BASE);
+  assert.equal(R.toolPage({ ok: true, url: 'http://127.0.0.1:8080/x', title: '' }).host, '127.0.0.1');
+});
+
+test('toolPage: a tool that failed, or never opened a page, is no link', () => {
+  const frozen = Object.freeze({ ok: false, url: BASE, title: 'T' });
+  assert.equal(R.toolPage(frozen), null);
+  for (const ok of [false, 'true', 1, 'yes', null, undefined, {}, []]) {
+    assert.equal(R.toolPage({ ok, url: BASE, title: 'T' }), null, 'ok: ' + JSON.stringify(ok));
+  }
+  assert.equal(R.toolPage({ url: BASE }), null, 'no ok at all');
+  assert.equal(R.toolPage({ ok: true }), null, 'ok but no address (any other tool)');
+  for (const bad of [undefined, null, 'x', 7, true, [], () => {}]) assert.equal(R.toolPage(bad), null, String(bad));
+});
+
+test('toolPage: an address that is not safe to open never becomes a link, whatever the tool says', () => {
+  const unsafe = [
+    'javascript:alert(1)', 'JAVASCRIPT:alert(1)', 'data:text/html,hi', 'file:///etc/passwd', 'ftp://example.com/',
+    '//example.com/', 'example.com', 'https://', 'https:///x', 'https://user@example.com/', 'https://u:p@example.com/',
+    'https://example.com/a b', 'https://example.com/"x', 'https://example.com/<x>', 'https://example.com/a\\b',
+    'https://example.com/\u0000', ' ', '', undefined, null, 42, {}, [], true,
+  ];
+  for (const url of unsafe) assert.equal(R.toolPage({ ok: true, url, title: 'x' }), null, String(url));
+  assert.equal(R.toolPage({ ok: true, url: 'https://example.com/' + 'a'.repeat(2000), title: 'x' }), null, '2020 bytes');
+  assert.ok(R.toolPage({ ok: true, url: 'https://example.com/' + 'a'.repeat(1980), title: 'x' }), 'exactly 2000 bytes');
+});
+
+test('toolPage: the title is tidied and cut like a source title, and the tooltip address is cut at 200 letters', () => {
+  assert.equal(R.MAX_TIP_URL, 200);
+  assert.equal(R.toolPage({ ok: true, url: BASE, title: ' Hello \n  world\u202e ' }).title, 'Hello world');
+  assert.equal(R.toolPage({ ok: true, url: BASE, title: 'T'.repeat(300) }).title, 'T'.repeat(R.MAX_TITLE_CHARS));
+  assert.equal(R.toolPage({ ok: true, url: BASE, title: '\u200b\u202e' }).title, 'example.com', 'only invisible');
+  assert.equal(R.toolPage({ ok: true, url: BASE, title: 5 }).title, 'example.com', 'not text');
+  const exact = BASE + 'a'.repeat(200 - BASE.length); // 200 letters: kept whole
+  assert.equal(R.toolPage({ ok: true, url: exact, title: 'T' }).tip, 'T · ' + exact);
+  const over = BASE + 'a'.repeat(201 - BASE.length); // 201 letters: cut, with a mark that it was
+  assert.equal(R.toolPage({ ok: true, url: over, title: 'T' }).tip, 'T · ' + over.slice(0, 200) + '…');
+  // The link itself is never cut: only the words shown for it.
+  assert.equal(R.toolPage({ ok: true, url: over, title: 'T' }).url, over);
+});
+
+test('toolPage: the tooltip is cut by letters, so a letter outside the basic range is never split', () => {
+  const emoji = BASE + '\u{1F600}'.repeat(300); // 320 letters, 1220 bytes
+  const out = R.toolPage({ ok: true, url: emoji, title: 'T' });
+  assert.equal(out.url, emoji);
+  const letters = Array.from(out.tip);
+  assert.equal(letters.length, 'T · '.length + 200 + 1);
+  assert.equal(letters[letters.length - 1], '…');
+  assert.equal(letters[letters.length - 2], '\u{1F600}');
+  assert.doesNotThrow(() => encodeURIComponent(out.tip), 'no lone half of a pair was left behind');
+});
+
+test('toolPage: the answer is a fresh object with these four fields, and the tool is left alone', () => {
+  const tool = Object.freeze({ name: 'read_page', ok: true, url: BASE, title: 'T', summary: 'Read example.com' });
+  const first = R.toolPage(tool);
+  assert.deepEqual(Object.keys(first), ['url', 'host', 'title', 'tip']);
+  first.url = 'changed';
+  assert.equal(R.toolPage(tool).url, BASE);
+});
+
 // ---- the searches of a reply
 
 test('queryList: text only, one line each, 200 letters at most, six at most, none dropped for being the same', () => {

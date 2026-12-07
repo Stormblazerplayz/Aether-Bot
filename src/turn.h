@@ -25,6 +25,7 @@
 #include "store.h"
 #include "todos.h"
 #include "upstream.h"
+#include "web.h"
 #include "work.h"
 
 namespace aether {
@@ -73,6 +74,10 @@ struct TurnOptions {
     ConsoleDefault console_default;                       // the Console agent that answers every bot, when switched on
     std::function<std::optional<std::string>()> get_key;  // the saved key (nothing if none); throws if unreadable
     const Skills* skills = nullptr;  // the skill library: the skills a bot or a chat holds are read from it
+    // Reading web pages (the read_page tool, see web.h). Both are for the tests: web_policy lets a stand-in site on this
+    // PC be read, and web_fetch replaces the network. Left alone, a bot reads the real web, and never this PC.
+    WebPolicy web_policy;
+    WebFetchFn web_fetch;
 };
 
 // One teammate in a team chat: its bot, its model, and the instructions it answers with.

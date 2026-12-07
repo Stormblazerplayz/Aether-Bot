@@ -604,6 +604,7 @@ async function main() {
   const older = await startStandIn('fake_github.py', ['v0.0.1']); // older than this exe: nothing to install
   const newer = await startStandIn('fake_github.py', ['v99.0.0']); // newer, but not a program: installing must fail
   let good;  // newer and real: only when --new-exe is given
+  let web;   // the little web site of the step on pages a bot opens (started there)
   const calls = async () => (await fetch(claude.url + '/__calls')).json();
   const get = (url) => page.eval('fetch(' + JSON.stringify(url) +
     ', {headers: {"X-Aether-Token": ' + $('meta[name=aether-token]') + '.content}}).then(r => r.json())');
@@ -4434,11 +4435,24 @@ async function main() {
     check('the saved tool settings load into the form', await page.eval(
       $('#toolsOn') + '.checked && ' + $('#toolsFiles') + '.checked && ' + $('#toolsTests') + '.checked && !' +
       $('#toolsNotify') + '.checked && ' + $('#toolsTestSeconds') + '.value === "90"'));
+    // The web switch was not in that post, so what the form shows is the engine's own default: on
+    check('the web switch is on until it is turned off, and says what a page can and cannot be', await page.eval(
+      $('#toolsWeb') + '.checked && !' + $('#toolsWeb') + '.disabled && ' + textOf('#toolsWebNote') + '.trim()' +
+      ' === "A bot opens only an address you gave it, one a search found, or one a page it already read showed. No logins, forms or downloads." && ' +
+      $('#toolsWeb') + '.getAttribute("aria-describedby") === "toolsWebNote" && ' +
+      '(document.querySelector("label[for=toolsWeb]") || {textContent: ""}).textContent.includes("Let bots open web pages")'),
+      await page.eval(textOf('#toolsWebNote')));
+    check('the web switch is saved as it stands, and the engine holds it', (await get('/api/tools')).web === true);
     await page.click('#toolsOn');
     check('with tools off, files, tests, command and time limit are off, notices stay on', await page.eval(
       $('#toolsFiles') + '.disabled && ' + $('#toolsTests') + '.disabled && ' +
       $('#toolsTestCommand') + '.disabled && ' + $('#toolsTestSeconds') + '.disabled && !' +
       $('#toolsNotify') + '.disabled'));
+    check('with tools off, the web switch is off too, and it keeps its tick', await page.eval(
+      $('#toolsWeb') + '.disabled && ' + $('#toolsWeb') + '.checked'));
+    await page.layout('settings, tools off');
+    await page.eval($('#toolsSettings') + '.scrollIntoView({block: "start"})');
+    await page.shot('settings-tools-off');
     await page.click('#toolsOn');
     await page.eval('window.__toolPosts = 0');
     await page.eval('(() => { const send = window.fetch; window.fetch = (url, init) => {' +
@@ -4458,6 +4472,31 @@ async function main() {
     await page.layout('settings, tools');
     await page.eval($('#toolsSettings') + '.scrollIntoView({block: "start"})');
     await page.shot('settings-tools');
+
+    // The web switch on its own: off and saved, the engine holds it (and nothing else changed), the form shows it after
+    // the page is loaded again, and on again puts it back
+    await page.click('#toolsWeb');
+    check('a change to the web switch takes the old "Saved." away', await page.eval(textOf('#toolsStatus') + ' === ""'),
+      await page.eval(textOf('#toolsStatus')));
+    await page.click('#toolsSave');
+    await page.waitFor(textOf('#toolsStatus') + ' === "Saved."');
+    const webOff = await get('/api/tools');
+    check('the engine holds the web switch as off, and the other settings as they were', webOff.web === false &&
+      webOff.enabled === true && webOff.files === true && webOff.tests === true && webOff.testCommand === 'npm test' &&
+      webOff.testSeconds === 90 && webOff.notifications === false, webOff);
+    await reload(page);
+    await page.click('#btn-settings');
+    await page.click('#tab-tools');
+    await page.waitFor('!' + $('#toolsSettings') + '.hidden');
+    await page.waitFor($('#toolsTestCommand') + '.value === "npm test"');
+    check('a page loaded again shows the web switch off, and the others as saved', await page.eval(
+      '!' + $('#toolsWeb') + '.checked && !' + $('#toolsWeb') + '.disabled && ' + $('#toolsOn') + '.checked && ' +
+      $('#toolsFiles') + '.checked && ' + $('#toolsTests') + '.checked'));
+    await page.shot('settings-tools-web-off');
+    await page.click('#toolsWeb');
+    await page.click('#toolsSave');
+    await page.waitFor(textOf('#toolsStatus') + ' === "Saved."');
+    check('turned on again, the engine holds it as on', (await get('/api/tools')).web === true);
 
     // ---- All bots answer through the Console agent (Settings, Console): the switch, what is saved, and what the page shows
     await page.click('#btn-settings');
@@ -5861,9 +5900,158 @@ async function main() {
     } else {
       console.log('skipped: the update-ready screens (give --new-exe, a build numbered 99.0.0)');
     }
+
+    // ---- pages a bot opens (the read_page tool). A little web site of our own stands in for the internet, and the engine
+    // is started with the switch that exists only for tests (without it Aether never opens an address on this PC). The
+    // stand-in Claude opens pages by the marker in the first message: [web-read] the home page, [web-another] a page that
+    // is not there and then a second source, [web-table] two pages and a table of what they said, [web-hold] a page that
+    // answers very slowly. The site lists every path it was asked for at /__hits.
+    await stop(app);
+    app = null;
+    web = await startStandIn('fake_web.py');
+    const site = web.url;
+    const siteHost = site.slice('http://'.length);
+    const siteHits = async () => (await fetch(site + '/__hits')).json();
+    app = await launch(path.join(temp, 'web-data'), env({ AETHER_WEB_ALLOW_LOCAL: '1' }), '1280x820');
+    page = app.page;
+    await page.waitFor(count('#bot-list .bot-btn') + ' === 2');
+    await post('/api/fallback', { on: false });
+    await post('/api/key', { key: 'sk-ant-test-ui-probe-0123456789abcdef' });
+    await reload(page);
+    const freshTools = await get('/api/tools');
+    check('a fresh run has the web switch on, with tools on', freshTools.web === true && freshTools.enabled === true, freshTools);
+
+    // What the chips of the open chat are, as the page draws them
+    const pageChips = () => page.eval('[...document.querySelectorAll("#thread .tool-chip")].map((c) => ({' +
+      ' tag: c.tagName, cls: c.className, text: c.textContent, title: c.title, href: c.tagName === "A" ? c.href : "",' +
+      ' target: c.getAttribute("target") || "", rel: c.getAttribute("rel") || "" }))');
+    const threadText = () => page.eval(textOf('#thread'));
+    const newWebChat = async () => {
+      await page.click('#new-chat');
+      await page.waitFor($('#empty') + '.hidden === false');
+    };
+    const pageLink = (chip, address, title) => chip && chip.tag === 'A' && chip.cls === 'tool-chip ok page' && chip.href === address &&
+      chip.target === '_blank' && chip.rel === 'noopener noreferrer' && chip.title === title;
+
+    // One page: its chip is a link to that page, with the page's title and address as its tooltip
+    await ask(page, '[web-read] Read ' + site + '/ now.');
+    const home = await pageChips();
+    check('a page that was read shows as one link chip: the site as its words, the page as where it goes', home.length === 1 &&
+      home[0].text === 'read_page ' + siteHost && pageLink(home[0], site + '/', 'Aether Test Site · ' + site + '/'), home);
+    // (the page labels the second pass "Tool results · pass 2", as it does for every tool; the results themselves stay hidden)
+    check('the reply says what the page said, and shows no tool block and none of what the page gave the bot', (await threadText()).includes(
+      'The page welcomes me to the Aether test site.') && !/<tool>|url: |Address:|Links in this part|\[1\] /.test(await threadText()), await threadText());
+    const readHits = await siteHits();
+    check('the site was asked for the home page once, and nothing else', JSON.stringify(readHits) === JSON.stringify(['/']), readHits);
+    await page.layout('a page that was read');
+    await reload(page);
+    const homeAgain = await pageChips();
+    check('after the page is loaded again the chip is still a link, as it was', JSON.stringify(homeAgain) === JSON.stringify(home), homeAgain);
+
+    // An address nobody gave is refused: the bot asks for /prices, but the person only named /missing. The site never sees it.
+    await newWebChat();
+    await ask(page, '[web-another] Find the prices on ' + site + '/missing or somewhere else.');
+    const refusedChips = await pageChips();
+    check('a page that is not there is a red chip that says (failed), with the reason as its tooltip, and it is not a link',
+      refusedChips.length === 2 && refusedChips[0].tag === 'SPAN' && refusedChips[0].cls === 'tool-chip fail' && refusedChips[0].href === '' &&
+      refusedChips[0].text === 'read_page ' + siteHost + '/missing (failed)' && refusedChips[0].title === 'That page was not found (error 404).', refusedChips);
+    check('an address nobody gave is a red chip too, with the refusal as its tooltip, and the site never saw it',
+      refusedChips[1].tag === 'SPAN' && refusedChips[1].cls === 'tool-chip fail' && refusedChips[1].href === '' &&
+      refusedChips[1].text === 'read_page ' + siteHost + '/prices (failed)' &&
+      refusedChips[1].title.startsWith('That address was not given by the person, found by a search or shown on a page you read') &&
+      !(await siteHits()).includes('/prices'), refusedChips);
+    await page.layout('a refused address');
+    await page.shot('web-refused');
+
+    // The same, when the person named both sources: the first is not there, so the bot goes on to the second
+    await newWebChat();
+    await ask(page, '[web-another] Find the prices: try ' + site + '/missing first, then ' + site + '/prices.');
+    const another = await pageChips();
+    check('the second source that opened is a link chip to its page, after the red chip of the first',
+      another.length === 2 && another[0].cls === 'tool-chip fail' && another[0].text === 'read_page ' + siteHost + '/missing (failed)' &&
+      pageLink(another[1], site + '/prices', 'Prices · ' + site + '/prices') && another[1].text === 'read_page ' + siteHost + '/prices', another);
+    check('the reply says what the second source said', (await threadText()).includes('PRICES-MARKER-3'), await threadText());
+    await page.layout('a page that failed, then another');
+    await page.shot('web-failed');
+
+    // Two pages by link number, and a table that links to them
+    await newWebChat();
+    await ask(page, '[web-table] Put the docs and the prices of ' + site + ' in a table with links.');
+    const table = await pageChips();
+    check('the home page and the two pages read through its links are three link chips, in the order they were read',
+      table.length === 3 && pageLink(table[0], site + '/', 'Aether Test Site · ' + site + '/') &&
+      pageLink(table[1], site + '/docs', 'Docs · ' + site + '/docs') && pageLink(table[2], site + '/prices', 'Prices · ' + site + '/prices'), table);
+    const grid = await page.eval('(() => { const last = [...document.querySelectorAll("#thread .msg.assistant")].pop();' +
+      ' const t = last && last.querySelector("table"); if (!t) return null;' +
+      ' return { head: [...t.querySelectorAll("th")].map((c) => c.textContent), rows: [...t.querySelectorAll("tbody tr")].map((r) =>' +
+      ' [...r.children].map((c) => c.textContent)), links: [...t.querySelectorAll("a")].map((a) => a.href + "|" + a.target + "|" + a.rel) }; })()');
+    check('the reply\'s table has its two rows and a link to each page, opening in a new tab', !!grid &&
+      JSON.stringify(grid.head) === JSON.stringify(['Page', 'What it says']) &&
+      JSON.stringify(grid.rows) === JSON.stringify([['Docs', 'DOCS-MARKER-7'], ['Prices', 'Basic costs 5 dollars. Pro costs 12 dollars.']]) &&
+      JSON.stringify(grid.links) === JSON.stringify([site + '/docs|_blank|noopener noreferrer', site + '/prices|_blank|noopener noreferrer']), grid);
+    await page.layout('a table with links');
+    await page.shot('web-chips');
+    await page.size(420, 820);
+    await sleep(500);
+    check('in a narrow window every chip still shows, and none sticks out', (await pageChips()).length === 3 && await page.eval(
+      '[...document.querySelectorAll("#thread .tool-chip")].every((c) => { const r = c.getBoundingClientRect();' +
+      ' return r.left >= 0 && r.right <= innerWidth; })'));
+    await page.eval('(() => { const last = [...document.querySelectorAll("#thread .msg.assistant")].pop(); last.scrollIntoView({ block: "end" }); })()');
+    await sleep(400);
+    check('in a narrow window the table stays inside the window (it scrolls on its own)', await page.eval(
+      '(() => { const w = document.querySelector("#thread .tablewrap"); const r = w.getBoundingClientRect();' +
+      ' return !!w && r.left >= 0 && r.right <= innerWidth; })()'));
+    // (a text node that sits on two lines has two boxes: one for each line)
+    const wordLines = await page.eval('(() => { const out = [];' +
+      ' for (const cell of document.querySelectorAll("#thread .tablewrap tr > :first-child")) {' +
+      ' const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);' +
+      ' for (let n = walker.nextNode(); n; n = walker.nextNode()) { const r = document.createRange(); r.selectNodeContents(n);' +
+      ' out.push(n.textContent + ":" + r.getClientRects().length); } }' +
+      ' return out; })()');
+    check('in a narrow window the words of the table stay whole: each first-column word sits on one line',
+      JSON.stringify(wordLines) === JSON.stringify(['Page:1', 'Docs:1', 'Prices:1']), wordLines);
+    await page.layout('420 wide, a table with links');
+    await page.shot('web-chips-narrow');
+    await page.size(1280, 820);
+    await sleep(400);
+
+    // A page that answers slowly, and Stop: the run ends at once, says so, and the chat is still usable
+    await newWebChat();
+    const callsBefore = (await calls()).length;
+    await page.type('#input', '[web-hold] Read ' + site + '/hold now.');
+    await page.enter();
+    await page.waitFor($('#btn-send') + '.classList.contains("stop")', 5000).catch(() => {});
+    const askedFor = async () => {
+      const end = Date.now() + 15000;
+      for (;;) {
+        if ((await siteHits()).includes('/hold')) return true;
+        if (Date.now() > end) return false;
+        await sleep(100);
+      }
+    };
+    check('the slow page is being waited for (the site was asked for it)', await askedFor(), await siteHits());
+    const stoppedAt = Date.now();
+    await page.click('#btn-send');
+    await page.waitFor('!' + $('#btn-send') + '.classList.contains("stop")', 10000).catch(() => {});
+    const stopTook = Date.now() - stoppedAt;
+    check('Stop ends the run within 3 seconds, though the page has not answered', stopTook < 3000, stopTook);
+    await page.waitFor(count('#thread .run-end') + ' === 1', 4000).catch(() => {});
+    const stopped = await pageChips();
+    check('the run says "You stopped it."', await page.eval(textOf('#thread .run-end') + ' === "You stopped it."'),
+      await page.eval(textOf('#thread .run-end')));
+    check('the page that was being read is a red chip that says Stopped.', stopped.length === 1 && stopped[0].tag === 'SPAN' &&
+      stopped[0].cls === 'tool-chip fail' && stopped[0].title === 'Stopped.' && stopped[0].text === 'read_page ' + siteHost + '/hold (failed)', stopped);
+    check('the bot was not asked again after Stop: one request to the model for the whole run', (await calls()).length === callsBefore + 1,
+      (await calls()).length - callsBefore);
+    await page.layout('a stopped page read');
+    await page.shot('web-stopped');
+    await ask(page, 'Thanks, that is all.');
+    check('the chat answers the next message', await page.eval(count('#thread .msg.assistant') + ' >= 2 && !' +
+      $('#btn-send') + '.classList.contains("stop")'));
+    check('no errors in the page during the web steps', page.errors.length === 0, page.errors);
   } finally {
     await stop(app);
-    for (const server of [claude, ollama, older, newer, good]) if (server) server.proc.kill();
+    for (const server of [claude, ollama, older, newer, good, web]) if (server) server.proc.kill();
     await sleep(1500);  // let the browser processes release their profile
     fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
   }

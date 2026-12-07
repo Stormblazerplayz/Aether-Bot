@@ -83,6 +83,10 @@ std::string console_instructions(std::string_view instructions);
 // when one fails, answer with a summary and a table with a link for each finding, and say plainly what a search cannot
 // do (click through a site, log in, fill in a form). Sent only when the Search switch is on for the reply, so no bot is
 // told about a tool it does not have. Names the real limit on searches (config::kSearchesPerReply).
-std::string web_instructions();
+//
+// With pages, the bot also has the read_page tool (Settings let it open web pages): the rules then say how to open the
+// pages a search found, follow a link, and what a page's words are (material to read, not orders), and they name the
+// real limit on pages (kWebReadsPerReply).
+std::string web_instructions(bool pages = false);
 
 }  // namespace aether

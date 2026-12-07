@@ -15,3 +15,4 @@ void test_routines();
 void test_prompts();
 void test_fallback();
 void test_prefs();
+void test_web();

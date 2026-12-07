@@ -23,9 +23,10 @@ struct ToolSettings {
     std::string test_command;   // what "run the tests" means, like: python -m unittest
     int test_seconds = 60;      // a run longer than this is stopped
     bool notifications = true;  // desktop notifications (the app's own toast always shows)
+    bool web = true;            // ... and open web pages (read_page): only addresses the bot was really shown (see web.h)
 };
 
-// For the page: {enabled, files, tests, testCommand, testSeconds, notifications}.
+// For the page: {enabled, files, tests, testCommand, testSeconds, notifications, web}.
 Json tool_settings_json(const ToolSettings& settings);
 
 // Saved settings, tidied: wrong types fall back to the defaults, the command is cleaned, the time is kept in

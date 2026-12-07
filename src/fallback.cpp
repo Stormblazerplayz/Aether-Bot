@@ -51,6 +51,15 @@ const char kNoSearch[] =
     "and answer from what you know, with how sure you are. Never write a link, a quote or a number you are not sure "
     "of.";
 
+// The same when the bot can open pages (the read_page tool works whichever model writes the reply): there is no search,
+// but a page the person wrote or a link a page listed can still be read.
+const char kNoSearchPages[] =
+    "Web work: this reply has no web search. You are a model on this PC and cannot look anything up on your own. You "
+    "can open a page with read_page, but only an address the person wrote or a link a page you read listed. When an "
+    "answer depends on news, prices, dates, versions or a link, and no page you read says it, say that you cannot "
+    "check it and answer from what you know, with how sure you are. Never write a link, a quote or a number you are "
+    "not sure of.";
+
 // The words of one message: a plain text, or the text blocks of a list of blocks. A picture is left out, and a note says
 // where it was (a message that held only a picture is then not empty, so the turn stays in the conversation).
 std::string words_of(const Json& content) {
@@ -79,20 +88,27 @@ std::string words_of(const Json& content) {
 }
 
 // The system text for a model on this PC. A request that was made with Claude's search tool carries the web rules, which
-// tell the bot how to search, read and cite: they go, and the model is told there is no search.
+// tell the bot how to search, read and cite: they go, and the model is told there is no search. The rules come in two
+// forms (with the read_page tool and without), and whichever the request carries is the one that is replaced.
 std::string system_for_local(const Json& request) {
     std::string system = request.get_str("system");
     bool searched = false;
     for (const Json& tool : request.at("tools").items()) {
         if (tool.get_str("type").rfind("web_search", 0) == 0) searched = true;
     }
-    const std::string rules = web_instructions();
-    const size_t at = system.find(rules);
-    if (at != std::string::npos) {
-        system.replace(at, rules.size(), kNoSearch);
-    } else if (searched) {
+    const std::string forms[] = {web_instructions(true), web_instructions(false)};
+    const char* notices[] = {kNoSearchPages, kNoSearch};
+    for (size_t i = 0; i < 2; ++i) {
+        const size_t at = system.find(forms[i]);
+        if (at == std::string::npos) continue;
+        system.replace(at, forms[i].size(), notices[i]);
+        return system;
+    }
+    if (searched) {
+        // The rules are not there to replace: the tools list says whether the bot can open pages.
+        const bool pages = system.find("read_page") != std::string::npos;
         if (!trim(system).empty()) system += "\n\n";
-        system += kNoSearch;
+        system += pages ? kNoSearchPages : kNoSearch;
     }
     return system;
 }

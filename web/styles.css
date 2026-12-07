@@ -558,7 +558,8 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .codeblock pre { margin: 0; padding: var(--sp-12) var(--sp-14); overflow: auto; font: var(--fs-label)/1.5 Consolas, "Cascadia Mono", monospace; color: var(--code-ink); }
 .tablewrap { overflow-x: auto; margin: 0.6em 0; border: 1px solid var(--line); border-radius: var(--r-lg); }
 .md table { width: 100%; border-collapse: collapse; font-size: var(--fs-small); }
-.md th, .md td { padding: var(--sp-8) var(--sp-10); text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+/* a table's words stay whole (a column that is too tight makes the table scroll in its box, not break a word in two) */
+.md th, .md td { padding: var(--sp-8) var(--sp-10); text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); overflow-wrap: normal; }
 .md th { font-weight: 600; color: var(--ink); background: var(--surface-1); }
 .md .al-left { text-align: left; }
 .md .al-center { text-align: center; }
@@ -649,6 +650,12 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .tool-chip.ok::before { background: var(--green); }
 .tool-chip.fail { color: var(--danger-ink); border-color: var(--danger-line); }
 .tool-chip.fail::before { background: var(--danger); }
+/* a page a bot opened: the chip is a link to it */
+.tool-chip.page { text-decoration: none; transition: transform var(--dur-2) var(--spring), color var(--dur-2), background var(--dur-2), border-color var(--dur-2); }
+.tool-chip.page::after { content: "\2197"; content: "\2197" / ""; flex: 0 0 auto; font-size: 0.95em; line-height: 1; opacity: 0.65; transition: opacity var(--dur-2); }
+.tool-chip.page:hover { color: var(--ink); background: var(--tint); border-color: var(--edge); transform: translateY(-1px); }
+.tool-chip.page:hover::after { opacity: 1; }
+.tool-chip.page:focus-visible { outline: 2px solid var(--a1); outline-offset: 2px; }
 .pass-tag { padding: var(--sp-2) var(--sp-10); border-radius: var(--r-pill); border: 1px solid var(--edge); color: var(--a1); font-variant-numeric: tabular-nums; }
 .run-progress { height: 4px; margin: var(--sp-2) 0 0; border-radius: var(--r-pill); background: var(--surface-3); overflow: hidden; }
 .run-progress i { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--grad); transition: width var(--dur-4) var(--ease); }
@@ -1241,6 +1248,8 @@ textarea#input::placeholder { white-space: nowrap; overflow: hidden; text-overfl
 .tick { display: flex; align-items: center; gap: var(--sp-8); margin: var(--sp-14) 0 0; font-size: var(--fs-label); color: var(--ink2); cursor: pointer; }
 .tick input { width: 16px; height: 16px; accent-color: var(--a1); }
 .tick:has(input:disabled) { opacity: 0.55; cursor: not-allowed; }
+.tick-note { margin: var(--sp-4) 0 0 var(--sp-24); }
+.tick:has(input:disabled) + .tick-note { opacity: 0.55; }
 .notes { max-height: 120px; overflow: auto; white-space: pre-wrap; margin: var(--sp-14) 0 0; padding: var(--sp-10) var(--sp-14); border-radius: var(--r-lg); color: var(--ink2); background: var(--surface-1); border: 1px solid var(--line); }
 
 /* local AI */

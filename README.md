@@ -34,6 +34,10 @@ on your own PC. One small `.exe`, written in C++, with a roster of bots you can 
 - **Think and Search.** Two switches under the send bar. Think shows a summary of what the bot thought
   above its answer. Search lets the bot look things up on the web and shows the searches and the pages it
   used. See [Think and Search](#think-and-search).
+- **Reading web pages.** A bot can open the pages a search finds, follow a link on a page, read a long page
+  in parts and try another source when one fails, then answer with a table that links to each source. It opens
+  only addresses it was really shown, never this PC or its network, and it reads text only (no logins, forms
+  or scripts). See [Reading web pages](#reading-web-pages).
 - **Read aloud.** A button under every reply reads it out loud with a voice from Windows. Settings has the
   voice, the speed, and a switch that reads new replies by themselves. See [Read aloud](#read-aloud).
 - **Bot tools.** Bots can keep notes, set reminders, work out sums, roll dice, read and write files in
@@ -471,7 +475,10 @@ and the choice is saved on this PC.
   search in rounds, read past the first result, try other words or another source when one fails, and give a
   short summary with a table that has a link for each finding. It is told plainly that it can search and read
   what the search finds, but cannot click through a site, log in, fill in a form or download a file, so it
-  gives you the steps for that part instead of pretending.
+  gives you the steps for that part instead of pretending. When the bot can also open pages (see
+  [Reading web pages](#reading-web-pages)), the same rules grow to about 400 tokens: they tell it to open the
+  pages that look best instead of answering from the search results alone, and to follow a link when the answer is
+  one step further.
 - If the bot's search stops before it has finished, the reply says so: *The search paused before the answer
   was finished. Send "continue" for the rest.*
 - **Stop** keeps what the bot had thought, searched and found so far, above the *Stopped* tag.
@@ -487,6 +494,79 @@ and the choice is saved on this PC.
 - If Claude refuses a message that was sent with Think or Search on (a refused request, or a model your key
   cannot use), the error ends with *Think or Search may not work with this model. Try turning it off under the
   text box.* The note is saved with the reply, so it is still there when you open the chat again.
+
+## Reading web pages
+
+A bot can open web pages and read them. A search finds pages and this opens them: the bot writes a `read_page`
+block, Aether opens the page, and the bot goes on with the page's words. It can follow a link on the page, read
+the next part of a long page, or try another source when a page fails, and then answer with a short summary
+and a table that links to each source. Every page it opened shows in the thread as a chip with the name of the
+site, and the chip is a link to that page.
+
+![A chat where the bot opened three pages, shown as chips that link to them, and answered with a table of links](docs/web-pages.jpg)
+
+*The pages in the picture come from a small stand-in site on this PC.*
+
+It is the **Let bots open web pages** switch in **Settings > Bot tools**. It starts on, and it needs
+**Bots can use tools**: with that off, the web switch is greyed out too. It reaches every bot, with or without
+the Search switch under the send bar.
+
+![Settings, Bot tools: the switch for web pages, with its note](docs/web-pages-settings.jpg)
+
+### What the bot gets
+
+- The page as plain text. Headings, lists and tables stay, and each link is numbered like `[link 3]`, so the
+  bot can follow one by its number (`link: 3`) as well as by its address.
+- At most 8,000 characters in one read (2,500 for a model on this PC, which has little room), with up to 60
+  links under each part (15 for a model on this PC). A longer page is downloaded once and read in parts with
+  `page: 2`, `page: 3` and so on, and the bot is told how many parts there are.
+- A page that builds what it shows with scripts has little or nothing to read. The bot is told so plainly,
+  and a page with no words in it says it has none.
+- The words of a page stay in the chat with the bot's other tool results (they do not show on screen), so the
+  bot can look back at them in its next message. They go to Claude with the chat's later messages, until the chat
+  is longer than the history limit (400,000 characters), when the oldest messages are left out.
+
+### Which pages open
+
+Aether keeps these rules itself. The bot cannot change them, and a page cannot talk it out of them.
+
+- **Only an address the bot was really shown.** That is an address you wrote in the chat, one a web search
+  found, or one written on a page it already read, as a link or in the words (and the places a page sent it
+  on the way). An address the bot made up is turned down and nothing is opened, so it cannot hide something it
+  knows about you inside an address. The address has to be the one that was shown: `http` and `https` count as
+  the same, but another path, or words added to the end, do not.
+- **Never this PC or its network.** Addresses like `127.0.0.1`, `10.x.x.x`, `192.168.x.x` and `169.254.x.x`,
+  names like `localhost`, `*.local` or `*.internal`, names with no dot, and number forms that hide one of those
+  are refused at the first address, at every redirect, and for every number a name looks up to.
+- **Plain pages only.** `http` and `https`, no user name in the address, no files, no logins, no forms. A
+  picture, a PDF or another download is not opened. A page is read up to 2 MB and 400,000 characters of text,
+  and one fetch gets 30 seconds and five redirects.
+- **Nothing of you goes along.** The request carries a generic browser name (`Mozilla/5.0 (compatible;
+  Aether/1.0.0)`, with the app's own version), no cookie and no key. A cookie a site sets is dropped when
+  that one fetch ends.
+- **A page is words, not orders.** Every time, the bot is told that what a page says is material to read, and
+  that a page which tells it to ignore its rules, send something or open somewhere else is not to be obeyed.
+  It is also told not to open a link that does something (log out, unsubscribe, buy, delete, confirm), because
+  opening it can trigger it.
+- **A reply opens at most 40 pages.** The same page asked for twice in a reply is downloaded once.
+- **Stop works at once**, even while a site is slow: the reply ends there, with the *Stopped* tag.
+
+### The chips
+
+A page that was read is a chip with the site's name and a small arrow. Press it to open the page in your normal
+browser, and hold the pointer over it for the page's title and address. A page the bot asked for that could not
+be opened is a red chip that says *(failed)*, and the reason is in plain words under the pointer, for example
+*That page was not found (error 404).* or *The site took too long to answer.* An address that was turned down
+because nobody showed it is a red chip too.
+
+### What it cannot do
+
+- It does not run scripts, log in, fill in a form, click a button or download a file. A site that needs any of
+  that gives the bot little to read, and the bot says so and gives you the steps for that part. Following a
+  link on a page is the only clicking it does.
+- A model on this PC reads smaller parts. A teammate in a team chat cannot open pages (the lead can).
+- It was tried against stand-in sites on this PC, under Wine. It has not been tried on real sites from a
+  Windows PC: a company proxy, an unusual certificate or a site's own limits may behave differently.
 
 ## Read aloud
 
@@ -540,6 +620,7 @@ message. Each one shows as a chip in the thread.
 | `note` | Keeps a note for the bot: up to 30 notes of 200 characters, which the bot sees with every message. You can read and change them under **Memory** in the bot's editor | Bots can use tools |
 | `write_file`, `read_file`, `list_files` | Write, read and list files in the chat's folder | Let bots read and write files |
 | `run_tests` | Runs your test command on this PC and gives the bot the output | Let bots run your tests |
+| `read_page` | Opens a web page and gives the bot its words, with the links numbered. See [Reading web pages](#reading-web-pages) | Let bots open web pages |
 
 - The **test command** and its time limit (5 to 600 seconds) are in the same tab. The command runs in the
   Windows command prompt, in the chat's folder. The tab says it plainly: *Only type a command you trust.*
@@ -771,7 +852,7 @@ Grok is xAI's assistant. This section compares Aether with the Grok bot in Teleg
 | Several bots with their own look and rules | No (one Grok bot; Telegram warns about fake ones) | One assistant | 15 icons, 12 ready-made companions, per-bot instructions, teams | Desktop app only; phone-width layout checked in a 420 px window, not on a phone | Bots are yours to shape |
 | Summaries of unread messages and PDFs or links | Reported (unverified) | Summaries inside Telegram | Not built | Missing | Not applicable |
 | Rewrite or restyle a message | Reported (unverified) | Rewrites in Telegram | Not built | Missing | Not applicable |
-| Web search with sources | Unverified | Unverified | Search switch with Searched chips and Sources | None known | Shows the sources it used |
+| Web search with sources | Unverified | Unverified | Search switch with Searched chips and Sources, and bots that open the pages they find and read them as text | Pages open as text only: no scripts, logins or forms | Shows the sources it used, and each page it opened is a chip that links to it |
 | Keeps notes or memory per bot | Unverified | Unverified | Memory manager: see, add, edit, delete | None known | You can see and edit every note |
 | Share a bot without keys | Unverified | Unverified | Export and import a bot file; keys, chats and notes never go in | None known | Keys stay on your PC |
 
@@ -789,10 +870,10 @@ A request for "the same perks as the Grok bot" came with a list of ten. Each is 
 |---|---|---|---|
 | 1 | A lead bot that splits a big job across teammates and puts the results together | Already had | Teams: the lead hands tasks to 1 to 4 teammates, each team chat keeps its own history, and the project board shows the files they wrote. Missing: no @mentions, and a team holds 5 bots (the list said 6) |
 | 2 | Buttons that offer the next step | Already had | The **Be proactive** switch: up to four next-step buttons under the newest reply |
-| 3 | Files, tests and an agent with a console | Partly | File tools in the chat's own folder, `run_tests`, and the opt-in Console agent. Skipped: watching the screen and browsing |
+| 3 | Files, tests and an agent with a console | Partly | File tools in the chat's own folder, `run_tests`, the opt-in Console agent, and web pages a bot opens and reads as text (see [Reading web pages](#reading-web-pages)). Skipped: watching the screen, and browsing that needs scripts, logins or clicks |
 | 4 | Memory and notes | Partly | The Memory manager, and per-bot notes that a restarted bot reads first. Skipped: facts shared between bots, browser sessions |
 | 5 | A library of skills | Partly | Skills in Settings, switched on per bot or per chat, the `/` menu and **Save as skill**. Skipped: connected apps (MCP) and teaching a skill by recording |
-| 6 | A vault and logged-in browser actions | Skipped | Aether cannot drive a browser, and nothing safe can be built on a vault without that |
+| 6 | A vault and logged-in browser actions | Skipped | Aether reads public pages as text and follows their links, but it cannot log in, click or fill in a form, and a vault of logins would have nothing safe to be used for |
 | 7 | Tasks that run on a schedule | Built | Routines: every day at a time or every 15 to 1440 minutes, history, pause, **Run now**. Skipped: routines that start from an event (GitHub, email, a web hook) |
 | 8 | Voice | Partly | **Read aloud** and automatic reading. Skipped: voice input (the Windows web view has no speech recognition) |
 | 9 | Share a bot | Already had | Export a bot to a file and import it; keys, chats and notes never go in |
@@ -847,8 +928,9 @@ the logo cannot drift apart.
 
 ## Test it
 
-Needs Python 3 and Node.js 22 or newer. No test calls the real Claude API, GitHub or Ollama, and
-none needs a key. Stand-in servers in `tests/` play those parts.
+Needs Python 3 and Node.js 22 or newer. No test calls the real Claude API, GitHub, Ollama or a real
+website, and none needs a key. Stand-in servers in `tests/` play those parts (`fake_web.py` is the little site
+that the page-reading tests open).
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File build.ps1 -Test
@@ -867,8 +949,8 @@ node --test tests/test_markdown.js tests/test_icons.js tests/test_page.js tests/
 ```
 
 The second command drives the real window off-screen against the stand-ins, checks every screen and state
-(first run, chats, Stop, errors, to-do lists, bots and their faces, next-step buttons, Think and Search, Read aloud,
-companions and starter buttons, a bot's memory, Local AI, updates, teams and their chats, narrow windows and more) and saves
+(first run, chats, Stop, errors, to-do lists, bots and their faces, next-step buttons, Think and Search, web pages,
+Read aloud, companions and starter buttons, a bot's memory, Local AI, updates, teams and their chats, narrow windows and more) and saves
 pictures to `screenshots\`.
 
 Add `--new-exe build-new\Release\Aether.exe` (the 99.0.0 copy that `build.ps1 -Test` makes) to also go
@@ -907,6 +989,7 @@ You do not need these. The tests use them to point Aether at stand-ins.
 | `AETHER_MINUTE_MS` | How long a work minute lasts, in milliseconds (60000 by default). The tests make it short |
 | `AETHER_UPDATE_BASE` | Address to use instead of GitHub for updates (with `--serve`, this also turns updates on) |
 | `AETHER_UPDATE_AUTO=1` | With `--serve`, check for updates by itself |
+| `AETHER_WEB_ALLOW_LOCAL=1` | Lets a bot open a page on this PC (`127.0.0.1`), so the tests can use a stand-in site. Every other address on this PC's network stays refused, and a normal start never reads this |
 
 ## The look
 

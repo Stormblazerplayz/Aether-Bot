@@ -15,6 +15,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -35,6 +36,7 @@
 #include "tools.h"
 #include "upstream.h"
 #include "util.h"
+#include "web.h"
 #include "work.h"
 
 namespace aether {
@@ -77,6 +79,9 @@ size_t ActiveStreams::size() const {
 }
 
 namespace {
+
+// How many of the pages a pass's searches found may be opened afterwards (the list shown under the reply is shorter).
+constexpr size_t kMaxFoundUrls = 100;
 
 // Releases the chat unless the turn is handed over to run_turn.
 struct Claim {
@@ -546,6 +551,7 @@ struct Extras {
     int64_t thought_ms = 0;         // how long the thinking took: until the first word, else until the pass ended
     std::vector<std::string> queries;
     std::vector<Source> sources;
+    std::vector<std::string> found_urls;  // every page a search found (sources keeps only kMaxSources of them)
     std::string fell_to;   // a model on this PC (its tag) wrote this pass because Claude's usage limit was reached
     std::string fell_why;  // which limit: "rate" or "credits"
 
@@ -575,6 +581,10 @@ struct Extras {
             Source clean;
             if (!clean_source(raw.url, raw.title, clean.url, clean.title)) continue;
             clean.cited = raw.cited;
+            if (found_urls.size() < kMaxFoundUrls &&
+                std::find(found_urls.begin(), found_urls.end(), clean.url) == found_urls.end()) {
+                found_urls.push_back(clean.url);
+            }
             bool known = false;
             for (Source& have : sources) {
                 if (have.url != clean.url) continue;
@@ -810,7 +820,9 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
     // Search: Claude may search the web a few times while it answers. Only a reply from Claude itself takes it, and only
     // then is the bot told how to work with the web.
     const bool search = want_search.boolean() && !local && !console_on && !intro;
-    if (search) add_part(system_text, web_instructions());
+    // With Settings letting bots open web pages, the rules for working with the web also say how to read the pages a
+    // search finds and follow their links.
+    if (search) add_part(system_text, web_instructions(!console_on && options.tools.enabled && options.tools.web));
     // The teammates keep their own model and instructions, and each answers for the lead. The lead's team block lists
     // them, so it knows whom it can hand a task to and how. The to-do rules stay last.
     std::vector<Teammate> teammates;
@@ -937,6 +949,19 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
     ctx.now_ms = options.now_ms;
     ctx.rng = options.rng;
     for (const Teammate& mate : turn.teammates) ctx.teammate_names.push_back(mate.name);
+    // read_page: the pages this reply reads and the addresses it may open. It starts from the chat (what the person
+    // wrote, what searches found, what earlier replies showed) and each pass adds its own search sources below. The
+    // addresses a read shows are saved on the message that carries its result, so a later reply may open them too.
+    std::set<std::string> saved_seen;
+    if (turn.tools_on && options.tools.enabled && options.tools.web) {
+        ctx.web = std::make_shared<WebSession>(options.web_policy, turn.local);
+        ctx.web_fetch = options.web_fetch;
+        try {
+            ctx.web->seed_from_chat(store.get_chat(turn.chat_id));
+        } catch (const std::exception&) {
+            // Without the chat the bot can still open what the person writes next and what searches find.
+        }
+    }
 
     const std::string task = person_task(store, turn.chat_id);
     Json request = turn.request;
@@ -1317,6 +1342,12 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
         }
         report.failed = error.has_value() && !stopped;
 
+        // What this pass's searches found may be opened. A pass that fell back to a model on this PC gets shorter pages.
+        if (ctx.web) {
+            for (const std::string& url : extras.found_urls) ctx.web->allow(url);
+            if (!extras.fell_to.empty()) ctx.web->set_small_model(true);
+        }
+
         // The <tool> blocks run once the reply is whole and saved. Each gets a result, even when it is refused.
         const std::vector<std::string>& calls = chain.tool_blocks();
         std::vector<ToolResult> results;
@@ -1349,10 +1380,15 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
                 event.set("label", result.label);
                 event.set("ok", result.ok);
                 event.set("summary", result.summary);
+                if (!result.url.empty()) {  // a page that was read: the chip links to it
+                    event.set("url", result.url);
+                    event.set("title", result.title);
+                }
                 send(event);
             }
         }
         Json used = Json::array();
+        Json seen_now = Json::array();  // the addresses this pass's page reads showed the bot (saved on the next message)
         for (const ToolResult& result : results) {
             if (result.ok) ++report.tools_ok;
             Json item = Json::object();
@@ -1360,10 +1396,19 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
             item.set("label", result.label);
             item.set("ok", result.ok);
             item.set("summary", result.summary);
+            if (!result.url.empty()) {
+                item.set("url", result.url);
+                item.set("title", result.title);
+            }
             used.push(std::move(item));
+            for (const std::string& address : result.seen) {
+                if (seen_now.size() >= kWebSeenPerRead) break;
+                if (saved_seen.insert(address).second) seen_now.push(address);
+            }
         }
-        // Stop pressed while a teammate was answering ends the reply, as a Stop does at any other time.
-        if (handed_off_stopped) {
+        // Stop pressed while a teammate was answering, a page was being opened or tests were running ends the reply, as
+        // a Stop does at any other time: nothing more is asked of the model.
+        if (handed_off_stopped || (!results.empty() && turn.cancel->load())) {
             stopped = true;
             report.stopped = true;
         }
@@ -1382,7 +1427,10 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
                 store.mutate_chat(turn.chat_id, [&](Json& c) {
                     for (Json& item : c.find("messages")->items()) {
                         if (item.get_str("id") != pass_id) continue;
-                        if (!results.empty()) item.set("tools", used);
+                        if (!results.empty()) {
+                            item.set("tools", used);
+                            if (seen_now.size() > 0) item.set("seen", seen_now);  // what its page reads showed the bot
+                        }
                         if (says_end) {
                             Json ended = Json::object();
                             ended.set("reason", decision.reason);

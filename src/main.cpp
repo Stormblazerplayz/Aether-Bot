@@ -186,6 +186,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         }
         // Kept alive until the process ends: request threads may still be finishing.
         App* app = new App(options.data, std::move(assets), Upstream(endpoint), updates, local, minute_ms);
+        // Tests: lets a bot read a stand-in site on this PC. Only the loopback address opens; every other private place
+        // stays closed.
+        if (env_var(L"AETHER_WEB_ALLOW_LOCAL") == "1") {
+            WebPolicy web_policy;
+            web_policy.allow_local = true;
+            app->set_web_policy(web_policy);
+        }
         // Notices also show as desktop balloons. Set before start, so that a reminder which came due while the app was
         // closed shows as well.
         app->set_desktop_notifier(show_balloon);
