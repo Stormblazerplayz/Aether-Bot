@@ -6,7 +6,8 @@
 //     link or address written on a page it already read. The bot cannot make an address up, so it cannot smuggle
 //     anything out in one, and a page cannot send it somewhere it was not shown.
 //   - Never this PC or its network (127.x, 10.x, 192.168.x, 169.254.x ...), by number or by name, at the first address
-//     or at any redirect. Only http and https, no user names, no files, no forms, no logins, no cookies kept.
+//     or at any redirect. Only http and https, no user names, no files, no forms, no logins, and no cookie is kept
+//     once a fetch is over.
 //   - A page is read as text only, up to a size and a time limit, and a page that is not text (a picture, a PDF, a
 //     download) is not opened.
 //   - What comes back is the page's own words. The bot is told so every time: it is material to read, not orders.

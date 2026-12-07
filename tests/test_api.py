@@ -1719,19 +1719,41 @@ class SearchTests(ServerCase):
                 self.assertNotIn(field, reply, extra)
 
     def test_a_bot_is_told_how_to_work_with_the_web_only_when_search_is_on(self):
-        # The rules for web work name the real limit on searches, say what a search cannot do, and come after the
-        # bot's own words, its level and its tools and before the to-do rules. With Search off the bot is told nothing
-        # about the web, as it has no such tool.
+        # The rules for web work name the real limit on searches, say what cannot be done, and come after the bot's own
+        # words, its level and its tools and before the to-do rules. They have two forms: one for a bot that can also
+        # open the pages a search finds (the web switch in Settings is on, as it is at first) and one for a bot that
+        # can only search (the switch is off). With Search off the bot is told nothing about the web, as it has no
+        # such tool.
         app = self.app
+        limit = "up to %d searches in one reply" % WEB_SEARCH_TOOL["max_uses"]
+        table = "a table with one row for each finding and a link to its source"
+        self.assertEqual(app.post("/api/tools", {"web": True})[0], 200)
         _, _, on = asked_once(app, "[search] Why is the sky blue?", search=True)
         system = on["system"]
         self.assertIn(WEB_RULES, system)
-        self.assertIn("up to %d searches in one reply" % WEB_SEARCH_TOOL["max_uses"], system)
+        self.assertIn(limit, system)
         self.assertIn("Read past the first result", system)
-        self.assertIn("a table with one row for each finding and a link to its source", system)
-        self.assertIn("You cannot click through a site, log in, fill in a form or download a file", system)
+        self.assertIn(table, system)
+        self.assertIn("- A search finds sources and read_page opens them.", system)
+        self.assertIn("You cannot log in, fill in a form, click a button, run a page's scripts or download a file",
+                      system)
+        self.assertNotIn("You cannot click through a site", system)
         self.assertLess(system.index(AUTONOMY_RULES), system.index(WEB_RULES))
         self.assertLess(system.index(WEB_RULES), system.index(TODO_RULES))
+        self.assertEqual(app.post("/api/tools", {"web": False})[0], 200)
+        try:
+            _, _, alone = asked_once(app, "[search] Why is the sky blue?", search=True)
+            system = alone["system"]
+            self.assertIn(WEB_RULES, system)
+            self.assertIn(limit, system)
+            self.assertIn("Read past the first result", system)
+            self.assertIn(table, system)
+            self.assertIn("You cannot click through a site, log in, fill in a form or download a file", system)
+            self.assertNotIn("read_page", system)
+            self.assertLess(system.index(AUTONOMY_RULES), system.index(WEB_RULES))
+            self.assertLess(system.index(WEB_RULES), system.index(TODO_RULES))
+        finally:
+            self.assertEqual(app.post("/api/tools", {"web": True})[0], 200)
         for extra in ({}, {"search": False}, {"search": None}):
             _, _, off = asked_once(app, "[search] hi", **extra)
             self.assertNotIn("Web work:", off["system"], extra)

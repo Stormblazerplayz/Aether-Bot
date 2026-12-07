@@ -522,6 +522,9 @@ the Search switch under the send bar.
   `page: 2`, `page: 3` and so on, and the bot is told how many parts there are.
 - A page that builds what it shows with scripts has little or nothing to read. The bot is told so plainly,
   and a page with no words in it says it has none.
+- Only words a person could see. Scripts, styles, frames, `<svg>`, `<template>` and anything a page marks
+  `hidden` or styles with `display:none` or `visibility:hidden` are left out. This is a best effort: words hidden
+  another way (a style sheet in another file, white text on white, text moved off the screen) are still read.
 - The words of a page stay in the chat with the bot's other tool results (they do not show on screen), so the
   bot can look back at them in its next message. They go to Claude with the chat's later messages, until the chat
   is longer than the history limit (400,000 characters), when the oldest messages are left out.
@@ -531,10 +534,11 @@ the Search switch under the send bar.
 Aether keeps these rules itself. The bot cannot change them, and a page cannot talk it out of them.
 
 - **Only an address the bot was really shown.** That is an address you wrote in the chat, one a web search
-  found, or one written on a page it already read, as a link or in the words (and the places a page sent it
-  on the way). An address the bot made up is turned down and nothing is opened, so it cannot hide something it
-  knows about you inside an address. The address has to be the one that was shown: `http` and `https` count as
-  the same, but another path, or words added to the end, do not.
+  found (the first 100 of them, though the reply lists 10), or one written on a page it already read, as a link
+  or in the words (and the places a page sent it on the way). An address the bot made up is turned down and
+  nothing is opened, so it cannot hide something it knows about you inside an address. The address has to be the
+  one that was shown: `http` and `https` count as the same, but another path, or words added to the end, do
+  not, and it is opened exactly as it was shown.
 - **Never this PC or its network.** Addresses like `127.0.0.1`, `10.x.x.x`, `192.168.x.x` and `169.254.x.x`,
   names like `localhost`, `*.local` or `*.internal`, names with no dot, and number forms that hide one of those
   are refused at the first address, at every redirect, and for every number a name looks up to.
@@ -547,7 +551,8 @@ Aether keeps these rules itself. The bot cannot change them, and a page cannot t
 - **A page is words, not orders.** Every time, the bot is told that what a page says is material to read, and
   that a page which tells it to ignore its rules, send something or open somewhere else is not to be obeyed.
   It is also told not to open a link that does something (log out, unsubscribe, buy, delete, confirm), because
-  opening it can trigger it.
+  opening it can trigger it. A page that writes the tags the bot's own replies use (`<tool>`, `<next>`,
+  `<todos>` and the like) gets them broken up, so they do nothing when the bot reads them back.
 - **A reply opens at most 40 pages.** The same page asked for twice in a reply is downloaded once.
 - **Stop works at once**, even while a site is slow: the reply ends there, with the *Stopped* tag.
 
@@ -565,6 +570,10 @@ because nobody showed it is a red chip too.
   that gives the bot little to read, and the bot says so and gives you the steps for that part. Following a
   link on a page is the only clicking it does.
 - A model on this PC reads smaller parts. A teammate in a team chat cannot open pages (the lead can).
+- The check for this PC's network looks a name up just before the page is opened. A site run by someone hostile
+  could answer that check with a public number and the real request with a private one. That gap is open for
+  plain `http` only: with `https` the private machine would have to show a certificate for the hostile site's name,
+  which it cannot. It is a known gap, left on purpose, and only a page the bot was shown can be opened at all.
 - It was tried against stand-in sites on this PC, under Wine. It has not been tried on real sites from a
   Windows PC: a company proxy, an unusual certificate or a site's own limits may behave differently.
 
