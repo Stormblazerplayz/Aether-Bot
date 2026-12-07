@@ -317,6 +317,9 @@ static void test_history_ids() {
     CHECK(history_ids_starting(ids, "AABBCCDD") == (std::vector<size_t>{0}));
     CHECK(history_ids_starting(ids, "aabbccdd1122") == (std::vector<size_t>{0}));
     CHECK(history_ids_starting(ids, ids[2]) == (std::vector<size_t>{2}));
+    // Only the start of an id counts: the same letters inside an id (here the start of its second half) find nothing.
+    CHECK(history_ids_starting(ids, "99887766").empty());
+    CHECK(history_ids_starting(ids, "eeddcc99").empty());
     CHECK(history_ids_starting(ids, "aabbc").empty());   // too short
     CHECK(history_ids_starting(ids, "zzzzzz").empty());  // not hex
     CHECK(history_ids_starting(ids, "aabbcc ").empty());
