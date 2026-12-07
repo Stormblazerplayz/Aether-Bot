@@ -35,9 +35,10 @@ on your own PC. One small `.exe`, written in C++, with a roster of bots you can 
   above its answer. Search lets the bot look things up on the web and shows the searches and the pages it
   used. See [Think and Search](#think-and-search).
 - **Reading web pages.** A bot can open the pages a search finds, follow a link on a page, read a long page
-  in parts and try another source when one fails, then answer with a table that links to each source. It opens
-  only addresses it was really shown, never this PC or its network, and it reads text only (no logins, forms
-  or scripts). See [Reading web pages](#reading-web-pages).
+  in parts, send a plain search or filter form on the site it is reading, and try another source when one
+  fails, then answer with a table that links to each source. It opens only addresses it was really shown, never
+  this PC or its network, and it reads text only (no logins, no scripts, nothing sent with POST). See
+  [Reading web pages](#reading-web-pages).
 - **Read aloud.** A button under every reply reads it out loud with a voice from Windows. Settings has the
   voice, the speed, and a switch that reads new replies by themselves. See [Read aloud](#read-aloud).
 - **Bot tools.** Bots can keep notes, set reminders, work out sums, roll dice, read and write files in
@@ -476,9 +477,10 @@ and the choice is saved on this PC.
   short summary with a table that has a link for each finding. It is told plainly that it can search and read
   what the search finds, but cannot click through a site, log in, fill in a form or download a file, so it
   gives you the steps for that part instead of pretending. When the bot can also open pages (see
-  [Reading web pages](#reading-web-pages)), the same rules grow to about 400 tokens: they tell it to open the
-  pages that look best instead of answering from the search results alone, and to follow a link when the answer is
-  one step further.
+  [Reading web pages](#reading-web-pages)), the same rules grow to about 570 tokens: they tell it to open the
+  pages that look best instead of answering from the search results alone, to follow a link when the answer is
+  one step further, and to send a search or filter form a page shows (only the words of the search, never
+  anything private).
 - If the bot's search stops before it has finished, the reply says so: *The search paused before the answer
   was finished. Send "continue" for the rest.*
 - **Stop** keeps what the bot had thought, searched and found so far, above the *Stopped* tag.
@@ -499,9 +501,9 @@ and the choice is saved on this PC.
 
 A bot can open web pages and read them. A search finds pages and this opens them: the bot writes a `read_page`
 block, Aether opens the page, and the bot goes on with the page's words. It can follow a link on the page, read
-the next part of a long page, or try another source when a page fails, and then answer with a short summary
-and a table that links to each source. Every page it opened shows in the thread as a chip with the name of the
-site, and the chip is a link to that page.
+the next part of a long page, send the search or filter form a page has, or try another source when a page fails,
+and then answer with a short summary and a table that links to each source. Every page it opened shows in the
+thread as a chip with the name of the site, and the chip is a link to that page.
 
 ![A chat where the bot opened three pages, shown as chips that link to them, and answered with a table of links](docs/web-pages.jpg)
 
@@ -529,6 +531,61 @@ the Search switch under the send bar.
   bot can look back at them in its next message. They go to Claude with the chat's later messages, until the chat
   is longer than the history limit (400,000 characters), when the oldest messages are left out.
 
+### Forms
+
+A page can have a search or a filter: a shop's *Search* box with *Most to pay* and *Sort by*, a library's catalogue
+search, a site's "find a store". The bot is shown each one it can use as a numbered form, with its fields listed
+under that part of the page:
+
+```text
+[form 1] It sends to https://shop.example/find
+  q (Search): words. Empty now.
+  max (Most to pay): a number. Empty now.
+  sort (Sort by): one of: name = Name (now), price = Price.
+  instock (Only in stock): a tick box, off now. Write yes to tick it or no to clear it.
+```
+
+To use it, the bot names the form and writes the fields it wants to set. A field it leaves out keeps the value the
+page gave it:
+
+```text
+<tool>
+read_page
+form: 1
+---
+q: red shoes
+max: 50
+sort: price
+instock: yes
+</tool>
+```
+
+Aether sends the form like a search typed into the site (the fields go in the address, in the page's order) and
+reads what comes back as a page, with its own links and forms. That page is a chip too.
+
+- **Only a search or a filter.** The form has to send with `GET` (a form that names no method does), to the same
+  site the page is on, with no password field. Any other form (one that posts, asks for a password, goes to another
+  site, or has no address Aether can open, such as one a script fills in) is still mentioned, as *(A form is here
+  that Aether cannot send: it sends with POST.)* with the reason in plain words, and it has no number, so it cannot
+  be used.
+- **Fields.** Words, numbers, dates (written like `2026-03-31`), one choice from a menu or a group of radio
+  buttons, several choices (a line for each, or separated by commas), and tick boxes (`yes` ticks one). A field
+  the page fills in by itself (a hidden one) is sent as the page has it and cannot be changed. A choice the form
+  does not have, a number that is not a number, a field the form does not have, or a field written twice is turned
+  down in plain words, and nothing is sent. A field name is not case-sensitive.
+- **Small on purpose.** What the bot writes in one field is at most 200 characters, and everything one form sends is
+  at most 1,500. A reply sends at most 12 forms (the same form sent again with the same words is not counted
+  twice) and numbers at most 60. A page keeps its first 8 forms, a form its first 24 fields, and a menu its first
+  40 choices; what is left out is said.
+- **The answer stays on the site.** If the site answers by sending the bot on to another site, Aether stops there
+  and says so, so a site cannot pass on what the form carried. Redirects inside the site are followed.
+- **Nothing of you goes along.** Only the fields the bot wrote, as in a search, with the same plain request as any
+  page: no cookie, no key, no referrer, and none of your messages. The bot is told to put only the words of the
+  search or the filter in a form, never anything private about you. Aether cannot tell whether a word it is
+  sent is private, so the chip shows where the form went, and the full address is under the pointer.
+- **A form number lasts one reply**, like a link number. In a later message the bot opens the page again and the
+  form is numbered again.
+
 ### Which pages open
 
 Aether keeps these rules itself. The bot cannot change them, and a page cannot talk it out of them.
@@ -542,8 +599,8 @@ Aether keeps these rules itself. The bot cannot change them, and a page cannot t
 - **Never this PC or its network.** Addresses like `127.0.0.1`, `10.x.x.x`, `192.168.x.x` and `169.254.x.x`,
   names like `localhost`, `*.local` or `*.internal`, names with no dot, and number forms that hide one of those
   are refused at the first address, at every redirect, and for every number a name looks up to.
-- **Plain pages only.** `http` and `https`, no user name in the address, no files, no logins, no forms. A
-  picture, a PDF or another download is not opened. A page is read up to 2 MB and 400,000 characters of text,
+- **Plain pages only.** `http` and `https`, no user name in the address, no files, no logins, and no form
+  except a plain search or filter (see [Forms](#forms)). A picture, a PDF or another download is not opened. A page is read up to 2 MB and 400,000 characters of text,
   and one fetch gets 30 seconds and five redirects.
 - **Nothing of you goes along.** The request carries a generic browser name (`Mozilla/5.0 (compatible;
   Aether/1.0.0)`, with the app's own version), no cookie and no key. A cookie a site sets is dropped when
@@ -564,12 +621,24 @@ be opened is a red chip that says *(failed)*, and the reason is in plain words u
 *That page was not found (error 404).* or *The site took too long to answer.* An address that was turned down
 because nobody showed it is a red chip too.
 
+A form that was sent is a chip that says `form` and then where it went, such as `read_page form shop.example/find?q=red+...`
+(cut to 40 characters), and it links to the page the answer came from. One that was turned down is red, with
+the reason under the pointer: *There is no form 3. Forms are numbered 1 to 2 on the pages you have read.* or *The
+site tried to send the answer to another site, so Aether stopped.*
+
 ### What it cannot do
 
-- It does not run scripts, log in, fill in a form, click a button or download a file. A site that needs any of
-  that gives the bot little to read, and the bot says so and gives you the steps for that part. Following a
-  link on a page is the only clicking it does.
+- It does not run scripts, log in, send anything with POST, click a button or download a file. A site that needs
+  any of that gives the bot little to read, and the bot says so and gives you the steps for that part. Following a
+  link and sending a plain search or filter form are the only clicking it does.
 - A model on this PC reads smaller parts. A teammate in a team chat cannot open pages (the lead can).
+- Forms are read as the page's HTML says. A field that sits outside its form or points at one with a `form=`
+  attribute, a button with its own `formaction`, a field a style sheet hides, and a `<legend>` are not read. A field
+  whose name has a colon or an equals sign in it cannot be set, because the bot writes `name: value`, and a menu with
+  more than 40 choices offers the first 40. A form that needs a script to work has nothing for Aether to send.
+- A page could tell the bot to put something it read earlier into a search box. The form goes only to the site the
+  page is on, what it carries is capped, the bot is told never to put anything private in one, and the chip shows
+  where it went, but Aether cannot tell which words are private.
 - The check for this PC's network looks a name up just before the page is opened. A site run by someone hostile
   could answer that check with a public number and the real request with a private one. That gap is open for
   plain `http` only: with `https` the private machine would have to show a certificate for the hostile site's name,
@@ -629,7 +698,7 @@ message. Each one shows as a chip in the thread.
 | `note` | Keeps a note for the bot: up to 30 notes of 200 characters, which the bot sees with every message. You can read and change them under **Memory** in the bot's editor | Bots can use tools |
 | `write_file`, `read_file`, `list_files` | Write, read and list files in the chat's folder | Let bots read and write files |
 | `run_tests` | Runs your test command on this PC and gives the bot the output | Let bots run your tests |
-| `read_page` | Opens a web page and gives the bot its words, with the links numbered. See [Reading web pages](#reading-web-pages) | Let bots open web pages |
+| `read_page` | Opens a web page and gives the bot its words, with the links numbered, or sends a plain search or filter form the page shows. See [Reading web pages](#reading-web-pages) | Let bots open web pages |
 
 - The **test command** and its time limit (5 to 600 seconds) are in the same tab. The command runs in the
   Windows command prompt, in the chat's folder. The tab says it plainly: *Only type a command you trust.*
@@ -874,7 +943,7 @@ Grok is xAI's assistant. This section compares Aether with the Grok bot in Teleg
 | Several bots with their own look and rules | No (one Grok bot; Telegram warns about fake ones) | One assistant | 15 icons, 12 ready-made companions, per-bot instructions, teams | Desktop app only; phone-width layout checked in a 420 px window, not on a phone | Bots are yours to shape |
 | Summaries of unread messages and PDFs or links | Reported (unverified) | Summaries inside Telegram | Not built | Missing | Not applicable |
 | Rewrite or restyle a message | Reported (unverified) | Rewrites in Telegram | Not built | Missing | Not applicable |
-| Web search with sources | Unverified | Unverified | Search switch with Searched chips and Sources, and bots that open the pages they find and read them as text | Pages open as text only: no scripts, logins or forms | Shows the sources it used, and each page it opened is a chip that links to it |
+| Web search with sources | Unverified | Unverified | Search switch with Searched chips and Sources, and bots that open the pages they find and read them as text | Pages open as text only: no scripts or logins, and only a plain search or filter form is sent | Shows the sources it used, and each page it opened is a chip that links to it |
 | Keeps notes or memory per bot | Unverified | Unverified | Memory manager: see, add, edit, delete | None known | You can see and edit every note |
 | Share a bot without keys | Unverified | Unverified | Export and import a bot file; keys, chats and notes never go in | None known | Keys stay on your PC |
 
@@ -892,10 +961,10 @@ A request for "the same perks as the Grok bot" came with a list of ten. Each is 
 |---|---|---|---|
 | 1 | A lead bot that splits a big job across teammates and puts the results together | Already had | Teams: the lead hands tasks to 1 to 4 teammates who work at the same time, reads their answers and sends weak ones back (up to twice, counted by the app), each team chat keeps its own history, and the project board shows the rounds and the files they wrote. Missing: no @mentions, and a team holds 5 bots (the list said 6) |
 | 2 | Buttons that offer the next step | Already had | The **Be proactive** switch: up to four next-step buttons under the newest reply |
-| 3 | Files, tests and an agent with a console | Partly | File tools in the chat's own folder, `run_tests`, the opt-in Console agent, and web pages a bot opens and reads as text (see [Reading web pages](#reading-web-pages)). Skipped: watching the screen, and browsing that needs scripts, logins or clicks |
+| 3 | Files, tests and an agent with a console | Partly | File tools in the chat's own folder, `run_tests`, the opt-in Console agent, and web pages a bot opens and reads as text, with the search and filter forms on them (see [Reading web pages](#reading-web-pages)). Skipped: watching the screen, and browsing that needs scripts, logins or clicks |
 | 4 | Memory and notes | Partly | The Memory manager, and per-bot notes that a restarted bot reads first. Skipped: facts shared between bots, browser sessions |
 | 5 | A library of skills | Partly | Skills in Settings, switched on per bot or per chat, the `/` menu and **Save as skill**. Skipped: connected apps (MCP) and teaching a skill by recording |
-| 6 | A vault and logged-in browser actions | Skipped | Aether reads public pages as text and follows their links, but it cannot log in, click or fill in a form, and a vault of logins would have nothing safe to be used for |
+| 6 | A vault and logged-in browser actions | Skipped | Aether reads public pages as text and follows their links, but it cannot log in or click, and it sends only a plain search or filter form on the same site, so a vault of logins would have nothing safe to be used for |
 | 7 | Tasks that run on a schedule | Built | Routines: every day at a time or every 15 to 1440 minutes, history, pause, **Run now**. Skipped: routines that start from an event (GitHub, email, a web hook) |
 | 8 | Voice | Partly | **Read aloud** and automatic reading. Skipped: voice input (the Windows web view has no speech recognition) |
 | 9 | Share a bot | Already had | Export a bot to a file and import it; keys, chats and notes never go in |

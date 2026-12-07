@@ -80,7 +80,10 @@ Markers in the last user message choose the behaviour:
                 plain text, a page with no words and three that the site refuses (403, 503, 429), all in one pass;
                 [web-found] searches (when the request carries the search tool) and the search finds the Docs and
                 Prices pages of the site, which the bot then opens, though nobody gave their addresses, and answers
-                with a table of links
+                with a table of links; [web-form] reads the shop page (/shop), sends its search form with four fields
+                written, then follows the one link the answer has; [web-form-refused] reads the shop page, then tries
+                the form that sends the answer to another site, a form number the page did not show, and a field the
+                form does not have
 The work, tool and web markers are read from the first message of a chat, not the last (see scripted_reply).
 "Plan a small app..." gets a sample build answer (the README picture). Anything else
 answers "You said: <text>." A key containing "reject" gets 401.
@@ -309,7 +312,8 @@ def _text_of(message):
 # stand-in site (tests/fake_web.py).
 SCRIPTED = re.compile(
     r"\[(work-\d+|work-idle|work-tool|tool-(?:notify|remind|files|tests|note|off)"
-    r"|web-(?:read|follow|table|secret|leak|another|redirect|pdf|loop|away|packed|big|hold|later|two|kinds|found))\]")
+    r"|web-(?:read|follow|table|secret|leak|another|redirect|pdf|loop|away|packed|big|hold|later|two|kinds|found"
+    r"|form-refused|form))\]")
 SITE = re.compile(r"http://127\.0\.0\.1:\d+")
 LINK_LINE = re.compile(r"^\[(\d+)\] (\S+)$", re.M)
 
@@ -400,6 +404,25 @@ def web_reply(kind, p, messages):
         return ("Here is what I found.\n\n| Page | What it says |\n| --- | --- |\n"
                 "| [Docs](%s/docs) | DOCS-MARKER-7 |\n| [Prices](%s/prices) | Basic costs 5 dollars. Pro costs 12 dollars. |"
                 % (site, site))
+    if kind == "form":
+        if p == 1:
+            return "Opening the shop.\n" + _read_page(site + "/shop")
+        if p == 2:
+            return ("Sending the search.\n<tool>\nread_page\nform: 1\n---\nq: red shoes\nmax: 50\nsort: price\n"
+                    "instock: yes\n</tool>")
+        if p == 3:
+            return "Following the best match.\n<tool>\nread_page\nlink: %d\n</tool>" % _link_number(messages, "/prices")
+        return "The best match costs 5 dollars. FIND-MARKER-4."
+    if kind == "form-refused":
+        if p == 1:
+            return "Opening the shop.\n" + _read_page(site + "/shop")
+        if p == 2:
+            return "Trying the other shop.\n<tool>\nread_page\nform: 2\n---\nq: other shop\n</tool>"
+        if p == 3:
+            return "Trying a form the page did not show.\n<tool>\nread_page\nform: 3\n</tool>"
+        if p == 4:
+            return "Trying a field the form does not have.\n<tool>\nread_page\nform: 1\n---\ncolour: red\n</tool>"
+        return "None of those worked."
     if kind == "kinds":
         if p == 1:
             return "Opening five pages.\n" + "\n".join(

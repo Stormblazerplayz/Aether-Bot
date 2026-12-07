@@ -55,7 +55,8 @@ const char kNoSearch[] =
 // but a page the person wrote or a link a page listed can still be read.
 const char kNoSearchPages[] =
     "Web work: this reply has no web search. You are a model on this PC and cannot look anything up on your own. You "
-    "can open a page with read_page, but only an address the person wrote or a link a page you read listed. When an "
+    "can open a page with read_page, but only an address the person wrote or a link a page you read listed. You can "
+    "also send a search or filter form such a page showed, as [form N]. When an "
     "answer depends on news, prices, dates, versions or a link, and no page you read says it, say that you cannot "
     "check it and answer from what you know, with how sure you are. Never write a link, a quote or a number you are "
     "not sure of.";

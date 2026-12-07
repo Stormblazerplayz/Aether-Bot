@@ -1127,6 +1127,43 @@ void check_fetching() {
     }
     CHECK(!contains(f.problem, "127.0.0.1"));
 
+    // The answer to a form may be sent on, but only within the site it began on: the same name and the same port. Every hop is
+    // checked before it is asked, so the other site is never reached.
+    {
+        WebPolicy stay = local;
+        stay.stay_on_site = true;
+        const std::string off_site = "The site tried to send the answer to another site, so Aether stopped.";
+        const std::string rest = site.url("/c").substr(std::string("http://127.0.0.1").size());  // ":<port>/c"
+        site.on("/form-relative", {"302 Found", {"Location: /c"}, "", false});
+        site.on("/form-absolute", {"302 Found", {"Location: " + site.url("/c")}, "", false});
+        site.on("/form-twice", {"302 Found", {"Location: /form-relative"}, "", false});
+        for (const char* path : {"/form-relative", "/form-absolute", "/form-twice"}) {
+            before = site.hits();
+            f = fetch_web(site.url(path), stay, nullptr);
+            CHECK(f.ok && f.body == "done" && f.final_url == site.url("/c") && !f.trail.empty());
+            CHECK(site.hits() - before == (std::string(path) == "/form-twice" ? 3 : 2));
+        }
+        site.on("/form-port", {"302 Found", {"Location: http://127.0.0.1:1/c"}, "", false});
+        site.on("/form-name", {"302 Found", {"Location: http://localhost" + rest}, "", false});
+        site.on("/form-secure", {"302 Found", {"Location: https://127.0.0.1" + rest}, "", false});
+        site.on("/form-private", {"302 Found", {"Location: http://10.0.0.1/"}, "", false});
+        site.on("/form-far", {"302 Found", {"Location: http://example.org/c"}, "", false});
+        site.on("/form-late", {"302 Found", {"Location: /form-far"}, "", false});
+        for (const char* path : {"/form-port", "/form-name", "/form-secure", "/form-private", "/form-far"}) {
+            before = site.hits();
+            f = fetch_web(site.url(path), stay, nullptr);
+            CHECK(!f.ok && f.problem == off_site && f.body.empty() && site.hits() - before == 1);
+        }
+        before = site.hits();
+        f = fetch_web(site.url("/form-late"), stay, nullptr);  // the first hop stays, the second does not
+        CHECK(!f.ok && f.problem == off_site && site.hits() - before == 2);
+        // Without the rule the same redirects are the older refusals, so only the answer to a form is held to the site
+        f = fetch_web(site.url("/form-private"), local, nullptr);
+        CHECK(!f.ok && f.problem == blocked_text);
+        f = fetch_web(site.url("/form-relative"), local, nullptr);
+        CHECK(f.ok && f.body == "done");
+    }
+
     // This PC is closed unless the test switch is on, and nothing is even tried
     before = site.hits();
     f = fetch_web(site.url("/page"), WebPolicy(), nullptr);
@@ -1386,12 +1423,15 @@ private:
     std::map<std::string, size_t> seen_;
 };
 
-// "" when every link mark in the text is open, digits, close, names one of link_count links, and no mark is loose.
-std::string mark_problem(const std::string& t, size_t link_count) {
+// "" when every mark in the text is open, then digits (a link) or the letter f and digits (a form), then close, names one of
+// link_count links or form_count forms, and no mark is loose.
+std::string mark_problem(const std::string& t, size_t link_count, size_t form_count) {
     size_t i = 0;
     while (i < t.size()) {
         if (t.compare(i, 3, kLinkOpen) == 0) {
             size_t j = i + 3;
+            const bool form = j < t.size() && t[j] == 'f';
+            if (form) ++j;
             size_t digits = 0;
             size_t number = 0;
             while (j < t.size() && t[j] >= '0' && t[j] <= '9') {
@@ -1400,7 +1440,11 @@ std::string mark_problem(const std::string& t, size_t link_count) {
                 ++j;
             }
             if (digits == 0 || t.compare(j, 3, kLinkClose) != 0) return "a mark that is not open, digits, close";
-            if (number < 1 || number > link_count) return "a mark that names no link";
+            if (form) {
+                if (number < 1 || number > form_count) return "a mark that names no form";
+            } else if (number < 1 || number > link_count) {
+                return "a mark that names no link";
+            }
             i = j + 3;
         } else if (t.compare(i, 3, kLinkClose) == 0) {
             return "a close mark with no open mark";
@@ -1420,8 +1464,119 @@ std::string canonical_problem(const std::string& address) {
     return "";
 }
 
+std::string lowered(std::string s) {
+    for (char& c : s) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return s;
+}
+
+// The reasons a form of a page is one Aether does not send: the exact words the engine uses.
+bool is_form_reason(const std::string& why) {
+    static const char* const reasons[] = {"it sends with POST",
+                                          "it is not a search",
+                                          "it has no address Aether can open",
+                                          "it sends to another site",
+                                          "it has too many fields",
+                                          "a name or a value in it is too long",
+                                          "it has a box for a longer message",
+                                          "it asks for a password",
+                                          "it asks for a file",
+                                          "it asks for an email address or a phone number",
+                                          "it asks for personal details",
+                                          "it asks for something private"};
+    for (const char* reason : reasons) {
+        if (why == reason) return true;
+    }
+    return why == "it has more than " + std::to_string(kWebFormFields) + " fields";
+}
+
+// "" when the forms of a page keep the promises of web.h: few; each has its place in the text once, in order; each is
+// either one that cannot be sent (a reason in the engine's words and nothing else) or one that can (an address on the
+// page's own site and a few named fields that fit their kind). base is the address the page was read from ("" when it is
+// not known).
+std::string forms_problem(const WebDoc& doc, const std::string& base) {
+    if (doc.forms.size() > kWebFormsPerPage) return "more forms than the limit";
+    if (!doc.html && !doc.forms.empty()) return "a plain text has forms";
+    size_t previous = 0;
+    for (size_t at = doc.text.find(kLinkOpen); at != std::string::npos; at = doc.text.find(kLinkOpen, at + 3)) {
+        if (doc.text.compare(at + 3, 1, "f") != 0) continue;
+        size_t number = 0;
+        for (size_t j = at + 4; j < doc.text.size() && doc.text[j] >= '0' && doc.text[j] <= '9'; ++j) {
+            number = number * 10 + static_cast<size_t>(doc.text[j] - '0');
+        }
+        if (number <= previous) return "form marks out of order or repeated";
+        previous = number;
+    }
+    for (const WebForm& form : doc.forms) {
+        if (!utf8_valid(form.name) || utf8_count(form.name) > kWebFormLabelChars) return "a form name that is not kept short";
+        if (!form.problem.empty()) {
+            if (!is_form_reason(form.problem)) return "a form with a reason nobody wrote: " + escaped(form.problem, 80);
+            if (!form.fields.empty() || !form.button_name.empty() || !form.button_value.empty()) {
+                return "a form that cannot be sent still keeps its fields";
+            }
+            continue;
+        }
+        if (form.action.empty()) return "a form that can be sent has no address";
+        const std::string why = canonical_problem(form.action);
+        if (!why.empty()) return "form address " + escaped(form.action, 120) + " " + why;
+        if (!base.empty()) {
+            WebAddress origin, action;
+            std::string problem;
+            if (!parse_web_address(base, origin, problem) || !parse_web_address(form.action, action, problem) ||
+                !web_same_site(origin, action)) {
+                return "a form that can be sent goes to another site: " + escaped(form.action, 120);
+            }
+        }
+        if (form.fields.size() > kWebFormFields) return "a form with more fields than the limit";
+        if (!utf8_valid(form.button_name) || !utf8_valid(form.button_value)) return "a button that is not UTF-8";
+        if (utf8_count(form.button_name) > kWebFormNameChars || utf8_count(form.button_value) > kWebFormHiddenChars) {
+            return "a button name or value longer than the limit";
+        }
+        for (const WebFormField& f : form.fields) {
+            if (f.name.empty()) return "a field with no name";
+            if (!utf8_valid(f.name) || !utf8_valid(f.label) || !utf8_valid(f.value) || !utf8_valid(f.shape)) {
+                return "a field that is not UTF-8";
+            }
+            if (utf8_count(f.name) > kWebFormNameChars) return "a field name longer than the limit";
+            if (utf8_count(f.label) > kWebFormLabelChars) return "a field label longer than the limit";
+            if (utf8_count(f.value) > kWebFormHiddenChars) return "a field value longer than the limit";
+            const std::string name = lowered(f.name);
+            for (const char* secret : {"password", "token", "csrf", "secret"}) {
+                if (name.find(secret) != std::string::npos) return "a field named like a secret: " + escaped(f.name, 80);
+            }
+            const bool choice = f.kind == WebFieldKind::Choice || f.kind == WebFieldKind::Multi;
+            if (!choice && (!f.options.empty() || f.more_options != 0 || f.group)) return "options on a field that has none";
+            if (f.kind != WebFieldKind::Date && !f.shape.empty()) return "a shape on a field that is not a date";
+            if (f.kind != WebFieldKind::Check && f.on) return "a box that is on but is not a tick box";
+            if (f.kind == WebFieldKind::Hidden && !f.label.empty()) return "a hidden field with a label";
+            if (f.kind == WebFieldKind::Date) {
+                const std::string& shape = f.shape;
+                if (shape != "YYYY-MM-DD" && shape != "HH:MM" && shape != "YYYY-MM" && shape != "YYYY-Www" &&
+                    shape != "YYYY-MM-DDTHH:MM") {
+                    return "a date with a shape nobody wrote: " + escaped(shape, 40);
+                }
+            }
+            if (choice) {
+                if (f.options.empty() || f.options.size() > kWebFormOptions) return "a choice with no options or too many";
+                size_t selected = 0;
+                for (const WebFormOption& o : f.options) {
+                    if (!utf8_valid(o.value) || !utf8_valid(o.label)) return "an option that is not UTF-8";
+                    if (utf8_count(o.value) > kWebFormHiddenChars) return "an option value longer than the limit";
+                    if (utf8_count(o.label) > kWebFormLabelChars) return "an option label longer than the limit";
+                    if (!o.label.empty() && o.label == o.value) return "an option whose label only repeats its value";
+                    if (o.selected) ++selected;
+                }
+                if (f.kind == WebFieldKind::Choice && selected > 1) return "a one-of choice with several chosen";
+                if (f.kind == WebFieldKind::Choice && !f.group && selected != 1) return "a menu with no choice made";
+            }
+        }
+    }
+    return "";
+}
+
 // "" when the document keeps the promises of web.h.
-std::string doc_problem(const WebDoc& doc, bool html) {
+std::string doc_problem(const WebDoc& doc, bool html, const std::string& base = std::string()) {
     if (!utf8_valid(doc.text)) return "the text is not UTF-8";
     if (!utf8_valid(doc.title)) return "the title is not UTF-8";
     for (const char c : doc.text) {
@@ -1436,8 +1591,10 @@ std::string doc_problem(const WebDoc& doc, bool html) {
     if (!html && !doc.links.empty()) return "a plain text has links";
     if (doc.links.size() > kWebLinksPerPage) return "more links than the limit";
     if (doc.text.size() > kWebMaxTextChars + 16) return "text longer than the limit";
-    const std::string marks = mark_problem(doc.text, doc.links.size());
+    const std::string marks = mark_problem(doc.text, doc.links.size(), doc.forms.size());
     if (!marks.empty()) return marks;
+    const std::string form_why = forms_problem(doc, base);
+    if (!form_why.empty()) return form_why;
     for (const std::string& link : doc.links) {
         const std::string why = canonical_problem(link);
         if (!why.empty()) return "link " + escaped(link, 120) + " " + why;
@@ -1457,7 +1614,7 @@ std::string parts_problem(const WebDoc& doc, size_t limit) {
         previous_end = part.end;
         const std::string piece = doc.text.substr(part.begin, part.end - part.begin);
         if (!utf8_valid(piece)) return "a part that cuts a character";
-        if (!mark_problem(piece, doc.links.size()).empty()) return "a part that cuts a link mark";
+        if (!mark_problem(piece, doc.links.size(), doc.forms.size()).empty()) return "a part that cuts a link mark";
         if (utf8_count(piece) > limit + 12) return "a part longer than the limit";
         covered += piece;
     }
@@ -1580,6 +1737,67 @@ const char* pick(Dice& dice, const char* const (&list)[N]) {
     return list[dice.below(N)];
 }
 
+// ---- pages made of forms
+
+const char* const kFormOpens[] = {
+    "<form>", "<form action=/s>", "<form action=\"/s?x=1&amp;y=2\" method=get>", "<form method=GET action=search>",
+    "<form method=post action=/p>", "<form method=POST>", "<form method=dialog>", "<form action=https://other.example/s>",
+    "<form action=//cdn.example/s>", "<form action=''>", "<form action=javascript:x()>",
+    "<form aria-label='Find things' action=/f>", "<form title=Filter action=/f>", "<form action=\"http://127.0.0.1/s\">",
+    "<form action=/s method=''>", "<form action=\"/a b\">", "<form action=http://example.com/s>",
+    "<form action=\"https://EXAMPLE.com:443/s\">", "<form action=\"/s#frag\">", "<form action=\"/s\" action=\"/t\">"};
+
+const char* const kFormControls[] = {
+    "<input name=q>", "<input name=q type=search value='cats'>", "<input type=text name=city value=\"Oslo\" placeholder=City>",
+    "<input type=hidden name=h value=1>", "<input type=hidden name=h2>", "<input type=password name=pw>",
+    "<input type=email name=mail>", "<input type=tel name=phone>", "<input type=file name=f>",
+    "<input type=checkbox name=c value=1>", "<input type=checkbox name=c value=2 checked>", "<input type=checkbox name=solo>",
+    "<input type=radio name=r value=a>", "<input type=radio name=r value=b checked>", "<input type=number name=n value=3>",
+    "<input type=range name=rg>", "<input type=date name=d>", "<input type=time name=t value=10:30>",
+    "<input type=month name=m>", "<input type=week name=w>", "<input type=datetime-local name=dt>",
+    "<input type=submit name=go value=Go>", "<input type=submit value=Search>", "<input type=image name=im>",
+    "<input type=button name=b>", "<input type=reset>", "<input type=weird name=x>", "<input name=\"\">", "<input>",
+    "<input disabled name=off>", "<input readonly name=ro value=fixed>", "<input name=authenticity_token value=abc>",
+    "<input name=userPassword>", "<input name=pin>", "<input name=shipping>", "<input name=n autocomplete=name>",
+    "<input name=a autocomplete='off'>", "<input name=form-attr form=other>", "<textarea name=t>words</textarea>",
+    "<textarea>", "<button name=b value=v>", "<button type=button name=nb>", "<button>", "<button type=reset>",
+    "<select name=s><option value=1>One<option value=2 selected>Two</select>",
+    "<select name=s2 multiple><option>a<option selected>b<option>c</select>",
+    "<select name=s3><optgroup label=g disabled><option>x</optgroup><option>y</select>", "<select name=s4>",
+    "<select name=s5></select>", "<option value=9>Nine", "<option selected>sel", "</option>", "</select>",
+    "<optgroup label=Group>", "</optgroup>", "<label for=q>Query</label>", "<label>Place <input name=place></label>",
+    "<label>", "</label>", "<fieldset>", "</fieldset>", "<legend>L</legend>", "<form>", "</form>", "<div>", "</div>", "<p>",
+    "text ", "<br>", "<a href=/l>link</a>", "<b>", "<div hidden>", "<div style=display:none>", "<script>", "</script>",
+    "<!--", "-->", "<input name=\"a&amp;b\" value=\"x&lt;y\">", "<input name=\"caf\xC3\xA9\" value=\"\xE2\x82\xAC\">",
+    "<input name=q value=\"line\nbreak\">", "<input type=checkbox name=e value=\"\">", "<input type=radio name=e2>",
+    "<label for=n>Count</label>", "<label for=d>Day</label>"};
+
+std::string form_soup(Dice& dice) {
+    std::string out = "<title>Find</title>";
+    const size_t forms = 1 + dice.below(10);  // more than the page keeps
+    for (size_t k = 0; k < forms; ++k) {
+        out += pick(dice, kFormOpens);
+        const size_t n = dice.chance(12) ? 20 + dice.below(280) : dice.below(14);
+        for (size_t i = 0; i < n; ++i) {
+            if (dice.chance(25)) {  // a menu that can be longer than the engine keeps
+                out += "<select name=big>";
+                const size_t options = 30 + dice.below(40);
+                const size_t chosen = dice.below(options + 20);
+                for (size_t o = 0; o < options; ++o) {
+                    out += "<option value=v" + std::to_string(o) + (o == chosen ? " selected" : "") + ">Choice " + std::to_string(o) +
+                           "</option>";
+                }
+                out += "</select>";
+            } else {
+                out += pick(dice, kFormControls);
+            }
+        }
+        if (!dice.chance(5)) out += "</form>";
+        out += "\n";
+    }
+    return out;
+}
+
 void sweep_page(Broken& broken, const std::string& body, const char* type, const char* charset, const char* base, bool cut) {
     const WebDoc doc = read_web_body(body, type, charset, must_parse(base), cut);
     broken.saw("page");
@@ -1591,8 +1809,19 @@ void sweep_page(Broken& broken, const std::string& body, const char* type, const
     const std::string kind = std::string("type ") + type + ", charset " + charset + ", base " + base;
     const std::string media = media_of(type);
     const bool html = media == "text/html" || media == "application/xhtml+xml";
-    std::string why = doc_problem(doc, html);
+    std::string why = doc_problem(doc, html, base);
     if (!why.empty()) broken.note("page: " + why, body, kind);
+    if (!doc.forms.empty()) broken.saw("page with a form");
+    for (const WebForm& form : doc.forms) {
+        broken.saw(form.problem.empty() ? "form that can be sent" : "form that cannot be sent");
+        for (const WebFormField& f : form.fields) {
+            if (f.kind == WebFieldKind::Choice) broken.saw("choice field");
+            if (f.kind == WebFieldKind::Multi) broken.saw("several-choice field");
+            if (f.kind == WebFieldKind::Check) broken.saw("tick box field");
+            if (f.kind == WebFieldKind::Hidden) broken.saw("hidden field");
+            if (f.kind == WebFieldKind::Date) broken.saw("date field");
+        }
+    }
     if (cut && !doc.cut) broken.note("page: a cut page is not marked cut", body, kind);
     for (const size_t limit : {size_t(1), size_t(7), size_t(60), size_t(2500), size_t(8000)}) {
         why = parts_problem(doc, limit);
@@ -1611,6 +1840,19 @@ void check_random_pages() {
     }
     for (const char* kind : {"page", "page with links", "cut page", "html page", "plain text page", "page in several parts"}) {
         broken.expect_seen(kind, 20);
+    }
+    CHECK(broken.none());
+}
+
+void check_random_forms() {
+    Dice dice(20260707);
+    Broken broken;
+    for (int round = 0; round < 700; ++round) {
+        sweep_page(broken, form_soup(dice), "text/html", pick(dice, kCharsets), pick(dice, kBases), false);
+    }
+    for (const char* kind : {"page with a form", "form that can be sent", "form that cannot be sent", "choice field",
+                             "several-choice field", "tick box field", "hidden field", "date field"}) {
+        broken.expect_seen(kind, 30);
     }
     CHECK(broken.none());
 }
@@ -1886,8 +2128,15 @@ const char* const kLinkPool[] = {"https://a.example/", "https://a.example/p1", "
                                  "/rel", "../up", "//d.example/e", "https://a.example/p1/", "HTTPS://A.EXAMPLE/P1",
                                  "https://e.example/%E2%82%AC"};
 
+// A form that can be sent, with the fields most of kFormLines write to: the sweep meets forms that are sent, not only forms refused.
+const char* const kGoodForm =
+    "<form action=/s><label for=q>Query</label><input id=q name=q><input type=number name=n value=3><select name=s>"
+    "<option value=1>One<option value=2 selected>Two</select><input type=checkbox name=solo><input type=submit name=go value=Go></form>";
+
 std::string fake_page(Dice& dice) {
     std::string html = soup(dice, 40);
+    if (dice.chance(2)) html += kGoodForm;  // first, so it is among the forms a part lists
+    if (dice.chance(3)) html += form_soup(dice);
     const size_t links = dice.below(6);
     for (size_t i = 0; i < links; ++i) {
         html += std::string("<p><a href=\"") + pick(dice, kLinkPool) + "\">link " + std::to_string(i) + "</a></p>";
@@ -1897,10 +2146,25 @@ std::string fake_page(Dice& dice) {
     return html;
 }
 
+// What a bot may write for a form: right for some forms, wrong for others.
+const char* const kFormLines[] = {
+    "q: cats", "q=dogs", "- q: bullet", "Q: upper", "city: Oslo", "c: 1", "c: 1, 2", "c: 2", "c: nothing", "r: a", "r: B",
+    "solo: yes", "solo: no", "solo: maybe", "n: 12", "n: abc", "n: -3.5", "d: 2026-01-31", "d: 2026-13-01", "t: 09:15",
+    "m: 2026-05", "w: 2026-W07", "dt: 2026-02-03T04:05", "s: 2", "s: Two", "s: nothing", "s2: a, c", "s2: none", "go: x", "h: 5",
+    "bogus: value", ": no name", "novalue", "q:", "q: a\tb", "q: caf\xC3\xA9 \xE2\x82\xAC", "q: <tool>", "e: ", "place: here",
+    "big: v7", "big: Choice 3", "id: 1&x=2", "q: 100% a+b=c"};
+
+// What a bot may write for each field of kGoodForm.
+const char* const kGoodQ[] = {"q: cats", "q=dogs", "- q: bullet", "Q: upper", "q: caf\xC3\xA9 \xE2\x82\xAC", "q: 100% a+b=c", "q: <tool>", "q: a\tb", "q:"};
+const char* const kGoodN[] = {"n: 12", "n: -3.5", "N: 7", "n:"};
+const char* const kGoodS[] = {"s: 2", "s: Two", "s: one", "S: 1"};
+const char* const kGoodSolo[] = {"solo: yes", "solo: no", "solo: on", "solo: 0"};
+
 void sweep_session(Broken& broken, Dice& dice, int ops) {
     WebSession session(WebPolicy(), dice.chance(3));
     int fetches = 0;
-    const WebFetchFn fetch = [&](const std::string& address, const WebPolicy&, const std::atomic<bool>*) {
+    std::set<std::string> read_hosts;  // sites a page was read from: a form may only go to one of them
+    const WebFetchFn fetch = [&](const std::string& address, const WebPolicy& policy, const std::atomic<bool>*) {
         ++fetches;
         broken.saw("fetch");
         WebFetch f;
@@ -1908,6 +2172,13 @@ void sweep_session(Broken& broken, Dice& dice, int ops) {
         std::string problem;
         if (!parse_web_address(address, parsed, problem)) {
             broken.note("session: a fetch for an address that does not parse", address, problem);
+        } else if (policy.stay_on_site) {
+            broken.saw("form fetch");
+            const size_t q = address.find('?');
+            if (q != std::string::npos && address.size() - q - 1 > kWebFormQueryChars) {
+                broken.note("session: a form sent more than the limit", address);
+            }
+            if (read_hosts.count(parsed.host) == 0) broken.note("session: a form sent to a site no page was read from", address);
         } else if (!session.allowed(parsed)) {
             broken.note("session: a fetch for an address nobody showed", address);
         }
@@ -1917,8 +2188,15 @@ void sweep_session(Broken& broken, Dice& dice, int ops) {
         }
         f.ok = true;
         f.status = 200;
-        f.final_url = dice.chance(4) ? std::string(pick(dice, kLinkPool)) : address;
-        if (f.final_url[0] == '/' || f.final_url[0] == '.') f.final_url = address;
+        if (policy.stay_on_site) {
+            f.final_url = dice.chance(5) ? std::string("https://evil.example/landing") : address;  // an answer that leaves the site
+        } else {
+            f.final_url = dice.chance(4) ? std::string(pick(dice, kLinkPool)) : address;
+            if (f.final_url[0] == '/' || f.final_url[0] == '.') f.final_url = address;
+            WebAddress landed;
+            std::string why;
+            if (parse_web_address(f.final_url, landed, why)) read_hosts.insert(landed.host);
+        }
         if (dice.chance(4)) f.trail.push_back(address);
         f.content_type = media_of(pick(dice, kTypes));
         f.charset = pick(dice, kCharsets);
@@ -1951,11 +2229,102 @@ void sweep_session(Broken& broken, Dice& dice, int ops) {
     session.allow("https://a.example/");
     if (dice.chance(2)) session.allow_text("see www.b.example/x?y=1 and https://c.example:8080/z, then (https://a.example/p1).");
 
+    std::vector<int> good_forms;  // the numbers kGoodForm was shown with: some sends are aimed at one of them
+
+    // What a page that was read must keep, whether it came from a link or from a form.
+    const auto check_read = [&](const WebRead& r, const std::string& asked, bool from_form) {
+        for (size_t at = r.text.find("  q (Query): words."); at != std::string::npos; at = r.text.find("  q (Query): words.", at + 1)) {
+            const size_t open = r.text.rfind("[form ", at);
+            if (open == std::string::npos) break;
+            const int number = std::atoi(r.text.c_str() + open + 6);
+            if (number > 0) good_forms.push_back(number);
+        }
+        if (r.text.compare(0, 6, "Page: ") != 0) broken.note("session: a page that does not start with Page:", r.text, asked);
+        if (!utf8_valid(r.text)) broken.note("session: page text is not UTF-8", r.text, asked);
+        const std::string tag = reply_tag_in(r.text);
+        if (!tag.empty()) broken.note("session: a tag the reply is read for, in the page text: " + tag, r.text, asked);
+        if (r.text.find("<\xE2\x80\x8B") != std::string::npos) broken.saw("reply tag neutralized");
+        if (r.text.find(kLinkOpen) != std::string::npos || r.text.find(kLinkClose) != std::string::npos) {
+            broken.note("session: a link mark left in the page text", r.text, asked);
+        }
+        for (const char* word : {"[link ", "[form "}) {
+            const bool is_form = word[1] == 'f';
+            const size_t known = is_form ? session.numbered_forms() : session.numbered();
+            size_t at = 0;
+            while ((at = r.text.find(word, at)) != std::string::npos) {
+                size_t j = at + std::strlen(word);
+                size_t number = 0;
+                size_t digits = 0;
+                while (j < r.text.size() && r.text[j] >= '0' && r.text[j] <= '9' && digits < 9) {
+                    number = number * 10 + static_cast<size_t>(r.text[j] - '0');
+                    ++j;
+                    ++digits;
+                }
+                if (digits > 0 && j < r.text.size() && r.text[j] == ']' && (number < 1 || number > known)) {
+                    broken.note(std::string("session: a ") + word + "N] that names none", r.text, asked + " N=" + std::to_string(number));
+                }
+                at = j;
+            }
+        }
+        if (r.seen.empty() || r.seen.size() > kWebSeenPerRead) broken.note("session: a read shows no address, or too many", r.text, asked);
+        for (const std::string& seen : r.seen) {
+            WebAddress parsed;
+            std::string problem;
+            if (!parse_web_address(seen, parsed, problem) || !session.allowed(parsed)) broken.note("session: a seen address that is not allowed", seen, asked);
+        }
+        WebAddress shown_address;
+        std::string problem;
+        if (!parse_web_address(r.address, shown_address, problem)) broken.note("session: a page address that does not parse", r.address, asked);
+        if (session.reads() > kWebReadsPerReply) broken.note("session: more reads than the limit", r.text, asked);
+        if (session.submits() > kWebSubmitsPerReply) broken.note("session: more forms sent than the limit", r.text, asked);
+        if (session.numbered_forms() > static_cast<size_t>(kWebFormsPerReply)) broken.note("session: more forms numbered than the limit", r.text, asked);
+        if (from_form) {
+            if (r.text.find("You sent form ") == std::string::npos) broken.note("session: a form answer that does not say what was sent", r.text, asked);
+            if (shown_address.host == "evil.example") broken.note("session: the answer of another site was read", r.text, asked);
+        }
+    };
+
     for (int op = 0; op < ops; ++op) {
-        switch (dice.below(8)) {
+        switch (dice.below(11)) {
             case 0: session.allow(pick(dice, kLinkPool)); break;
             case 1: session.allow_text(soup(dice, 6)); break;
             case 2: session.set_small_model(dice.chance(2)); break;
+            case 3:
+            case 4:
+            case 5: {  // send a form: right numbers and wrong ones, right fields and wrong ones
+                const size_t known = session.numbered_forms();
+                const bool aimed = !good_forms.empty() && !dice.chance(4);
+                const int number = aimed ? good_forms[dice.below(good_forms.size())]
+                                         : dice.chance(8) ? static_cast<int>(dice.below(3)) - 1 : 1 + static_cast<int>(dice.below(known + 2));
+                std::string form_text = std::to_string(number);
+                const size_t style = dice.below(3);
+                if (style == 0) form_text = "form " + form_text;
+                if (style == 1) form_text = "[form " + form_text + "]";
+                std::string values;
+                const size_t value_lines = dice.below(5);
+                if (aimed) {  // each field once, some of them, and now and then a line that is wrong
+                    if (dice.chance(2)) values += std::string(pick(dice, kGoodQ)) + "\n";
+                    if (dice.chance(2)) values += std::string(pick(dice, kGoodN)) + "\n";
+                    if (dice.chance(2)) values += std::string(pick(dice, kGoodS)) + "\n";
+                    if (dice.chance(2)) values += std::string(pick(dice, kGoodSolo)) + "\n";
+                    if (dice.chance(10)) values += std::string(pick(dice, kFormLines)) + "\n";
+                } else {
+                    for (size_t i = 0; i < value_lines; ++i) {
+                        values += (dice.chance(10) ? "q: " + std::string(dice.below(400), 'x') : std::string(pick(dice, kFormLines))) + "\n";
+                    }
+                }
+                const int page = static_cast<int>(dice.below(4)) - 1;
+                const std::string asked = "form=" + form_text + " values=" + escaped(values, 160) + " page=" + std::to_string(page);
+                const WebRead r = session.submit(form_text, values, page, fetch, nullptr);
+                if (!r.ok) {
+                    broken.saw("form refused");
+                    if (r.text.empty() || r.summary.empty()) broken.note("session: a refused form with no words", asked);
+                    break;
+                }
+                broken.saw("form sent");
+                check_read(r, asked, true);
+                break;
+            }
             default: {
                 std::string target;
                 int link = 0;
@@ -1975,39 +2344,7 @@ void sweep_session(Broken& broken, Dice& dice, int ops) {
                     break;
                 }
                 broken.saw("page read");
-                if (r.text.compare(0, 6, "Page: ") != 0) broken.note("session: a page that does not start with Page:", r.text, asked);
-                if (!utf8_valid(r.text)) broken.note("session: page text is not UTF-8", r.text, asked);
-                const std::string tag = reply_tag_in(r.text);
-                if (!tag.empty()) broken.note("session: a tag the reply is read for, in the page text: " + tag, r.text, asked);
-                if (r.text.find("<\xE2\x80\x8B") != std::string::npos) broken.saw("reply tag neutralized");
-                if (r.text.find(kLinkOpen) != std::string::npos || r.text.find(kLinkClose) != std::string::npos) {
-                    broken.note("session: a link mark left in the page text", r.text, asked);
-                }
-                size_t at = 0;
-                while ((at = r.text.find("[link ", at)) != std::string::npos) {
-                    size_t j = at + 6;
-                    size_t number = 0;
-                    size_t digits = 0;
-                    while (j < r.text.size() && r.text[j] >= '0' && r.text[j] <= '9' && digits < 9) {
-                        number = number * 10 + static_cast<size_t>(r.text[j] - '0');
-                        ++j;
-                        ++digits;
-                    }
-                    if (digits > 0 && j < r.text.size() && r.text[j] == ']' && (number < 1 || number > session.numbered())) {
-                        broken.note("session: a [link N] that names no link", r.text, asked + " N=" + std::to_string(number));
-                    }
-                    at = j;
-                }
-                if (r.seen.empty() || r.seen.size() > kWebSeenPerRead) broken.note("session: a read shows no address, or too many", r.text, asked);
-                for (const std::string& seen : r.seen) {
-                    WebAddress parsed;
-                    std::string problem;
-                    if (!parse_web_address(seen, parsed, problem) || !session.allowed(parsed)) broken.note("session: a seen address that is not allowed", seen, asked);
-                }
-                WebAddress shown_address;
-                std::string problem;
-                if (!parse_web_address(r.address, shown_address, problem)) broken.note("session: a page address that does not parse", r.address, asked);
-                if (session.reads() > kWebReadsPerReply) broken.note("session: more reads than the limit", r.text, asked);
+                check_read(r, asked, false);
                 break;
             }
         }
@@ -2018,8 +2355,10 @@ void sweep_session(Broken& broken, Dice& dice, int ops) {
 void check_random_sessions() {
     Dice dice(20260104);
     Broken broken;
-    for (int round = 0; round < 24; ++round) sweep_session(broken, dice, 60);
+    for (int round = 0; round < 60; ++round) sweep_session(broken, dice, 60);
     for (const char* kind : {"fetch", "read refused", "page read"}) broken.expect_seen(kind, 50);
+    for (const char* kind : {"form sent", "form fetch"}) broken.expect_seen(kind, 10);  // forms were met and sent, not only refused
+    broken.expect_seen("form refused", 50);
     broken.expect_seen("reply tag neutralized", 10);  // the sweep did meet pages that write a tag out
     CHECK(broken.none());
 }
@@ -2695,6 +3034,7 @@ void test_web() {
     check_seen_from_page_words();
     check_seeding_seen();
     check_random_pages();
+    check_random_forms();
     check_random_addresses();
     check_random_places();
     check_random_sessions();

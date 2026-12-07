@@ -77,5 +77,5 @@ add_executable(aether_tests
   tests/cpp/test_main.cpp tests/cpp/test_work.cpp tests/cpp/test_settings.cpp tests/cpp/test_notify.cpp
   tests/cpp/test_reminders.cpp tests/cpp/test_tools.cpp tests/cpp/test_command.cpp tests/cpp/test_console.cpp
   tests/cpp/test_engine.cpp tests/cpp/test_team.cpp tests/cpp/test_skills.cpp tests/cpp/test_routines.cpp tests/cpp/test_prompts.cpp
-  tests/cpp/test_fallback.cpp tests/cpp/test_prefs.cpp tests/cpp/test_web.cpp)
+  tests/cpp/test_fallback.cpp tests/cpp/test_prefs.cpp tests/cpp/test_web.cpp tests/cpp/test_web_forms.cpp)
 target_link_libraries(aether_tests PRIVATE aether_core)

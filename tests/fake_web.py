@@ -27,13 +27,21 @@ The pages
   /empty        a page with no words
   /secret       SECRET-MARKER-1: a page the other pages only mention in their words
   /hold         waits until release() (or 20 s), then DOCS-like words: HOLD-MARKER-2
+  /shop         "Shoe Shop" (SHOP-MARKER-8): five forms. Two Aether can send, a search that opens /find and a "visit
+                another shop" one that opens /leave; three it cannot (one sends with POST to /join, one asks for a
+                password and would open /login, one sends to https://elsewhere.example). The page has no links.
+  /find         "Shoe finder" (FIND-MARKER-4): says what the search sent it, like q=red shoes; max=50, and links to
+                /prices
+  /leave        302 to /find on localhost, which is another site than 127.0.0.1 (Aether must stop there)
+  /join /login  never asked for if Aether does what it should: /join takes POST (any POST is recorded as "POST /join")
   /__hits       (for a test that runs this file as a program) the paths asked for so far, as a JSON list; it is not
                 a page of the site, and asking for it is not counted
 """
+import html
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 HOME_TITLE = "Aether Test Site"
 DOCS_MARKER = "DOCS-MARKER-7"
@@ -68,6 +76,23 @@ BIG = page("The big page", "\n".join(
 EMPTY = page("Nothing here", "<div></div>")
 SECRET = page("Secret", "<p>SECRET-MARKER-1</p>")
 HELD = page("Held", "<p>HOLD-MARKER-2</p>")
+SHOP = page("Shoe Shop", """<h1>Shoe Shop</h1>
+<p>SHOP-MARKER-8: find shoes by name or price.</p>
+<form action="/find" method="get">
+<p><label for="q">Search</label> <input id="q" name="q" type="text"></p>
+<p><label for="max">Most to pay</label> <input id="max" name="max" type="number"></p>
+<p><label for="sort">Sort by</label> <select id="sort" name="sort"><option value="name">Name</option><option value="price">Price</option></select></p>
+<p><label><input type="checkbox" name="instock" value="1"> Only in stock</label></p>
+<input type="submit" value="Find">
+</form>
+<h2>Visit another shop</h2>
+<form action="/leave"><p><label for="w">Shop name</label> <input id="w" name="q"></p><input type="submit" value="Go"></form>
+<h2>Join the list</h2>
+<form action="/join" method="post"><p><label for="e">Email</label> <input id="e" name="email" type="email"></p><input type="submit" value="Join"></form>
+<h2>Member login</h2>
+<form action="/login"><p><label for="u">Name</label> <input id="u" name="user"></p><p><label for="pw">Password</label> <input id="pw" name="pass" type="password"></p><input type="submit" value="Log in"></form>
+<h2>Elsewhere</h2>
+<form action="https://elsewhere.example/search"><p><label for="x">Search elsewhere</label> <input id="x" name="q"></p><input type="submit" value="Search"></form>""")
 TEXT = b"Plain text page. TEXT-MARKER-5\n"
 PDF = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n"
 GZIP = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03\x4b\x4c\x4a\x06\x00\xc2\x41\x24\x35\x03\x00\x00\x00"
@@ -97,6 +122,13 @@ class FakeWeb:
                 self.wfile.write(body)
                 self.wfile.flush()
                 self.close_connection = True
+
+            def found_page(self, query):
+                """/find: tells what it was sent, as name=value pairs in the order they came."""
+                got = "; ".join("%s=%s" % (name, ",".join(values)) for name, values in query.items()) or "nothing"
+                return page("Shoe finder", """<h1>Shoes</h1>
+<p>FIND-MARKER-4: the shop got %s.</p>
+<p>The best match is on <a href="/prices">the prices page</a>.</p>""" % html.escape(got))
 
             def script_page(self):
                 return page("Scripted", """<script>var token = "SCRIPT-NEVER-SHOWN";</script>
@@ -145,7 +177,22 @@ class FakeWeb:
                 if route == "/hold":
                     fake.hold.wait(20)
                     return self.send(200, HELD)
+                if route == "/shop":
+                    return self.send(200, SHOP)
+                if route == "/find":
+                    return self.send(200, self.found_page(parse_qs(urlsplit(path).query, keep_blank_values=True)))
+                if route == "/leave":  # to the same server by another name, which is another site
+                    return self.send(302, b"", extra={"Location": fake.url.replace("127.0.0.1", "localhost") + "/find?from=leave"})
                 return self.send(404, page("Not found", "<p>Not found.</p>"))
+
+            def do_POST(self):
+                """Aether never sends one. It is recorded as "POST /path" so that a test sees it if one comes."""
+                length = int(self.headers.get("Content-Length") or 0)
+                self.rfile.read(length)
+                with fake.lock:
+                    fake.requests.append({"path": "POST " + self.path,
+                                          "headers": {k.lower(): v for k, v in self.headers.items()}})
+                return self.send(405, page("No", "<p>No.</p>"))
 
         class Server(ThreadingHTTPServer):
             daemon_threads = True

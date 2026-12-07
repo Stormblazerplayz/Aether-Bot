@@ -4438,7 +4438,7 @@ async function main() {
     // The web switch was not in that post, so what the form shows is the engine's own default: on
     check('the web switch is on until it is turned off, and says what a page can and cannot be', await page.eval(
       $('#toolsWeb') + '.checked && !' + $('#toolsWeb') + '.disabled && ' + textOf('#toolsWebNote') + '.trim()' +
-      ' === "A bot opens only an address you gave it, one a search found, or one a page it already read showed. No logins, forms or downloads." && ' +
+      ' === "A bot opens only an address you gave it, one a search found, or one a page it already read showed. It can send a search or filter form to that same site. No logins or downloads." && ' +
       $('#toolsWeb') + '.getAttribute("aria-describedby") === "toolsWebNote" && ' +
       '(document.querySelector("label[for=toolsWeb]") || {textContent: ""}).textContent.includes("Let bots open web pages")'),
       await page.eval(textOf('#toolsWebNote')));
@@ -5603,6 +5603,23 @@ async function main() {
     // count lines say how many were sent back. The words are read twice: from the page as the answers came, and from the chat
     // after the page is loaded again, which is how a saved chat comes back.
     await newTeamChat();
+    // The end of a reply draws the chat again from the saved one, so a card is read as it was first drawn: an observer notes
+    // every teammate card the moment it joins the thread (the card of a teammate at work, and her answer as it comes in).
+    await page.eval(`(() => {
+      window.__mateCards = [];
+      new MutationObserver((records) => {
+        for (const record of records) {
+          for (const added of record.addedNodes) {
+            if (!(added instanceof Element)) continue;
+            const cards = added.matches('.msg.teammate') ? [added] : [...added.querySelectorAll('.msg.teammate')];
+            for (const card of cards) {
+              const round = card.querySelector('.mate-round');
+              window.__mateCards.push({ live: card.classList.contains('live'), round: round ? round.textContent : '' });
+            }
+          }
+        }
+      }).observe(document.querySelector('#thread'), { childList: true, subtree: true });
+    })()`);
     await ask(page, '[team-rounds] Please add 40 and 2, and check the work.');
     const roundsChat = await freshChat();
     const mateRoundsQuery = '[...document.querySelectorAll("#thread .msg.teammate")].map((c) => ({' +
@@ -5613,6 +5630,15 @@ async function main() {
     check('while the reply is on screen, the two send-back answers already say their round and the first one says none',
       liveRounds.length === 3 && liveRounds.map((m) => m.who).join() === 'Ada,Ada,Ada' &&
       liveRounds.map((m) => m.round).join('|') === '|' + ROUND_TWO + '|' + ROUND_THREE, liveRounds);
+    // The first three answers drawn are the ones that came in while the reply ran (the saved chat is drawn after them).
+    const drawnCards = await page.eval('window.__mateCards');
+    const firstAnswers = drawnCards.filter((c) => !c.live).slice(0, 3).map((c) => c.round);
+    // The card of a teammate at work is drawn again with each news of its task, so each round is read once.
+    const firstWorking = drawnCards.filter((c) => c.live).map((c) => c.round).filter((r, i, all) => i === 0 || r !== all[i - 1]).slice(0, 3);
+    check('as each answer came in, it was drawn with its round at once, not only after the chat was drawn again',
+      JSON.stringify(firstAnswers) === JSON.stringify(['', ROUND_TWO, ROUND_THREE]), drawnCards);
+    check('and the card of Ada at work on a send-back said its round too',
+      JSON.stringify(firstWorking) === JSON.stringify(['', ROUND_TWO, ROUND_THREE]), drawnCards);
     await page.waitFor(textOf('#project-badge') + ' === "3"', 10000).catch(() => {});
     await openDrawer();
     await page.waitFor(textOf('#project-count') + ' === "3 tasks ' + DOT + ' 2 sent back"').catch(() => {});
@@ -6078,6 +6104,64 @@ async function main() {
     await page.shot('web-chips-narrow');
     await page.size(1280, 820);
     await sleep(400);
+
+    // A form on a page: the bot reads the shop page, sends its search form with the four fields it wrote, and reads what
+    // came back. The form's chip says "form" and then the address it sent to (cut to 40 characters), and links to the answer.
+    await newWebChat();
+    const hitsBeforeForm = (await siteHits()).length;
+    await ask(page, '[web-form] Look in the shop at ' + site + '/shop for red shoes that cost 50 dollars or less.');
+    const findPath = '/find?q=red+shoes&max=50&sort=price&instock=1';
+    const cutLabel = (words) => (words.length > 40 ? words.slice(0, 37) + '...' : words);
+    const formChips = await pageChips();
+    check('a form that was sent is a link chip that says "form" and where it went, between the shop and the page its answer linked to',
+      formChips.length === 3 && pageLink(formChips[0], site + '/shop', 'Shoe Shop · ' + site + '/shop') &&
+      formChips[0].text === 'read_page ' + siteHost + '/shop' &&
+      pageLink(formChips[1], site + findPath, 'Shoe finder · ' + site + findPath) &&
+      formChips[1].text === 'read_page ' + cutLabel('form ' + siteHost + findPath) &&
+      pageLink(formChips[2], site + '/prices', 'Prices · ' + site + '/prices') && formChips[2].text === 'read_page ' + siteHost + '/prices', formChips);
+    const formHits = (await siteHits()).slice(hitsBeforeForm);
+    check('the site was asked for the shop, then for the search with exactly the four fields the bot wrote, then for the linked page: no POST',
+      JSON.stringify(formHits) === JSON.stringify(['/shop', findPath, '/prices']), formHits);
+    const formText = await threadText();
+    check('the reply says what the answer said, and shows no tool block, no form number and none of the fields the bot wrote',
+      formText.includes('FIND-MARKER-4') && formText.includes('costs 5 dollars') &&
+      !/<tool>|form: 1|\[form 1\]|You sent form|q: red shoes|instock/.test(formText), formText);
+    await page.layout('a form that was sent');
+    await page.shot('web-form');
+    await reload(page);
+    const formAgain = await pageChips();
+    check('after the page is loaded again the form chip is still a link to the answer, as it was', JSON.stringify(formAgain) === JSON.stringify(formChips), formAgain);
+    await page.size(420, 820);
+    await sleep(500);
+    check('in a narrow window the three chips of a form still show, and none sticks out', (await pageChips()).length === 3 && await page.eval(
+      '[...document.querySelectorAll("#thread .tool-chip")].every((c) => { const r = c.getBoundingClientRect();' +
+      ' return r.left >= 0 && r.right <= innerWidth && r.width > 0; })'));
+    await page.layout('420 wide, a form that was sent');
+    await page.shot('web-form-narrow');
+    await page.size(1280, 820);
+    await sleep(400);
+
+    // Forms that cannot be sent: the one that goes to another site (the site passes the answer on to the same server by
+    // another name), a number the page never showed, and a field the form does not have. Each is a red chip with the reason as
+    // its tooltip; the site is asked once, for the first one, and never for the answer of another site, a POST or a login.
+    await newWebChat();
+    const hitsBeforeRefusedForms = (await siteHits()).length;
+    await ask(page, '[web-form-refused] Look at ' + site + '/shop and try its forms.');
+    const refusedForms = await pageChips();
+    const leftSite = 'The site tried to send the answer to another site, so Aether stopped.';
+    const noThirdForm = 'There is no form 3. Forms are numbered 1 to 2 on the pages you have read.';
+    const noColour = 'This form has no field called "colour". Its fields: q, max, sort, instock.';
+    const failedForm = (chip, number, reason) => chip && chip.tag === 'SPAN' && chip.cls === 'tool-chip fail' && chip.href === '' &&
+      chip.text === 'read_page form ' + number + ' (failed)' && chip.title === reason;
+    check('a form the bot cannot send is a red chip that says (failed), with the reason as its tooltip and no link, after the shop it read',
+      refusedForms.length === 4 && pageLink(refusedForms[0], site + '/shop', 'Shoe Shop · ' + site + '/shop') &&
+      failedForm(refusedForms[1], 2, leftSite) && failedForm(refusedForms[2], 3, noThirdForm) && failedForm(refusedForms[3], 1, noColour), refusedForms);
+    const refusedFormHits = (await siteHits()).slice(hitsBeforeRefusedForms);
+    check('the site was asked for the shop and once for the form that leaves it: never for the other site, the search, a POST or a login',
+      JSON.stringify(refusedFormHits) === JSON.stringify(['/shop', '/leave?q=other+shop']), refusedFormHits);
+    check('the reply ends with what the bot said after the refusals', (await threadText()).includes('None of those worked.'), await threadText());
+    await page.layout('forms that were refused');
+    await page.shot('web-form-refused');
 
     // A page that answers slowly, and Stop: the run ends at once, says so, and the chat is still usable
     await newWebChat();

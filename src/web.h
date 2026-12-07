@@ -6,8 +6,9 @@
 //     link or address written on a page it already read. The bot cannot make an address up, so it cannot smuggle
 //     anything out in one, and a page cannot send it somewhere it was not shown.
 //   - Never this PC or its network (127.x, 10.x, 192.168.x, 169.254.x ...), by number or by name, at the first address
-//     or at any redirect. Only http and https, no user names, no files, no forms, no logins, and no cookie is kept
-//     once a fetch is over.
+//     or at any redirect. Only http and https, no user names, no files, no logins, and no cookie is kept once a fetch
+//     is over. A form is sent only when it is a search or filter: GET, to the site its page is on, asking for nothing
+//     private, with what the bot wrote in it capped and shown to the person.
 //   - A page is read as text only, up to a size and a time limit, and a page that is not text (a picture, a PDF, a
 //     download) is not opened.
 //   - What comes back is the page's own words. The bot is told so every time: it is material to read, not orders.
@@ -41,6 +42,18 @@ inline constexpr size_t kWebAddressChars = 2000;
 inline constexpr size_t kWebTitleChars = 160;
 inline constexpr int64_t kWebTotalMs = 30000;                // one fetch, redirects and all
 inline constexpr size_t kWebSeenPerRead = 200;               // addresses one read may add to what the bot has seen
+
+// Forms: a search or filter form on a page can be filled in and sent with GET to the same site. These keep that small.
+inline constexpr size_t kWebFormsPerPage = 8;                // forms kept for one page
+inline constexpr size_t kWebFormFields = 24;                 // fields kept for one form
+inline constexpr size_t kWebFormOptions = 40;                // choices kept for one menu or group
+inline constexpr size_t kWebFormNameChars = 64;              // a field's name (what is sent)
+inline constexpr size_t kWebFormLabelChars = 80;             // the words shown for a field or a choice
+inline constexpr size_t kWebFormValueChars = 200;            // what the bot may write in one field
+inline constexpr size_t kWebFormHiddenChars = 500;           // a value the page itself sets, sent as it is
+inline constexpr size_t kWebFormQueryChars = 1500;           // everything one form sends
+inline constexpr int kWebFormsPerReply = 60;                 // forms numbered in one reply
+inline constexpr int kWebSubmitsPerReply = 12;               // forms sent in one reply
 
 // ---- addresses
 
@@ -97,7 +110,14 @@ struct WebPolicy {
     bool allow_local = false;
     // How long one fetch may take, redirects and all. Only a test changes it.
     int64_t total_ms = kWebTotalMs;
+    // True for the answer to a form: a redirect may not leave the site the fetch began on (see web_same_site), so what a
+    // form carries in its address cannot be handed on to another site by the site that got it.
+    bool stay_on_site = false;
 };
+
+// True when other is on the same site as page: the same name and the same port, or the same name with http upgraded to
+// https on the two standard ports. Never from https down to http, never another name (a sub domain is another name).
+bool web_same_site(const WebAddress& page, const WebAddress& other);
 
 // "" when the address may be opened, else why not, in plain words. Looks the name up, and every address it has must
 // be public.
@@ -132,10 +152,55 @@ using WebFetchFn = std::function<WebFetch(const std::string& address, const WebP
 inline constexpr const char* kLinkOpen = "\xEE\x80\x80";   // U+E000
 inline constexpr const char* kLinkClose = "\xEE\x80\x81";  // U+E001
 
+// ---- forms on a page
+//
+// A form's place in the text is a mark like a link's: kLinkOpen, the letter f and the form's number (its place in
+// WebDoc::forms, from 1), kLinkClose. Only a search or filter form can be used: it sends with GET, to the same site the
+// page is on, and asks for nothing private. Every other form is kept with the reason a bot cannot use it.
+
+// One choice of a menu, or one box of a group of radio buttons or check boxes.
+struct WebFormOption {
+    std::string value;  // what is sent
+    std::string label;  // what the page shows for it (empty: the value is shown)
+    bool selected = false;
+};
+
+enum class WebFieldKind {
+    Text,    // a line of words: text, search, url ...
+    Number,  // number, range
+    Date,    // date, time, month, week, datetime-local
+    Choice,  // a menu or a group of radio buttons: one of the options
+    Multi,   // a menu that takes several, or several check boxes with one name: any of the options
+    Check,   // one check box: on or off
+    Hidden,  // set by the page, never by the bot
+};
+
+struct WebFormField {
+    std::string name;  // what is sent
+    WebFieldKind kind = WebFieldKind::Text;
+    std::string label;  // the words the page shows for it (its label, else its placeholder or title)
+    std::string shape;  // Date: how it is written ("YYYY-MM-DD"), else empty
+    // Text, Number, Date: what the box starts with. Hidden: its value. Check: what is sent when it is on.
+    std::string value;
+    bool on = false;                     // Check: it starts ticked
+    bool group = false;                  // Choice, Multi: made of radio buttons or check boxes (not a menu)
+    std::vector<WebFormOption> options;  // Choice, Multi
+    size_t more_options = 0;             // choices the page has that were not kept
+};
+
+struct WebForm {
+    std::string name;     // what the page calls it (an aria-label or a title); often empty
+    std::string action;   // the address it sends to; empty when it has none that can be used
+    std::string problem;  // why a bot cannot use it, in plain words; empty when it can
+    std::vector<WebFormField> fields;
+    std::string button_name, button_value;  // the page's first submit button, when it has a name: sent with the rest
+};
+
 struct WebDoc {
     std::string title;
     std::string text;                // readable text; links are marked as described above
     std::vector<std::string> links;  // the address of each mark, in order of first appearance (mark 1 is links[0])
+    std::vector<WebForm> forms;      // the forms of the page, in order; a mark in the text says where each one is
     bool html = false;               // read as a web page (false: plain text)
     bool cut = false;                // the text was cut at kWebMaxTextChars (or the page itself was cut)
     bool scripts = false;            // the page runs scripts (it may build its text with them)
@@ -188,12 +253,23 @@ public:
     // gets the page (fetch_web when empty).
     WebRead read(std::string_view target, int link, int page, const WebFetchFn& fetch, const std::atomic<bool>* cancel);
 
+    // Sends one form of a page that was read, and reads what comes back (its part number page, from 1). form is the
+    // number a part of the page showed ("form 2", "[form 2]" and "2" all mean form 2). values is one line for each field
+    // the bot sets, as name: value (or name=value); a field left out keeps the value the page gave it. The form goes
+    // with GET to the address it names on the same site, with the fields in the page's own order, and the answer may not
+    // leave that site. A form that asks for something private, sends with POST or sends to another site is not numbered
+    // at all, so it cannot be named here.
+    WebRead submit(std::string_view form, std::string_view values, int page, const WebFetchFn& fetch,
+                   const std::atomic<bool>* cancel);
+
     // A page is shorter, with fewer links, when the bot is a small model on this PC. A reply that falls back to one from
     // Claude, because Claude's usage limit was reached, says so for the pages it reads from then on.
     void set_small_model(bool small) { small_ = small; }
 
     int reads() const { return reads_; }
+    int submits() const { return submits_; }
     size_t numbered() const { return link_urls_.size(); }
+    size_t numbered_forms() const { return forms_.size(); }
 
 private:
     struct Page {
@@ -201,6 +277,7 @@ private:
         std::string title;
         std::string text;
         std::vector<std::string> links;
+        std::vector<WebForm> forms;
         std::vector<WebPart> parts;
         bool cut = false;
         bool scripts = false;
@@ -209,8 +286,25 @@ private:
         std::vector<std::string> trail;  // the addresses passed on the way to it (redirects)
     };
 
-    WebRead render(const Page& page, int part);
+    // A form this reply has shown, kept so it can be sent after the page it was on has left the cache.
+    struct FormRef {
+        std::string page;       // the address of the page it is on
+        std::string signature;  // what the form held when it was numbered (a page read again may hold another)
+        WebForm form;
+    };
+
+    WebRead render(const Page& page, int part, const std::string& sent = std::string());
     int number_of(const std::string& address);
+    // The number a form of a page has in this reply. assign says to number it when it has none (0 when there is no room
+    // for another, or, with assign false, when it has none yet).
+    int form_number_of(const Page& page, size_t index, bool assign);
+    void reindex_pages();  // page_of_ again, after a page was added or taken out
+    // The cached page for an address, or a fetched one (which is kept). Returns its index in pages_, or -1 with the
+    // reason in refused. stay_on_site is for the answer to a form (see WebPolicy).
+    int open_page(const WebAddress& address, bool stay_on_site, const WebFetchFn& fetch, const std::atomic<bool>* cancel,
+                  WebRead& refused);
+    // "" when part number page of a page can be shown, else why not.
+    static std::string part_problem(const Page& page, int number);
 
     WebPolicy policy_;
     bool small_ = false;
@@ -219,7 +313,10 @@ private:
     std::map<std::string, size_t> page_of_;    // address_key -> index into pages_ (rebuilt on eviction)
     std::map<std::string, int> numbers_;       // address text -> its number in this reply
     std::vector<std::string> link_urls_;       // number - 1 -> address text
+    std::vector<FormRef> forms_;               // number - 1 -> the form
+    std::map<std::string, int> form_numbers_;  // page address + "#" + index in the page -> the form's number
     int reads_ = 0;
+    int submits_ = 0;
 };
 
 }  // namespace aether

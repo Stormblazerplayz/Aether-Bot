@@ -378,10 +378,36 @@ std::string decode_attribute(std::string_view raw, bool drop_breaks = false) {
 
 struct Attrs {
     std::string href, alt, title, aria_label, style, content, http_equiv, type;
+    // What a form and its fields are made of.
+    std::string name, value, action, method, placeholder, id, for_id, autocomplete, label;
     bool has_href = false;
+    bool has_value = false;
     bool hidden = false;
-    bool self_closing = false;  // "<svg/>": a slash right before the ">"
+    bool checked = false;
+    bool selected = false;
+    bool multiple = false;
+    bool disabled = false;
+    bool readonly = false;
+    bool has_form_attr = false;  // form="...": the field says it belongs to a form elsewhere on the page
+    bool self_closing = false;   // "<svg/>": a slash right before the ">"
 };
+
+// The bit of each attribute that only the tags of a form have read (the first nine bits belong to the ones every tag has).
+constexpr unsigned kBitName = 1u << 9;
+constexpr unsigned kBitValue = 1u << 10;
+constexpr unsigned kBitAction = 1u << 11;
+constexpr unsigned kBitMethod = 1u << 12;
+constexpr unsigned kBitPlaceholder = 1u << 13;
+constexpr unsigned kBitId = 1u << 14;
+constexpr unsigned kBitFor = 1u << 15;
+constexpr unsigned kBitAutocomplete = 1u << 16;
+constexpr unsigned kBitChecked = 1u << 17;
+constexpr unsigned kBitSelected = 1u << 18;
+constexpr unsigned kBitMultiple = 1u << 19;
+constexpr unsigned kBitDisabled = 1u << 20;
+constexpr unsigned kBitReadonly = 1u << 21;
+constexpr unsigned kBitForm = 1u << 22;
+constexpr unsigned kBitLabel = 1u << 23;
 
 bool is_void_element(std::string_view n) {
     static const char* const names[] = {"area", "base", "br",    "col",   "embed", "hr",    "img",
@@ -392,15 +418,22 @@ bool is_void_element(std::string_view n) {
     return false;
 }
 
-// Elements whose content is not the page's words (or is only there for a browser that cannot show the real thing).
+// Elements whose content is not the page's words (or is only there for a browser that cannot show the real thing). (A
+// <select> is not one of them: its choices are read for the form it is in, but are not part of the page's text.)
 bool is_skipped_element(std::string_view n) {
     static const char* const names[] = {"svg",    "template", "iframe",   "object",   "canvas",
-                                        "video",  "audio",    "select",   "noembed",  "noframes",
-                                        "datalist", "math"};
+                                        "video",  "audio",    "noembed",  "noframes", "datalist",
+                                        "math"};
     for (const char* v : names) {
         if (n == v) return true;
     }
     return false;
+}
+
+// Tags whose name, value and the like are read, for the forms.
+bool is_formish_element(std::string_view n) {
+    return n == "form" || n == "input" || n == "select" || n == "option" || n == "optgroup" || n == "textarea" ||
+           n == "button" || n == "label";
 }
 
 bool is_block_element(std::string_view n) {
@@ -487,6 +520,80 @@ std::string short_address(const std::string& address) {
 
 std::string link_mark(int number) { return std::string(kLinkOpen) + std::to_string(number) + kLinkClose; }
 
+// A form's place in the text: the letter f and the form's number (from 1) between the link marks.
+std::string form_mark(int number) { return std::string(kLinkOpen) + "f" + std::to_string(number) + kLinkClose; }
+
+// ---------------------------------------------------------------- what a form asks for
+
+// The words a field's label or a choice is shown with: one line, at most kWebFormLabelChars characters.
+std::string cut_label(std::string_view text) {
+    std::string s = collapse_spaces(text);
+    if (utf8_count(s) > kWebFormLabelChars) s = utf8_prefix(s, kWebFormLabelChars - 3) + "...";
+    return s;
+}
+
+// What a date or time box is written like.
+std::string date_shape(std::string_view type) {
+    if (type == "date") return "YYYY-MM-DD";
+    if (type == "time") return "HH:MM";
+    if (type == "month") return "YYYY-MM";
+    if (type == "week") return "YYYY-Www";
+    if (type == "datetime-local") return "YYYY-MM-DDTHH:MM";
+    return std::string();
+}
+
+// A word of an autocomplete attribute that names something about the person: a name, an email address, a login, an
+// address, a phone number, a card, a birthday.
+bool private_autocomplete(std::string_view value) {
+    static const char* const words[] = {
+        "name", "honorific-prefix", "given-name", "additional-name", "family-name", "honorific-suffix", "nickname",
+        "email", "username", "new-password", "current-password", "one-time-code", "street-address", "address-line1",
+        "address-line2", "address-line3", "address-level1", "address-level2", "address-level3", "address-level4",
+        "postal-code", "cc-name", "cc-given-name", "cc-additional-name", "cc-family-name", "cc-number", "cc-exp",
+        "cc-exp-month", "cc-exp-year", "cc-csc", "cc-type", "bday", "bday-day", "bday-month", "bday-year", "sex",
+        "tel", "tel-country-code", "tel-national", "tel-area-code", "tel-local", "tel-local-prefix",
+        "tel-local-suffix", "tel-extension", "impp"};
+    const std::string lower = lower_text(value);
+    size_t i = 0;
+    while (i < lower.size()) {
+        while (i < lower.size() && is_html_space(lower[i])) ++i;
+        size_t j = i;
+        while (j < lower.size() && !is_html_space(lower[j])) ++j;
+        const std::string_view word = std::string_view(lower).substr(i, j - i);
+        for (const char* w : words) {
+            if (word == w) return true;
+        }
+        i = j;
+    }
+    return false;
+}
+
+// A field name that asks for a secret: a password, a security token, a card or an account number. The long words are
+// looked for anywhere in the name ("userPassword", "csrfmiddlewaretoken"); the short ones only as a word of their own
+// ("pin", "otp", "ssn", "cvv", "pwd"), so "shipping" and "passengers" stay what they are.
+bool private_name(std::string_view name) {
+    static const char* const inside[] = {"password", "passwd", "passcode", "secret",     "token",   "csrf",
+                                         "xsrf",     "viewstate", "eventvalidation", "creditcard", "cardnumber",
+                                         "apikey",   "api_key", "api-key", "sessionid", "session_id"};
+    const std::string lower = lower_text(name);
+    for (const char* w : inside) {
+        if (lower.find(w) != std::string::npos) return true;
+    }
+    static const char* const alone[] = {"pwd", "pin", "otp", "ssn", "cvv", "cvc"};
+    size_t i = 0;
+    while (i < lower.size()) {
+        while (i < lower.size() && !is_alpha(lower[i])) ++i;
+        size_t j = i;
+        while (j < lower.size() && is_alpha(lower[j])) ++j;
+        const std::string_view word = std::string_view(lower).substr(i, j - i);
+        for (const char* w : alone) {
+            if (word == w) return true;
+        }
+        i = j;
+    }
+    return false;
+}
+
 class HtmlText {
 public:
     explicit HtmlText(const WebAddress& base) : base_(base) {}
@@ -496,10 +603,71 @@ public:
     std::string text;
     std::string title;
     std::vector<std::string> links;
+    std::vector<WebForm> forms;
     bool scripts = false;
     bool cut = false;
 
 private:
+    // A control of a form as the page wrote it, before its label is known and before it becomes a field.
+    struct RawControl {
+        std::string tag;   // "input", "select", "textarea" or "button"
+        std::string type;  // an input's type (lower case, "text" when it has none or one that is not known), or a button's
+        std::string name, value, id, hint, autocomplete;  // hint: its aria-label, else its title, else its placeholder
+        std::string wrapped;  // the words of the <label> it sits in
+        bool has_value = false;
+        bool checked = false;
+        bool readonly = false;
+        bool multiple = false;
+        std::vector<WebFormOption> options;  // a menu's choices
+        size_t more_options = 0;
+    };
+    struct RawForm {
+        std::string name, action, problem;  // problem: found from the form's own tag (its method and its address)
+        std::vector<RawControl> controls;
+        bool overflow = false;  // it had more controls than are kept
+        bool oversize = false;  // a name or a value was too long to be kept as it was
+    };
+    static constexpr size_t kNoForm = static_cast<size_t>(-1);
+    static constexpr size_t kMaxControls = 200;  // controls kept for one form
+
+    // forms
+    void open_form(const Attrs& a);
+    void close_form();
+    RawControl* collect(const Attrs& a, const char* tag);
+    void add_input(const Attrs& a);
+    void add_button(const Attrs& a);
+    void add_textarea(const Attrs& a);
+    void open_label(const Attrs& a);
+    void close_label();
+    void begin_select(const Attrs& a);
+    void select_tag(const std::string& name, const Attrs& a);
+    void select_close(const std::string& name);
+    void select_text(std::string_view raw);
+    void finish_option();
+    void end_select();
+    void finish_forms();
+    WebForm make_form(const RawForm& raw) const;
+    std::string control_problem(const RawForm& raw) const;
+    std::string label_of(const RawControl& c) const;
+
+    std::vector<RawForm> forms_raw_;
+    size_t cur_form_ = kNoForm;  // the form being read (an index of forms_raw_), when it is one that is kept
+    bool form_open_ = false;     // inside a <form> (kept or not)
+    std::map<std::string, std::string> label_by_id_;  // <label for="id"> -> its words
+    bool label_open_ = false;
+    std::string label_for_;
+    std::string label_buf_;
+    size_t label_form_ = kNoForm;
+    size_t label_control_ = kNoForm;
+    bool in_select_ = false;
+    size_t select_control_ = kNoForm;  // the menu's place in the form being read, when the menu is one that is kept
+    bool in_option_ = false;
+    bool option_disabled_ = false;
+    bool option_selected_ = false;
+    bool option_has_value_ = false;
+    bool group_disabled_ = false;
+    std::string option_text_, option_value_, option_label_;
+
     // reading tags
     static size_t parse_tag(std::string_view s, size_t i, std::string& name, Attrs& attrs, bool& closing, bool& ended);
     void open_tag(const std::string& name, const Attrs& a);
@@ -559,6 +727,7 @@ size_t HtmlText::parse_tag(std::string_view s, size_t i, std::string& name, Attr
     const size_t name_start = j;
     while (j < n && !is_html_space(s[j]) && s[j] != '/' && s[j] != '>') ++j;
     name = lower_text(s.substr(name_start, j - name_start));
+    const bool formish = is_formish_element(name);  // only these tags have their name, value ... read
     unsigned taken = 0;  // one bit per attribute read: when a name is written twice, the first counts, as in a browser
     while (j < n) {
         bool slash = false;
@@ -607,6 +776,23 @@ size_t HtmlText::parse_tag(std::string_view s, size_t i, std::string& name, Attr
         else if (attribute == "http-equiv") bit = 64;
         else if (attribute == "type") bit = 128;
         else if (attribute == "hidden") bit = 256;
+        else if (formish) {
+            if (attribute == "name") bit = kBitName;
+            else if (attribute == "value") bit = kBitValue;
+            else if (attribute == "action") bit = kBitAction;
+            else if (attribute == "method") bit = kBitMethod;
+            else if (attribute == "placeholder") bit = kBitPlaceholder;
+            else if (attribute == "id") bit = kBitId;
+            else if (attribute == "for") bit = kBitFor;
+            else if (attribute == "autocomplete") bit = kBitAutocomplete;
+            else if (attribute == "checked") bit = kBitChecked;
+            else if (attribute == "selected") bit = kBitSelected;
+            else if (attribute == "multiple") bit = kBitMultiple;
+            else if (attribute == "disabled") bit = kBitDisabled;
+            else if (attribute == "readonly") bit = kBitReadonly;
+            else if (attribute == "form") bit = kBitForm;
+            else if (attribute == "label") bit = kBitLabel;
+        }
         if (bit == 0 || (taken & bit) != 0) continue;
         taken |= bit;
         const auto limited = [&](size_t max, bool drop_breaks = false) {
@@ -625,6 +811,24 @@ size_t HtmlText::parse_tag(std::string_view s, size_t i, std::string& name, Attr
             case 64: attrs.http_equiv = limited(40); break;
             case 128: attrs.type = limited(100); break;
             case 256: attrs.hidden = true; break;
+            case kBitName: attrs.name = limited(300); break;
+            case kBitValue:
+                attrs.value = limited(8000);
+                attrs.has_value = true;
+                break;
+            case kBitAction: attrs.action = limited(kWebAddressChars + 200, true); break;
+            case kBitMethod: attrs.method = limited(20); break;
+            case kBitPlaceholder: attrs.placeholder = limited(400); break;
+            case kBitId: attrs.id = limited(200); break;
+            case kBitFor: attrs.for_id = limited(200); break;
+            case kBitAutocomplete: attrs.autocomplete = limited(200); break;
+            case kBitChecked: attrs.checked = true; break;
+            case kBitSelected: attrs.selected = true; break;
+            case kBitMultiple: attrs.multiple = true; break;
+            case kBitDisabled: attrs.disabled = true; break;
+            case kBitReadonly: attrs.readonly = true; break;
+            case kBitForm: attrs.has_form_attr = true; break;
+            case kBitLabel: attrs.label = limited(400); break;
             default: break;
         }
     }
@@ -681,6 +885,10 @@ void HtmlText::run(std::string_view s) {
                             type.find("ecmascript") != std::string::npos || type == "module") {
                             scripts = true;
                         }
+                    } else if (name == "textarea") {
+                        // A box for words is part of its form (and makes the form one Aether does not send).
+                        if (in_select_) end_select();
+                        if (!attrs.hidden && !hidden_style(attrs.style)) add_textarea(attrs);
                     }
                 }
                 if (close == std::string_view::npos) {
@@ -699,6 +907,9 @@ void HtmlText::run(std::string_view s) {
         }
     }
     close_anchor();
+    end_select();
+    close_label();
+    finish_forms();
     if (cut_text_safely(text, kWebMaxTextChars)) cut = true;
     text = tidy_lines(text);
 }
@@ -712,6 +923,10 @@ void HtmlText::take_title(std::string_view raw) {
 
 void HtmlText::text_run(std::string_view raw) {
     if (skipping()) return;
+    if (in_select_) {  // the words of a menu's choices are not the page's words
+        select_text(raw);
+        return;
+    }
     if (in_head_) {
         if (trim_ascii(raw).empty()) return;
         in_head_ = false;  // words before any <body>: the page's body has begun
@@ -753,9 +968,14 @@ void HtmlText::accept(uint32_t cp) {
         return;
     }
     if (!keep_code_point(cp)) return;
+    const bool spaced = pending_space_;
     flush_space();
     utf8_append(text, cp);
     if (anchor_open_) anchor_has_text_ = true;
+    if (label_open_ && label_buf_.size() < 600) {  // the words of a <label> are kept for the field they name
+        if (spaced && !label_buf_.empty()) label_buf_ += ' ';
+        utf8_append(label_buf_, cp);
+    }
 }
 
 void HtmlText::put_text(std::string_view utf8) {
@@ -879,6 +1099,10 @@ void HtmlText::open_tag(const std::string& name, const Attrs& a) {
         if (name == skip_name_ && !is_void_element(name)) ++skip_depth_;
         return;
     }
+    if (in_select_) {
+        select_tag(name, a);  // inside a menu only its choices count
+        return;
+    }
     if (a.hidden || hidden_style(a.style)) {
         if (!is_void_element(name)) {
             begin_skip(name);
@@ -886,6 +1110,10 @@ void HtmlText::open_tag(const std::string& name, const Attrs& a) {
         }
         // A hidden picture or rule shows nothing. (A hidden <meta>, <base> or <link> still does what it does.)
         if (name != "meta" && name != "base" && name != "link") return;
+    }
+    if (name == "select") {
+        begin_select(a);
+        return;
     }
     if (is_skipped_element(name)) {
         begin_skip(name);
@@ -922,6 +1150,14 @@ void HtmlText::open_tag(const std::string& name, const Attrs& a) {
     }
     if (name == "a") {
         open_anchor(a);
+    } else if (name == "form") {
+        open_form(a);
+    } else if (name == "input") {
+        add_input(a);
+    } else if (name == "button") {
+        add_button(a);
+    } else if (name == "label") {
+        open_label(a);
     } else if (name == "img") {
         image(a);
     } else if (name == "br") {
@@ -976,10 +1212,18 @@ void HtmlText::close_tag(const std::string& name) {
         }
         return;
     }
+    if (in_select_) {
+        select_close(name);
+        return;
+    }
     if (name == "head") {
         in_head_ = false;
     } else if (name == "a") {
         close_anchor();
+    } else if (name == "form") {
+        close_form();
+    } else if (name == "label") {
+        close_label();
     } else if (heading_level(name) || name == "p" || name == "li" || name == "tr" || is_block_element(name)) {
         block_break(1);
     } else if (name == "pre") {
@@ -989,6 +1233,376 @@ void HtmlText::close_tag(const std::string& name) {
         if (!lists_.empty()) lists_.pop_back();
         block_break(1);
     }
+}
+
+// ---------------------------------------------------------------- forms
+
+void HtmlText::open_form(const Attrs& a) {
+    block_break(1);
+    if (form_open_) return;  // a <form> inside a form is left out, as in a browser: its fields belong to the outer one
+    form_open_ = true;
+    cur_form_ = kNoForm;
+    if (forms_raw_.size() >= kWebFormsPerPage) return;  // more forms than are kept: its fields are left out
+    RawForm raw;
+    raw.name = cut_label(a.aria_label.empty() ? a.title : a.aria_label);
+
+    // How it sends: a form with no method, or one that is not known, sends with GET.
+    const std::string method = lower_text(trim_ascii(a.method));
+    if (method == "post") {
+        raw.problem = "it sends with POST";
+    } else if (method == "dialog") {
+        raw.problem = "it is not a search";
+    }
+
+    // Where it sends: a form with no address sends to its own page. Only the same site is ever used.
+    const std::string given(trim_ascii(a.action));
+    const std::string target = given.empty() ? address_text(original_base_) : resolve_link(base_, given);
+    WebAddress address;
+    std::string why;
+    if (!raw.problem.empty()) {
+        // already one Aether does not send
+    } else if (target.empty() || !parse_web_address(target, address, why)) {
+        raw.problem = "it has no address Aether can open";
+    } else if (!web_same_site(original_base_, address)) {
+        raw.problem = "it sends to another site";
+    } else {
+        raw.action = address_text(address);
+    }
+    forms_raw_.push_back(std::move(raw));
+    cur_form_ = forms_raw_.size() - 1;
+    text += form_mark(static_cast<int>(forms_raw_.size()));
+    block_break(1);
+}
+
+void HtmlText::close_form() {
+    block_break(1);
+    close_label();
+    form_open_ = false;
+    cur_form_ = kNoForm;
+}
+
+// A new control for the form being read. Null when there is no such form, when the control says it belongs to a form
+// elsewhere (form="..."), or when the form cannot take it (the form is then marked, so it is not used half read).
+HtmlText::RawControl* HtmlText::collect(const Attrs& a, const char* tag) {
+    if (cur_form_ == kNoForm || a.has_form_attr) return nullptr;
+    RawForm& form = forms_raw_[cur_form_];
+    if (form.controls.size() >= kMaxControls) {
+        form.overflow = true;
+        return nullptr;
+    }
+    if (utf8_count(a.name) > kWebFormNameChars || utf8_count(a.value) > kWebFormHiddenChars) {
+        form.oversize = true;
+        return nullptr;
+    }
+    form.controls.emplace_back();
+    RawControl& c = form.controls.back();
+    c.tag = tag;
+    c.name = a.name;
+    c.value = a.value;
+    c.has_value = a.has_value;
+    c.id = std::string(trim_ascii(a.id));
+    c.autocomplete = a.autocomplete;
+    c.hint = cut_label(!a.aria_label.empty() ? a.aria_label : (!a.title.empty() ? a.title : a.placeholder));
+    // The first control inside a <label> that has no "for" is the one the label names.
+    if (label_open_ && label_for_.empty() && label_control_ == kNoForm) {
+        label_form_ = cur_form_;
+        label_control_ = form.controls.size() - 1;
+    }
+    return &c;
+}
+
+void HtmlText::add_input(const Attrs& a) {
+    if (cur_form_ == kNoForm || a.disabled) return;
+    static const char* const types[] = {"button", "checkbox", "color",  "date",   "datetime-local", "email",
+                                        "file",   "hidden",   "image",  "month",  "number",         "password",
+                                        "radio",  "range",    "reset",  "search", "submit",         "tel",
+                                        "text",   "time",     "url",    "week"};
+    std::string type = lower_text(trim_ascii(a.type));
+    bool known = false;
+    for (const char* t : types) {
+        if (type == t) known = true;
+    }
+    if (!known) type = "text";  // a type that is not known is a line of text, as in a browser
+    RawControl* c = collect(a, "input");
+    if (!c) return;
+    c->type = type;
+    c->checked = a.checked;
+    c->readonly = a.readonly;
+}
+
+void HtmlText::add_button(const Attrs& a) {
+    if (cur_form_ == kNoForm || a.disabled) return;
+    std::string type = lower_text(trim_ascii(a.type));
+    if (type != "button" && type != "reset") type = "submit";  // a button sends unless it says it does not
+    RawControl* c = collect(a, "button");
+    if (c) c->type = type;
+}
+
+void HtmlText::add_textarea(const Attrs& a) {
+    if (cur_form_ == kNoForm || a.disabled) return;
+    RawControl* c = collect(a, "textarea");
+    if (c) c->type = "textarea";
+}
+
+void HtmlText::open_label(const Attrs& a) {
+    if (label_open_) return;  // labels do not nest
+    label_open_ = true;
+    label_for_ = std::string(trim_ascii(a.for_id));
+    label_buf_.clear();
+    label_form_ = kNoForm;
+    label_control_ = kNoForm;
+}
+
+void HtmlText::close_label() {
+    if (!label_open_) return;
+    label_open_ = false;
+    const std::string words = cut_label(label_buf_);
+    if (words.empty()) return;
+    if (!label_for_.empty()) {
+        if (label_by_id_.size() < 300) label_by_id_.emplace(label_for_, words);  // the first label of an id is the one used
+    } else if (label_form_ != kNoForm && label_form_ < forms_raw_.size() && label_control_ != kNoForm &&
+               label_control_ < forms_raw_[label_form_].controls.size()) {
+        forms_raw_[label_form_].controls[label_control_].wrapped = words;
+    }
+}
+
+void HtmlText::begin_select(const Attrs& a) {
+    in_select_ = true;
+    in_option_ = false;
+    group_disabled_ = false;
+    select_control_ = kNoForm;
+    if (cur_form_ == kNoForm || a.disabled) return;
+    RawControl* c = collect(a, "select");
+    if (!c) return;
+    c->type = "select";
+    c->multiple = a.multiple;
+    select_control_ = forms_raw_[cur_form_].controls.size() - 1;
+}
+
+void HtmlText::select_tag(const std::string& name, const Attrs& a) {
+    if (name == "option") {
+        finish_option();
+        in_option_ = true;
+        option_text_.clear();
+        option_value_ = a.value;
+        option_has_value_ = a.has_value;
+        option_label_ = a.label;
+        option_selected_ = a.selected;
+        // A choice that is disabled or hidden is not offered to anyone.
+        option_disabled_ = a.disabled || group_disabled_ || a.hidden || hidden_style(a.style);
+    } else if (name == "optgroup") {
+        finish_option();
+        group_disabled_ = a.disabled || a.hidden || hidden_style(a.style);
+    } else if (name == "select" || name == "input" || name == "textarea" || name == "button" || name == "form") {
+        end_select();  // these cannot be in a menu: it is over, and the tag is read as if it came after it
+        open_tag(name, a);
+    }
+}
+
+void HtmlText::select_close(const std::string& name) {
+    if (name == "option") {
+        finish_option();
+    } else if (name == "optgroup") {
+        finish_option();
+        group_disabled_ = false;
+    } else if (name == "select") {
+        end_select();
+    } else if (name == "form") {
+        end_select();
+        close_form();
+    }
+}
+
+void HtmlText::select_text(std::string_view raw) {
+    if (!in_option_ || option_text_.size() > 1200) return;
+    option_text_ += decode_attribute(raw);
+}
+
+void HtmlText::finish_option() {
+    if (!in_option_) return;
+    in_option_ = false;
+    if (select_control_ == kNoForm || option_disabled_ || cur_form_ == kNoForm) return;
+    RawForm& form = forms_raw_[cur_form_];
+    if (select_control_ >= form.controls.size()) return;
+    RawControl& menu = form.controls[select_control_];
+    const std::string words = collapse_spaces(option_text_);
+    const std::string given_label = collapse_spaces(option_label_);
+    WebFormOption o;
+    o.value = option_has_value_ ? option_value_ : words;
+    if (utf8_count(o.value) > kWebFormHiddenChars) {
+        form.oversize = true;
+        return;
+    }
+    o.label = cut_label(given_label.empty() ? words : given_label);
+    if (o.label == o.value) o.label.clear();  // with no other words, the value is what is shown
+    o.selected = option_selected_;
+    if (menu.options.size() >= kWebFormOptions) {
+        ++menu.more_options;
+        if (o.selected) form.oversize = true;  // the page's own choice is one that is not kept
+        return;
+    }
+    menu.options.push_back(std::move(o));
+}
+
+void HtmlText::end_select() {
+    if (!in_select_) return;
+    finish_option();
+    in_select_ = false;
+    select_control_ = kNoForm;
+    group_disabled_ = false;
+}
+
+// The words a field is shown with: the label that names it, else its own aria-label, title or placeholder.
+std::string HtmlText::label_of(const RawControl& c) const {
+    if (!c.id.empty()) {
+        const auto found = label_by_id_.find(c.id);
+        if (found != label_by_id_.end()) return found->second;
+    }
+    if (!c.wrapped.empty()) return c.wrapped;
+    return c.hint;
+}
+
+// Why a form's controls make it one Aether does not send, in plain words; empty when they do not.
+std::string HtmlText::control_problem(const RawForm& raw) const {
+    if (raw.overflow) return "it has too many fields";
+    if (raw.oversize) return "a name or a value in it is too long";
+    for (const RawControl& c : raw.controls) {
+        if (c.tag == "textarea") return "it has a box for a longer message";
+        if (c.tag == "input") {
+            if (c.type == "password") return "it asks for a password";
+            if (c.type == "file") return "it asks for a file";
+            if (c.type == "email" || c.type == "tel") return "it asks for an email address or a phone number";
+        }
+        if (!c.autocomplete.empty() && private_autocomplete(c.autocomplete)) return "it asks for personal details";
+        if (!c.name.empty() && private_name(c.name)) return "it asks for something private";
+    }
+    return std::string();
+}
+
+WebForm HtmlText::make_form(const RawForm& raw) const {
+    WebForm f;
+    f.name = raw.name;
+    f.action = raw.action;
+    f.problem = raw.problem.empty() ? control_problem(raw) : raw.problem;
+    if (!f.problem.empty()) return f;  // not sent, so its fields are not kept
+
+    std::map<std::string, int> boxes;  // how many check boxes have each name
+    for (const RawControl& c : raw.controls) {
+        if (c.tag == "input" && c.type == "checkbox" && !c.name.empty()) ++boxes[c.name];
+    }
+    std::map<std::string, size_t> group_at;  // "r" or "c" and a name -> the field made of those radio buttons or boxes
+    bool submit_seen = false;
+    const auto add_choice = [&](WebFormField& field, const RawControl& c, bool radio) {
+        if (field.options.size() >= kWebFormOptions) {
+            ++field.more_options;
+            return;
+        }
+        WebFormOption o;
+        o.value = c.has_value ? c.value : std::string("on");
+        o.label = cut_label(label_of(c));
+        if (o.label == o.value) o.label.clear();
+        o.selected = c.checked;
+        if (radio && o.selected) {
+            for (WebFormOption& other : field.options) other.selected = false;  // the last one that is checked wins
+        }
+        field.options.push_back(std::move(o));
+    };
+    const auto group_field = [&](const std::string& key, const RawControl& c, WebFieldKind kind) -> WebFormField& {
+        const auto found = group_at.find(key);
+        if (found != group_at.end()) return f.fields[found->second];
+        WebFormField g;
+        g.name = c.name;
+        g.kind = kind;
+        g.group = true;
+        f.fields.push_back(std::move(g));
+        group_at[key] = f.fields.size() - 1;
+        return f.fields.back();
+    };
+
+    for (const RawControl& c : raw.controls) {
+        // The page's first button that sends is the one pressed: its name and value go with the rest.
+        const bool presses = (c.tag == "button" && c.type == "submit") ||
+                             (c.tag == "input" && (c.type == "submit" || c.type == "image"));
+        if (presses) {
+            if (!submit_seen) {
+                submit_seen = true;
+                if (c.tag == "button" || c.type == "submit") {
+                    if (!c.name.empty()) {
+                        f.button_name = c.name;
+                        f.button_value = c.value;
+                    }
+                }
+            }
+            continue;
+        }
+        if (c.tag == "button" || c.tag == "textarea") continue;
+        if (c.tag == "input" && (c.type == "button" || c.type == "reset")) continue;
+        if (c.name.empty()) continue;  // nothing is sent without a name
+
+        if (c.tag == "select") {
+            if (c.options.empty()) continue;
+            WebFormField s;
+            s.name = c.name;
+            s.kind = c.multiple ? WebFieldKind::Multi : WebFieldKind::Choice;
+            s.label = cut_label(label_of(c));
+            s.options = c.options;
+            s.more_options = c.more_options;
+            if (!c.multiple) {  // one is chosen: the last the page marked, else the first
+                size_t chosen = 0;
+                for (size_t k = 0; k < s.options.size(); ++k) {
+                    if (s.options[k].selected) chosen = k;
+                }
+                for (size_t k = 0; k < s.options.size(); ++k) s.options[k].selected = k == chosen;
+            }
+            f.fields.push_back(std::move(s));
+            continue;
+        }
+        if (c.type == "checkbox") {
+            if (boxes[c.name] >= 2) {
+                add_choice(group_field("c" + c.name, c, WebFieldKind::Multi), c, false);
+            } else {
+                WebFormField box;
+                box.name = c.name;
+                box.kind = WebFieldKind::Check;
+                box.label = cut_label(label_of(c));
+                box.value = c.has_value ? c.value : std::string("on");
+                box.on = c.checked;
+                f.fields.push_back(std::move(box));
+            }
+            continue;
+        }
+        if (c.type == "radio") {
+            add_choice(group_field("r" + c.name, c, WebFieldKind::Choice), c, true);
+            continue;
+        }
+        WebFormField t;
+        t.name = c.name;
+        t.value = c.value;
+        if (c.type == "hidden" || c.readonly) {
+            t.kind = WebFieldKind::Hidden;  // the page's own, whatever the person or the bot would write
+        } else {
+            t.label = cut_label(label_of(c));
+            if (c.type == "number" || c.type == "range") {
+                t.kind = WebFieldKind::Number;
+            } else if (!date_shape(c.type).empty()) {
+                t.kind = WebFieldKind::Date;
+                t.shape = date_shape(c.type);
+            }
+        }
+        f.fields.push_back(std::move(t));
+    }
+    if (f.fields.size() > kWebFormFields) {
+        f.problem = "it has more than " + std::to_string(kWebFormFields) + " fields";
+        f.fields.clear();
+        f.button_name.clear();
+        f.button_value.clear();
+    }
+    return f;
+}
+
+void HtmlText::finish_forms() {
+    forms.clear();
+    for (const RawForm& raw : forms_raw_) forms.push_back(make_form(raw));
 }
 
 }  // namespace
@@ -1047,6 +1661,7 @@ WebDoc read_web_body(std::string_view body, std::string_view content_type, std::
         doc.title = std::move(converter.title);
         doc.text = std::move(converter.text);
         doc.links = std::move(converter.links);
+        doc.forms = std::move(converter.forms);
         doc.scripts = converter.scripts;
         doc.cut = converter.cut;
     } else {
