@@ -212,59 +212,59 @@ void test_settings() {
             return patch;
         };
         ConsoleDefault value;
-        std::string problem;
-        CHECK(apply_console_default(good(true), value, problem));
+        std::string refusal;
+        CHECK(apply_console_default(good(true), value, refusal));
         CHECK(value.all_bots && value.agent_id == "agent_abc" && value.environment_id == "env_abc");
         CHECK(value.agent_name == "Lightning");  // cleaned
         // switching on without an agent or an environment is refused, and nothing changes
         ConsoleDefault before = value;
-        CHECK(!apply_console_default(patch_of("agentId", Json("")), value, problem));
-        CHECK(problem == "Choose an agent first.");
+        CHECK(!apply_console_default(patch_of("agentId", Json("")), value, refusal));
+        CHECK(refusal == "Choose an agent first.");
         CHECK(value.agent_id == before.agent_id);
-        CHECK(!apply_console_default(patch_of("environmentId", Json("env bad")), value, problem));
-        CHECK(problem == "An environment id starts with env_, then letters, digits, - or _ (up to 100 of them).");
-        CHECK(!apply_console_default(patch_of("agentId", Json("env_abc")), value, problem));
-        CHECK(problem == "An agent id starts with agent_, then letters, digits, - or _ (up to 100 of them).");
+        CHECK(!apply_console_default(patch_of("environmentId", Json("env bad")), value, refusal));
+        CHECK(refusal == "An environment id starts with env_, then letters, digits, - or _ (up to 100 of them).");
+        CHECK(!apply_console_default(patch_of("agentId", Json("env_abc")), value, refusal));
+        CHECK(refusal == "An agent id starts with agent_, then letters, digits, - or _ (up to 100 of them).");
         // wrong kinds and long values
-        CHECK(!apply_console_default(patch_of("allBots", Json("yes")), value, problem));
-        CHECK(problem == "The \"allBots\" setting must be on or off.");
-        CHECK(!apply_console_default(patch_of("agentName", Json(5)), value, problem));
-        CHECK(problem == "The \"agentName\" setting must be text.");
-        CHECK(!apply_console_default(patch_of("agentName", Json(std::string(61, 'n'))), value, problem));
-        CHECK(problem == "That agent name is too long.");
-        CHECK(apply_console_default(patch_of("agentName", Json(std::string(60, 'n'))), value, problem));
-        CHECK(!apply_console_default(patch_of("agentId", Json("agent_" + std::string(115, 'a'))), value, problem));
-        CHECK(problem == "That id is too long.");
-        CHECK(!apply_console_default(Json(5), value, problem));
+        CHECK(!apply_console_default(patch_of("allBots", Json("yes")), value, refusal));
+        CHECK(refusal == "The \"allBots\" setting must be on or off.");
+        CHECK(!apply_console_default(patch_of("agentName", Json(5)), value, refusal));
+        CHECK(refusal == "The \"agentName\" setting must be text.");
+        CHECK(!apply_console_default(patch_of("agentName", Json(std::string(61, 'n'))), value, refusal));
+        CHECK(refusal == "That agent name is too long.");
+        CHECK(apply_console_default(patch_of("agentName", Json(std::string(60, 'n'))), value, refusal));
+        CHECK(!apply_console_default(patch_of("agentId", Json("agent_" + std::string(115, 'a'))), value, refusal));
+        CHECK(refusal == "That id is too long.");
+        CHECK(!apply_console_default(Json(5), value, refusal));
         // switching off keeps the ids, and ids may be saved while it is off
-        CHECK(apply_console_default(patch_of("allBots", Json(false)), value, problem));
+        CHECK(apply_console_default(patch_of("allBots", Json(false)), value, refusal));
         CHECK(!value.all_bots && value.agent_id == "agent_abc");
-        CHECK(apply_console_default(patch_of("agentId", Json("anything")), value, problem));  // not switched on: kept as typed
-        CHECK(!apply_console_default(patch_of("allBots", Json(true)), value, problem));
+        CHECK(apply_console_default(patch_of("agentId", Json("anything")), value, refusal));  // not switched on: kept as typed
+        CHECK(!apply_console_default(patch_of("allBots", Json(true)), value, refusal));
         // a saved file with "on" but bad ids comes back switched off
         Json bad = console_default_json(value);
         bad.set("allBots", true);
         CHECK(!console_default_from_json(bad).all_bots);
 
         // the file: saved, read back after a restart, and a bad file gives the defaults
-        const fs::path dir = fs::temp_directory_path() / ("aether-test-" + new_id());
+        const fs::path settings_dir = fs::temp_directory_path() / ("aether-test-" + new_id());
         {
-            Settings settings(dir / "settings.json");
+            Settings settings(settings_dir / "settings.json");
             CHECK(!settings.console_default().all_bots);
             ConsoleDefault result;
-            CHECK(settings.update_console_default(good(true), result, problem));
+            CHECK(settings.update_console_default(good(true), result, refusal));
             CHECK(result.all_bots && result.agent_id == "agent_abc");
             ToolSettings tool_result;
-            CHECK(settings.update_tools(patch_of("files", Json(false)), tool_result, problem));  // the two share the file
-            Settings again(dir / "settings.json");
+            CHECK(settings.update_tools(patch_of("files", Json(false)), tool_result, refusal));  // the two share the file
+            Settings again(settings_dir / "settings.json");
             CHECK(again.console_default().all_bots && again.console_default().environment_id == "env_abc");
             CHECK(!again.tools().files);
-            CHECK(!again.update_console_default(patch_of("agentId", Json("")), result, problem));
+            CHECK(!again.update_console_default(patch_of("agentId", Json("")), result, refusal));
             CHECK(again.console_default().agent_id == "agent_abc");  // refused: nothing saved
         }
-        write_file_atomic(dir / "settings.json", "{not json");
-        CHECK(!Settings(dir / "settings.json").console_default().all_bots);
+        write_file_atomic(settings_dir / "settings.json", "{not json");
+        CHECK(!Settings(settings_dir / "settings.json").console_default().all_bots);
         std::error_code gone;
-        fs::remove_all(dir, gone);
+        fs::remove_all(settings_dir, gone);
     }
 }

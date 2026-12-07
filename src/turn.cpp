@@ -1093,11 +1093,11 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
         // The task's record. A record that cannot be saved does not stop the work; a chat that is gone does.
         const std::string task_id = new_id();
         outcome.task_id = task_id;
-        Json task =
+        Json task_record =
             new_task(task_id, mate.id, mate.name, job, now_iso(), asked.round, asked.redo_of, turn.assistant_id);
         const auto keep_task = [&]() {
             try {
-                store.mutate_chat(turn.chat_id, [&](Json& c) { upsert_task(c, task); });
+                store.mutate_chat(turn.chat_id, [&](Json& c) { upsert_task(c, task_record); });
             } catch (const NotFound&) {
                 chat_gone = true;
                 turn.cancel->store(true);  // the folder went with the chat, so nothing more is written to it
@@ -1105,14 +1105,14 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
                 // The record is a nicety: the teammate's answer is still saved below.
             }
             Json event = event_of("task");
-            event.set("task", task);
+            event.set("task", task_record);
             send(event);
         };
         // The record's last state. The page hears of it before the answer, which the "handoff" event carries.
         const auto settle_task = [&](const char* status, const std::string& note) {
-            task.set("status", status);
-            task.set("note", note);
-            task.set("finished", now_iso());
+            task_record.set("status", status);
+            task_record.set("note", note);
+            task_record.set("finished", now_iso());
             keep_task();
         };
         // Whatever goes wrong from here on, the record must not stay "working": the board says the teammate failed, and
@@ -1175,11 +1175,11 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
                 chip.set("label", result.label);
                 chip.set("ok", result.ok);
                 chip.set("summary", result.summary);
-                task.find("tools")->push(std::move(chip));
+                task_record.find("tools")->push(std::move(chip));
                 if (result.ok && !result.path.empty() &&
                     std::find(written.begin(), written.end(), result.path) == written.end()) {
                     written.push_back(result.path);
-                    task.find("files")->push(result.path);
+                    task_record.find("files")->push(result.path);
                 }
                 keep_task();
             };
@@ -1220,7 +1220,9 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
             saved_message.set("task", task_id);
             if (asked.round > 1) saved_message.set("round", asked.round);
             saved_message.set("created", now_iso());
-            if (const Json* chips = task.find("tools"); chips && chips->size() > 0) saved_message.set("tools", *chips);
+            if (const Json* chips = task_record.find("tools"); chips && chips->size() > 0) {
+                saved_message.set("tools", *chips);
+            }
             try {
                 store.mutate_chat(turn.chat_id, [&](Json& c) { c.find("messages")->push(saved_message); });
             } catch (const NotFound&) {
@@ -1236,8 +1238,8 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
             event.set("text", answer);
             event.set("taskId", task_id);
             if (asked.round > 1) event.set("round", asked.round);
-            event.set("tools", *task.find("tools"));
-            event.set("files", *task.find("files"));
+            event.set("tools", *task_record.find("tools"));
+            event.set("files", *task_record.find("files"));
             outcome.answered = true;  // the answer is saved: the lead has it even if the page cannot be told
             outcome.answer = answer;
             send(event);

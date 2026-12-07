@@ -7,8 +7,10 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <functional>
+#include <initializer_list>
 #include <iterator>
 #include <set>
 #include <string>

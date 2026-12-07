@@ -568,6 +568,11 @@ instock: yes
 Aether sends the form like a search typed into the site (the fields go in the address, in the page's order) and
 reads what comes back as a page, with its own links and forms. That page is a chip too.
 
+![A chat where the bot opened a shop page, sent its search form with the words "red shoes" and a price limit of 50, followed the best match and answered with a link](docs/web-form.jpg)
+
+*The shop in the picture is a small stand-in site on this PC, and the bot's words come from a stand-in for Claude.
+The chips are Aether's: the one for the form shows the address that was sent, with the words in it.*
+
 - **Only a search or a filter.** The form has to send with `GET` (a form that names no method does), to the same
   site the page is on, and ask for nothing private: no password, email address, phone number, file or long message
   box, no personal details (the page's own `autocomplete` words say which), no field named like a secret (a token,
@@ -875,6 +880,22 @@ The rules are these:
   Writes and file listings in the project folder take turns, one at a time; when a file is locked by another
   program, a write is tried again for up to about 4 seconds and the other writes and listings wait for it.
 - **Delete team** removes the team and its chats.
+
+### Sending work back
+
+Here the lead asks Ada to add 40 and 2. Ada says 41, which is wrong, so the lead sends her answer back and says what
+to fix. Her second answer is right, but the lead wants a full sentence, so it sends the part back once more. The
+third answer is the one the lead uses. Each try is a card of its own in the chat, with its round under Ada's name:
+
+![A team chat: the lead hands Ada a sum, sends her answer back twice and answers with her third try; her second and third cards say Round 2 of 3 and Round 3 of 3](docs/team-rounds.jpg)
+
+The **Project** board shows the same three tries as three tasks, each send-back with its round on it, and counts
+them under the title:
+
+<p><img src="docs/team-board.jpg" width="340" alt="The Project board: three tasks for Ada, two of them marked Round 2 of 3 and Round 3 of 3, and the line 3 tasks, 2 sent back"></p>
+
+*The lead's and Ada's words come from a stand-in for Claude. The rounds, the cards and the count on the board are
+Aether's: it counts the send-backs itself.*
 
 ## Local AI
 
