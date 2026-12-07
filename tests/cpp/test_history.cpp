@@ -158,6 +158,12 @@ static void test_history_match() {
     CHECK(hit.quotes == (Words{"Aether: apple banana", "Aether: apple"}));
     CHECK(history_match("x", {{"Person", "dough one"}, {"Aether", "dough two"}, {"Person", "dough three"}}, {"dough"}, hit));
     CHECK(hit.quotes == (Words{"Aether: dough two", "Person: dough three"}));
+    // ...however many lines tie: of 40 lines that hold the same word, the last two are quoted (a sort that does not keep
+    // the order of equal lines mixes them up from 17 lines on).
+    std::vector<HistoryLine> forty;
+    for (int i = 1; i <= 40; ++i) forty.push_back({"Person", "tie " + std::to_string(i)});
+    CHECK(history_match("x", forty, {"tie"}, hit));
+    CHECK(hit.quotes == (Words{"Person: tie 39", "Person: tie 40"}));
 
     // A quote of a long line is cut at both ends (with "...") and keeps 40 characters before the match.
     std::string both = repeat("aaaa ", 20) + "needle" + repeat(" bbbb", 60);
@@ -502,6 +508,17 @@ static void test_history_search(const fs::path& dir) {
                         "Read one with read_chat: chat is its id or its title.\n");
     r = run("name: search_chats\nquery: bakery\nteammate: aNA", lead);  // any case
     CHECK(r.ok && has_part(r.text, "\"Logo ideas\" (Ana)"));
+    CHECK(r.text.find("Found 1 chat in the chats of Ana that hold \"bakery\", newest first:\n") == 0);  // named as it is called
+    // Spaces round the name do not matter, however the block was written (a JSON block and a quoted name keep them).
+    r = run("{\"name\": \"search_chats\", \"query\": \"bakery\", \"teammate\": \"  Ana \"}", lead);
+    CHECK(r.ok && r.summary == "Searched old chats for \"bakery\": 1 found." && has_part(r.text, "\"Logo ideas\" (Ana)"));
+    r = run("name: search_chats\nquery: bakery\nteammate: \" Ana \"", lead);
+    CHECK(r.ok && has_part(r.text, "\"Logo ideas\" (Ana)"));
+    r = run("{\"name\": \"search_chats\", \"query\": \"bakery\", \"teammate\": \" ALL \"}", lead);
+    CHECK(r.ok && r.summary == "Searched old chats for \"bakery\": 2 found.");
+    // A name of spaces only is no name: the lead's own chats are searched.
+    r = run("{\"name\": \"search_chats\", \"query\": \"bakery\", \"teammate\": \"   \"}", lead);
+    CHECK(r.ok && r.text.find("Found 1 chat in your other chats") == 0 && has_part(r.text, "\"Bakery launch\""));
     r = run("search_chats\nteammate: Ana\nquery: bakery", lead);  // written the plainest way
     CHECK(r.ok && r.summary == "Searched old chats for \"bakery\": 1 found." && has_part(r.text, "\"Logo ideas\" (Ana)"));
     r = run("name: search_chats\nquery: bakery\nteammate: all", lead);
@@ -531,6 +548,8 @@ static void test_history_search(const fs::path& dir) {
     lone.teammate_ids = {quiet};
     lone.teammate_names = {"Quiet"};
     r = run("name: search_chats\nquery: bakery\nteammate: Quiet", lone);
+    CHECK(!r.ok && r.text == "There are no chats of Quiet to look through.");
+    r = run("name: search_chats\nquery: bakery\nteammate: QUIET", lone);  // the name as it is called, not as it was typed
     CHECK(!r.ok && r.text == "There are no chats of Quiet to look through.");
     ToolContext nobody = ctx;  // a bot that has no chats at all
     nobody.bot_id = quiet;
@@ -710,6 +729,17 @@ static void test_history_read_tool(const fs::path& dir) {
     r = run("name: read_chat\nchat: Same", ctx);
     CHECK(!r.ok && r.text.find("More than one chat has that title. Use an id: ") == 0);
     CHECK(has_part(r.text, "(2026-02-02), ") && has_part(r.text, "(2026-02-01).") && r.text.back() == '.');  // newest first
+    // Seven chats with one title: the answer names the five newest, not all of them.
+    std::vector<std::string> seven;
+    for (int i = 1; i <= 7; ++i) {
+        char updated[40];
+        std::snprintf(updated, sizeof updated, "2026-01-%02dT10:00:00.000Z", i);
+        seven.push_back(make_chat(store, aether, "Seven", updated, {say("user", "seven " + std::to_string(i))}));
+    }
+    r = run("name: read_chat\nchat: seven", ctx);
+    CHECK(!r.ok && r.text == "More than one chat has that title. Use an id: " + history_short_id(seven[6]) + " (2026-01-07), " +
+                                 history_short_id(seven[5]) + " (2026-01-06), " + history_short_id(seven[4]) + " (2026-01-05), " +
+                                 history_short_id(seven[3]) + " (2026-01-04), " + history_short_id(seven[2]) + " (2026-01-03).");
     r = run("name: read_chat\nchat: abcdef", ctx);
     CHECK(!r.ok && r.text == "More than one chat starts with that id. Give more of it, or the title.");
     r = run("name: read_chat\nchat: abcdef0000000000000000000000000", ctx);  // 31 digits: still both
@@ -720,6 +750,14 @@ static void test_history_read_tool(const fs::path& dir) {
     CHECK(r.ok && has_part(r.text, "[1] Person: one\n"));
     r = run("name: read_chat\nchat: Only hidden", ctx);
     CHECK(!r.ok && r.text == "The chat \"Only hidden\" has no messages to read.");
+    // A chat with no messages at all is no old chat: neither its title nor its id finds it.
+    const std::string blank = make_chat(store, aether, "Nothing yet", "2026-02-08T10:00:00.000Z", {});
+    r = run("name: read_chat\nchat: Nothing yet", ctx);
+    CHECK(!r.ok && r.text.find("No chat has that id or that title.") == 0);
+    r = run("name: read_chat\nchat: " + blank, ctx);
+    CHECK(!r.ok && r.text.find("No chat has that id or that title.") == 0);
+    r = run("name: read_chat\nchat: " + history_short_id(blank), ctx);
+    CHECK(!r.ok && r.text.find("No chat has that id or that title.") == 0);
     r = run("name: read_chat\nchat: Quote \"me\"", ctx);  // a title with quote marks inside
     CHECK(r.ok && has_part(r.text, "[1] Person: quoted title\n"));
     r = run("name: read_chat\nchat: \"Quote \"me\"\"", ctx);

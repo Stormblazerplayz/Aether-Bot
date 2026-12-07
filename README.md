@@ -833,7 +833,7 @@ for every bot until you switch it on.
 Under the switch is this note, which is repeated here: *Console agents are billed at list prices: model
 tokens, plus $0.08 an hour of session running time.*
 
-- Each chat keeps its own Console session, so the agent remembers that chat.
+- Each chat keeps its own Console session, so the agent remembers that chat. A chat's session starts over after Regenerate or Edit and send again (the old session still remembers the messages you took back), and the new session is told the messages that were kept.
 - Aether talks to the Console at the same address as the Claude API, with your key.
 
 ### All bots through one agent

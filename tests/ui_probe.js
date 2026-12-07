@@ -7110,21 +7110,50 @@ async function main() {
       await palKeyUp();
       await sleep(300);
     };
+    // What the rest of the page gets to see of a held key: a listener on the body (the bubbling side of every button and link)
+    // notes each Enter that reaches it, a press or a repeat
+    const palSeenArm = () => page.eval(`(() => { window.__seen = []; if (window.__seenOn) return; window.__seenOn = true;
+      document.body.addEventListener('keydown', (e) => { if (e.key === 'Enter') window.__seen.push(e.repeat ? 'repeat' : 'press'); }, false); })()`);
+    const palSeen = () => page.eval('window.__seen.join()');
     // Cancel in the editor gives the keyboard to the Edit button: a repeat would open the editor again
     await page.click('#thread .edit-btn');
     await page.waitFor(count('#thread .edit-box') + ' === 1');
     await page.eval($(palCancelEdit) + '.focus()');
+    await palSeenArm();
     await palEnter(false);
     await palWait(count('#thread .edit-box') + ' === 0', 3000);
     await palHold(4);
     const palHeldCancel = await page.eval(`({ boxes: document.querySelectorAll("#thread .edit-box").length, focus: document.activeElement.className })`);
     check('Enter held down on Cancel in the editor closes it once: the repeats do not click the Edit button that has the keyboard, and the editor stays closed',
       palHeldCancel.boxes === 0 && /\bedit-btn\b/.test(palHeldCancel.focus), palHeldCancel);
+    check('and nothing else on the page sees those repeats: the one press reaches the body, the four repeats stop before they get there',
+      (await palSeen()) === 'press', await palSeen());
     await page.enter();
     check('and a new press of Enter on that button is the person\'s own: it opens the editor', await palWait(count('#thread .edit-box') + ' === 1', 3000));
     await page.eval($(palCancelEdit) + '.focus()');
     await page.enter();
     await palWait(count('#thread .edit-box') + ' === 0', 3000);
+
+    // A link is held back the same way: the first press follows it, its repeats do not follow it again and again
+    await page.eval(`(() => { window.__linkClicks = 0; const a = document.createElement('a'); a.id = 'probe-link'; a.href = '#probe-link';
+      a.textContent = 'a link on the page'; a.style.cssText = 'position:fixed;left:0;top:0;z-index:99999';
+      a.addEventListener('click', (e) => { e.preventDefault(); window.__linkClicks += 1; }); document.body.appendChild(a); a.focus(); })()`);
+    await palSeenArm();
+    await palEnter(false);
+    await palWait('window.__linkClicks === 1', 3000);
+    await palHold(4);
+    const palLinkHeld = await page.eval('window.__linkClicks');
+    check('Enter held down on a link follows it once: the repeats do not follow it again', palLinkHeld === 1, palLinkHeld);
+    check('and nothing else on the page sees the repeats held on a link either: only the one press reaches the body',
+      (await palSeen()) === 'press', await palSeen());
+    await page.eval(`document.getElementById('probe-link').focus()`);
+    await palEnter(false);
+    await palKeyUp();
+    check('and a new press of Enter on that link is the person\'s own: it follows it again', await palWait('window.__linkClicks === 2', 3000));
+    await page.eval(`document.getElementById('probe-link').remove()`);
+    // A held Enter that comes from the page itself and not from an element (a key event a script sends to the document) is nobody's
+    // button: it is left alone, and it raises no error (the "no errors in the held key steps" check below reads that)
+    await page.eval('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", repeat: true, bubbles: true }))');
 
     // The button in the rail opens the box and the keyboard moves into its field: a repeat must not choose the first row
     await page.eval($('#btn-palette') + '.focus()');

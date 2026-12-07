@@ -3631,6 +3631,22 @@ class TeamHistoryTests(ServerCase):
         self.assertNotIn("Your teammates' old chats:", fake.calls[before]["system"])
         self.assertNotIn("search_chats", fake.calls[before]["system"])
 
+    def test_the_lead_is_told_nothing_about_it_while_the_tools_are_off(self):
+        """The history switch stays on here: with the tools turned off altogether there are no tools to talk about."""
+        app = self.app
+        self.assertEqual(app.post("/api/tools", {"enabled": False})[0], 200)
+        self.assertTrue(app.get("/api/tools")[1]["history"])
+        before = len(fake.calls)
+        self.assertEqual(kinds_of(app.ask(self.team_chat(), "hello"))[-1], "done")
+        system = fake.calls[before]["system"]
+        self.assertNotIn("Your teammates' old chats:", system)
+        self.assertNotIn("search_chats", system)
+        self.assertNotIn("teammate:", system)
+        self.assertEqual(app.post("/api/tools", {"enabled": True})[0], 200)
+        before = len(fake.calls)
+        self.assertEqual(kinds_of(app.ask(self.team_chat(), "hello"))[-1], "done")
+        self.assertIn(lead_block(), fake.calls[before]["system"])  # and back on: the lead is told again
+
 
 def lead_block():
     """What the lead is told about looking in a teammate's old chats (lead_history_block in src/team.cpp)."""
