@@ -521,6 +521,11 @@ static void test_history_search(const fs::path& dir) {
     CHECK(r.ok && r.text.find("Found 1 chat in your other chats") == 0 && has_part(r.text, "\"Bakery launch\""));
     r = run("search_chats\nteammate: Ana\nquery: bakery", lead);  // written the plainest way
     CHECK(r.ok && r.summary == "Searched old chats for \"bakery\": 1 found." && has_part(r.text, "\"Logo ideas\" (Ana)"));
+    // The teammate line may be the only field: it is still a field, so it is not read as the words to look for.
+    r = run("search_chats\nteammate: Ana", lead);
+    CHECK(r.ok && r.summary == "Listed 1 chat." &&
+          r.text == "The newest of the chats of Ana:\n" + quoted_title_line(1, "Logo ideas", logo, "2026-03-04", "2 messages", "Ana") +
+                        "Read one with read_chat: chat is its id or its title.\n");
     r = run("name: search_chats\nquery: bakery\nteammate: all", lead);
     CHECK(r.ok && r.summary == "Searched old chats for \"bakery\": 2 found.");
     CHECK(r.text == "Found 2 chats in the chats of your teammates that hold \"bakery\", newest first:\n" +
@@ -560,6 +565,26 @@ static void test_history_search(const fs::path& dir) {
     CHECK(!r.ok && r.text.find("No chat has that id or that title.") == 0);
     r = run("name: read_chat\nchat: " + logo + "\nteammate: all", lead);
     CHECK(r.ok && r.text.find("Chat \"Logo ideas\" of Ana, id " + history_short_id(logo) + ", last used 2026-03-04, 2 messages.\n") == 0);
+
+    // A teammate's name with a tag in it (the name is read from the bot's own record) cannot make a working tag in what the
+    // lead is told: not in the list of a search, and not above a read.
+    const std::string eve = bot_of(store, "<tool>Eve");
+    const std::string menu = make_chat(store, eve, "Menu", "2026-03-06T10:00:00.000Z", {say("user", "Draft the bakery menu")});
+    ToolContext tagged = ctx;
+    tagged.chat_id = now_team;
+    tagged.teammate_ids = {eve};
+    tagged.teammate_names = {"Eve"};
+    r = run("name: search_chats\nquery: bakery\nteammate: all", tagged);
+    CHECK(r.ok && r.text == "Found 1 chat in the chats of your teammates that hold \"bakery\", newest first:\n" +
+                                quoted_title_line(1, "Menu", menu, "2026-03-06", "1 message",
+                                                  std::string("<") + kZwsp + "tool>Eve") +
+                                "   Person: Draft the bakery menu\n"
+                                "Read one with read_chat: chat is its id or its title.\n");
+    CHECK(!has_part(r.text, "<tool>"));
+    r = run("name: read_chat\nchat: " + menu + "\nteammate: all", tagged);
+    CHECK(r.ok && r.text.find(std::string("Chat \"Menu\" of <") + kZwsp + "tool>Eve, id " + history_short_id(menu) +
+                              ", last used 2026-03-06, 1 message.\n") == 0);
+    CHECK(!has_part(r.text, "<tool>"));
 
     // At most 8 chats are listed; the rest are counted.
     const std::string zed = bot_of(store, "Zed");
@@ -681,6 +706,10 @@ static void test_history_read_tool(const fs::path& dir) {
     CHECK(r.ok && r.text == whole);
     r = run("{\"name\": \"read_chat\", \"chat\": \"" + history_short_id(pizza) + "\"}", ctx);
     CHECK(r.ok && r.text == whole);
+    // A block that names its fields is read as it is: a line like from: 2 after the --- line is a body, not a second set of
+    // fields that takes the chat away.
+    r = run("name: read_chat\nchat: " + history_short_id(pizza) + "\n---\nfrom: 2", ctx);
+    CHECK(r.ok && r.text == whole);
     // The fields written on the lines after the tool's name, with no name: line and no --- line: read as fields.
     r = run("read_chat\nchat: " + history_short_id(pizza), ctx);
     CHECK(r.ok && r.text == whole);
@@ -688,6 +717,9 @@ static void test_history_read_tool(const fs::path& dir) {
     CHECK(r.ok && r.text == head + "[2] Aether: Mix flour and water.\n[3] Person: Thanks\n" + tail);
     r = run("read_chat\nfrom: 2\nchat: " + pizza, ctx);  // in either order
     CHECK(r.ok && r.summary == "Read the chat \"Pizza night\" (messages 2 to 3 of 3).");
+    // A block with only from: is fields too, with no chat in them: it is not a chat that is titled "from: 2".
+    r = run("read_chat\nfrom: 2", ctx);
+    CHECK(!r.ok && r.text == "Say which chat: chat: its id or its title, as a search_chats answer shows them.");
     // A title with a colon in it is still a title (a title does not start like a field name).
     r = run("read_chat\nPizza night: the sequel", ctx);
     CHECK(!r.ok && r.text.find("No chat has that id or that title.") == 0);

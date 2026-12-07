@@ -6431,14 +6431,22 @@ async function main() {
     await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: rowSpot.x, y: rowSpot.y, deltaX: 0, deltaY: -4000 });
     await palWait(`${$('#palette-list')}.scrollTop === 0`, 3000);
     const botRowSpot = await palCenter('#palette-row-1');
-    await page.mouse(botRowSpot.x, botRowSpot.y);
+    // The press and the release of a click are two events: between them the keyboard has to stay in the field
+    await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: botRowSpot.x, y: botRowSpot.y, button: 'left', clickCount: 1 });
+    const focusInPress = await palActive();
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: botRowSpot.x, y: botRowSpot.y, button: 'left', clickCount: 1 });
+    check('pressing the pointer down on a row leaves the keyboard in the field', focusInPress === 'palette-input', focusInPress);
     const editorUp = await palWait('!' + $('#bot-editor') + '.hidden && ' + $('#palette') + '.hidden', 6000);
     check('a click on a row does what it says: New bot opens the bot editor, and the box has closed', editorUp);
-    check('Ctrl+K does nothing while another dialog is open: the bot editor is on top', await (async () => {
-      await palK(2);
-      await sleep(300);
-      return await palHidden();
-    })());
+    // A listener on the window runs after the page's own: it sees whether the page took the key for itself. With a dialog
+    // on top the key is nobody's, so the box stays shut and the key is left alone.
+    await page.eval(`(() => { window.__ctrlK = []; if (window.__ctrlKOn) return; window.__ctrlKOn = true;
+      window.addEventListener('keydown', (e) => { if (e.ctrlKey && String(e.key).toLowerCase() === 'k') window.__ctrlK.push(e.defaultPrevented); }, false); })()`);
+    await palK(2);
+    await sleep(300);
+    const underDialog = { hidden: await palHidden(), taken: await page.eval('window.__ctrlK.join()') };
+    check('Ctrl+K does nothing while another dialog is open: the bot editor is on top, and the page leaves the key alone',
+      underDialog.hidden && underDialog.taken === 'false', underDialog);
     await page.escape();
     await palWait($('#bot-editor') + '.hidden', 4000);
 
@@ -6461,10 +6469,14 @@ async function main() {
     check('Command+K (a Mac) opens it as well', await palWait('!' + $('#palette') + '.hidden', 3000));
     await page.escape();
     await palWait($('#palette') + '.hidden', 3000);
+    // One key at a time and a look after each: a box that Ctrl+Shift+K had opened would be shut again by Ctrl+Alt+K
     await palK(2 | 8);
+    await sleep(300);
+    const afterShiftK = await palHidden();
     await palK(2 | 1);
     await sleep(300);
-    check('Ctrl+Shift+K and Ctrl+Alt+K are other programs\' keys and leave the box shut', await palHidden());
+    const afterAltK = await palHidden();
+    check('Ctrl+Shift+K and Ctrl+Alt+K are other programs\' keys and leave the box shut', afterShiftK && afterAltK, { afterShiftK, afterAltK });
     const railButton = await palCenter('#btn-palette');
     await page.mouse(railButton.x, railButton.y);
     check('the search button in the rail opens it', await palWait('!' + $('#palette') + '.hidden', 3000));
@@ -6500,7 +6512,7 @@ async function main() {
     const copied = await page.eval('window.__copied || ""');
     const wantCopy = helloChat.title + '\n\nYou:\nHello there\n\nLightning:\nYou said: Hello there.\n';
     check('Copy this chat puts the whole chat on the clipboard as plain words: the name, then who said what', copied === wantCopy, copied);
-    check('and says so', (await palToasts()).includes('Chat copied.'), await palToasts());
+    check('Copy this chat says it copied: Chat copied.', (await palToasts()).includes('Chat copied.'), await palToasts());
     await page.layout('after Copy this chat');
 
     // Edit my last message, from the box: the message opens in place with the cursor at the end of its words
@@ -6637,6 +6649,25 @@ async function main() {
       (await palCalls()) === callsBeforeSame + 1 && same.users.join('|') === 'Same words twice' && same.tags.length === 0 &&
       sameChat.messages.length === 2 && !('edited' in sameChat.messages[0]), { same, saved: sameChat.messages[0] });
 
+    // A next-step button is one more way to send: it waits too while an edit is open
+    await palClean();
+    await ask(page, '[next] words with buttons');
+    await page.waitFor(count('#thread .next-btn') + ' === 3', 4000);
+    await page.click('#thread .edit-btn');
+    await page.waitFor(count('#thread .edit-box') + ' === 1');
+    const palCallsAtNext = await palCalls();
+    const palNextButtons = await page.eval(count('#thread .next-btn'));
+    await palClearToasts();
+    await page.eval('document.querySelector("#thread .next-btn").click()');
+    await sleep(300);
+    const palNextToasts = await palToasts();
+    check('a next-step button does not send while an edit is open: the person is told, and no request goes out',
+      palNextButtons === 3 && palNextToasts.includes('Send or cancel the edit of your last message first.') &&
+      (await palCalls()) === palCallsAtNext && (await page.eval(count('#thread .edit-box'))) === 1,
+      { palNextButtons, palNextToasts, calls: (await palCalls()) - palCallsAtNext });
+    await page.click(palCancelEdit);
+    await palClearToasts();
+
     // While the new answer is being written, the thread already shows what it will be: the words as they are now, and none of the old answer
     await palClean();
     await rearm();
@@ -6685,12 +6716,25 @@ async function main() {
       busyIds[0] === 'stop' && busyRows[0].label === 'Stop the reply' && busyRows[0].hint === 'Lightning is answering' && !busyIds.includes('edit-last') && !busyIds.includes('regenerate') &&
       (await page.eval(count('#thread .edit-btn'))) === 0, busyIds.slice(0, 5));
     await page.shot('palette-busy');
-    // The box that is open when the reply ends lists what can be done now
+    // The box that is open when the reply ends lists what can be done now. The chat list is read again at the end of a reply
+    // and that read tells the box too (Edit and Regenerate come with it), so here the answer to that read is held back for
+    // six seconds: Stop the reply has to leave the box on the end of the reply itself, within four.
+    await page.eval(`(() => { if (!window.__realFetch) window.__realFetch = window.fetch; window.__slowChats = 0;
+      window.fetch = (url, options) => {
+        const real = window.__realFetch(url, options);
+        if (!/\\/api\\/chats(\\?|$)/.test(String(url)) || (options && options.method && options.method !== 'GET')) return real;
+        window.__slowChats += 1;
+        return new Promise((go) => setTimeout(() => { window.__slowChats -= 1; go(real); }, 6000));
+      }; })()`);
     await release();
+    const palStopGone = await palWait('![...document.querySelectorAll("#palette-list .palette-row")].some((r) => r.dataset.id === "stop")', 4000);
+    check('when the reply ends with the box open, the box learns of it from the end itself: Stop the reply goes before the chat list has been read again', palStopGone);
+    await page.eval('window.fetch = window.__realFetch');
     const palEndedUp = await palWait('[...document.querySelectorAll("#palette-list .palette-row")].some((r) => r.dataset.id === "regenerate")', 15000);
     const palEndedIds = (await palRows()).map((r) => r.id);
     check('when the reply ends with the box open, the box lists what can be done now: Stop the reply is gone, and Edit, Regenerate and Copy are there',
       palEndedUp && !palEndedIds.includes('stop') && palEndedIds.includes('edit-last') && palEndedIds.includes('regenerate') && palEndedIds.includes('copy-chat'), palEndedIds.slice(0, 6));
+    await palWait('window.__slowChats === 0', 10000);
     await page.escape();
     await palWait($('#palette') + '.hidden', 3000);
     // Choosing Stop on a reply that is still being written
