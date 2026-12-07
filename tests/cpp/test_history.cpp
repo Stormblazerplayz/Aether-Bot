@@ -259,6 +259,18 @@ static void test_history_read() {
     const HistoryRead rest = history_read(big, 3);
     CHECK(rest.first == 3 && rest.last == 3 && utf8_count(rest.text) == 12 + 5000 + 1);
 
+    // The first message that does not fit ends the part, even when a short one follows it: the short one is not read
+    // ahead of it, and the next part starts at the one left out, so no message is skipped.
+    const std::vector<HistoryLine> gap = {{"Person", std::string(5000, 'a')},
+                                          {"Person", std::string(8000, 'b')},
+                                          {"Person", "short"}};
+    const HistoryRead before_gap = history_read(gap, 1);
+    CHECK(before_gap.first == 1 && before_gap.last == 1 && !before_gap.cut);
+    CHECK(before_gap.text == "[1] Person: " + std::string(5000, 'a') + "\n");
+    const HistoryRead after_gap = history_read(gap, 2);
+    CHECK(after_gap.first == 2 && after_gap.last == 3 && !after_gap.cut);
+    CHECK(after_gap.text == "[2] Person: " + std::string(8000, 'b') + "\n[3] Person: short\n");
+
     // The line "[1] Person: " is 12 characters and the line break one more: 11,987 characters fill 12,000 exactly.
     const HistoryRead exact = history_read({{"Person", std::string(11987, 'x')}}, 1);
     CHECK(!exact.cut && exact.last == 1 && utf8_count(exact.text) == 12000);
