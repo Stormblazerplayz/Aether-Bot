@@ -949,6 +949,7 @@ public:
         std::string body;
         bool hang_up_early = false;  // says the body is longer than what it sends, then hangs up
         int stall_ms = 0;            // waits this long before it answers (the site has gone quiet)
+        int piece_gap_ms = 0;        // sends the body 100 bytes at a time, this long between the pieces (a slow site)
     };
 
     MiniSite() {
@@ -991,13 +992,14 @@ public:
     std::string last_request() { return request(hits() - 1); }
 
 private:
-    static void send_all(SOCKET s, const std::string& data) {
+    static bool send_all(SOCKET s, const std::string& data) {
         size_t sent = 0;
         while (sent < data.size()) {
             const int n = send(s, data.data() + sent, static_cast<int>(std::min<size_t>(data.size() - sent, 65536)), 0);
-            if (n <= 0) return;
+            if (n <= 0) return false;
             sent += static_cast<size_t>(n);
         }
+        return true;
     }
     void answer(SOCKET client) {
         DWORD timeout = 2000;
@@ -1035,7 +1037,16 @@ private:
         for (const std::string& h : reply.headers) head += h + "\r\n";
         head += "Content-Length: " + std::to_string(reply.body.size() + (reply.hang_up_early ? 4000 : 0)) + "\r\nConnection: close\r\n\r\n";
         send_all(client, head);
-        send_all(client, reply.body);
+        if (reply.piece_gap_ms > 0) {
+            const BOOL no_delay = TRUE;  // every piece goes out at once, not when the one before it has been acknowledged
+            setsockopt(client, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&no_delay), sizeof no_delay);
+            for (size_t at = 0; at < reply.body.size() && !stop_; at += 100) {
+                if (!send_all(client, reply.body.substr(at, 100))) break;  // the reader has gone: no more pieces
+                for (int waited = 0; waited < reply.piece_gap_ms && !stop_; waited += 20) Sleep(20);
+            }
+        } else {
+            send_all(client, reply.body);
+        }
         shutdown(client, SD_SEND);
     }
     void serve() {
@@ -1328,6 +1339,67 @@ void check_a_silent_site() {
     // A fetch that was let go of leaves nothing behind that harms the next one
     f = fetch_web(site.url("/page"), local, nullptr);
     CHECK(f.ok && f.body == "words");
+}
+
+// With no thread to be had, a fetch waits on the caller's own thread: the page is still read whole, and the fetch after it
+// goes back to the usual way. (A site that goes quiet cannot be let go of from that thread; that is the price of having
+// no other.)
+void check_fetching_without_a_thread() {
+    MiniSite site;
+    WebPolicy local;
+    local.allow_local = true;
+    site.on("/page", {"200 OK", {"Content-Type: text/plain"}, "words", false});
+    site.on("/a", {"301 Moved Permanently", {"Location: /page"}, "", false});
+
+    fail_detached_for_tests(1);
+    WebFetch f = fetch_web(site.url("/page"), local, nullptr);
+    CHECK(f.ok && f.status == 200 && f.body == "words" && f.problem.empty());
+    CHECK(run_detached([] {}));  // the one refusal was used up by that fetch: it did ask for a thread, and went on without
+
+    fail_detached_for_tests(1);
+    f = fetch_web(site.url("/a"), local, nullptr);  // a redirect is followed on the caller's thread too
+    CHECK(f.ok && f.final_url == site.url("/page") && f.body == "words" && f.trail.size() == 1);
+    CHECK(run_detached([] {}));
+
+    // The next fetch has a thread again, and a Stop already pressed is still seen before anything is asked
+    f = fetch_web(site.url("/page"), local, nullptr);
+    CHECK(f.ok && f.body == "words");
+    std::atomic<bool> stop{true};
+    fail_detached_for_tests(1);
+    f = fetch_web(site.url("/page"), local, &stop);
+    CHECK(!f.ok && f.problem == "Stopped.");
+    CHECK(!run_detached([] {}));  // nothing was asked of the thread helper, so the refusal is still waiting
+    fail_detached_for_tests(0);
+    CHECK(run_detached([] {}));
+
+    // A Stop pressed while a slow site is still sending (a little, then a little more): the caller's own thread sees it
+    // between the pieces, so the fetch ends there and not when the whole page has come in (4 seconds)
+    std::string long_page;
+    for (int i = 0; i < 40; ++i) long_page += std::string(100, static_cast<char>('a' + i % 26));
+    site.on("/trickle", {"200 OK", {"Content-Type: text/plain"}, long_page, false, 0, 100});
+    std::atomic<bool> halt{false};
+    std::thread presser([&halt] {
+        Sleep(500);
+        halt = true;
+    });
+    const int hits_before = site.hits();
+    fail_detached_for_tests(1);
+    const auto began = std::chrono::steady_clock::now();
+    f = fetch_web(site.url("/trickle"), local, &halt);
+    const long long stopped_after =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count();
+    presser.join();
+    CHECK(!f.ok && f.problem == "Stopped." && f.body.empty());
+    CHECK(stopped_after >= 400 && stopped_after < 2500);
+    if (stopped_after < 400 || stopped_after >= 2500) std::printf("   the fetch ended after %lld ms\n", stopped_after);
+    CHECK(site.hits() - hits_before == 1);  // the page was asked for once: it was the Stop that ended the wait
+    CHECK(run_detached([] {}));             // and the one refusal was used up by that fetch
+
+    // The same slow page with nobody pressing Stop comes in whole (nothing is cut because there was no thread)
+    fail_detached_for_tests(1);
+    f = fetch_web(site.url("/trickle"), local, nullptr);
+    CHECK(f.ok && f.body == long_page && !f.cut);
+    CHECK(run_detached([] {}));
 }
 
 void check_session_with_fetching() {
@@ -3077,6 +3149,7 @@ void test_web() {
     check_seeding_from_chat();
     check_fetching();
     check_a_silent_site();
+    check_fetching_without_a_thread();
     check_session_with_fetching();
     check_control_tags();
     check_address_line_breaks();

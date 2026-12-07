@@ -2575,6 +2575,66 @@ static void check_web_pages(Store& store) {
     }
 }
 
+// A turn that can get no thread for its request ends with an error a person can read, the model is never asked, the chat
+// is free again, and the next message is answered as usual.
+static void check_turn_without_a_thread(Store& store) {
+    const std::string bot = make_bot(store);
+    ActiveStreams active;
+    int64_t clock = 1000;
+    Notifier notifier;
+    const TurnOptions options = options_for(clock, notifier);
+    Script script;
+    script.replies = {"Hello."};
+    const Streamer stream = scripted(script);
+    const std::string message = "Could not start the request on this PC. Try again.";
+
+    const std::string chat = make_chat(store, bot);
+    const Turn turn =
+        start_turn(store, active, kWithKey, kLocalReady, "", chat, body_of("{\"text\": \"one\"}"), options);
+    // A turn that waits for a request that never started would wait for ever: Stop is pressed for it after ten seconds
+    std::atomic<bool> finished{false};
+    std::thread watchdog([&] {
+        for (int waited = 0; waited < 1000 && !finished; ++waited) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        if (!finished) *turn.cancel = true;
+    });
+    fail_detached_for_tests(1);
+    const std::vector<Json> events = run_collect(store, active, stream, turn, options);
+    fail_detached_for_tests(0);
+    finished = true;
+    watchdog.join();
+    CHECK(script.calls == 0);
+    const std::vector<Json> errors = of_kind(events, "error");
+    CHECK(errors.size() == 1);
+    if (errors.size() == 1) {
+        CHECK(errors[0].get_str("message") == message);
+        CHECK(errors[0].get_str("kind") == "other");
+    }
+    CHECK(of_kind(events, "done").empty());
+    CHECK(!active.contains(chat));
+
+    const Turn again =
+        start_turn(store, active, kWithKey, kLocalReady, "", chat, body_of("{\"text\": \"two\"}"), options);
+    const std::vector<Json> second = run_collect(store, active, stream, again, options);
+    CHECK(script.calls == 1);
+    CHECK(of_kind(second, "done").size() == 1 && of_kind(second, "error").empty());
+
+    // The same on a local model: the error says the request could not start, and is a local one
+    const std::string local_chat = make_chat(store, bot, "local:qwen3:4b");
+    const Turn local_turn =
+        start_turn(store, active, kNoKey, kLocalReady, "", local_chat, body_of("{\"text\": \"Hi\"}"), options);
+    fail_detached_for_tests(1);
+    const std::vector<Json> local_events = run_collect(store, active, stream, local_turn, options);
+    fail_detached_for_tests(0);
+    CHECK(script.calls == 1);
+    const std::vector<Json> local_errors = of_kind(local_events, "error");
+    CHECK(local_errors.size() == 1);
+    if (local_errors.size() == 1) {
+        CHECK(local_errors[0].get_str("message") == message);
+        CHECK(local_errors[0].get_str("kind") == "local");
+    }
+    CHECK(!active.contains(local_chat));
+}
+
 void test_engine() {
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / ("aether-test-engine-" + new_id());
     std::filesystem::create_directories(dir);
@@ -2603,6 +2663,7 @@ void test_engine() {
         check_team_local_turns(store);
         check_think_in_runs(store);
         check_fallback_note(store);
+        check_turn_without_a_thread(store);
     }
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);

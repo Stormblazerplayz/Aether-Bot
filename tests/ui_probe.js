@@ -170,9 +170,25 @@ class Page {
       await sleep(60);
     }
     // When the engine is on this machine, say what the page was still waiting for and how the engine's sockets stood, so a
-    // wait that runs out because of a slow or stuck load is not a failure with nothing to read.
+    // wait that runs out because of a slow or stuck load is not a failure with nothing to read. And say what the page
+    // itself showed: a wait that ends with nothing in flight and no socket open is otherwise a failure with nothing to read.
     throw new Error('waited too long for ' + expression + (lastError ? ' (the last try said: ' + lastError.slice(0, 200) + ')' : '') +
-      (this.enginePort ? stuckLoad(this) : ''));
+      (this.enginePort ? stuckLoad(this) : '') + await this.shown());
+  }
+
+  // What the page showed when a wait ran out: whether its start-up dialog was up (and what it said), how many bots were
+  // drawn, the words of an error box, and the last errors the page reported.
+  async shown() {
+    try {
+      const seen = JSON.parse(await this.eval('(() => { const q = (s) => document.querySelector(s); ' +
+        'const t = (s) => { const e = q(s); return e ? e.textContent.trim().replace(/\\s+/g, " ").slice(0, 120) : ""; }; ' +
+        'return JSON.stringify({ ready: document.readyState, dialog: q("#boot") && !q("#boot").hidden ? t("#boot") : "none", ' +
+        'bots: document.querySelectorAll("#bot-list .bot-btn").length, error: t(".error-box") }); })()'));
+      return ' [the page showed ' + JSON.stringify(seen) + '; its last errors: ' +
+        JSON.stringify(this.errors.slice(-3).map((e) => String(e).slice(0, 120))) + ']';
+    } catch (err) {
+      return ' [the page could not be asked: ' + String(err && err.message).slice(0, 120) + ']';
+    }
   }
 
   click(selector) {

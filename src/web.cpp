@@ -991,15 +991,13 @@ WebFetch fetch_web(const std::string& start, const WebPolicy& policy, const std:
         std::atomic<bool> let_go{false};
     };
     const auto shared = std::make_shared<Shared>();
-    try {
-        std::thread([shared, start, policy] {
+    if (!run_detached([shared, start, policy] {
             WebFetch got = fetch_web_blocking(start, policy, &shared->let_go);
             std::lock_guard<std::mutex> guard(shared->lock);
             shared->result = std::move(got);
             shared->done = true;
             shared->finished.notify_all();
-        }).detach();
-    } catch (const std::system_error&) {
+        })) {
         return fetch_web_blocking(start, policy, cancel);  // no thread to be had: the fetch waits on this one
     }
     const auto deadline = Clock::now() + std::chrono::milliseconds(policy.total_ms + kFetchGraceMs);

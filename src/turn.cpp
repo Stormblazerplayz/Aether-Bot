@@ -371,7 +371,7 @@ struct Pump {
 std::shared_ptr<Pump> start_pass(const Streamer& stream, const std::string& key, bool local, const Json& request,
                                  bool thoughts = false, bool searches = false) {
     auto pump = std::make_shared<Pump>();
-    std::thread([pump, stream, key, request, local, thoughts, searches] {
+    if (!run_detached([pump, stream, key, request, local, thoughts, searches] {
         Usage usage;
         std::optional<UpstreamError> error;
         const auto push = [&pump](Piece piece) {
@@ -437,7 +437,13 @@ std::shared_ptr<Pump> start_pass(const Streamer& stream, const std::string& key,
         pump->usage = usage;
         pump->done = true;
         pump->wake.notify_one();
-    }).detach();
+    })) {
+        // No thread to be had: the pass ends at once with an error that the turn reports like any other.
+        std::lock_guard<std::mutex> guard(pump->lock);
+        pump->error = UpstreamError{local ? "local" : "other", "Could not start the request on this PC. Try again."};
+        pump->done = true;
+        pump->wake.notify_one();
+    }
     return pump;
 }
 

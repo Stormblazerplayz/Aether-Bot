@@ -631,7 +631,7 @@ std::optional<LocalFailure> LocalAi::begin_pull(const std::string& tag) {
     // A model whose files alone would not run here is stopped as soon as its size is known.
     const double limit_bytes = mem.total_gb > 0 ? mem.total_gb * kFitOk * 1024.0 * 1024.0 * 1024.0 : 0;
     const ApiEndpoint endpoint = config_.endpoint;
-    std::thread([job, endpoint, limit_bytes, total_gb = mem.total_gb] {
+    if (!run_detached([job, endpoint, limit_bytes, total_gb = mem.total_gb] {
         Json body = Json::object();
         body.set("model", job->model);
         body.set("name", job->model);
@@ -702,7 +702,12 @@ std::optional<LocalFailure> LocalAi::begin_pull(const std::string& tag) {
             job->status = "error";
             job->error = "The download stopped before it finished. Press Get again: it carries on where it stopped.";
         }
-    }).detach();
+    })) {
+        // No thread to be had: nothing was started, so the next press of Get begins again from a clean slate.
+        std::lock_guard<std::mutex> guard(lock_);
+        if (pull_ == job) pull_.reset();
+        return LocalFailure{500, "Could not start the download on this PC. Press Get again.", "internal"};
+    }
     return std::nullopt;
 }
 

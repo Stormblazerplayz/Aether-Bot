@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <string_view>
 
@@ -53,5 +54,14 @@ void write_file_atomic(const std::filesystem::path& path, std::string_view data)
 
 bool constant_time_equals(std::string_view a, std::string_view b);
 std::string env_var(const wchar_t* name);
+
+// Runs fn once on a new thread that nobody waits for. False (and fn is never run) when no thread could be made.
+// Use this for every short-lived background thread instead of std::thread(...).detach(): in a MinGW build the C++
+// runtime starts detached threads through winpthreads, which reuses its thread records so fast that a thread can be
+// lost (it never runs) or start with an empty argument (the program crashes). Windows' own _beginthreadex has no such
+// record. As with std::thread, an exception that leaves fn ends the program.
+[[nodiscard]] bool run_detached(std::function<void()> fn);
+// For tests: the next `count` calls of run_detached fail, as if the system had no thread to give. 0 turns it off.
+void fail_detached_for_tests(int count);
 
 }  // namespace aether

@@ -2,10 +2,14 @@
 
 #include <windows.h>
 #include <bcrypt.h>
+#include <process.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <fstream>
+#include <memory>
+#include <new>
 #include <stdexcept>
 
 namespace aether {
@@ -376,5 +380,38 @@ std::string env_var(const wchar_t* name) {
     value.resize(got);
     return narrow(value);
 }
+
+namespace {
+
+struct DetachedJob {
+    std::function<void()> run;
+};
+
+std::atomic<int> g_detached_failures{0};  // the calls of run_detached a test has made fail
+
+// The thread owns its job from the first line, so the job is freed whether run() returns or the thread is cut short.
+unsigned __stdcall run_detached_job(void* raw) {
+    std::unique_ptr<DetachedJob> job(static_cast<DetachedJob*>(raw));
+    job->run();
+    return 0;
+}
+
+}  // namespace
+
+bool run_detached(std::function<void()> fn) {
+    if (!fn) return false;
+    for (int left = g_detached_failures.load(); left > 0;) {
+        if (g_detached_failures.compare_exchange_weak(left, left - 1)) return false;
+    }
+    std::unique_ptr<DetachedJob> job(new (std::nothrow) DetachedJob{std::move(fn)});
+    if (!job) return false;
+    const uintptr_t handle = _beginthreadex(nullptr, 0, run_detached_job, job.get(), 0, nullptr);
+    if (handle == 0) return false;
+    job.release();  // the new thread has it now
+    CloseHandle(reinterpret_cast<HANDLE>(handle));
+    return true;
+}
+
+void fail_detached_for_tests(int count) { g_detached_failures = count; }
 
 }  // namespace aether

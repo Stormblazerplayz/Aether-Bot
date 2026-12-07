@@ -1113,10 +1113,13 @@ void App::install_update(HttpResponse& res) {
     // The page gets its answer first; then this copy closes and the new one takes over.
     std::function<void()> quit = quit_;
     if (quit) {
-        std::thread([quit] {
-            Sleep(500);
+        // With no thread to be had the answer has still been sent, so this copy closes right away.
+        if (!run_detached([quit] {
+                Sleep(500);
+                quit();
+            })) {
             quit();
-        }).detach();
+        }
     }
 }
 
