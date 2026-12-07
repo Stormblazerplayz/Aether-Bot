@@ -778,6 +778,24 @@ static void test_history_read_tool(const fs::path& dir) {
         r = run(std::string("name: read_chat\nchat: ") + pizza + "\nfrom: " + bad, ctx);
         CHECK(!r.ok && r.text == "from must be a whole number from 1, the number of the message to start at.");
     }
+    // A JSON block is not trimmed by the parser (a line of fields is), so a number with spaces round it is still a
+    // number and a blank one is no number at all: the chat is read from its start.
+    const std::string json_head = "{\"name\": \"read_chat\", \"chat\": \"" + history_short_id(pizza) + "\", \"from\": ";
+    const std::string from_second = head + "[2] Aether: Mix flour and water.\n[3] Person: Thanks\n" + tail;
+    r = run(json_head + "2}", ctx);
+    CHECK(r.ok && r.text == from_second);
+    r = run(json_head + "\" 2 \"}", ctx);
+    CHECK(r.ok && r.text == from_second);
+    r = run(json_head + "\"\\t3\\n\"}", ctx);
+    CHECK(r.ok && r.text == head + "[3] Person: Thanks\n" + tail);
+    r = run(json_head + "\"   \"}", ctx);
+    CHECK(r.ok && r.text == whole);
+    r = run(json_head + "\"\"}", ctx);
+    CHECK(r.ok && r.text == whole);
+    for (const char* bad : {"\" 0 \"", "\" two \"", "\"2 3\"", "\" -1\""}) {
+        r = run(json_head + bad + "}", ctx);
+        CHECK(!r.ok && r.text == "from must be a whole number from 1, the number of the message to start at.");
+    }
 
     // A team chat reads with the teammates' own names.
     r = run("name: read_chat\nchat: " + launch, ctx);

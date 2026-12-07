@@ -1012,6 +1012,27 @@ static void check_edit(Store& store) {
     CHECK(last_words_of(later) == "A better second question");
     run_collect(store, active, plain_stream, later, options);
 
+    // A later message with the very same words as the one that named the chat does not rename it when it is changed:
+    // only the first message of the person's gives the chat its name.
+    const std::string twin_chat = make_chat(store, bot);
+    for (int sends = 0; sends < 2; ++sends) {
+        const Turn sent = start_turn(store, active, kWithKey, kLocalReady, "", twin_chat,
+                                     body_of("{\"text\": \"Same words\"}"), options);
+        run_collect(store, active, plain_stream, sent, options);
+    }
+    CHECK(messages_of(store, twin_chat).size() == 4);
+    CHECK(store.get_chat(twin_chat).get_str("title") == "Same words");
+    const Turn twin = start_turn(store, active, kWithKey, kLocalReady, "", twin_chat,
+                                 body_of("{\"edit\": true, \"text\": \"Other words\"}"), options);
+    now = messages_of(store, twin_chat);
+    CHECK(now.size() == 3);
+    if (now.size() == 3) {
+        CHECK(now[0].get_str("text") == "Same words" && now[0].find("edited") == nullptr);
+        CHECK(now[2].get_str("text") == "Other words" && now[2].at("edited").boolean());
+    }
+    CHECK(store.get_chat(twin_chat).get_str("title") == "Same words");
+    run_collect(store, active, plain_stream, twin, options);
+
     // A name the person chose is theirs: the new words do not replace it
     const std::string named_chat = make_chat(store, bot);
     run_collect(store, active, plain_stream,
