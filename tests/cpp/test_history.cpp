@@ -224,6 +224,14 @@ static void test_history_match() {
     // Blank space in a line becomes single spaces in the quote.
     CHECK(history_match("t", {{"Person", "a   needle\n\n here"}}, {"needle"}, hit));
     CHECK(hit.quotes == (Words{"Person: a needle here"}));
+    // With several words a quote starts near the earliest match of any of them: here the first word of the search is
+    // also the first in the line, and the last word of the search is far behind it (the quote is the whole line).
+    CHECK(history_match("t", {{"Person", "alpha " + repeat("zzzzzz ", 20) + "beta"}}, {"alpha", "beta"}, hit));
+    CHECK(hit.quotes == (Words{"Person: alpha " + repeat("zzzzzz ", 20) + "beta"}));
+    // ...and a line that holds only the first word of the search is quoted near that word, though the last word of the
+    // search is not in it at all.
+    CHECK(history_match("t", {{"Person", repeat("zzzzzz ", 20) + "alpha"}, {"Aether", "beta"}}, {"alpha", "beta"}, hit));
+    CHECK(hit.quotes == (Words{"Person: ..." + repeat("zzzzzz ", 5) + "alpha", "Aether: beta"}));
 }
 
 static void test_history_read() {
