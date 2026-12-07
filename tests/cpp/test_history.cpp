@@ -215,6 +215,9 @@ static void test_history_match() {
     // ...unless the match is in that word.
     CHECK(history_match("t", {{"Person", std::string(100, 'q') + "needle"}}, {"needle"}, hit));
     CHECK(hit.quotes.size() == 1 && has_part(hit.quotes[0], "needle"));
+    // ...also when more words follow that word (a space comes after the match: the cut must not go on to it).
+    CHECK(history_match("t", {{"Person", std::string(100, 'q') + "needle and more words"}}, {"needle"}, hit));
+    CHECK(hit.quotes == (Words{"Person: ..." + std::string(40, 'q') + "needle and more words"}));
     // Letters of 2 bytes count as one character.
     CHECK(history_match("t", {{"Person", repeat("\xC3\xA9 ", 30) + "needle"}}, {"needle"}, hit));
     CHECK(hit.quotes == (Words{"Person: ..." + repeat("\xC3\xA9 ", 20) + "needle"}));
