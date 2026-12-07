@@ -6797,6 +6797,264 @@ async function main() {
     await page.enter();
     const afterReload = await palWait(textOf('#chat-title') + ' === "Hello again" && ' + count('#thread .user-foot .tag') + ' === 1', 8000);
     check('after the page is loaded again the edited message still says Edited', afterReload && (await palThread()).tags.join('|') === 'Edited', await palThread());
+    // ---- what the review of the search box and of Edit found (R12c). The page is on "Hello again", its last message edited.
+    // Ctrl+K on other keyboards: the K key of a Russian keyboard makes a Cyrillic letter; on a Dvorak keyboard the key in that
+    // place makes T, and its K is on another key
+    await page.eval($('#input') + '.focus()');
+    await palChord('л', 'KeyK', 75, 2);
+    const palRussian = await palWait('!' + $('#palette') + '.hidden', 3000);
+    await page.escape();
+    await palWait($('#palette') + '.hidden', 3000);
+    await palChord('t', 'KeyK', 75, 2);
+    await sleep(300);
+    const palDvorakT = await palHidden();
+    await palChord('k', 'KeyV', 86, 2);
+    const palDvorakK = await palWait('!' + $('#palette') + '.hidden', 3000);
+    await page.escape();
+    await palWait($('#palette') + '.hidden', 3000);
+    check('Ctrl+K opens the box on a Russian keyboard (its K key makes a Cyrillic letter) and for the K of a Dvorak keyboard, and not for the key where Dvorak has T',
+      palRussian && palDvorakT && palDvorakK, { palRussian, palDvorakT, palDvorakK });
+
+    // The box and its field are named for what they show
+    const palNamed = () => page.eval(`(() => { const id = ${$('#palette .modal-card')}.getAttribute("aria-labelledby"); const named = document.getElementById(id);
+      return { id, name: named ? named.textContent : null, expanded: ${$('#palette-input')}.getAttribute("aria-expanded") }; })()`);
+    await palOpen();
+    const palRowsNamed = await palNamed();
+    await palSet('zzzzqq');
+    const palNoneNamed = await palNamed();
+    await palSet('');
+    const palAgainNamed = await palNamed();
+    check('the search field tells a screen reader whether a list is under it: yes with rows, no when nothing was found, yes again when the rows are back',
+      palRowsNamed.expanded === 'true' && palNoneNamed.expanded === 'false' && palAgainNamed.expanded === 'true', { palRowsNamed, palNoneNamed, palAgainNamed });
+    await palSet('keys');
+    await page.enter();
+    const palKeysNamed = await palNamed();
+    await page.click('#palette-back');
+    const palBackNamed = await palNamed();
+    check('the box is named for what it shows: "Search and commands" on the rows, "Keyboard shortcuts" on the list of keys (where the field has no list under it), and the rows again after Back',
+      palRowsNamed.id === 'palette-title' && palRowsNamed.name === 'Search and commands' &&
+      palKeysNamed.id === 'palette-keys-title' && palKeysNamed.name === 'Keyboard shortcuts' && palKeysNamed.expanded === 'false' &&
+      palBackNamed.id === 'palette-title' && palBackNamed.expanded === 'true', { palRowsNamed, palKeysNamed, palBackNamed });
+    await page.escape();
+    await palWait($('#palette') + '.hidden', 3000);
+
+    // Edit my last message from the box while the editor is already open: the words typed so far and the selection in them stay
+    await page.click('#thread .edit-btn');
+    await page.waitFor(count('#thread .edit-box') + ' === 1');
+    await palSetEdit('Hello again, my dear friend');
+    await page.eval('(() => { const e = document.querySelector("#thread .edit-input"); e.__mine = true; e.setSelectionRange(6, 11); })()');
+    await palOpen();
+    await palSet('edit my');
+    await page.enter();
+    await palWait($('#palette') + '.hidden && document.activeElement.classList.contains("edit-input")', 3000);
+    const palKept = await page.eval(`(() => { const e = document.querySelector("#thread .edit-input"); return e ? { value: e.value, mine: e.__mine === true,
+      focus: document.activeElement === e, from: e.selectionStart, to: e.selectionEnd, boxes: document.querySelectorAll("#thread .edit-box").length } : null; })()`);
+    check('Edit my last message from the box while the editor is open changes nothing: the same editor, the words typed so far, the selection in them, and the cursor back in it',
+      !!palKept && palKept.value === 'Hello again, my dear friend' && palKept.mine && palKept.focus && palKept.from === 6 && palKept.to === 11 && palKept.boxes === 1, palKept);
+    await page.click(palCancelEdit);
+
+    // One editor for each chat: the words of an edit in one chat stay when another chat gets an edit of its own
+    await page.click('#thread .edit-btn');
+    await page.waitFor(count('#thread .edit-box') + ' === 1');
+    await palSetEdit('words of the first chat');
+    await palOpen();
+    await palSet('same words');
+    await page.enter();
+    await palWait(textOf('#chat-title') + ' === "Same words twice"', 8000);
+    await page.click('#thread .edit-btn');
+    await page.waitFor(count('#thread .edit-box') + ' === 1');
+    await palSetEdit('words of the second chat');
+    await palOpen();
+    await palSet('hello again');
+    await page.enter();
+    await palWait(textOf('#chat-title') + ' === "Hello again" && ' + count('#thread .edit-box') + ' === 1', 8000);
+    const palFirstWords = await page.eval('(() => { const e = document.querySelector("#thread .edit-input"); return e ? e.value : null; })()');
+    await palOpen();
+    await palSet('same words');
+    await page.enter();
+    await palWait(textOf('#chat-title') + ' === "Same words twice" && ' + count('#thread .edit-box') + ' === 1', 8000);
+    const palSecondWords = await page.eval('(() => { const e = document.querySelector("#thread .edit-input"); return e ? e.value : null; })()');
+    check('each chat keeps its own editor: after an edit was begun in a second chat, the first chat still has its words, and so has the second',
+      palFirstWords === 'words of the first chat' && palSecondWords === 'words of the second chat', { palFirstWords, palSecondWords });
+    await page.click(palCancelEdit);
+    await palOpen();
+    await palSet('hello again');
+    await page.enter();
+    await palWait(textOf('#chat-title') + ' === "Hello again" && ' + count('#thread .edit-box') + ' === 1', 8000);
+    await page.click(palCancelEdit);
+
+    // Something else wrote in the chat while its editor was open: Send again is refused, and the words typed are not lost
+    const palSpeak = (chatId, text) => page.eval('fetch("/api/chats/" + ' + JSON.stringify(chatId) + ' + "/messages", {method: "POST", headers: {"Content-Type": "application/json", ' +
+      '"X-Aether-Token": ' + $('meta[name=aether-token]') + '.content}, body: ' + JSON.stringify(JSON.stringify({ text })) + '}).then((r) => r.text())');
+    await page.click('#thread .edit-btn');
+    await page.waitFor(count('#thread .edit-box') + ' === 1');
+    await palSetEdit('words typed too late');
+    const palCallsAtStale = await palCalls();
+    await palSpeak(hello.id, 'written elsewhere');
+    await palClearToasts();
+    await page.click(palSaveEdit);
+    await palWait('[...document.querySelectorAll("#toast .toast-text")].some((t) => t.textContent.startsWith("That is not your last message any more."))', 6000);
+    await palWait(count('#thread .edit-box') + ' === 0 && [...document.querySelectorAll("#thread .msg.user .bubble")].some((b) => b.textContent === "written elsewhere")', 8000);
+    const palStale = await palThread();
+    const palStaleBox = await page.eval($('#input') + '.value');
+    const palStaleToasts = await palToasts();
+    const palStaleSaved = await get('/api/chats/' + hello.id);
+    check('Send again on a message that is not the last one any more is refused and changes nothing: the words typed are in the message box, the person is told, and no editor is left',
+      palStale.boxes === 0 && palStaleBox === 'words typed too late' &&
+      palStaleToasts.includes('That is not your last message any more. What you typed is in the message box.') &&
+      palStaleSaved.messages.filter((m) => m.role === 'user').map((m) => m.text).join('|') === 'Hello again|written elsewhere' &&
+      (await palCalls()) === palCallsAtStale + 1, { palStale, palStaleBox, palStaleToasts });
+
+    // The same, found when the chat is opened again: the words go in under what the message box already holds, not over it
+    await page.eval('(() => { const e = document.querySelector("#input"); e.value = ""; e.dispatchEvent(new Event("input", {bubbles: true})); })()');
+    await palClearToasts();
+    await page.click('#thread .edit-btn');
+    await page.waitFor(count('#thread .edit-box') + ' === 1');
+    await palSetEdit('second words typed too late');
+    await page.type('#input', 'my own draft');
+    await palOpen();
+    await palSet('same words');
+    await page.enter();
+    await palWait(textOf('#chat-title') + ' === "Same words twice"', 8000);
+    await palSpeak(hello.id, 'written elsewhere again');
+    await palClearToasts();
+    await palOpen();
+    await palSet('hello again');
+    await page.enter();
+    await palWait(textOf('#chat-title') + ' === "Hello again" && [...document.querySelectorAll("#thread .msg.user .bubble")].some((b) => b.textContent === "written elsewhere again")', 8000);
+    const palUnder = await page.eval($('#input') + '.value');
+    const palUnderToasts = await palToasts();
+    check('an edit that cannot go on is ended when its chat is opened again, and what was typed in it goes into the message box under what was already there',
+      palUnder === 'my own draft\n\nsecond words typed too late' && (await palThread()).boxes === 0 &&
+      palUnderToasts.includes('That is not your last message any more. What you typed is in the message box.'), { palUnder, palUnderToasts });
+    await page.eval('(() => { const e = document.querySelector("#input"); e.value = ""; e.dispatchEvent(new Event("input", {bubbles: true})); })()');
+    await palClearToasts();
+
+    // After Send again the keyboard is in the message box, not nowhere
+    await page.click('#thread .edit-btn');
+    await page.waitFor(count('#thread .edit-box') + ' === 1');
+    await palSetEdit('Hello with a cursor');
+    await page.click(palSaveEdit);
+    const palFocusClick = await palActive(); // read at once: the end of the reply would put the cursor back in the box on its own
+    await settle(page);
+    await page.click('#thread .edit-btn');
+    await page.waitFor(count('#thread .edit-box') + ' === 1');
+    await palSetEdit('Hello with the keyboard');
+    await page.enter();
+    const palFocusEnter = await palActive();
+    await settle(page);
+    check('after Send again the cursor is in the message box, whether the button or Enter in the editor sent it',
+      palFocusClick === 'input' && palFocusEnter === 'input' && (await palThread()).users.slice(-1)[0] === 'Hello with the keyboard', { palFocusClick, palFocusEnter });
+
+    // And after a save the engine refuses it is back in the editor, with the words
+    await page.click('#thread .edit-btn');
+    await page.waitFor(count('#thread .edit-box') + ' === 1');
+    await palSetEdit('refused, and kept');
+    await page.eval(`(() => { window.__realFetch = window.fetch; window.fetch = (url, options) => /\\/messages$/.test(String(url)) && options && options.method === 'POST'
+      ? Promise.resolve(new Response(JSON.stringify({ error: 'Claude is still answering this chat.', code: 'busy' }), { status: 409, headers: { 'Content-Type': 'application/json' } }))
+      : window.__realFetch(url, options); })()`);
+    await palClearToasts();
+    await page.click(palSaveEdit);
+    await palWait('[...document.querySelectorAll("#toast .toast-text")].some((t) => t.textContent === "Claude is still answering this chat.")', 6000);
+    await palWait('!!document.querySelector("#thread .edit-input") && document.activeElement === document.querySelector("#thread .edit-input")', 8000);
+    const palRefusedFocus = await page.eval('(() => { const e = document.querySelector("#thread .edit-input"); return e ? { value: e.value, focus: document.activeElement === e } : null; })()');
+    check('a save the engine refuses puts the cursor back in the editor, with the words that were typed',
+      !!palRefusedFocus && palRefusedFocus.focus && palRefusedFocus.value === 'refused, and kept', palRefusedFocus);
+    await page.eval('window.fetch = window.__realFetch');
+    await page.click(palCancelEdit);
+    await palClearToasts();
+
+    // A key held down is one press. Enter held in the editor sends once; the repeats land in the message box, send nothing, and
+    // the draft there stays
+    await page.type('#input', 'a draft the repeats must not send');
+    await page.click('#thread .edit-btn');
+    await page.waitFor(count('#thread .edit-box') + ' === 1');
+    await palSetEdit('Hello held down');
+    await page.eval('(() => { window.__enters = []; window.addEventListener("keydown", (e) => { if (e.key === "Enter") window.__enters.push(e.repeat); }, true); })()');
+    const palCallsAtHold = await palCalls();
+    const palEnter = (repeat) => page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r', autoRepeat: repeat });
+    await palEnter(false);
+    await settle(page);
+    for (let i = 0; i < 4; i += 1) await palEnter(true);
+    await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    await sleep(300);
+    const palHeldEnters = await page.eval('window.__enters.join()');
+    const palHeldCalls = (await palCalls()) - palCallsAtHold;
+    check('Enter held down in the editor sends once: the repeats reach the message box and send nothing, and the draft there stays',
+      palHeldEnters === 'false,true,true,true,true' && palHeldCalls === 1 && (await page.eval($('#input') + '.value')) === 'a draft the repeats must not send' &&
+      (await palThread()).users.slice(-1)[0] === 'Hello held down', { palHeldEnters, palHeldCalls });
+    await page.eval('(() => { const e = document.querySelector("#input"); e.value = ""; e.dispatchEvent(new Event("input", {bubbles: true})); })()');
+
+    // And Enter held down on a row of the box does it once: the repeats are not for the button that gets the keyboard back (the
+    // rail button would open the box again, and the next repeat would choose a row in it)
+    const palRailAt = await palCenter('#btn-palette');
+    await page.mouse(palRailAt.x, palRailAt.y);
+    await palWait('!' + $('#palette') + '.hidden', 3000);
+    await palSet('copy this');
+    await page.eval('(() => { window.__copyCount = 0; navigator.clipboard.writeText = (t) => { window.__copyCount += 1; window.__copied = t; return Promise.resolve(); }; })()');
+    const palTitleAtHold = await page.eval(textOf('#chat-title'));
+    await palEnter(false);
+    await palWait($('#palette') + '.hidden', 3000);
+    for (let i = 0; i < 4; i += 1) await palEnter(true);
+    await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    await sleep(300);
+    const palHeldRow = await page.eval(`({ hidden: ${$('#palette')}.hidden, copies: window.__copyCount, title: ${$('#chat-title')}.textContent, focus: document.activeElement.id })`);
+    check('Enter held down on a row of the box does it once: the repeats do not open the box again from the button that has the keyboard back',
+      palHeldRow.hidden && palHeldRow.copies === 1 && palHeldRow.title === palTitleAtHold && palHeldRow.focus === 'btn-palette', palHeldRow);
+    await page.enter();
+    check('and a new press of Enter afterwards is the person\'s own: it opens the box again from that button', await palWait('!' + $('#palette') + '.hidden', 3000));
+    await page.escape();
+    await palWait($('#palette') + '.hidden', 3000);
+
+    // A double click on a row opens it with the first click. The second click is not for the page behind the box
+    await palOpen();
+    await palSet('hello again');
+    const palEdge = await page.eval(`(() => { const b = ${$('#palette-row-0')}.getBoundingClientRect(); return { x: Math.round(b.left + 14), y: Math.round(b.top + b.height / 2) }; })()`);
+    await page.eval('(() => { window.__late = []; for (const type of ["click", "dblclick"]) window.addEventListener(type, (e) => window.__late.push(type + ":" + e.detail), false); })()');
+    const palMouse = (type, x, y, clicks) => page.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: clicks });
+    await palMouse('mousePressed', palEdge.x, palEdge.y, 1);
+    await palMouse('mouseReleased', palEdge.x, palEdge.y, 1);
+    await palMouse('mousePressed', palEdge.x, palEdge.y, 2);
+    await palMouse('mouseReleased', palEdge.x, palEdge.y, 2);
+    await sleep(300);
+    const palDouble = await page.eval('window.__late.join()');
+    await sleep(700);
+    await palMouse('mousePressed', palEdge.x, palEdge.y, 1);
+    await palMouse('mouseReleased', palEdge.x, palEdge.y, 1);
+    await sleep(200);
+    const palLater = await page.eval('window.__late.join()');
+    check('a double click on a row opens it once and its second click does not reach the page behind the box; a click at the same place a moment later does',
+      palDouble === 'click:1' && palLater === 'click:1,click:1', { palDouble, palLater });
+    await palOpen();
+    await palSet('hello again');
+    await page.eval('window.__late = []');
+    await palMouse('mousePressed', palEdge.x, palEdge.y, 1);
+    await palMouse('mouseReleased', palEdge.x, palEdge.y, 1);
+    await palMouse('mousePressed', palEdge.x + 90, palEdge.y, 1);
+    await palMouse('mouseReleased', palEdge.x + 90, palEdge.y, 1);
+    await sleep(300);
+    const palElsewhere = await page.eval('window.__late.join()');
+    check('a click 90 pixels away right after a row was clicked is the person\'s own and is not swallowed', palElsewhere === 'click:1,click:1', palElsewhere);
+
+    // While an input method is composing, Escape and Enter are its own: the editor stays open, and the box stays up
+    await page.click('#thread .edit-btn');
+    await page.waitFor(count('#thread .edit-box') + ' === 1');
+    await palSetEdit('half composed words');
+    const palCallsAtIme = await palCalls();
+    await page.eval(`(() => { const e = document.querySelector("#thread .edit-input");
+      for (const key of ["Escape", "Enter"]) e.dispatchEvent(new KeyboardEvent("keydown", { key, isComposing: true, bubbles: true, cancelable: true })); })()`);
+    await sleep(300);
+    const palComposing = await palThread();
+    check('Escape and Enter while an input method is composing do nothing in the editor: it stays open with its words, and nothing is sent',
+      palComposing.boxes === 1 && (await page.eval($('#thread .edit-input') + '.value')) === 'half composed words' && (await palCalls()) === palCallsAtIme, palComposing);
+    await palOpen();
+    await page.eval(`${$('#palette-input')}.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true, cancelable: true }))`);
+    await sleep(300);
+    const palImeOpen = !(await palHidden());
+    await page.escape();
+    const palImeClosed = await palWait($('#palette') + '.hidden', 3000);
+    check('Escape while an input method is composing does not close the box, and a plain Escape does', palImeOpen && palImeClosed, { palImeOpen, palImeClosed });
+    await page.click(palCancelEdit);
     check('no errors in the page during the search box steps', page.errors.length === 0, page.errors);
   } finally {
     await stop(app);

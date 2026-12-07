@@ -384,8 +384,9 @@
       let who = '';
       if (m.role === 'user') who = clean(n.you) || 'You';
       else if (m.role === 'assistant') {
-        // A teammate that is gone is still a teammate: the answer is not the lead's.
-        who = m.from ? (typeof n.byId === 'function' && clean(n.byId(m.from))) || 'Teammate' : clean(n.bot) || 'Assistant';
+        // A teammate that is gone is still a teammate: the answer is not the lead's, and it carries the name it was given
+        // (from_name), which is what the thread shows for it too.
+        who = m.from ? (typeof n.byId === 'function' && clean(n.byId(m.from))) || clean(m.from_name) || 'Teammate' : clean(n.bot) || 'Assistant';
       } else continue;
       const lines = [];
       const text = typeof m.text === 'string' ? m.text.trim() : '';
@@ -422,9 +423,18 @@
     return !!last && typeof last === 'object' && last.role === 'assistant' && !last.from;
   }
 
+  // Whether a key press is the K of Ctrl+K: the letter itself, or the key that has K on a US keyboard when the layout puts
+  // no Latin letter on it (Russian, Greek, Hebrew, Arabic...), so the shortcut works on those keyboards too. A layout that
+  // puts another Latin letter there keeps its own letter (Dvorak has T on that key; its K is somewhere else).
+  function isKKey(event) {
+    if (!event || typeof event !== 'object') return false;
+    const key = String(event.key).toLowerCase();
+    return key === 'k' || (event.code === 'KeyK' && !/^[a-z]$/.test(key));
+  }
+
   return {
     MAX_SHOWN, MAX_QUERY, RECENT_CHATS, PAGE_ROWS, KINDS, TABS, SHORTCUTS,
     fold, rank, view, status, segments, move, jump, ago, commands, tabOf, botItems, teamItems, chatItems, chatText, editable,
-    canRegenerate,
+    canRegenerate, isKKey,
   };
 });

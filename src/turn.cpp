@@ -212,12 +212,18 @@ std::string name_from(const std::string& text, const Json& attachments) {
 
 // Edit puts new words in the person's last message, after take_back_replies took the answers to it back. The pictures
 // the message has stay, and so does its place in the chat. The chat's name follows when the old words made it.
-void edit_last_message(Json& chat, const std::string& text) {
+// edit_of, when it is given, is the id of the message the person means: it has to be that message.
+void edit_last_message(Json& chat, const std::string& text, const std::string& edit_of) {
     Json* list = chat.find("messages");
     if (!list || list->items().empty()) throw TurnError{400, "There is no message to edit.", "bad_request"};
     Json& last = list->items().back();
     if (last.get_str("role") != "user" || last.at("hidden").boolean()) {
         throw TurnError{400, "There is no message to edit.", "bad_request"};  // the hello of a new bot is not theirs
+    }
+    // Another window, or a routine, may have written after the message the page was changing: the edit then changes
+    // nothing (the chat is not saved), and the page gives the words back to the person.
+    if (!edit_of.empty() && last.get_str("id") != edit_of) {
+        throw TurnError{409, "The message you were changing is not your last one any more.", "conflict"};
     }
     const Json attachments = last.at("attachments");
     if (text.empty() && attachments.size() == 0) throw TurnError{400, "Type a message or attach an image.", "bad_request"};
@@ -687,6 +693,16 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
     if (!want_edit.is_null() && !want_edit.is_bool()) throw TurnError{400, "Edit must be true or false.", "bad_request"};
     const bool edit = want_edit.boolean();
     if (edit && regenerate) throw TurnError{400, "Edit and regenerate cannot be used together.", "bad_request"};
+    // The page names the message it is changing (its id), so that an edit never lands on another one.
+    const Json& want_edit_of = body.at("editOf");
+    std::string edit_of;
+    if (!want_edit_of.is_null()) {
+        if (!want_edit_of.is_string() || trim(want_edit_of.str()).empty()) {
+            throw TurnError{400, "Edit of must be the id of a message.", "bad_request"};
+        }
+        if (!edit) throw TurnError{400, "Edit of only goes with edit.", "bad_request"};
+        edit_of = want_edit_of.str();
+    }
     const bool intro = body.at("intro").boolean();
     // Think and Search are switches on the page. They are checked as they are written; a model on this PC and a Console
     // agent ignore them, as they have no such options.
@@ -824,7 +840,7 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
         settle_tasks(c);
         if (regenerate || edit) {
             take_back_replies(c, edit ? "There is no message to edit." : "There is no message to answer again.");
-            if (edit) edit_last_message(c, text);
+            if (edit) edit_last_message(c, text, edit_of);
             return;
         }
         if (intro && c.find("messages")->size() > 0) {

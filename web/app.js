@@ -178,7 +178,7 @@
     projectFilesOn: true, // whether Settings let bots use files (without them the teammates write nothing)
     projectFilesTimer: 0, // a reload of the files that waits for a burst of task events to end
     projectView: null, // the file being read in the drawer: {chatId, path, text, size, error, loading}; null for the lists
-    editLast: null, // the last message of the person, open to change: {id, text}; null when none is. text is what was typed so far
+    edits: new Map(), // chat id -> {id, text, was}: the editor open on the last message of that chat. text is what was typed so far, was what the message said
   };
 
   const $ = (sel) => document.querySelector(sel);
@@ -500,6 +500,8 @@
     at: -1, // the row that Enter opens
     back: null, // what had the keyboard before the box opened: it gets it back
   };
+  let heldEnter = false; // Enter was pressed to open a row: its repeats (the key held down) are not for the page behind
+  let rowClick = null; // {x, y, at}: where and when the pointer opened a row; the click that follows a double click is not for the page behind
 
   // A small drawing for each row that is not a bot, a team or a chat. They all sit in one 24 by 24 box.
   const PALETTE_ICONS = {
@@ -647,6 +649,7 @@
     found.rows.forEach((row, index) => list.appendChild(paletteRow(row, index)));
     list.hidden = found.rows.length === 0;
     $('#palette-empty').hidden = found.rows.length > 0;
+    $('#palette-input').setAttribute('aria-expanded', found.rows.length > 0 ? 'true' : 'false'); // whether a list is shown under it
     $('#palette-empty-title').textContent = typed ? 'Nothing matches "' + shortText(palette.query, 40) + '".' : 'Nothing to show yet.';
     $('#palette-status').textContent = PAL.status(found.rows.length, found.total, typed);
     paintPaletteAt(kept >= 0);
@@ -669,14 +672,16 @@
     }
   }
 
-  // on: the list of keys; off: the rows.
+  // on: the list of keys; off: the rows. The box is named for what it shows.
   function showPaletteKeys(on) {
     palette.keys = on;
     $('#palette-find').hidden = on;
     $('#palette-keys').hidden = !on;
+    $('#palette .modal-card').setAttribute('aria-labelledby', on ? 'palette-keys-title' : 'palette-title');
     if (on) {
       paintPaletteKeys();
       $('#palette-input').removeAttribute('aria-activedescendant');
+      $('#palette-input').setAttribute('aria-expanded', 'false');
       $('#palette-back').focus();
     } else {
       paintPalette('');
@@ -691,6 +696,7 @@
     const had = document.activeElement;
     palette.back = had && had !== document.body ? had : null;
     palette.open = true;
+    rowClick = null;
     palette.query = '';
     palette.parts = paletteParts();
     $('#palette-input').value = '';
@@ -736,9 +742,35 @@
     else if (id.startsWith('chat:')) openChat(id.slice(5));
   }
 
+  // Enter held down to open a row repeats. The repeats must not land in the field that has the keyboard by then (the message
+  // box, or the editor of a message) and send what is in it: they are swallowed until the key is let go. A new press is the
+  // person's own and is never swallowed.
+  function onEnterHeld(event) {
+    if (!heldEnter || event.key !== 'Enter') return;
+    if (event.type === 'keyup' || !event.repeat) {
+      heldEnter = false;
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  // A double click on a row opens it with the first click, and the second one lands on the page behind the box. Clicks
+  // that follow within a moment, at the same place, are not the person's to give there: they are swallowed.
+  function onRowClickAfter(event) {
+    if (!rowClick || !event.isTrusted) return; // a click made by a script is never the person's second click
+    const near = Math.abs(event.clientX - rowClick.x) <= 10 && Math.abs(event.clientY - rowClick.y) <= 10;
+    if (!near || event.timeStamp - rowClick.at > 600) {
+      rowClick = null;
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
   function onPaletteShortcut(event) {
     if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.isComposing || event.repeat) return;
-    if (String(event.key).toLowerCase() !== 'k') return;
+    if (!PAL.isKKey(event)) return; // the letter K, or the key that has K on a US keyboard when the layout has no Latin letter there
     if (palette.open) {
       event.preventDefault();
       closePalette();
@@ -766,7 +798,9 @@
     } else if (event.key === 'Enter') {
       event.preventDefault();
       const row = palette.rows[palette.at];
-      if (row) runPaletteRow(row.item.id);
+      if (!row) return;
+      heldEnter = true; // the key may be held: its repeats must not reach what the row opens
+      runPaletteRow(row.item.id);
     }
   }
 
@@ -782,7 +816,9 @@
 
   function onPaletteClick(event) {
     const node = event.target.closest && event.target.closest('.palette-row');
-    if (node && node.dataset.id) runPaletteRow(node.dataset.id);
+    if (!node || !node.dataset.id) return;
+    rowClick = event.isTrusted ? { x: event.clientX, y: event.clientY, at: event.timeStamp } : null;
+    runPaletteRow(node.dataset.id);
   }
 
   // ---- the rail: one round button per bot, and the list of that bot's chats
@@ -1522,10 +1558,12 @@
     messages.forEach((m, index) => { if (m.role === 'assistant') lastAssistant = index; });
     const at = answering ? -1 : PAL.editable(all, state.busy);
     const editId = at >= 0 ? all[at].id : '';
-    // An edit that cannot go on (its message is gone or is not the last one now) ends. While a reply is written the
-    // words wait, so a refused save gives them back.
-    if (state.editLast && state.chat && state.editLast.chatId === state.chat.id && !state.busy && !answering &&
-        state.editLast.id !== editId) state.editLast = null;
+    // An edit that cannot go on (its message is gone or is not the last one now) ends, and what was typed in it goes to the
+    // message box. While a reply is written the words wait, so a refused save gives them back.
+    const openEdit = state.chat ? state.edits.get(state.chat.id) : null;
+    if (openEdit && !state.busy && !answering && openEdit.id !== editId && endEdit(state.chat.id, false) && caret) {
+      $('#input').focus(); // the editor had the keyboard: it goes to the message box with the words
+    }
     messages.forEach((m, index) => inner.appendChild(
       messageNode(m, index === lastAssistant, bot, index === messages.length - 1, editId !== '' && m.id === editId)));
     for (const box of inner.querySelectorAll('details.thought')) {
@@ -1625,8 +1663,8 @@
       state.teamId = chat.team || ''; // a team's chat opens the team's view
       clearPending();
       setChrome();
+      loadDraft(); // before the thread is drawn: words an edit gives back go under the draft, not over it
       renderThread(false);
-      loadDraft();
       closeSidebarOnNarrow();
       runIntro(id); // a hello that waits for a key goes now, if a key is saved
       $('#input').focus();
@@ -1753,6 +1791,7 @@
       await api('/api/chats/' + chat.id + '/delete', 'POST', {});
       forgetDraft(chat.id);
       forgetIntro(chat.id);
+      state.edits.delete(chat.id); // an editor open on a chat that is gone has nothing to keep
       if (state.chatId === chat.id) {
         $('#input').value = ''; // the words in the box go with the chat: they are not "left" for later
         showEmpty(chatBotId(chat), chat.team || '');
@@ -2388,13 +2427,14 @@
       if (!started) {
         // Nothing was saved: give the message and the attachments back to the composer.
         refusal = err;
-        if (payload.restore) payload.restore();
+        // restore(err) gives back what did not go, and returns true when it told the person why itself.
+        const told = payload.restore ? payload.restore(err) === true : false;
         if (err.code === 'no_key') {
           openSettings('Add your API key to start chatting.', 'claude');
         } else if (err.code === 'local_off' || err.code === 'local_missing') {
           openSettings('', 'local');
           setNote('#local-msg', err.message, 'err');
-        } else if (!payload.inChat) {
+        } else if (!payload.inChat && !told) {
           toast(err.message); // inChat: the caller shows the refusal in the chat instead
         }
       } else if (!turn.done) {
@@ -2535,17 +2575,44 @@
   }
 
   // ---- edit and send again: the last message of the person opens in its place, to change its words. Saving takes the
-  // answers to it back and asks for new ones (the engine's `edit`, which is Regenerate with new words). What is typed in
-  // the editor is kept in state.editLast, so a redraw of the thread, a refused save or a visit to another chat never
-  // loses it; the box below does not send while an edit is open, so the words in it are not left behind either.
-  const editOpenFor = (message) => !!state.editLast && !!state.chat && state.editLast.chatId === state.chat.id &&
-    state.editLast.id === message.id;
+  // answers to it back and asks for new ones (the engine's `edit`, which is Regenerate with new words), and names the
+  // message it changes, so the engine refuses when another message was written after it. What is typed in the editor is
+  // kept in state.edits, one for each chat, so a redraw of the thread, a refused save or a visit to another chat never
+  // loses it. The box below does not send while an edit is open in the chat, so the words in it are not left behind either.
+  const editOpenFor = (message) => {
+    const edit = state.chat ? state.edits.get(state.chat.id) : null;
+    return !!edit && edit.id === message.id;
+  };
 
   const editInput = () => document.querySelector('#thread .edit-input');
 
   function refuseWhileEditing() {
-    if (!state.editLast || !state.chat || state.editLast.chatId !== state.chat.id) return false;
+    if (!state.chat || !state.edits.has(state.chat.id)) return false;
     toast('Send or cancel the edit of your last message first.');
+    return true;
+  }
+
+  // Words go into the message box under what is there, with a blank line between. The keyboard stays where it is.
+  function giveBackWords(words) {
+    const input = $('#input');
+    const held = input.value.replace(/\s+$/, '');
+    input.value = held ? held + '\n\n' + words : words;
+    autosize();
+    scheduleDraft(); // the words are in the box of the page that is on screen now: they are kept with it
+    syncSlashMenu(false);
+  }
+
+  // An edit that cannot go on: its message is gone, or is not the last one of the person any more. What was typed in it is
+  // not lost: it goes into the message box, and the person is told. tell: say so even when nothing was typed that the chat
+  // does not have already. Returns whether there was an edit.
+  function endEdit(chatId, tell) {
+    const edit = state.edits.get(chatId);
+    if (!edit) return false;
+    state.edits.delete(chatId);
+    const words = edit.text.trim();
+    const typed = words !== '' && words !== edit.was.trim();
+    if (typed) giveBackWords(words);
+    if (typed || tell) toast('That is not your last message any more.' + (typed ? ' What you typed is in the message box.' : ''));
     return true;
   }
 
@@ -2572,23 +2639,26 @@
   }
 
   function editBox(message) {
+    const chatId = state.chat.id;
     const box = el('div', 'edit-box');
     const input = el('textarea', 'edit-input');
-    input.value = state.editLast.text;
+    input.value = state.edits.get(chatId).text;
     input.rows = 1;
     input.setAttribute('aria-label', 'Your message, open to change');
     input.addEventListener('input', () => {
-      if (state.editLast) state.editLast.text = input.value;
+      const live = state.edits.get(chatId);
+      if (live && live.id === message.id) live.text = input.value;
       settleEdit(input, false);
     });
     input.addEventListener('keydown', (event) => {
+      if (event.isComposing) return; // Escape and Enter belong to the input method while it is composing
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation(); // the key closes the editor, and nothing else behind it
         cancelEdit();
-      } else if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      } else if (event.key === 'Enter' && !event.shiftKey) {
         event.preventDefault();
-        saveEdit();
+        if (!event.repeat) saveEdit(); // a key held down saves once
       }
     });
     const pictures = Array.isArray(message.attachments) && message.attachments.length > 0;
@@ -2607,39 +2677,53 @@
 
   function beginEdit() {
     if (state.busy || !state.chat) return;
+    const chatId = state.chat.id;
     const messages = state.chat.messages;
     const at = PAL.editable(messages, state.busy);
     if (at < 0) {
       toast('There is no message of yours to edit yet.');
       return;
     }
-    state.editLast = { chatId: state.chat.id, id: messages[at].id, text: messages[at].text || '' };
-    renderThread(true);
+    const open = state.edits.get(chatId);
+    const kept = !!open && open.id === messages[at].id;
+    if (kept) {
+      // Already open (the search box lists Edit while it is): the words typed so far, and the cursor in them, stay.
+      if (!editInput()) renderThread(true);
+    } else {
+      if (open) endEdit(chatId, false); // an editor left open on a message that is not the last one any more
+      const words = messages[at].text || '';
+      state.edits.set(chatId, { id: messages[at].id, text: words, was: words });
+      renderThread(true);
+    }
     const input = editInput();
     if (input) {
+      const from = input.selectionStart;
+      const to = input.selectionEnd;
       settleEdit(input, true);
-      input.setSelectionRange(input.value.length, input.value.length);
+      if (kept) input.setSelectionRange(from, to); // the words typed so far, and the cursor or selection in them, are as they were
+      else input.setSelectionRange(input.value.length, input.value.length);
       input.scrollIntoView({ block: 'nearest' });
     }
   }
 
   function cancelEdit() {
-    if (!state.editLast) return;
-    state.editLast = null;
+    if (!state.chat || !state.edits.delete(state.chat.id)) return;
     renderThread(true);
     const button = document.querySelector('#thread .edit-btn');
     if (button) button.focus();
   }
 
   async function saveEdit() {
-    const edit = state.editLast;
-    if (!edit || state.busy || !state.chat || state.chat.id !== edit.chatId) return;
+    if (state.busy || !state.chat) return;
+    const chatId = state.chat.id;
+    const edit = state.edits.get(chatId);
+    if (!edit) return;
     const messages = state.chat.messages;
     const at = PAL.editable(messages, false);
     if (at < 0 || messages[at].id !== edit.id) {
-      state.editLast = null;
+      endEdit(chatId, true); // what was typed goes to the message box
       renderThread(true);
-      toast('That is not your last message any more.');
+      $('#input').focus();
       return;
     }
     const message = messages[at];
@@ -2650,16 +2734,25 @@
     }
     if (keyMissing()) return;
     stopReading();
-    state.editLast = null;
+    state.edits.delete(chatId);
     // The thread shows what it will be: the new words, and the answers gone (the engine takes them back too).
     if (text !== message.text) message.edited = true;
     message.text = text;
     messages.length = at + 1;
+    $('#input').focus(); // the editor is about to go: the keyboard goes to the message box, not nowhere
     const turn = startTurnUI(false);
     // Nothing was changed if the engine refused: the thread comes back as it was, and the editor with the words typed.
-    const restore = () => { state.editLast = { chatId: turn.chatId, id: message.id, text: edit.text }; };
+    // When the message is not the last one any more the words go to the message box instead, and the person is told.
+    const restore = (err) => {
+      state.edits.set(chatId, { id: message.id, text: edit.text, was: edit.was });
+      return !!err && err.code === 'conflict' && endEdit(chatId, true);
+    };
     playSound('send');
-    await runTurn(turn, { body: Object.assign({ edit: true, text, work: workRequest() }, researchFields()), restore });
+    const result = await runTurn(turn, {
+      body: Object.assign({ edit: true, editOf: message.id, text, work: workRequest() }, researchFields()), restore,
+    });
+    const again = result.started ? null : editInput(); // refused: the editor is back with the words, and has the keyboard
+    if (again) settleEdit(again, true);
   }
 
   async function regenerate() {
@@ -6684,6 +6777,8 @@
     // The search box: Ctrl+K from anywhere, or its button in the rail.
     listen('#btn-palette', 'click', () => openPalette(false));
     document.addEventListener('keydown', onPaletteShortcut);
+    for (const type of ['keydown', 'keyup']) document.addEventListener(type, onEnterHeld, true);
+    for (const type of ['click', 'dblclick']) document.addEventListener(type, onRowClickAfter, true);
     const finder = $('#palette-input');
     if (finder) {
       finder.maxLength = PAL.MAX_QUERY; // the box reads no more letters than this, so it takes no more
@@ -6791,7 +6886,7 @@
       if (state.slashOpen && slashKey(event)) return; // the "/" menu has the keys while it is up
       if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
-        if (!state.busy) send();
+        if (!state.busy && !event.repeat) send(); // a key held down sends once, and adds no new lines
       }
     });
     input.addEventListener('paste', (event) => {
@@ -6955,7 +7050,7 @@
 
     // Escape closes the thing on top.
     document.addEventListener('keydown', (event) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.isComposing) return; // while an input method is composing, Escape is its own
       if (!$('#boot').hidden) return; // the start-up dialog has one way on: Try again
       if (palette.open) {
         closePalette();

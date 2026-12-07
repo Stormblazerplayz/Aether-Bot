@@ -1460,6 +1460,47 @@ class ReplyTests(ServerCase):
         self.assertEqual(app.ask(chat, "still usable")[-1]["t"], "done")
         self.assertEqual(app.ask(empty, "me too")[-1]["t"], "done")
 
+    def test_edit_names_the_message_it_changes(self):
+        app = self.app
+        chat = app.new_chat()
+        app.ask(chat, "first question")
+        app.ask(chat, "second question")
+        before = app.chat(chat)
+        first_id, second_id, answer_id = before["messages"][0]["id"], before["messages"][2]["id"], before["messages"][3]["id"]
+        calls_before = len(fake.calls)
+        moved = "The message you were changing is not your last one any more."
+        # The id of any message but the last one of the person's changes nothing and never reaches the model.
+        for named in (first_id, answer_id, "no-such-message"):
+            got, body = app.stream(chat, {"text": "x", "edit": True, "editOf": named})
+            self.assertEqual((got, body["code"], body["error"]), (409, "conflict", moved), named)
+        for named, why in [(5, "a number"), (True, "true"), ("", "empty"), ("   ", "spaces"), ([second_id], "a list")]:
+            got, body = app.stream(chat, {"text": "x", "edit": True, "editOf": named})
+            self.assertEqual((got, body["code"], body["error"]), (400, "bad_request", "Edit of must be the id of a message."), why)
+        for payload in ({"text": "x", "editOf": second_id}, {"text": "x", "edit": False, "editOf": second_id}):
+            got, body = app.stream(chat, payload)
+            self.assertEqual((got, body["code"], body["error"]), (400, "bad_request", "Edit of only goes with edit."))
+        self.assertEqual(app.chat(chat), before)
+        self.assertEqual(len(fake.calls), calls_before)
+        # The id of the last message of the person's works, and the message keeps it.
+        app.ask(chat, "a better second question", edit=True, editOf=second_id)
+        saved = app.chat(chat)
+        self.assertEqual([m["id"] for m in saved["messages"][:3]], [first_id, before["messages"][1]["id"], second_id])
+        self.assertEqual(saved["messages"][2]["text"], "a better second question")
+        self.assertIs(saved["messages"][2]["edited"], True)
+        self.assertEqual(len(fake.calls), calls_before + 1)
+        # Another window wrote after it: the page that still holds the old last message is refused, not obeyed.
+        app.ask(chat, "third question")
+        calls_late = len(fake.calls)
+        got, body = app.stream(chat, {"text": "too late", "edit": True, "editOf": second_id})
+        self.assertEqual((got, body["code"], body["error"]), (409, "conflict", moved))
+        saved = app.chat(chat)
+        self.assertEqual([m["text"] for m in saved["messages"] if m["role"] == "user"],
+                         ["first question", "a better second question", "third question"])
+        self.assertEqual(len(fake.calls), calls_late)
+        # A refused edit leaves the chat free, and an edit with no name still changes the last message.
+        app.ask(chat, "third question, better", edit=True)
+        self.assertEqual(app.chat(chat)["messages"][4]["text"], "third question, better")
+
     def test_edit_waits_for_a_busy_chat(self):
         app = self.app
         chat = app.new_chat()

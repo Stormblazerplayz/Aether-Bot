@@ -83,6 +83,39 @@ test('rank: letters in order find a name with a typo or a short form, but only c
   assert.equal(P.rank(items, 'nlp').total, 0, 'the letters have to come in the order typed');
   assert.equal(P.rank(items, 'pz').total, 0, 'a letter that is not there');
   assert.equal(P.rank([item('a', 'Plan the garden')], 'p').rows[0].score, 900, 'one letter is not a typo: it is the start');
+  // a long search is not a typo or a short form: 24 letters is the most that are looked for in order
+  const spread = 'a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-w-x-y';
+  const long24 = P.rank([item('l', spread)], 'abcdefghijklmnopqrstuvwx');
+  assert.equal(long24.total, 1, '24 letters in order, one apart: found');
+  assert.equal(long24.rows[0].score, 277);
+  assert.equal(P.rank([item('l', spread)], 'abcdefghijklmnopqrstuvwxy').total, 0, '25 letters: too many to read in order');
+});
+
+test('rank: a letter or digit of any alphabet is part of a word, so a match inside one is not at the start of a word', () => {
+  assert.equal(P.rank([item('a', 'Plan2go')], 'go').rows[0].score, 497.5, 'a digit before it: inside the word');
+  assert.equal(P.rank([item('a', 'Привет')], 'вет').rows[0].score, 498.5, 'letters of another alphabet before it: inside the word');
+  assert.equal(P.rank([item('a', 'Привет')], 'при').rows[0].score, 900, 'and at the start of the name it is the start');
+  assert.equal(P.rank([item('a', 'x 2go')], 'go').rows[0].score, 498.5, 'a space before the digit: the digit is the word, go is inside it');
+  assert.equal(P.rank([item('a', 'x go')], 'go').rows[0].score, 699, 'a word that starts with it');
+});
+
+test('isKKey: Ctrl+K works on a keyboard with no Latin letter on the K key, and not where another Latin letter sits there', () => {
+  assert.equal(P.isKKey({ key: 'k', code: 'KeyK' }), true, 'US layout');
+  assert.equal(P.isKKey({ key: 'K', code: 'KeyK' }), true, 'caps lock');
+  assert.equal(P.isKKey({ key: 'k', code: 'KeyV' }), true, 'Dvorak: its K is on another key');
+  assert.equal(P.isKKey({ key: 'k' }), true, 'no code at all');
+  assert.equal(P.isKKey({ key: 'л', code: 'KeyK' }), true, 'Russian');
+  assert.equal(P.isKKey({ key: 'κ', code: 'KeyK' }), true, 'Greek');
+  assert.equal(P.isKKey({ key: 'ל', code: 'KeyK' }), true, 'Hebrew');
+  assert.equal(P.isKKey({ key: 'ن', code: 'KeyK' }), true, 'Arabic');
+  assert.equal(P.isKKey({ key: 'Unidentified', code: 'KeyK' }), true, 'a keyboard that does not say which letter');
+  assert.equal(P.isKKey({ key: 't', code: 'KeyK' }), false, 'Dvorak: the key in the K place is T');
+  assert.equal(P.isKKey({ key: 'л', code: 'KeyN' }), false, 'another key of the Russian layout');
+  assert.equal(P.isKKey({ key: 'j', code: 'KeyJ' }), false);
+  assert.equal(P.isKKey({ key: 'Enter', code: 'Enter' }), false);
+  assert.equal(P.isKKey({}), false);
+  assert.equal(P.isKKey(null), false);
+  assert.equal(P.isKKey('k'), false, 'only a key event counts');
 });
 
 test('rank: other words and the grey line find a row too, but count less than its name', () => {
@@ -549,6 +582,21 @@ test('chatText: names fall back to You and Assistant, a missing title is Chat, a
   assert.equal(P.chatText({ messages: [{ role: 'assistant', text: 'a', stopped: true, attachments: [{ name: 'x' }] }] }), 'Chat\n\nAssistant:\na\n[Stopped]\n', 'only the person’s pictures are listed');
   assert.equal(P.chatText({ messages: [{ role: 'user', text: 'a', stopped: true }] }), 'Chat\n\nYou:\na\n', 'only a reply can be stopped');
   assert.equal(P.chatText({ messages: [{ role: 'assistant', from: 't1', text: 'a' }] }, { byId: 'not a function', bot: 'Mia' }), 'Chat\n\nTeammate:\na\n');
+});
+
+test('chatText: a teammate that is gone is still named by the answer, as the thread names it', () => {
+  const gone = { messages: [
+    { role: 'assistant', from: 't9', from_name: 'Zed', text: 'Done: the map.' },
+    { role: 'assistant', from: 't1', from_name: 'Old name', text: 'Done: the logo.' },
+    { role: 'assistant', from: 't9', from_name: '  ', text: 'Done: the rest.' },
+    { role: 'assistant', from: 't9', text: 'And one with no name at all.' },
+    { role: 'assistant', text: 'Mine.', from_name: 'Not a teammate' },
+  ] };
+  assert.equal(P.chatText(gone, NAMES),
+    'Chat\n\nZed:\nDone: the map.\n\nBen:\nDone: the logo.\n\nTeammate:\nDone: the rest.\n\nTeammate:\nAnd one with no name at all.\n\nMia:\nMine.\n',
+    'a name known now wins over the saved one; a saved name comes before "Teammate"; a lead\'s own answer ignores it');
+  assert.equal(P.chatText({ messages: [{ role: 'assistant', from: 't9', from_name: ' Zed\n the  Great ', text: 'a' }] }, { bot: 'Mia' }),
+    'Chat\n\nZed the Great:\na\n', 'the saved name is tidied like the others');
 });
 
 // ---- edit and regenerate

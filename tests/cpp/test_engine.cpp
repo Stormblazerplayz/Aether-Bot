@@ -114,6 +114,7 @@ static Turn start_only(Store& store, ActiveStreams& active, const std::function<
 struct Refusal {
     int status = 0;
     std::string message;
+    std::string code;
 };
 
 // The status start_turn refuses the body with, or 0 when it is accepted (the chat is then freed again).
@@ -126,6 +127,7 @@ static Refusal refusal_of(Store& store, ActiveStreams& active, const std::functi
     } catch (const TurnError& error) {
         out.status = error.status;
         out.message = error.message;
+        out.code = error.code;
     }
     return out;
 }
@@ -886,10 +888,12 @@ static void check_edit(Store& store) {
 
     // Every refusal says why, and the saved chat is exactly as it was
     const std::string saved = store.get_chat(chat).dump();
-    const auto refused = [&](const std::string& body, int status, const std::string& message) {
+    const auto refused = [&](const std::string& body, int status, const std::string& message,
+                             const std::string& code = "bad_request") {
         const Refusal got = refusal_of(store, active, kWithKey, kLocalReady, chat, body_of(body), options);
         CHECK(got.status == status);
         CHECK(got.message == message);
+        CHECK(got.code == code);
         CHECK(store.get_chat(chat).dump() == saved);
         CHECK(!active.contains(chat));
     };
@@ -905,9 +909,28 @@ static void check_edit(Store& store) {
     // The edit flag off is an ordinary message, and a message with the edit flag off needs words as ever
     refused("{\"edit\": false}", 400, "Type a message or attach an image.");
 
+    // The page names the message it is changing, and the engine holds it to that: the words of one message never
+    // replace another's. A name that is not an id is a bad request; the id of any message but the last one of the
+    // person's is a conflict. Either way the answer, the to-do list and the file are untouched.
+    const std::string mine = messages_of(store, chat)[0].get_str("id");
+    const std::string answer = messages_of(store, chat)[1].get_str("id");
+    CHECK(!mine.empty() && !answer.empty() && mine != answer);
+    const std::string moved = "The message you were changing is not your last one any more.";
+    refused("{\"edit\": true, \"text\": \"x\", \"editOf\": 5}", 400, "Edit of must be the id of a message.");
+    refused("{\"edit\": true, \"text\": \"x\", \"editOf\": true}", 400, "Edit of must be the id of a message.");
+    refused("{\"edit\": true, \"text\": \"x\", \"editOf\": \"\"}", 400, "Edit of must be the id of a message.");
+    refused("{\"edit\": true, \"text\": \"x\", \"editOf\": \"   \"}", 400, "Edit of must be the id of a message.");
+    refused("{\"edit\": true, \"text\": \"x\", \"editOf\": [\"" + mine + "\"]}", 400,
+            "Edit of must be the id of a message.");
+    refused("{\"text\": \"x\", \"editOf\": \"" + mine + "\"}", 400, "Edit of only goes with edit.");
+    refused("{\"edit\": false, \"text\": \"x\", \"editOf\": \"" + mine + "\"}", 400, "Edit of only goes with edit.");
+    refused("{\"edit\": true, \"text\": \"x\", \"editOf\": \"" + answer + "\"}", 409, moved, "conflict");
+    refused("{\"edit\": true, \"text\": \"x\", \"editOf\": \"no-such-message\"}", 409, moved, "conflict");
+
     // A good edit: the words are replaced, the answer and the list it made are gone, the model is sent the new words
-    const Turn again = start_turn(store, active, kWithKey, kLocalReady, "", chat,
-                                  body_of("{\"edit\": true, \"text\": \"  Plan the whole garden  \"}"), options);
+    const Turn again = start_turn(
+        store, active, kWithKey, kLocalReady, "", chat,
+        body_of("{\"edit\": true, \"editOf\": \"" + mine + "\", \"text\": \"  Plan the whole garden  \"}"), options);
     CHECK(again.todos.empty());
     CHECK(store.get_chat(chat).at("todos").size() == 0);
     CHECK(again.request.at("messages").size() == 1);
@@ -920,6 +943,7 @@ static void check_edit(Store& store) {
         CHECK(now[0].get_str("role") == "user");
         CHECK(now[0].get_str("text") == "Plan the whole garden");
         CHECK(now[0].at("edited").boolean());
+        CHECK(now[0].get_str("id") == mine);  // the message keeps its place and its id
     }
     CHECK(store.get_chat(chat).get_str("title") == "Plan the whole garden");
     Script second;
@@ -959,8 +983,22 @@ static void check_edit(Store& store) {
         run_collect(store, active, plain_stream, sent, options);
     }
     CHECK(messages_of(store, long_chat).size() == 4);
-    const Turn later = start_turn(store, active, kWithKey, kLocalReady, "", long_chat,
-                                  body_of("{\"edit\": true, \"text\": \"A better second question\"}"), options);
+    // The first question is not the one to change: naming it is refused, and nothing is touched
+    const std::string first_question = messages_of(store, long_chat)[0].get_str("id");
+    const std::string long_saved = store.get_chat(long_chat).dump();
+    const Refusal older = refusal_of(
+        store, active, kWithKey, kLocalReady, long_chat,
+        body_of("{\"edit\": true, \"text\": \"x\", \"editOf\": \"" + first_question + "\"}"), options);
+    CHECK(older.status == 409);
+    CHECK(older.code == "conflict");
+    CHECK(older.message == "The message you were changing is not your last one any more.");
+    CHECK(store.get_chat(long_chat).dump() == long_saved);
+    CHECK(!active.contains(long_chat));
+    const std::string second_question = messages_of(store, long_chat)[2].get_str("id");
+    const Turn later = start_turn(
+        store, active, kWithKey, kLocalReady, "", long_chat,
+        body_of("{\"edit\": true, \"editOf\": \"" + second_question + "\", \"text\": \"A better second question\"}"),
+        options);
     now = messages_of(store, long_chat);
     CHECK(now.size() == 3);
     if (now.size() == 3) {

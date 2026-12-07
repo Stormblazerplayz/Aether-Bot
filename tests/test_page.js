@@ -483,7 +483,7 @@ test('search box: the keys it lists are keys the page answers', () => {
   const P = require('../web/palette.js');
   const js = read('web/app.js');
   const answered = {
-    K: /String\(event\.key\)\.toLowerCase\(\) !== 'k'/,
+    K: /if \(!PAL\.isKKey\(event\)\) return;/,
     Enter: /event\.key === 'Enter'/,
     Esc: /event\.key !== 'Escape'|event\.key === 'Escape'/,
     '↑': /ArrowUp/,
