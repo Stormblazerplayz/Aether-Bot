@@ -727,7 +727,9 @@ message. Each one shows as a chip in the thread.
 ## The command palette and edit
 
 Press **Ctrl+K** anywhere in the app (or the search button at the bottom of the bot rail, above the Settings gear) to open the
-search box. Press **Ctrl+K** again, or **Esc**, to close it.
+search box. Press **Ctrl+K** again, or **Esc**, to close it. It works on every keyboard layout: where the K key makes a letter of
+another alphabet (Russian, Greek, Hebrew and so on) it still opens the box, and on a layout that has another Latin letter on that
+key (Dvorak has T there) the shortcut is the key that makes K.
 
 - With nothing typed it lists what fits where you are: **Stop the reply** (while one is being written), **New chat**,
   **Copy this chat**, **Edit my last message**, **Regenerate the last reply**, **New bot**, **New team** and **Keyboard
@@ -754,7 +756,13 @@ before it stays. The pictures the message had stay, and a message with a picture
 from those first words, the name follows them (a name you chose yourself stays). Sending the same words again is only
 another answer and does not mark the message. While the box is open, the message box, the next-step buttons and Regenerate
 say so and do nothing, and the words you typed in the box are kept until you send or cancel them, even when you visit another
-chat meanwhile or the send is refused.
+chat meanwhile or the send is refused. Every chat keeps its own box. Choosing **Edit my last message** in the search box while the
+box is already open changes nothing in it: the words, the selection and the cursor stay.
+
+**Send again** names the message it changes. If another window or a routine wrote in the chat meanwhile, so that the message is not
+your last one any more, nothing is changed: the words you typed go into the message box under what is there (with a blank line
+between), and a note says so. Nothing you typed is thrown away. A key held down counts once: holding Enter on a row of the search
+box opens it once, and holding Enter in the box sends once.
 
 ![Your last message open to change: its words in a box, Cancel and Send again under it, the old answer still below](docs/edit.jpg)
 

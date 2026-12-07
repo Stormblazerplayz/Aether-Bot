@@ -6901,7 +6901,7 @@ async function main() {
     const palStaleSaved = await get('/api/chats/' + hello.id);
     check('Send again on a message that is not the last one any more is refused and changes nothing: the words typed are in the message box, the person is told, and no editor is left',
       palStale.boxes === 0 && palStaleBox === 'words typed too late' &&
-      palStaleToasts.includes('That is not your last message any more. What you typed is in the message box.') &&
+      palStaleToasts.length === 1 && palStaleToasts[0] === 'That is not your last message any more. What you typed is in the message box.' &&
       palStaleSaved.messages.filter((m) => m.role === 'user').map((m) => m.text).join('|') === 'Hello again|written elsewhere' &&
       (await palCalls()) === palCallsAtStale + 1, { palStale, palStaleBox, palStaleToasts });
 
@@ -6964,6 +6964,28 @@ async function main() {
     await page.click(palCancelEdit);
     await palClearToasts();
 
+    // A key held down is one press for a save the engine refuses as well: the editor is back with the keyboard, and the repeats
+    // must not ask again
+    await page.click('#thread .edit-btn');
+    await page.waitFor(count('#thread .edit-box') + ' === 1');
+    await palSetEdit('refused while held');
+    await page.eval(`(() => { window.__posts = 0; window.__realFetch = window.fetch; window.fetch = (url, options) => /\\/messages$/.test(String(url)) && options && options.method === 'POST'
+      ? (window.__posts += 1, Promise.resolve(new Response(JSON.stringify({ error: 'Claude is still answering this chat.', code: 'busy' }), { status: 409, headers: { 'Content-Type': 'application/json' } })))
+      : window.__realFetch(url, options); })()`);
+    const palHeldKey = (type, repeat) => page.send('Input.dispatchKeyEvent', Object.assign({ type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 },
+      type === 'keyDown' ? { text: '\r', autoRepeat: repeat } : {}));
+    await palHeldKey('keyDown', false);
+    await palWait('!!document.querySelector("#thread .edit-input") && document.activeElement === document.querySelector("#thread .edit-input")', 8000);
+    for (let i = 0; i < 4; i += 1) await palHeldKey('keyDown', true);
+    await palHeldKey('keyUp', false);
+    await sleep(500);
+    const palRefusedHeld = await page.eval('({ posts: window.__posts, boxes: document.querySelectorAll("#thread .edit-box").length, value: (document.querySelector("#thread .edit-input") || {}).value })');
+    check('Enter held down in the editor asks once when the engine refuses the save: the repeats ask nothing and the editor keeps its words',
+      palRefusedHeld.posts === 1 && palRefusedHeld.boxes === 1 && palRefusedHeld.value === 'refused while held', palRefusedHeld);
+    await page.eval('window.fetch = window.__realFetch');
+    await page.click(palCancelEdit);
+    await palClearToasts();
+
     // A key held down is one press. Enter held in the editor sends once; the repeats land in the message box, send nothing, and
     // the draft there stays
     await page.type('#input', 'a draft the repeats must not send');
@@ -7006,6 +7028,18 @@ async function main() {
     await page.escape();
     await palWait($('#palette') + '.hidden', 3000);
 
+    // And a key-up that never comes (it went to another window) must not leave the next press of Enter swallowed
+    await palOpen();
+    await palSet('copy this');
+    await palEnter(false);
+    await palWait($('#palette') + '.hidden', 3000);
+    await palEnter(false);
+    const palFresh = await palWait('!' + $('#palette') + '.hidden', 3000);
+    await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    check('a new press of Enter is the person\'s own even when the key-up of the one before never came: the box opens again', palFresh, palFresh);
+    await page.escape();
+    await palWait($('#palette') + '.hidden', 3000);
+
     // A double click on a row opens it with the first click. The second click is not for the page behind the box
     await palOpen();
     await palSet('hello again');
@@ -7018,13 +7052,17 @@ async function main() {
     await palMouse('mouseReleased', palEdge.x, palEdge.y, 2);
     await sleep(300);
     const palDouble = await page.eval('window.__late.join()');
+    // A click made by a script is not a person's second click: it is never held back
+    await page.eval(`(() => { document.elementFromPoint(${palEdge.x}, ${palEdge.y}).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true,
+      clientX: ${palEdge.x}, clientY: ${palEdge.y} })); })()`);
+    const palScripted = await page.eval('window.__late.join()');
     await sleep(700);
     await palMouse('mousePressed', palEdge.x, palEdge.y, 1);
     await palMouse('mouseReleased', palEdge.x, palEdge.y, 1);
     await sleep(200);
     const palLater = await page.eval('window.__late.join()');
-    check('a double click on a row opens it once and its second click does not reach the page behind the box; a click at the same place a moment later does',
-      palDouble === 'click:1' && palLater === 'click:1,click:1', { palDouble, palLater });
+    check('a double click on a row opens it once and its second click does not reach the page behind the box; a click made by a script, and a click at the same place a moment later, do',
+      palDouble === 'click:1' && palScripted === 'click:1,click:0' && palLater === 'click:1,click:0,click:1', { palDouble, palScripted, palLater });
     await palOpen();
     await palSet('hello again');
     await page.eval('window.__late = []');
@@ -7035,6 +7073,24 @@ async function main() {
     await sleep(300);
     const palElsewhere = await page.eval('window.__late.join()');
     check('a click 90 pixels away right after a row was clicked is the person\'s own and is not swallowed', palElsewhere === 'click:1,click:1', palElsewhere);
+
+    // A box opened a moment after a row was clicked is a new box: a click at the same place in it is the person's own
+    await palOpen();
+    await palSet('copy this');
+    await page.eval('window.__copyCount = 0');
+    const palFirst = await page.eval(`(() => { const b = ${$('#palette-row-0')}.getBoundingClientRect(); return { x: Math.round(b.left + 14), y: Math.round(b.top + b.height / 2) }; })()`);
+    await palMouse('mousePressed', palFirst.x, palFirst.y, 1);
+    await palMouse('mouseReleased', palFirst.x, palFirst.y, 1);
+    const palFirstAt = await page.eval('performance.now()');
+    await palOpen();
+    await palSet('copy this');
+    await palMouse('mousePressed', palFirst.x, palFirst.y, 1);
+    await palMouse('mouseReleased', palFirst.x, palFirst.y, 1);
+    const palGap = (await page.eval('performance.now()')) - palFirstAt;
+    await sleep(300);
+    const palSecond = await page.eval(`({ hidden: ${$('#palette')}.hidden, copies: window.__copyCount })`);
+    check('a row clicked in a box that was opened a moment after another row was clicked at the same place is not swallowed: it does what it says',
+      palGap < 550 && palSecond.hidden && palSecond.copies === 2, { palGap, palSecond });
 
     // While an input method is composing, Escape and Enter are its own: the editor stays open, and the box stays up
     await page.click('#thread .edit-btn');
@@ -7054,6 +7110,15 @@ async function main() {
     await page.escape();
     const palImeClosed = await palWait($('#palette') + '.hidden', 3000);
     check('Escape while an input method is composing does not close the box, and a plain Escape does', palImeOpen && palImeClosed, { palImeOpen, palImeClosed });
+    await palOpen();
+    await palSet('copy this');
+    const palCopiesBefore = await page.eval('window.__copyCount');
+    await page.eval(`${$('#palette-input')}.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true }))`);
+    await sleep(300);
+    const palImeEnter = { open: !(await palHidden()), copies: (await page.eval('window.__copyCount')) - palCopiesBefore };
+    await page.escape();
+    await palWait($('#palette') + '.hidden', 3000);
+    check('Enter while an input method is composing does not choose a row of the box: it stays open and nothing is done', palImeEnter.open && palImeEnter.copies === 0, palImeEnter);
     await page.click(palCancelEdit);
     check('no errors in the page during the search box steps', page.errors.length === 0, page.errors);
   } finally {
