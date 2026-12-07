@@ -7369,6 +7369,46 @@ async function main() {
     await palWait($('#palette') + '.hidden', 3000);
     check('Enter while an input method is composing does not choose a row of the box: it stays open and nothing is done', palImeEnter.open && palImeEnter.copies === 0, palImeEnter);
     await page.click(palCancelEdit);
+
+    // The page can learn of a newer message of the person without drawing the thread again: a skill switched on for the chat
+    // gives it the engine's copy of the chat, and the editor is still on the screen. Send again is then refused by the page
+    // itself, before anything is sent: the words typed for one message must never go in place of another one
+    await post('/api/skills', { name: 'Short answers', text: 'Keep every answer short.' });
+    await reload(page);
+    await palOpen();
+    await palSet('hello again');
+    await page.enter();
+    await palWait(textOf('#chat-title') + ' === "Hello again"', 8000);
+    await page.eval('(() => { const e = document.querySelector("#input"); e.value = ""; e.dispatchEvent(new Event("input", {bubbles: true})); })()');
+    await page.click('#thread .edit-btn');
+    await page.waitFor(count('#thread .edit-box') + ' === 1');
+    await palSetEdit('words for the message before');
+    await palSpeak(hello.id, 'written while the editor was open');
+    const palSaidUsers = (await get('/api/chats/' + hello.id)).messages.filter((m) => m.role === 'user').map((m) => m.text).join('|');
+    await page.eval(`(() => { window.__posts = 0; window.__realFetch = window.fetch; window.fetch = (url, options) => {
+      if (/\\/messages$/.test(String(url)) && options && options.method === 'POST') window.__posts += 1;
+      return window.__realFetch(url, options); }; })()`);
+    await page.click('#btnSkills');
+    await page.waitFor('!' + $('#skill-pop') + '.hidden');
+    await page.click('#skill-pop-list input');
+    await page.waitFor(textOf('#chat-skill-count') + ' === "1"');
+    await page.click('#btnSkills');
+    await page.waitFor($('#skill-pop') + '.hidden');
+    await palClearToasts();
+    await page.click(palSaveEdit);
+    await palWait(count('#thread .edit-box') + ' === 0', 6000);
+    await sleep(300);
+    const palNewer = await page.eval(`({ boxes: document.querySelectorAll("#thread .edit-box").length, box: ${$('#input')}.value, posts: window.__posts,
+      newest: [...document.querySelectorAll("#thread .msg.user .bubble")].map((b) => b.textContent).slice(-1)[0] })`);
+    const palNewerToasts = await palToasts();
+    const palNewerUsers = (await get('/api/chats/' + hello.id)).messages.filter((m) => m.role === 'user').map((m) => m.text).join('|');
+    check('Send again with a newer message of the person in the copy of the chat the page holds sends nothing: the words typed are in the message box, the person is told, and the newer message stays as it was',
+      palNewer.boxes === 0 && palNewer.box === 'words for the message before' && palNewer.posts === 0 &&
+      palNewer.newest === 'written while the editor was open' && palNewerUsers === palSaidUsers &&
+      palNewerToasts.includes('That is not your last message any more. What you typed is in the message box.'),
+      { palNewer, palNewerToasts, palSaidUsers, palNewerUsers });
+    await page.eval('window.fetch = window.__realFetch');
+    for (const skill of (await get('/api/state')).skills) await post('/api/skills/' + skill.id + '/delete', {});
     check('no errors in the page during the search box steps', page.errors.length === 0, page.errors);
   } finally {
     await stop(app);
