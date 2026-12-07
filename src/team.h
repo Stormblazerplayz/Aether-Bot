@@ -27,6 +27,12 @@ inline constexpr int kHandoffsPerTurn = 6;
 inline constexpr size_t kHandoffTaskChars = 2000;    // a longer task is refused, so one request stays small
 inline constexpr size_t kHandoffAnswerChars = 4000;  // a longer answer is cut, so one teammate cannot fill the chat
 
+// A weak answer may be sent back with the exact fixes (hand_off with redo: and the task's number). A send-back is a new
+// task one round later, and its answer may be sent back too, so one job has at most kSendBacksPerTask send-backs, which
+// is kTaskRounds rounds. Only the newest answer of a job can be sent back.
+inline constexpr int kSendBacksPerTask = 2;
+inline constexpr int kTaskRounds = kSendBacksPerTask + 1;
+
 // The project. A teammate with file tools has this many messages for one task: after each one the tools it asked for
 // run and the results come back, and the last message has its tools off, so it must say what it made.
 inline constexpr int kTeammatePasses = 4;
@@ -65,6 +71,11 @@ std::string teammate_line(std::string_view lead_name, std::string_view team_name
 // The one message a teammate is asked: the lead's task, under the lead's name.
 std::string handoff_message(std::string_view lead_name, std::string_view task);
 
+// The one message a teammate is asked when the lead sends its answer back: the round, the answer that is sent back, and
+// the exact fixes the lead wrote. The teammate has no memory of its first try, so it is quoted whole.
+std::string sendback_message(std::string_view lead_name, std::string_view earlier_answer, std::string_view fixes,
+                             int round);
+
 // ---- the project
 
 // A text on one line, cut to max_chars characters with "..." at the end when it was longer.
@@ -91,9 +102,10 @@ struct ProjectFile {
 // The task records saved in a chat (its "tasks" list), oldest first. A record without an id is skipped.
 std::vector<ProjectTask> project_tasks(const Json& chat);
 
-// A record for a task that has just begun: status "working", no tools used, no files written.
+// A record for a task that has just begun: status "working", no tools used, no files written. A send-back (round 2 or
+// 3) also says its round and the id of the task it sends back ("round" and "redo_of"); a first try has neither field.
 Json new_task(const std::string& id, const std::string& teammate_id, const std::string& teammate_name,
-              const std::string& text, const std::string& created);
+              const std::string& text, const std::string& created, int round = 1, const std::string& redo_of = {});
 
 // Puts a record in the chat's "tasks" list: it replaces the record with the same id, else it goes at the end. The list
 // keeps its newest kMaxTasks records.

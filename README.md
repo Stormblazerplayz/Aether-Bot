@@ -696,6 +696,17 @@ The rules are these:
 
 - The lead hands a task to a teammate with a `hand_off` block that names the teammate. At most 3 tasks
   in one message and 6 in one reply. A task is up to 2,000 characters.
+- **Tasks in one message run at the same time.** The teammates work side by side, so a job that is split into
+  three parts takes as long as the slowest part, not all three. The lead gets the answers back in the order it
+  wrote the hand-offs, and the board lists the tasks in that order too. Pressing Stop stops every teammate at work.
+- **The lead reviews and sends weak work back.** Every answer the lead reads ends with its number (`This was
+  task 2.`). To send one back, the lead writes `redo:` and that number in place of `to:`, and the exact fixes after
+  the `---` line. The same teammate gets its earlier answer together with the fixes and does the task again. A part
+  can be sent back at most **2 times** (3 rounds in all): Aether counts the rounds itself, so a lead that asks for a
+  fourth try is told no and has to use the answer as it is or do that part itself. A send-back counts as a
+  hand-off, so it fits in the same limits (3 in one message, 6 in one reply). Only the newest answer of a part can
+  be sent back, a send-back that fails (or is stopped) leaves the task as it was so the lead can send it again, and
+  a number that does not exist, or a task that belongs to a different teammate, gets a plain refusal and calls nobody.
 - **Without files**: a teammate answers once, with no tools and no chat history. Its answer shows as a card
   in the team chat, and the lead gets it back in its next message. An answer over 4,000 characters is cut,
   and ` [cut]` is added to the end.
@@ -709,6 +720,8 @@ The rules are these:
   back; the last message has its tools off, so it must say what it made. The lead is told how to run the project.
 - The **Project** button in a team chat opens the project board: each hand-off is a task (who, what, and a short
   line when it is over), and the files the team wrote are listed under it. The board keeps the latest 60 tasks.
+  A send-back is a card of its own with **Round 2 of 3** (or 3 of 3) on it, and the line above the board counts
+  how many were sent back. The teammate's answer in the chat says the round under its name too.
 - A bot can be in more than one team. Two bots in one team cannot have names that differ only in the
   capital letters A to Z, such as `Ada` and `ada`.
 - A bot that answers through the Console agent cannot join a team. Turn that off first.
@@ -877,7 +890,7 @@ A request for "the same perks as the Grok bot" came with a list of ten. Each is 
 
 | # | Perk | Status | In Aether |
 |---|---|---|---|
-| 1 | A lead bot that splits a big job across teammates and puts the results together | Already had | Teams: the lead hands tasks to 1 to 4 teammates, each team chat keeps its own history, and the project board shows the files they wrote. Missing: no @mentions, and a team holds 5 bots (the list said 6) |
+| 1 | A lead bot that splits a big job across teammates and puts the results together | Already had | Teams: the lead hands tasks to 1 to 4 teammates who work at the same time, reads their answers and sends weak ones back (up to twice, counted by the app), each team chat keeps its own history, and the project board shows the rounds and the files they wrote. Missing: no @mentions, and a team holds 5 bots (the list said 6) |
 | 2 | Buttons that offer the next step | Already had | The **Be proactive** switch: up to four next-step buttons under the newest reply |
 | 3 | Files, tests and an agent with a console | Partly | File tools in the chat's own folder, `run_tests`, the opt-in Console agent, and web pages a bot opens and reads as text (see [Reading web pages](#reading-web-pages)). Skipped: watching the screen, and browsing that needs scripts, logins or clicks |
 | 4 | Memory and notes | Partly | The Memory manager, and per-bot notes that a restarted bot reads first. Skipped: facts shared between bots, browser sessions |

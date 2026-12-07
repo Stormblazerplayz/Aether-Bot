@@ -5598,6 +5598,70 @@ async function main() {
       BTN + '.getAttribute("aria-label") === "Project: 3 tasks"'), await buttonSays());
     await closeDrawer();
 
+    // Send-backs: the lead sends Ada's weak first answer back twice ([team-rounds]: the team has one teammate). Each round is a
+    // card of its own with "Round 2 of 3" or "Round 3 of 3" on it, the lead's fourth try is refused and makes no card, and the
+    // count lines say how many were sent back. The words are read twice: from the page as the answers came, and from the chat
+    // after the page is loaded again, which is how a saved chat comes back.
+    await newTeamChat();
+    await ask(page, '[team-rounds] Please add 40 and 2, and check the work.');
+    const roundsChat = await freshChat();
+    const mateRoundsQuery = '[...document.querySelectorAll("#thread .msg.teammate")].map((c) => ({' +
+      ' who: c.querySelector(".mate-name").textContent, round: (c.querySelector(".mate-round") || { textContent: "" }).textContent }))';
+    const ROUND_TWO = 'Round 2 of 3 ' + DOT + ' sent back with fixes';
+    const ROUND_THREE = 'Round 3 of 3 ' + DOT + ' sent back with fixes';
+    const liveRounds = await page.eval(mateRoundsQuery);
+    check('while the reply is on screen, the two send-back answers already say their round and the first one says none',
+      liveRounds.length === 3 && liveRounds.map((m) => m.who).join() === 'Ada,Ada,Ada' &&
+      liveRounds.map((m) => m.round).join('|') === '|' + ROUND_TWO + '|' + ROUND_THREE, liveRounds);
+    await page.waitFor(textOf('#project-badge') + ' === "3"', 10000).catch(() => {});
+    await openDrawer();
+    await page.waitFor(textOf('#project-count') + ' === "3 tasks ' + DOT + ' 2 sent back"').catch(() => {});
+    const boardReview = await page.eval('[...document.querySelectorAll("#project-tasks .project-task")].map((r) => ({' +
+      ' who: r.querySelector(".task-name").textContent, status: r.dataset.status, round: r.dataset.round || "",' +
+      ' chip: (r.querySelector(".task-round") || { textContent: "" }).textContent,' +
+      ' title: (r.querySelector(".task-round") || { title: "" }).title,' +
+      ' note: (r.querySelector(".task-note") || { textContent: "" }).textContent }))');
+    check('three cards, the newest first: the two send-backs say "Round 3 of 3" and "Round 2 of 3", the first try says no round',
+      boardReview.length === 3 && boardReview.map((r) => r.who).join() === 'Ada,Ada,Ada' &&
+      boardReview.map((r) => r.chip).join('|') === 'Round 3 of 3|Round 2 of 3|' &&
+      boardReview.map((r) => r.round).join('|') === '3|2|' && boardReview.every((r) => r.status === 'done') &&
+      boardReview[0].title === 'The lead sent this part back with fixes. This is try 3 of 3.' &&
+      boardReview[1].title === 'The lead sent this part back with fixes. This is try 2 of 3.' && boardReview[2].title === '', boardReview);
+    check('each round keeps its own answer on the card, and the refused fourth try made no card', boardReview.map((r) => r.note).join('|') ===
+      'Draft three: 40 + 2 = 42, shown in one sentence.|Draft two: the sum is 42, but the steps are missing.|' +
+      'Draft one: the sum is 41.', boardReview.map((r) => r.note));
+    check('the button and the drawer both count the two send-backs', await page.eval(
+      textOf('#project-badge') + ' === "3" && ' + textOf('#project-count') + ' === "3 tasks ' + DOT + ' 2 sent back" && ' +
+      BTN + '.getAttribute("aria-label") === "Project: 3 tasks ' + DOT + ' 2 sent back"'), await buttonSays());
+    check('the round chip fits on its card at this width and keeps the name readable', await page.eval(`(() => {
+      const heads = [...document.querySelectorAll('#project-tasks .project-task .task-head')];
+      return heads.length === 3 && heads.every((h) => h.scrollWidth <= h.clientWidth + 1 && h.querySelector('.task-name').clientWidth > 24);
+    })()`));
+    await sleep(800); // the drawer slides in for half a second
+    await page.layout('project drawer, send-backs');
+    await page.shot('project-rounds');
+    await closeDrawer();
+    // The page is loaded again: the saved chat keeps each answer's round, in the chat and on the board.
+    await reload(page);
+    await page.waitFor(count('#team-list .team-btn') + ' >= 1', 10000).catch(() => {});
+    if (await page.eval($(crewButton) + '.getAttribute("aria-pressed") !== "true"')) await page.click(crewButton);
+    await page.waitFor($(crewButton) + '.getAttribute("aria-pressed") === "true"').catch(() => {});
+    await page.click('#chat-list .chat-item[data-id="' + roundsChat + '"]');
+    // The chat is fetched and drawn after the click (the thread says "Opening the chat..." until then, even for the chat that
+    // is open already), so the wait is for the answers themselves. A wait that times out is not reported: the check fails.
+    await page.waitFor(count('#thread .msg.teammate') + ' === 3', 10000).catch(() => {});
+    await page.waitFor(BTN + '.getAttribute("aria-label") === "Project: 3 tasks ' + DOT + ' 2 sent back"', 10000).catch(() => {});
+    const savedRounds = await page.eval(mateRoundsQuery);
+    check('after the page is loaded again, the chat still says "Round 2 of 3" and "Round 3 of 3" under Ada\'s name, and none on the first',
+      savedRounds.length === 3 && savedRounds.map((m) => m.who + ': ' + m.round).join('|') ===
+        'Ada: |Ada: ' + ROUND_TWO + '|Ada: ' + ROUND_THREE, savedRounds);
+    await openDrawer();
+    await page.waitFor(textOf('#project-count') + ' === "3 tasks ' + DOT + ' 2 sent back"').catch(() => {});
+    check('and the board still counts the two send-backs and keeps the rounds', await page.eval(
+      '[...document.querySelectorAll("#project-tasks .project-task")].map((r) => r.dataset.round || "-").join("|") === "3|2|-" && ' +
+      textOf('#project-count') + ' === "3 tasks ' + DOT + ' 2 sent back"'), await page.eval(textOf('#project-count')));
+    await closeDrawer();
+
     // A teammate at work: a live card in the chat, a lit button and a "Working" card on the board; when she is done the live
     // card gives way to her answer, and the file she wrote joins the list without the page being asked to look again.
     await rearm();

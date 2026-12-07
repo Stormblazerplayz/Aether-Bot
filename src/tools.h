@@ -87,6 +87,17 @@ struct ToolResult {
     std::vector<std::string> seen;
 };
 
+// What the lead asked a teammate to do: a new task, or a send-back of an earlier answer with the lead's fixes.
+struct HandoffRequest {
+    size_t teammate = 0;    // index in the team (0 is the first teammate, after the lead)
+    std::string job;        // the task as the lead wrote it; for a send-back, the fixes
+    int round = 1;          // 1 for a new task; a send-back is one round after the task it sends back
+    int redo_number = 0;    // a send-back: the number of the task it sends back (0 for a new task)
+    std::string redo_of;    // a send-back: the board id of that task
+    std::string earlier;    // a send-back: the answer that is sent back, as the lead was given it
+    size_t order = 0;       // its place among the hand-offs of one message that start together (0 is the first)
+};
+
 // What a hand_off got back: the teammate's answer, or why there is none. Stop and a failed answer both come back here,
 // so the lead's tool result can say which it was.
 struct HandoffOutcome {
@@ -95,10 +106,24 @@ struct HandoffOutcome {
     std::string answer;
     std::string problem;    // why the teammate did not answer, worded for the bot
     std::vector<std::string> files;  // the files the teammate wrote while it worked, in order, each once
+    std::string task_id;    // the board record of the task, when one was made
 };
 
-// Gives a job to the teammate at index in the team (0 is the first teammate, after the lead). Set in a team chat only.
-using HandoffFn = std::function<HandoffOutcome(size_t teammate, const std::string& job)>;
+// Gives a job to a teammate in the team. Set in a team chat only. It may be called from several threads at once: the
+// tasks the lead hands off in one message are worked on at the same time.
+using HandoffFn = std::function<HandoffOutcome(const HandoffRequest&)>;
+
+// One hand-off of this reply, numbered from 1 in the order the lead was given the results. The lead sends an answer
+// back by number (redo: N).
+struct HandoffEntry {
+    int number = 0;
+    size_t teammate = 0;
+    std::string task_id;
+    bool answered = false;
+    std::string answer;      // as the lead was given it
+    int round = 1;
+    int sent_back_as = 0;    // the number of the send-back that followed, 0 when there is none yet
+};
 
 struct ToolContext {
     ToolSettings settings;
@@ -118,6 +143,7 @@ struct ToolContext {
     std::vector<std::string> teammate_names;
     int handoffs_pass_left = kHandoffsPerPass;
     int handoffs_reply_left = kHandoffsPerTurn;
+    std::vector<HandoffEntry> handoff_log;  // this reply's hand-offs that reached a teammate, in numbered order
     // A teammate's own context while it works on a task: it may write, read and list files in the team's folder, and
     // every other tool is turned down.
     bool teammate = false;
@@ -129,6 +155,19 @@ struct ToolContext {
 };
 
 ToolResult run_tool(const ToolCall& call, ToolContext& ctx);
+
+// A hand_off split in two, so the turn engine can run the hand-offs of one message at the same time and still give the
+// results in block order. plan_hand_off checks the block in order and spends the reply's and the message's counts; a
+// refused block has its result ready. finish_hand_off turns a teammate's outcome into the lead's result, numbers the task
+// and adds it to ctx.handoff_log. run_tool does both for a hand_off block, with ctx.handoff in between.
+struct HandoffPlan {
+    bool ready = false;      // the block is fine: request says what to give out
+    ToolResult refused;      // when it is not ready: the result the lead is given
+    HandoffRequest request;
+    std::string name;        // the teammate, as the team lists it
+};
+HandoffPlan plan_hand_off(const ToolCall& call, ToolContext& ctx);
+ToolResult finish_hand_off(const HandoffPlan& plan, const HandoffOutcome& outcome, ToolContext& ctx);
 
 // The results as the bot reads them in its next message.
 std::string render_results(const std::vector<ToolResult>& results);

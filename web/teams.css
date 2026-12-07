@@ -97,6 +97,14 @@
     color: var(--ink2);
 }
 
+/* A send-back's card says which round it is, under the name. */
+.mate-round {
+    font-size: var(--fs-caption);
+    font-weight: 650;
+    line-height: 1.4;
+    color: var(--amber);
+}
+
 /* The teammate list in the team editor: one row per bot, a row for a bot that cannot join has a hint under its name. */
 .team-mates {
     display: grid;
@@ -247,6 +255,19 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+/* "Round 2 of 3": the lead sent this part back with fixes. It sits between the name and the state. */
+.task-round {
+    flex: 0 0 auto;
+    padding: var(--sp-2) var(--sp-8);
+    font-size: var(--fs-caption);
+    font-weight: 650;
+    line-height: 1.4;
+    border-radius: var(--r-pill);
+    border: 1px solid var(--amber-line);
+    color: var(--amber);
+    white-space: nowrap;
 }
 
 .task-status {

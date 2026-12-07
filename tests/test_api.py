@@ -5550,6 +5550,222 @@ class ProjectTurnTests(ServerCase):
         self.assertEqual(app.request("GET", "/api/chats/%s/file/notes.txt" % chat, token=False)[0], 403)
 
 
+SENT_BACK_FROM_NORA = "Nora sends your answer back"
+DRAFT_ONE = "Draft one: the sum is 41."
+DRAFT_TWO = "Draft two: the sum is 42, but the steps are missing."
+DRAFT_THREE = "Draft three: 40 + 2 = 42, shown in one sentence."
+CANNOT_AGAIN = ("Task 4 is on round 3 of 3, so it cannot be sent back again. Use its answer as it is, or do that part "
+                "yourself.")
+FAILED_REASON = "Claude refused the request: messages: something is wrong"
+
+
+def sent_back_text(round_number, earlier, fixes):
+    """What a teammate is told when the lead sends its answer back."""
+    return ("Nora sends your answer back (round %d of 3).\n\nYour earlier answer:\n%s\n\nWhat needs to change:\n%s\n\n"
+            "Do the task again with these changes, then say what you made." % (round_number, earlier, fixes))
+
+
+class ReviewTurnTests(ServerCase):
+    """The lead reviews its team's work. The hand-offs of one message are worked on at the same time, and a weak answer
+    is sent back with the fixes, at most twice. The fake Claude plays every bot. A task with [meet-N] in it makes its
+    teammate wait until N teammates are asking at once, so a teammate answers only when the app really runs them
+    together."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        app = cls.app
+        cls.nora = make_bot(app, "Nora", instructions="Lead the team.")
+        cls.ada = make_bot(app, "Ada", instructions="Adds numbers.")
+        cls.cy = make_bot(app, "Cy", instructions="Checks the work.")
+        cls.lena = make_bot(app, "Lena", instructions="Writes short notes.")
+        cls.team = make_team(app, "Crew", [cls.nora, cls.ada, cls.cy, cls.lena])
+        cls.pair = make_team(app, "Pair", [cls.nora, cls.ada])
+
+    def start(self, team=None):
+        status, chat = self.app.post("/api/teams/%s/chats" % (team or self.team)["id"], {})
+        self.assertEqual(status, 200, chat)
+        return chat["id"]
+
+    def run_team(self, text, team=None):
+        """Says text in a new team chat. Returns the chat id, the events, the lead's requests and the teammates'."""
+        fake.meet_reset()
+        chat = self.start(team)
+        before = len(fake.calls)
+        events = self.app.ask(chat, text)
+        calls = fake.calls[before:]
+        asked = (HANDED_FROM_NORA, SENT_BACK_FROM_NORA)
+        mates = [c for c in calls if c["textsAll"].startswith(asked)]
+        lead = [c for c in calls if not c["textsAll"].startswith(asked)]
+        return chat, events, lead, mates
+
+    def tasks(self, chat):
+        return self.app.chat(chat)["tasks"]
+
+    def mate_messages(self, chat):
+        return [m for m in self.app.chat(chat)["messages"] if m.get("from")]
+
+    def test_the_lead_is_told_to_hand_off_together_and_how_to_send_back(self):
+        _, _, lead, _ = self.run_team("[team-ada] Add 40 and 2.")
+        system = lead[0]["system"]
+        self.assertIn("- Tasks you hand off in the same message are worked on at the same time, so give each teammate a "
+                      "part that does not need another teammate's answer. A part that builds on another goes in a later "
+                      "message.\n", system)
+        self.assertIn("- Every result ends with its task number, like \"This was task 1.\" To send a weak answer back, "
+                      "write redo: and that number in place of to:, and the exact fixes after the --- line. The "
+                      "teammate gets its earlier answer with your fixes. Send back the newest answer of a part, at most "
+                      "2 times; after that, use the answer as it is or do that part yourself. A send-back counts as a "
+                      "hand-off.\n", system)
+        self.assertIn("\nname: hand_off\nto: Ada\n---\n", system)
+
+    def test_hand_offs_of_one_message_are_worked_on_at_the_same_time(self):
+        chat, events, lead, mates = self.run_team("[team-par] Three jobs at once.")
+        # Each teammate waited at the fake for the other two. They all came, which only happens when all three are
+        # asking at once. One after another, the first would have waited alone and been told False.
+        self.assertEqual(fake.meets, [True, True, True])
+        self.assertEqual((len(lead), len(mates)), (2, 3))
+        names = ["Ada", "Cy", "Lena"]
+        self.assertEqual(tool_results(events), [("hand_off " + name, True) for name in names])
+        # The lead reads the answers in block order, each with its number, whoever finished first.
+        for number, name in enumerate(names, 1):
+            self.assertIn("[%d] hand_off %s: ok\n%s answered:\n%s\nThis was task %d." % (number, name, name, TEAM_ANSWER, number),
+                          lead[1]["text"])
+        # The board lists the tasks in block order too, and the page hears of them starting in that order.
+        self.assertEqual([(t["name"], t["status"]) for t in self.tasks(chat)], [(name, "done") for name in names])
+        started = [e["task"]["name"] for e in events if e["t"] == "task" and e["task"]["status"] == "working"]
+        self.assertEqual(started[:3], names)
+        self.assertEqual(sorted(m["from_name"] for m in self.mate_messages(chat)), names)
+        self.assertEqual(kinds_of(events)[-1], "done")
+
+    def test_a_weak_answer_is_sent_back_twice_and_the_third_round_is_final(self):
+        chat, events, lead, mates = self.run_team("[team-review] Add 40 and 2, and check the work.")
+        self.assertEqual(fake.meets, [True, True])  # Ada and Cy worked at the same time
+        self.assertEqual((len(lead), len(mates)), (5, 4))  # the fourth send-back is refused before any teammate hears of it
+        self.assertEqual(tool_results(events), [("hand_off Ada", True), ("hand_off Cy", True),
+                                                ("hand_off Ada, round 2", True), ("hand_off Ada, round 3", True),
+                                                ("hand_off", False)])
+        self.assertIn("[1] hand_off Ada: ok\nAda answered:\n" + DRAFT_ONE + "\nThis was task 1.", lead[1]["text"])
+        self.assertIn("[2] hand_off Cy: ok\nCy answered:\n" + TEAM_ANSWER + "\nThis was task 2.", lead[1]["text"])
+        self.assertIn("[1] hand_off Ada, round 2: ok\nAda answered:\n" + DRAFT_TWO + "\nThis was task 3, round 2 of 3.",
+                      lead[2]["text"])
+        self.assertIn("[1] hand_off Ada, round 3: ok\nAda answered:\n" + DRAFT_THREE +
+                      "\nThis was task 4, round 3 of 3. It cannot be sent back again.", lead[3]["text"])
+        self.assertIn("[1] hand_off: failed\n" + CANNOT_AGAIN, lead[4]["text"])
+        # The teammate gets its earlier answer and the lead's fixes, and is told which round it is.
+        sent = [c for c in mates if c["textsAll"].startswith(SENT_BACK_FROM_NORA)]
+        self.assertEqual([c["text"] for c in sent],
+                         [sent_back_text(2, DRAFT_ONE, "[team-task] [team-draft] Show the steps."),
+                          sent_back_text(3, DRAFT_TWO, "[team-task] [team-draft] Say it in one sentence.")])
+        self.assertIn("You answer for Nora in the team Crew. Give your part of the work only, in plain words.",
+                      sent[0]["system"])
+        # The board keeps each round as its own task, and a send-back points at the task it came from.
+        tasks = self.tasks(chat)
+        self.assertEqual([(t["name"], t["status"], t["note"]) for t in tasks],
+                         [("Ada", "done", DRAFT_ONE), ("Cy", "done", TEAM_ANSWER), ("Ada", "done", DRAFT_TWO),
+                          ("Ada", "done", DRAFT_THREE)])
+        self.assertEqual([t.get("round") for t in tasks], [None, None, 2, 3])
+        self.assertEqual([t.get("redo_of") for t in tasks], [None, None, tasks[0]["id"], tasks[2]["id"]])
+        self.assertEqual(len({t["id"] for t in tasks}), 4)
+        for send_back in tasks[2:]:
+            self.assertEqual(send_back["to"], self.ada["id"])
+            self.assertTrue(send_back["created"] and send_back["finished"] >= send_back["created"], send_back)
+        # The chat keeps each answer as the teammate's message, with its round after the first.
+        messages = self.mate_messages(chat)
+        self.assertEqual([(m["from_name"], m["text"], m.get("round")) for m in messages[2:]],
+                         [("Ada", DRAFT_TWO, 2), ("Ada", DRAFT_THREE, 3)])
+        self.assertEqual(sorted((m["from_name"], m.get("round")) for m in messages[:2]), [("Ada", None), ("Cy", None)])
+        self.assertEqual([m["task"] for m in messages[2:]], [tasks[2]["id"], tasks[3]["id"]])
+        # The page hears of the rounds as they come.
+        handed = [e for e in events if e["t"] == "handoff"]
+        self.assertEqual([(e["name"], e["text"], e.get("round")) for e in handed[2:]],
+                         [("Ada", DRAFT_TWO, 2), ("Ada", DRAFT_THREE, 3)])
+        self.assertEqual([e["taskId"] for e in handed[2:]], [tasks[2]["id"], tasks[3]["id"]])
+        sent_tasks = [e["task"] for e in events if e["t"] == "task" and e["task"].get("round")]
+        self.assertEqual({(t["round"], t["redo_of"]) for t in sent_tasks},
+                         {(2, tasks[0]["id"]), (3, tasks[2]["id"])})
+        last = self.app.chat(chat)["messages"][-1]
+        self.assertEqual((last["text"], last.get("from")), (TEAM_FINAL, None))
+
+    def test_a_team_of_two_sends_its_one_teammate_back_twice(self):
+        # The same review in a team of two, the shape of the team in the page's own test: the numbers have no gap, so the
+        # first send-back is task 2, the second is task 3, and the lead's fourth try is refused with task 3's number.
+        chat, events, lead, mates = self.run_team("[team-rounds] Add 40 and 2, and check the work.", self.pair)
+        self.assertEqual((len(lead), len(mates)), (5, 3))
+        self.assertEqual(tool_results(events), [("hand_off Ada", True), ("hand_off Ada, round 2", True),
+                                                ("hand_off Ada, round 3", True), ("hand_off", False)])
+        self.assertIn("[1] hand_off Ada: ok\nAda answered:\n" + DRAFT_ONE + "\nThis was task 1.", lead[1]["text"])
+        self.assertIn("[1] hand_off Ada, round 2: ok\nAda answered:\n" + DRAFT_TWO + "\nThis was task 2, round 2 of 3.",
+                      lead[2]["text"])
+        self.assertIn("[1] hand_off Ada, round 3: ok\nAda answered:\n" + DRAFT_THREE +
+                      "\nThis was task 3, round 3 of 3. It cannot be sent back again.", lead[3]["text"])
+        self.assertIn("[1] hand_off: failed\n" + CANNOT_AGAIN.replace("Task 4", "Task 3"), lead[4]["text"])
+        sent = [c for c in mates if c["textsAll"].startswith(SENT_BACK_FROM_NORA)]
+        self.assertEqual([c["text"] for c in sent],
+                         [sent_back_text(2, DRAFT_ONE, "[team-task] [team-draft] Show the steps."),
+                          sent_back_text(3, DRAFT_TWO, "[team-task] [team-draft] Say it in one sentence.")])
+        tasks = self.tasks(chat)
+        self.assertEqual([(t["name"], t["status"], t["note"]) for t in tasks],
+                         [("Ada", "done", DRAFT_ONE), ("Ada", "done", DRAFT_TWO), ("Ada", "done", DRAFT_THREE)])
+        self.assertEqual([t.get("round") for t in tasks], [None, 2, 3])
+        self.assertEqual([t.get("redo_of") for t in tasks], [None, tasks[0]["id"], tasks[1]["id"]])
+        self.assertEqual([(m["from_name"], m["text"], m.get("round")) for m in self.mate_messages(chat)],
+                         [("Ada", DRAFT_ONE, None), ("Ada", DRAFT_TWO, 2), ("Ada", DRAFT_THREE, 3)])
+        last = self.app.chat(chat)["messages"][-1]
+        self.assertEqual((last["text"], last.get("from")), (TEAM_FINAL, None))
+
+    def test_a_send_back_that_cannot_go_is_refused_and_no_teammate_is_asked(self):
+        chat, events, lead, mates = self.run_team("[team-redobad] Send some back.")
+        self.assertEqual((len(lead), len(mates)), (3, 2))  # Ada's task, and the one good send-back
+        self.assertEqual(tool_results(events), [("hand_off Ada", True), ("hand_off", False), ("hand_off", False),
+                                                ("hand_off Ada, round 2", True)])
+        text = lead[2]["text"]
+        self.assertIn("[1] hand_off: failed\nThere is no task 7 to send back. The tasks so far: 1.", text)
+        self.assertIn("[2] hand_off: failed\nTask 1 is Ada's, so it goes back to Ada. Leave out the to: line.", text)
+        self.assertIn("[3] hand_off Ada, round 2: ok\nAda answered:\n" + TEAM_ANSWER + "\nThis was task 2, round 2 of 3.",
+                      text)
+        self.assertEqual([(t["name"], t.get("round")) for t in self.tasks(chat)], [("Ada", None), ("Ada", 2)])
+
+    def test_a_send_back_that_fails_leaves_the_task_to_be_sent_again(self):
+        chat, events, lead, mates = self.run_team("[team-redofail] Send it back, twice.")
+        self.assertEqual((len(lead), len(mates)), (4, 3))
+        self.assertEqual(tool_results(events), [("hand_off Ada", True), ("hand_off Ada, round 2", False),
+                                                ("hand_off Ada, round 2", True)])
+        self.assertIn("[1] hand_off Ada, round 2: failed\nAda could not answer: " + FAILED_REASON, lead[2]["text"])
+        # Task 1 is still the one to send back, and the numbers have no gap: the failed try was never task 2.
+        self.assertIn("[1] hand_off Ada, round 2: ok\nAda answered:\n" + TEAM_ANSWER + "\nThis was task 2, round 2 of 3.",
+                      lead[3]["text"])
+        tasks = self.tasks(chat)
+        self.assertEqual([(t["status"], t.get("round")) for t in tasks], [("done", None), ("failed", 2), ("done", 2)])
+        self.assertEqual([t.get("redo_of") for t in tasks], [None, tasks[0]["id"], tasks[0]["id"]])
+        self.assertEqual(tasks[1]["note"], FAILED_REASON)
+        self.assertEqual(len(self.mate_messages(chat)), 2)  # the failed try left no message
+
+    def test_stop_while_two_teammates_work_stops_both_tasks(self):
+        app = self.app
+        chat = self.start()
+        fake.rearm()
+        before = len(fake.calls)
+        conn, res = app.open_stream(chat, {"text": "[team-holdtwo] Two jobs."})
+        try:
+            wait_until(lambda: len([c for c in fake.calls[before:] if c["textsAll"].startswith(HANDED_FROM_NORA)]) == 2,
+                       "both teammates' requests")
+            self.assertEqual([(t["name"], t["status"]) for t in self.tasks(chat)], [("Ada", "working"), ("Cy", "working")])
+            self.assertEqual(app.post("/api/chats/%s/stop" % chat)[1], {"ok": True})
+            rest = [json.loads(line) for line in res.read().splitlines() if line]
+        finally:
+            conn.close()
+            fake.release()
+        self.assertEqual(rest[-1]["t"], "stopped")
+        last = {}
+        for event in rest:
+            if event["t"] == "task":
+                last[event["task"]["name"]] = event["task"]["status"]
+        self.assertEqual(last, {"Ada": "stopped", "Cy": "stopped"})
+        self.assertEqual([e for e in rest if e["t"] == "handoff"], [])
+        self.assertEqual([(t["name"], t["status"]) for t in self.tasks(chat)], [("Ada", "stopped"), ("Cy", "stopped")])
+        self.assertEqual(self.mate_messages(chat), [])
+
+
 class RoutineTests(unittest.TestCase):
     """Routines: a saved prompt a bot runs on a schedule while Aether is open. What is kept, the limits, the runs, the
     bots that own them, and what happens to the ones that came due while the app was closed."""

@@ -105,6 +105,7 @@
     // ---- the project of a team chat: the task records a team keeps and the files its bots wrote (src/team.h)
 
     const TASKS_MAX = 60; // kMaxTasks: a chat keeps its newest 60 task records
+    const ROUNDS_MAX = 3; // kTaskRounds: a part is tried at most 3 times (the first try, and two send-backs)
     const STATUSES = ['working', 'done', 'failed', 'stopped'];
     const STATUS_TEXT = { working: 'Working', done: 'Done', failed: 'Failed', stopped: 'Stopped' };
     const MIDDLE_DOT = '·';
@@ -115,6 +116,8 @@
 
     // One task record as the page uses it: always the same fields, whatever the saved chat holds. Null for a record that
     // is not an object or has no id, which the server skips too. A status the page does not know reads as "stopped".
+    // A task the lead sent back has a round from 2 to ROUNDS_MAX and the id of the task it came from (redoOf); any other
+    // round reads as 1, the first try, which has no redoOf.
     function normalizeTask(raw) {
         if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
         const id = textOf(raw.id);
@@ -134,12 +137,15 @@
                 if (typeof file === 'string' && file !== '' && files.indexOf(file) === -1) files.push(file);
             }
         }
+        const round = Number.isInteger(raw.round) && raw.round >= 2 && raw.round <= ROUNDS_MAX ? raw.round : 1;
         return {
             id: id,
             to: textOf(raw.to),
             name: textOf(raw.name),
             text: textOf(raw.text),
             status: STATUSES.indexOf(raw.status) !== -1 ? raw.status : 'stopped',
+            round: round,
+            redoOf: round > 1 ? textOf(raw.redo_of) : '',
             tools: tools,
             files: files,
             note: textOf(raw.note),
@@ -189,17 +195,30 @@
         return counts;
     }
 
+    // How many tasks are send-backs: a part the lead sent back with fixes, in its second or third round.
+    function sentBackCount(list) {
+        return taskList(list).filter((task) => task.round > 1).length;
+    }
+
+    // The words for a task's round, or '' for a first try: "Round 2 of 3".
+    function roundText(task) {
+        const round = task && Number.isInteger(task.round) && task.round > 1 && task.round <= ROUNDS_MAX ? task.round : 1;
+        return round > 1 ? 'Round ' + round + ' of ' + ROUNDS_MAX : '';
+    }
+
     function plural(count, one, many) {
         return count + ' ' + (count === 1 ? one : many);
     }
 
-    // The line under the board's heading: "3 tasks . 1 working . 2 files", or "Nothing here yet".
+    // The line under the board's heading: "3 tasks . 1 working . 1 sent back . 2 files", or "Nothing here yet".
     function projectSummary(list, fileCount) {
         const counts = taskCounts(list);
+        const sentBack = sentBackCount(list);
         const parts = [];
         if (counts.total) parts.push(plural(counts.total, 'task', 'tasks'));
         if (counts.working) parts.push(counts.working + ' working');
         if (counts.failed) parts.push(counts.failed + ' failed');
+        if (sentBack) parts.push(sentBack + ' sent back');
         const files = Number.isFinite(fileCount) && fileCount > 0 ? Math.floor(fileCount) : 0;
         if (files) parts.push(plural(files, 'file', 'files'));
         return parts.length ? parts.join(' ' + MIDDLE_DOT + ' ') : 'Nothing here yet';
@@ -245,12 +264,15 @@
 
     const api = {
         TASKS_MAX: TASKS_MAX,
+        ROUNDS_MAX: ROUNDS_MAX,
         STATUSES: STATUSES,
         normalizeTask: normalizeTask,
         taskList: taskList,
         withTask: withTask,
         statusText: statusText,
         taskCounts: taskCounts,
+        sentBackCount: sentBackCount,
+        roundText: roundText,
         projectSummary: projectSummary,
         sizeText: sizeText,
         encodePath: encodePath,

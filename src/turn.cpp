@@ -18,6 +18,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -409,10 +410,14 @@ Json text_content(const std::string& text) {
 
 // The request a teammate answers: its own model and instructions, and the lead's task as the one message. It gets no
 // history, no tools and no timer, so it answers once.
-Json teammate_request(const Teammate& mate, const std::string& lead_name, const std::string& task) {
+Json teammate_request(const Teammate& mate, const std::string& lead_name, const std::string& task,
+                      const HandoffRequest& asked) {
     Json message = Json::object();
     message.set("role", "user");
-    message.set("content", text_content(handoff_message(lead_name, task)));
+    // A send-back quotes the teammate's earlier answer, because the teammate has no memory of its first try.
+    message.set("content", text_content(asked.redo_number > 0
+                                            ? sendback_message(lead_name, asked.earlier, task, asked.round)
+                                            : handoff_message(lead_name, task)));
     Json messages = Json::array();
     messages.push(std::move(message));
     Json request = Json::object();
@@ -922,7 +927,9 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
 void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const Turn& turn,
               const TurnOptions& options, const std::function<bool(const Json&)>& emit) {
     bool connected = true;
+    std::mutex send_lock;  // teammates working at the same time send their events from their own threads
     const auto send = [&](const Json& event) {
+        const std::lock_guard<std::mutex> guard(send_lock);
         if (!connected) return;
         if (!emit(event)) {
             // The page has gone: treat it as Stop, and keep what was written so far.
@@ -972,16 +979,44 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
     bool stopped = false;
     std::optional<UpstreamError> error;
     Usage usage;
-    bool chat_gone = false;
+    std::atomic<bool> chat_gone{false};  // teammates working at the same time may both see the chat go
 
     // A hand_off: the teammate works on the task on this thread, and its answer is saved to the team chat at once. With
     // file tools it may write, read and list files in the team's folder first. The task is kept as a record in the chat
     // from the moment the teammate starts, and the page is told each time the record changes. Stop, or a chat that is
     // gone, ends the reply as a whole: the flag stops the run after this pass's tool blocks.
-    bool handed_off_stopped = false;
+    std::atomic<bool> handed_off_stopped{false};
     const std::string goal = turn.teammates.empty() ? std::string() : person_goal(store, turn.chat_id);
-    const HandoffFn hand_off = [&](size_t index, const std::string& job) -> HandoffOutcome {
+    // The hand-offs of one message work at the same time, but their records go on the board in block order, whichever
+    // teammate starts first. A hand-off waits for its place (asked.order) before it makes its record, and passes the place
+    // on when the record is made, or when it gives up before that.
+    struct Line {
+        std::mutex lock;
+        std::condition_variable changed;
+        size_t passed = 0;  // how many hand-offs of the message are past their record
+    } line;
+    const HandoffFn hand_off = [&](const HandoffRequest& asked) -> HandoffOutcome {
+        const size_t index = asked.teammate;
+        const std::string& job = asked.job;
         HandoffOutcome outcome;
+        struct Place {
+            Line& line;
+            bool passed = false;
+            void pass() {
+                if (passed) return;
+                passed = true;
+                {
+                    const std::lock_guard<std::mutex> guard(line.lock);
+                    ++line.passed;
+                }
+                line.changed.notify_all();
+            }
+            ~Place() { pass(); }
+        } place{line};
+        {
+            std::unique_lock<std::mutex> waiting(line.lock);
+            line.changed.wait(waiting, [&] { return line.passed >= asked.order; });
+        }
         const auto stop = [&]() -> HandoffOutcome {
             outcome.stopped = true;
             handed_off_stopped = true;
@@ -1013,7 +1048,8 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
 
         // The task's record. A record that cannot be saved does not stop the work; a chat that is gone does.
         const std::string task_id = new_id();
-        Json task = new_task(task_id, mate.id, mate.name, job, now_iso());
+        outcome.task_id = task_id;
+        Json task = new_task(task_id, mate.id, mate.name, job, now_iso(), asked.round, asked.redo_of);
         const auto keep_task = [&]() {
             try {
                 store.mutate_chat(turn.chat_id, [&](Json& c) { upsert_task(c, task); });
@@ -1028,11 +1064,12 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
             send(event);
         };
         keep_task();
+        place.pass();
         if (chat_gone) return stop();
 
         // The teammate's request: its own model and words, and the lead's task as the one message. With file tools it is
         // also told about the project as it stands now: what was asked, what the others did, and the files there.
-        Json mate_request = teammate_request(mate, turn.bot_name, job);
+        Json mate_request = teammate_request(mate, turn.bot_name, job, asked);
         if (turn.teammate_files) {
             std::string system = mate.system;
             std::vector<ProjectTask> before;
@@ -1108,6 +1145,7 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
         saved_message.set("from", mate.id);
         saved_message.set("from_name", mate.name);
         saved_message.set("task", task_id);
+        if (asked.round > 1) saved_message.set("round", asked.round);
         saved_message.set("created", now_iso());
         if (const Json* chips = task.find("tools"); chips && chips->size() > 0) saved_message.set("tools", *chips);
         try {
@@ -1124,6 +1162,7 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
         event.set("name", mate.name);
         event.set("text", answer);
         event.set("taskId", task_id);
+        if (asked.round > 1) event.set("round", asked.round);
         event.set("tools", *task.find("tools"));
         event.set("files", *task.find("files"));
         send(event);
@@ -1352,9 +1391,86 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
         const std::vector<std::string>& calls = chain.tool_blocks();
         std::vector<ToolResult> results;
         if (whole && !error && !chat_gone) {
-            for (size_t i = 0; i < calls.size(); ++i) {
+            // A result is kept for the bot and shown to the page as a chip, in block order.
+            const auto give = [&](const ToolResult& result) {
+                results.push_back(result);
+                Json event = event_of("tool");
+                event.set("pass", pass);
+                event.set("name", result.name);
+                event.set("label", result.label);
+                event.set("ok", result.ok);
+                event.set("summary", result.summary);
+                if (!result.url.empty()) {  // a page that was read: the chip links to it
+                    event.set("url", result.url);
+                    event.set("title", result.title);
+                }
+                send(event);
+            };
+            // Block i runs as a hand_off: it reads fine, is within the limit and tools are on.
+            const auto is_hand_off = [&](size_t i, ToolCall& call) {
+                std::string problem;
+                return i < static_cast<size_t>(kMaxToolsPerPass) && turn.tools_on && !run.final_pass() &&
+                       parse_tool_block(calls[i], call, problem) && call.name == "hand_off";
+            };
+            // Hand-offs that stand next to each other are one batch. They are checked in order (so the limits fall on the
+            // same blocks every time), the teammates then work at the same time, and the results are given in block
+            // order. A block of any other kind ends the batch and runs after the teammates have finished, so it can read
+            // what they wrote.
+            const auto hand_off_batch = [&](const std::vector<ToolCall>& batch) {
+                std::vector<HandoffPlan> plans;
+                for (const ToolCall& block : batch) plans.push_back(plan_hand_off(block, ctx));
+                std::vector<HandoffOutcome> outcomes(plans.size());
+                const auto work = [&](size_t k) {
+                    try {
+                        outcomes[k] = ctx.handoff(plans[k].request);
+                    } catch (const std::exception&) {
+                        outcomes[k] = HandoffOutcome();
+                        outcomes[k].problem = "The teammate could not finish this task.";
+                    }
+                };
+                std::vector<size_t> ready;
+                for (size_t k = 0; k < plans.size(); ++k) {
+                    if (plans[k].ready) {
+                        plans[k].request.order = ready.size();
+                        ready.push_back(k);
+                    }
+                }
+                {
+                    const std::lock_guard<std::mutex> guard(line.lock);
+                    line.passed = 0;
+                }
+                std::vector<std::thread> workers;
+                std::vector<size_t> waiting;  // no thread to spare for these: they work on this thread, after the first
+                for (size_t n = 1; n < ready.size(); ++n) {
+                    try {
+                        workers.emplace_back(work, ready[n]);
+                    } catch (const std::system_error&) {
+                        waiting.push_back(ready[n]);
+                    }
+                }
+                if (!ready.empty()) work(ready[0]);
+                for (const size_t k : waiting) work(k);
+                for (std::thread& worker : workers) worker.join();
+                for (size_t k = 0; k < plans.size(); ++k) {
+                    give(plans[k].ready ? finish_hand_off(plans[k], outcomes[k], ctx) : plans[k].refused);
+                }
+            };
+            size_t i = 0;
+            while (i < calls.size()) {
+                ToolCall call;  // parse_tool_block starts every read from an empty call
+                if (is_hand_off(i, call)) {
+                    std::vector<ToolCall> batch{call};
+                    size_t next = i + 1;
+                    ToolCall more;
+                    while (next < calls.size() && is_hand_off(next, more)) {
+                        batch.push_back(more);
+                        ++next;
+                    }
+                    hand_off_batch(batch);
+                    i = next;
+                    continue;
+                }
                 ToolResult result;
-                ToolCall call;
                 std::string problem;
                 if (i >= static_cast<size_t>(kMaxToolsPerPass)) {
                     result.label = "tool";
@@ -1373,18 +1489,8 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
                 } else {
                     result = run_tool(call, ctx);
                 }
-                results.push_back(result);
-                Json event = event_of("tool");
-                event.set("pass", pass);
-                event.set("name", result.name);
-                event.set("label", result.label);
-                event.set("ok", result.ok);
-                event.set("summary", result.summary);
-                if (!result.url.empty()) {  // a page that was read: the chip links to it
-                    event.set("url", result.url);
-                    event.set("title", result.title);
-                }
-                send(event);
+                give(result);
+                ++i;
             }
         }
         Json used = Json::array();

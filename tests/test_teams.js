@@ -167,7 +167,7 @@ test('a task record always comes out with the same fields, and one without an id
     };
     const before = JSON.stringify(raw);
     assert.deepEqual(T.normalizeTask(raw), {
-        id: 't1', to: 'b1', name: 'Ada', text: 'Make the page', status: 'done',
+        id: 't1', to: 'b1', name: 'Ada', text: 'Make the page', status: 'done', round: 1, redoOf: '',
         tools: [
             { name: 'write_file', label: 'write_file index.html', ok: true, summary: 'Wrote index.html (24 bytes).' },
             { name: 'read_file', label: 'read_file', ok: false, summary: '' },
@@ -177,6 +177,32 @@ test('a task record always comes out with the same fields, and one without an id
         note: 'Made it.', created: '2026-12-05T07:00:00Z', finished: '',
     });
     assert.equal(JSON.stringify(raw), before, 'the record that was given is not changed');
+});
+
+test('a send-back keeps its round and the task it came from, and any other round reads as the first try', () => {
+    assert.equal(T.ROUNDS_MAX, 3);
+    for (const round of [2, 3]) {
+        const task = T.normalizeTask({ id: 'b', round: round, redo_of: 'a' });
+        assert.deepEqual([task.round, task.redoOf], [round, 'a']);
+    }
+    // A record without a round is a first try, and it has no task it came from, even if the field is there.
+    assert.deepEqual([T.normalizeTask({ id: 'a' }).round, T.normalizeTask({ id: 'a' }).redoOf], [1, '']);
+    assert.deepEqual([T.normalizeTask({ id: 'a', redo_of: 'z' }).round, T.normalizeTask({ id: 'a', redo_of: 'z' }).redoOf], [1, '']);
+    for (const odd of [0, 1, 4, 99, -2, 2.5, '2', null, true, NaN, Infinity, {}, []]) {
+        const task = T.normalizeTask({ id: 'a', round: odd, redo_of: 'z' });
+        assert.deepEqual([task.round, task.redoOf], [1, ''], String(odd));
+    }
+    assert.equal(T.normalizeTask({ id: 'b', round: 2, redo_of: 7 }).redoOf, '', 'a task id is text');
+    assert.equal(T.normalizeTask({ id: 'b', round: 2 }).redoOf, '');
+});
+
+test('the words for a round say which try it is, and a first try says nothing', () => {
+    assert.equal(T.roundText({ round: 2 }), 'Round 2 of 3');
+    assert.equal(T.roundText({ round: 3 }), 'Round 3 of 3');
+    for (const odd of [{ round: 1 }, { round: 4 }, { round: 0 }, { round: '2' }, {}, null, undefined, 'x']) {
+        assert.equal(T.roundText(odd), '', JSON.stringify(odd));
+    }
+    assert.equal(T.roundText(T.normalizeTask({ id: 'a', round: 3, redo_of: 'x' })), 'Round 3 of 3');
 });
 
 test('a status the page does not know reads as stopped, and the four it knows are kept', () => {
@@ -254,6 +280,17 @@ test('the line under the board heading counts tasks, those working or failed, an
     assert.equal(
         T.projectSummary([taskOf('a', 'done'), taskOf('b', 'failed'), taskOf('c', 'working'), taskOf('d', 'stopped')], 3),
         '4 tasks' + dot + '1 working' + dot + '1 failed' + dot + '3 files');
+    // A send-back is counted too, after "failed" and before the files.
+    assert.equal(T.sentBackCount([taskOf('a', 'done'), taskOf('b', 'done', { round: 2, redo_of: 'a' }),
+        taskOf('c', 'working', { round: 3, redo_of: 'b' }), taskOf('d', 'done', { round: 9 })]), 2);
+    assert.equal(T.sentBackCount(undefined), 0);
+    assert.equal(
+        T.projectSummary([taskOf('a', 'done'), taskOf('b', 'working', { round: 2, redo_of: 'a' })], 1),
+        '2 tasks' + dot + '1 working' + dot + '1 sent back' + dot + '1 file');
+    assert.equal(
+        T.projectSummary([taskOf('a', 'done'), taskOf('b', 'failed', { round: 2, redo_of: 'a' }),
+            taskOf('c', 'done', { round: 3, redo_of: 'b' })], 0),
+        '3 tasks' + dot + '1 failed' + dot + '2 sent back');
     // A stopped task is counted as a task and says nothing more; a count that is not a whole number is cut down.
     assert.equal(T.projectSummary([taskOf('a', 'stopped')], 0), '1 task');
     assert.equal(T.projectSummary([], 2.9), '2 files');

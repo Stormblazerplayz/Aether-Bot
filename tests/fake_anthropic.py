@@ -109,6 +109,15 @@ as its next message. A task with no [mate-...] marker is answered in one message
   [team-hold]   [mate-write] and [hold]: Ada's first message waits until release() (for Stop in the middle of a task)
   [team-fail]   [mate-write] and [error-bad]: Ada's request is refused, so she cannot answer
   [team-limit]  Ada's request meets Claude's rate limit ([error-rate]): a model on this PC may answer for her
+Teams that review (the lead sends answers back; a task with [team-draft] gets a weaker answer in round 1 than in round 3):
+  [team-par]    three teammates (Ada, Cy, Lena) asked in one message, each with [meet-3]: an answer only comes when all three
+                ask at the same moment, so the message proves they work at the same time (FakeAnthropic.meets)
+  [team-review] Ada and Cy work together ([meet-2]); the lead sends Ada's task back twice (tasks 3 and 4, rounds 2 and 3)
+                and its fourth try is refused
+  [team-rounds] the same review with Ada alone (a team of two): task 1, then send-backs 2 and 3, and a refused fourth try
+  [team-redobad] send-backs that are refused: an unknown task, another teammate's task, then a good one
+  [team-redofail] a send-back that fails (it leaves the task as it was), and the next one that works
+  [team-holdtwo] Ada and Cy both held at the model until release() (for Stop with two teammates at work)
 
 Lightning's console agent uses the Managed Agents routes on the same address: GET /v1/agents and /v1/environments,
 POST /v1/sessions, POST /v1/sessions/{id}/events and GET /v1/sessions/{id}/events/stream. A turn streams the way the
@@ -490,10 +499,18 @@ TEAM_TASK = "[team-task]"
 TEAM_ANSWER = "The sum is 42, checked twice."
 TEAM_FINAL = "The team is done. Ada's part is in."
 TEAM_CUT = "0123456789" * 500  # 5000 characters: the app keeps the first 4000 and adds " [cut]"
-TEAM_LEAD = re.compile(r"\[team-(ada|cy|lena|four|six|cut|edge|over|zed|site|two|pair|loop|bad|quiet|hold|fail|limit)\]")
-# A task handed to a teammate reads "<Lead> hands you this task:" and then the task. A teammate with the file tools is
-# asked again after each of its tool blocks, so its request can hold several messages.
-HANDED = re.compile(r"^[^\n]{1,40} hands you this task:\n\n")
+TEAM_LEAD = re.compile(r"\[team-(ada|cy|lena|four|six|cut|edge|over|zed|site|two|pair|loop|bad|quiet|hold|fail|limit"
+                       r"|par|review|rounds|redobad|redofail|holdtwo)\]")
+# A task handed to a teammate reads "<Lead> hands you this task:" and then the task. A task sent back reads
+# "<Lead> sends your answer back (round 2 of 3)." and then the earlier answer and the fixes. A teammate with the file
+# tools is asked again after each of its tool blocks, so its request can hold several messages.
+HANDED = re.compile(r"^[^\n]{1,40} (?:hands you this task:|sends your answer back \(round \d of \d\)\.)\n\n")
+ROUND = re.compile(r"\(round (\d) of 3\)")
+# [team-draft] in a task makes the teammate's answer depend on the round: a weak first try, then better ones.
+DRAFTS = {1: "Draft one: the sum is 41.", 2: "Draft two: the sum is 42, but the steps are missing.",
+          3: "Draft three: 40 + 2 = 42, shown in one sentence."}
+# [meet-N] in a task makes the teammate wait until N teammates are asking at the same time (see FakeAnthropic.meet).
+MEET = re.compile(r"\[meet-(\d)\]")
 MATE = re.compile(r"\[mate-(write|two|read|loop|bad|quiet)\]")
 MATE_PAGE = "<h1>Hello from Ada</h1>"
 MATE_STYLE = "h1 { color: teal; }"
@@ -541,6 +558,11 @@ def _mate(kind, p):
 
 
 def _hand_off(to, task):
+    """A hand_off block. A name that starts with "redo:" sends an earlier task back: "redo:3" is task 3 and "redo:1|Cy"
+    adds a to: line that names Cy as well."""
+    if to.startswith("redo:"):
+        number, _, named = to[5:].partition("|")
+        return "<tool>\nname: hand_off\nredo: %s\n%s---\n%s\n</tool>" % (number, "to: %s\n" % named if named else "", task)
     return "<tool>\nname: hand_off\nto: %s\n---\n%s\n</tool>" % (to, task)
 
 
@@ -573,6 +595,38 @@ TEAM_PASSES = {
     "hold": [[("Ada", TEAM_TASK + " [mate-write] [hold] Make the page.")]],
     "fail": [[("Ada", TEAM_TASK + " [mate-write] [error-bad] Make the page.")]],
     "limit": [[("Ada", TEAM_JOB + " [error-rate]")]],
+    # Three teammates asked at the same time: each waits for the other two, so they only answer when they run together.
+    "par": [[("Ada", TEAM_TASK + " [meet-3] One."), ("Cy", TEAM_TASK + " [meet-3] Two."),
+             ("Lena", TEAM_TASK + " [meet-3] Three.")]],
+    # The lead reviews: Ada and Cy work together, Ada's weak first answer is sent back twice (task 1, then task 3), and
+    # the third answer cannot be sent back again (task 4 is round 3 of 3).
+    "review": [
+        [("Ada", TEAM_TASK + " [team-draft] [meet-2] Add 40 and 2."), ("Cy", TEAM_TASK + " [meet-2] Check the date.")],
+        [("redo:1", TEAM_TASK + " [team-draft] Show the steps.")],
+        [("redo:3", TEAM_TASK + " [team-draft] Say it in one sentence.")],
+        [("redo:4", TEAM_TASK + " [team-draft] Once more.")],
+    ],
+    # The same review with a teammate and no more (a team of two): Ada's weak first answer is sent back twice (tasks 2 and
+    # 3, rounds 2 and 3), and the lead's fourth try is refused because task 3 is on its last round.
+    "rounds": [
+        [("Ada", TEAM_TASK + " [team-draft] Add 40 and 2.")],
+        [("redo:1", TEAM_TASK + " [team-draft] Show the steps.")],
+        [("redo:2", TEAM_TASK + " [team-draft] Say it in one sentence.")],
+        [("redo:3", TEAM_TASK + " [team-draft] Once more.")],
+    ],
+    # Refused send-backs: an unknown task, a task that is another teammate's, and then a good one.
+    "redobad": [
+        [("Ada", TEAM_JOB)],
+        [("redo:7", TEAM_TASK + " Fix it."), ("redo:1|Cy", TEAM_TASK + " Fix it."), ("redo:1", TEAM_TASK + " Fix it.")],
+    ],
+    # A send-back that fails leaves the task as it was, so the lead sends it back again.
+    "redofail": [
+        [("Ada", TEAM_JOB)],
+        [("redo:1", TEAM_TASK + " Fix it. [error-bad]")],
+        [("redo:1", TEAM_TASK + " Fix it.")],
+    ],
+    # Two teammates held at the model until Stop is pressed.
+    "holdtwo": [[("Ada", TEAM_TASK + " [hold] One."), ("Cy", TEAM_TASK + " [hold] Two.")]],
 }
 
 
@@ -600,6 +654,9 @@ def team_reply(messages):
         found_mate = MATE.search(first)
         if found_mate:
             return _mate(found_mate.group(1), (len(messages) + 1) // 2), 40
+        if "[team-draft]" in first:
+            found_round = ROUND.search(first)
+            return DRAFTS[int(found_round.group(1)) if found_round else 1], 500
         answer = TEAM_CUT if "[team-answer-cut]" in first else TEAM_ANSWER
         return answer, 500
     found = TEAM_LEAD.search(first)
@@ -624,6 +681,9 @@ class FakeAnthropic:
         self.console_cond = threading.Condition()
         self.hold = threading.Event()
         self.lock = threading.Lock()
+        self.meet_cond = threading.Condition()
+        self.meet_arrived = 0
+        self.meets = []  # one entry for each teammate that waited at a meeting: True when the others came too
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -683,6 +743,22 @@ class FakeAnthropic:
 
     def release(self):
         self.hold.set()
+
+    def meet_reset(self):
+        with self.meet_cond:
+            self.meet_arrived = 0
+            self.meets = []
+
+    def meet(self, want, timeout=8.0):
+        """A teammate's request waits here until `want` of them have arrived. They arrive together only when the app
+        runs the teammates at the same time: one after another, the first waits out the timeout alone (and is told
+        False). The answers are what the test reads, so it never waits for a meeting that cannot happen for long."""
+        with self.meet_cond:
+            self.meet_arrived += 1
+            self.meet_cond.notify_all()
+            met = self.meet_cond.wait_for(lambda: self.meet_arrived >= want, timeout)
+            self.meets.append(met)
+            return met
 
     def rearm(self):
         self.hold = threading.Event()
@@ -753,6 +829,10 @@ class FakeAnthropic:
             )
         if "[hold]" in newest:
             self.hold.wait(60)
+        opener = _text_of(messages[0]) if messages else ""
+        found_meet = MEET.search(opener) if len(messages) == 1 and HANDED.match(opener) else None
+        if found_meet:
+            self.meet(int(found_meet.group(1)))
         self._stream(handler, body, text, newest)
 
     def _error(self, handler, name):

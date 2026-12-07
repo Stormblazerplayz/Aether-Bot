@@ -1008,75 +1008,6 @@ void tool_read_page(const ToolCall& asked, ToolContext& ctx, ToolResult& r) {
     finish(r, got.ok, got.text, got.summary);
 }
 
-// hand_off: gives part of the job to a teammate, who answers once. The answer is this block's result, and the turn
-// engine saves it to the team chat.
-void tool_hand_off(const ToolCall& call, ToolContext& ctx, ToolResult& r) {
-    if (!ctx.handoff) {
-        refuse(r, "hand_off works only in a team chat.");
-        return;
-    }
-    // The reply's limit is checked first: "do the rest in your next message" would not be true once the reply is spent.
-    if (ctx.handoffs_reply_left <= 0) {
-        refuse(r, "You can hand off at most " + std::to_string(kHandoffsPerTurn) + " tasks in one reply.");
-        return;
-    }
-    if (ctx.handoffs_pass_left <= 0) {
-        refuse(r, "You can hand off at most " + std::to_string(kHandoffsPerPass) +
-                      " tasks in one message. Do the rest in your next message.");
-        return;
-    }
-    const std::string to = trim(call.arg("to"));
-    if (to.empty()) {
-        refuse(r, "Name the teammate on a to: line.");
-        return;
-    }
-    // Names match without regard to case. The first teammate with the name is the one (ASCII letters only).
-    size_t index = ctx.teammate_names.size();
-    for (size_t i = 0; i < ctx.teammate_names.size(); ++i) {
-        if (lower_ascii(ctx.teammate_names[i]) == lower_ascii(to)) {
-            index = i;
-            break;
-        }
-    }
-    if (index == ctx.teammate_names.size()) {
-        std::string names;
-        for (const std::string& teammate : ctx.teammate_names) {
-            if (!names.empty()) names += ", ";
-            names += teammate;
-        }
-        refuse(r, "There is no teammate called " + to + ". Teammates: " + names + ".");
-        return;
-    }
-    const std::string job = trim(call.body);
-    if (job.empty()) {
-        refuse(r, "Write the task after the --- line.");
-        return;
-    }
-    if (utf8_count(job) > kHandoffTaskChars) {
-        refuse(r, "The task is longer than " + std::to_string(kHandoffTaskChars) + " characters. Make it shorter.");
-        return;
-    }
-    const std::string& name = ctx.teammate_names[index];
-    r.label = label_for("hand_off", name);
-    --ctx.handoffs_reply_left;
-    --ctx.handoffs_pass_left;
-    const HandoffOutcome outcome = ctx.handoff(index, job);
-    // The files the teammate wrote are told to the lead in every case, even when the teammate did not finish.
-    std::string wrote;
-    for (const std::string& file : outcome.files) {
-        if (!wrote.empty()) wrote += ", ";
-        wrote += file;
-    }
-    const std::string files_line = wrote.empty() ? std::string() : "\nFiles " + name + " wrote: " + wrote + ".";
-    if (outcome.answered) {
-        succeed(r, name + " answered:\n" + outcome.answer + files_line, name + " answered.");
-    } else if (outcome.stopped) {
-        refuse(r, name + " was stopped before it answered." + files_line);
-    } else {
-        refuse(r, name + " could not answer: " + outcome.problem + files_line);
-    }
-}
-
 // The text of the bot's tool instructions. Each part is kept apart so the list can leave out what is off.
 const char kToolsHowTo[] =
     "Tools: to use one, write its block at the start of a line. The app runs your tools when your reply is over, and "
@@ -1216,6 +1147,192 @@ bool parse_tool_block(std::string_view block, ToolCall& out, std::string& proble
 }
 
 // ---- running tools
+
+// ---- hand_off: gives part of the job to a teammate, who answers once. The answer is this block's result, and the turn
+// engine saves it to the team chat. A block is planned (checked, and the counts spent) in block order; the plans of one
+// message may then run at the same time; each is finished, in block order, into the lead's result.
+
+HandoffPlan plan_hand_off(const ToolCall& call, ToolContext& ctx) {
+    HandoffPlan plan;
+    ToolResult& r = plan.refused;
+    r.name = "hand_off";
+    r.label = "hand_off";
+    if (!ctx.handoff) {
+        refuse(r, "hand_off works only in a team chat.");
+        return plan;
+    }
+    // The reply's limit is checked first: "do the rest in your next message" would not be true once the reply is spent.
+    if (ctx.handoffs_reply_left <= 0) {
+        refuse(r, "You can hand off at most " + std::to_string(kHandoffsPerTurn) + " tasks in one reply.");
+        return plan;
+    }
+    if (ctx.handoffs_pass_left <= 0) {
+        refuse(r, "You can hand off at most " + std::to_string(kHandoffsPerPass) +
+                      " tasks in one message. Do the rest in your next message.");
+        return plan;
+    }
+    const std::string to = trim(call.arg("to"));
+
+    // A send-back names an earlier task by its number. That task's answer goes back to the same teammate.
+    HandoffEntry* earlier = nullptr;
+    const std::string redo = trim(call.arg("redo"));
+    if (!redo.empty()) {
+        long long number = 0;
+        if (!parse_digits(redo, 4, number) || number < 1) {
+            refuse(r, "redo: must be the number of an earlier task, like redo: 1.");
+            return plan;
+        }
+        for (HandoffEntry& entry : ctx.handoff_log) {
+            if (entry.number == number) earlier = &entry;
+        }
+        const std::string shown = std::to_string(number);
+        if (!earlier) {
+            std::string known;
+            for (const HandoffEntry& entry : ctx.handoff_log) {
+                if (!known.empty()) known += ", ";
+                known += std::to_string(entry.number);
+            }
+            refuse(r, known.empty() ? "There is no task " + shown + " to send back: no task has been answered yet in "
+                                      "this reply."
+                                    : "There is no task " + shown + " to send back. The tasks so far: " + known + ".");
+            return plan;
+        }
+        if (earlier->sent_back_as < 0) {
+            refuse(r, "Task " + shown + " is already being sent back in this message.");
+            return plan;
+        }
+        if (earlier->sent_back_as > 0) {
+            refuse(r, "Task " + shown + " was already sent back, as task " + std::to_string(earlier->sent_back_as) +
+                          ". Send back task " + std::to_string(earlier->sent_back_as) + " instead, or use its answer.");
+            return plan;
+        }
+        if (earlier->round >= kTaskRounds) {
+            refuse(r, "Task " + shown + " is on round " + std::to_string(earlier->round) + " of " +
+                          std::to_string(kTaskRounds) + ", so it cannot be sent back again. Use its answer as it is, "
+                          "or do that part yourself.");
+            return plan;
+        }
+        const std::string& owner = ctx.teammate_names[earlier->teammate];
+        if (!to.empty() && lower_ascii(owner) != lower_ascii(to)) {
+            refuse(r, "Task " + shown + " is " + owner + "'s, so it goes back to " + owner +
+                          ". Leave out the to: line.");
+            return plan;
+        }
+    } else if (to.empty()) {
+        refuse(r, "Name the teammate on a to: line.");
+        return plan;
+    }
+
+    // Names match without regard to case. The first teammate with the name is the one (ASCII letters only).
+    size_t index = ctx.teammate_names.size();
+    if (earlier) {
+        index = earlier->teammate;
+    } else {
+        for (size_t i = 0; i < ctx.teammate_names.size(); ++i) {
+            if (lower_ascii(ctx.teammate_names[i]) == lower_ascii(to)) {
+                index = i;
+                break;
+            }
+        }
+    }
+    if (index == ctx.teammate_names.size()) {
+        std::string names;
+        for (const std::string& teammate : ctx.teammate_names) {
+            if (!names.empty()) names += ", ";
+            names += teammate;
+        }
+        refuse(r, "There is no teammate called " + to + ". Teammates: " + names + ".");
+        return plan;
+    }
+    const std::string job = trim(call.body);
+    if (job.empty()) {
+        refuse(r, earlier ? "Write the fixes after the --- line." : "Write the task after the --- line.");
+        return plan;
+    }
+    if (utf8_count(job) > kHandoffTaskChars) {
+        refuse(r, std::string(earlier ? "The fixes are" : "The task is") + " longer than " +
+                      std::to_string(kHandoffTaskChars) + " characters. Make " + (earlier ? "them" : "it") +
+                      " shorter.");
+        return plan;
+    }
+
+    plan.name = ctx.teammate_names[index];
+    plan.request.teammate = index;
+    plan.request.job = job;
+    if (earlier) {
+        plan.request.round = earlier->round + 1;
+        plan.request.redo_number = earlier->number;
+        plan.request.redo_of = earlier->task_id;
+        plan.request.earlier = earlier->answer;
+        earlier->sent_back_as = -1;  // taken: a second send-back of it in the same message is refused
+    }
+    --ctx.handoffs_reply_left;
+    --ctx.handoffs_pass_left;
+    plan.ready = true;
+    return plan;
+}
+
+ToolResult finish_hand_off(const HandoffPlan& plan, const HandoffOutcome& outcome, ToolContext& ctx) {
+    ToolResult r;
+    r.name = "hand_off";
+    const std::string& name = plan.name;
+    const bool again = plan.request.redo_number > 0;
+    r.label = label_for("hand_off", again ? name + ", round " + std::to_string(plan.request.round) : name);
+
+    // Only an answer gets a number: a task that was stopped or failed cannot be sent back, and the numbers the lead
+    // reads stay 1, 2, 3 with no gaps. A send-back that got no answer gives its task back to the lead to send again.
+    int number = 0;
+    if (outcome.answered) {
+        number = static_cast<int>(ctx.handoff_log.size()) + 1;
+        HandoffEntry entry;
+        entry.number = number;
+        entry.teammate = plan.request.teammate;
+        entry.task_id = outcome.task_id;
+        entry.answered = true;
+        entry.answer = outcome.answer;
+        entry.round = plan.request.round;
+        ctx.handoff_log.push_back(std::move(entry));
+    }
+    if (again) {
+        for (HandoffEntry& earlier : ctx.handoff_log) {
+            if (earlier.number == plan.request.redo_number) earlier.sent_back_as = number;
+        }
+    }
+
+    // The files the teammate wrote are told to the lead in every case, even when the teammate did not finish.
+    std::string wrote;
+    for (const std::string& file : outcome.files) {
+        if (!wrote.empty()) wrote += ", ";
+        wrote += file;
+    }
+    const std::string files_line = wrote.empty() ? std::string() : "\nFiles " + name + " wrote: " + wrote + ".";
+    if (outcome.answered) {
+        std::string tail = "\nThis was task " + std::to_string(number);
+        if (again) tail += ", round " + std::to_string(plan.request.round) + " of " + std::to_string(kTaskRounds);
+        tail += ".";
+        if (plan.request.round >= kTaskRounds) tail += " It cannot be sent back again.";
+        succeed(r, name + " answered:\n" + outcome.answer + files_line + tail, name + " answered.");
+    } else if (outcome.stopped) {
+        refuse(r, name + " was stopped before it answered." + files_line);
+    } else {
+        refuse(r, name + " could not answer: " + outcome.problem + files_line);
+    }
+    return r;
+}
+
+namespace {
+
+void tool_hand_off(const ToolCall& call, ToolContext& ctx, ToolResult& r) {
+    const HandoffPlan plan = plan_hand_off(call, ctx);
+    if (!plan.ready) {
+        r = plan.refused;
+        return;
+    }
+    const HandoffOutcome outcome = ctx.handoff(plan.request);
+    r = finish_hand_off(plan, outcome, ctx);
+}
+
+}  // namespace
 
 ToolResult run_tool(const ToolCall& call, ToolContext& ctx) {
     ToolResult r;

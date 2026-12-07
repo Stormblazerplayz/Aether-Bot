@@ -67,8 +67,8 @@ struct HandoffRecord {
 ToolContext team_chat_context(HandoffRecord& record) {
     ToolContext ctx;
     ctx.teammate_names = {"Ada", "Ben"};
-    ctx.handoff = [&record](size_t teammate, const std::string& job) {
-        record.jobs.emplace_back(teammate, job);
+    ctx.handoff = [&record](const HandoffRequest& asked) {
+        record.jobs.emplace_back(asked.teammate, asked.job);
         HandoffOutcome outcome;
         outcome.answered = true;
         outcome.answer = "Done.";
@@ -328,7 +328,7 @@ static void test_hand_off_in_team() {
 
     // The name matches in any case, and the job goes to that teammate. Ben is the second teammate, index 1.
     const ToolResult ben = run_block("name: hand_off\nTO: ben\n---\nCheck the dates", ctx);
-    CHECK(ben.ok && ben.text == "Ben answered:\nDone.");
+    CHECK(ben.ok && ben.text == "Ben answered:\nDone.\nThis was task 1.");
     CHECK(sent.jobs.size() == 1 && sent.jobs[0].first == 1 && sent.jobs[0].second == "Check the dates");
 
     // A task of 2000 characters goes out whole.
@@ -336,7 +336,7 @@ static void test_hand_off_in_team() {
     ToolContext longest_ctx = team_chat_context(longest);
     const std::string task_2000(2000, 'a');
     const ToolResult at_limit = run_block("name: hand_off\nto: Ada\n---\n" + task_2000, longest_ctx);
-    CHECK(at_limit.ok && at_limit.text == "Ada answered:\nDone.");
+    CHECK(at_limit.ok && at_limit.text == "Ada answered:\nDone.\nThis was task 1.");
     CHECK(longest.jobs.size() == 1 && longest.jobs[0].second == task_2000);
 
     // 2001 characters are refused, and no job is sent for them.
@@ -389,11 +389,11 @@ static void test_hand_off_files_line() {
     const auto run_with = [&](const HandoffOutcome& outcome) {
         ToolContext ctx;
         ctx.teammate_names = {"Ada", "Ben"};
-        ctx.handoff = [&outcome](size_t, const std::string&) { return outcome; };
+        ctx.handoff = [&outcome](const HandoffRequest&) { return outcome; };
         return run_block("name: hand_off\nto: Ada\n---\nBuild the page", ctx);
     };
     const ToolResult done = run_with(outcome_for(true, false, {"index.html", "css/style.css"}));
-    CHECK(done.ok && done.text == "Ada answered:\nMade two files.\nFiles Ada wrote: index.html, css/style.css.");
+    CHECK(done.ok && done.text == "Ada answered:\nMade two files.\nFiles Ada wrote: index.html, css/style.css.\nThis was task 1.");
     CHECK(done.summary == "Ada answered.");
     const ToolResult stopped = run_with(outcome_for(false, true, {"index.html"}));
     CHECK(!stopped.ok && stopped.text == "Ada was stopped before it answered.\nFiles Ada wrote: index.html.");
@@ -401,9 +401,240 @@ static void test_hand_off_files_line() {
     CHECK(!failed.ok &&
           failed.text == "Ada could not answer: The model was not reachable.\nFiles Ada wrote: a.txt, b.txt.");
     const ToolResult none = run_with(outcome_for(true, false, {}));
-    CHECK(none.ok && none.text == "Ada answered:\nMade two files.");
+    CHECK(none.ok && none.text == "Ada answered:\nMade two files.\nThis was task 1.");
     const ToolResult none_failed = run_with(outcome_for(false, false, {}));
     CHECK(!none_failed.ok && none_failed.text == "Ada could not answer: The model was not reachable.");
+}
+
+// A team chat whose teammates answer from a script: each hand-off is kept, gets the task id "task-N" (N counts the
+// hand-offs) and the next answer in the list ("Answer N." when the list is used up). A line that starts with "fail"
+// is a teammate that could not answer.
+namespace {
+
+struct Scripted {
+    std::vector<HandoffRequest> asked;
+    std::vector<std::string> answers;
+};
+
+ToolContext scripted_context(Scripted& script) {
+    ToolContext ctx;
+    ctx.teammate_names = {"Ada", "Ben"};
+    ctx.handoff = [&script](const HandoffRequest& request) {
+        script.asked.push_back(request);
+        const size_t n = script.asked.size();
+        HandoffOutcome outcome;
+        outcome.task_id = "task-" + std::to_string(n);
+        const std::string said = n <= script.answers.size() ? script.answers[n - 1] : "Answer " + std::to_string(n) + ".";
+        if (said.rfind("fail", 0) == 0) {
+            outcome.problem = said;
+        } else {
+            outcome.answered = true;
+            outcome.answer = said;
+        }
+        return outcome;
+    };
+    return ctx;
+}
+
+}  // namespace
+
+// Every answer is numbered 1, 2, 3 in the order the lead is given the results. A task that was stopped or failed gets
+// no number and no line, so the numbers have no gaps.
+static void test_hand_off_numbers() {
+    Scripted script;
+    script.answers = {"First.", "fail: the model was not reachable", "Third."};
+    ToolContext ctx = scripted_context(script);
+    const ToolResult one = run_block("name: hand_off\nto: Ada\n---\nPart one", ctx);
+    CHECK(one.ok && one.text == "Ada answered:\nFirst.\nThis was task 1.");
+    const ToolResult failed = run_block("name: hand_off\nto: Ben\n---\nPart two", ctx);
+    CHECK(!failed.ok && failed.text == "Ben could not answer: fail: the model was not reachable");
+    CHECK(failed.text.find("This was task") == std::string::npos);
+    const ToolResult three = run_block("name: hand_off\nto: Ben\n---\nPart three", ctx);
+    CHECK(three.ok && three.text == "Ben answered:\nThird.\nThis was task 2.");  // the failed one took no number
+    CHECK(ctx.handoff_log.size() == 2 && ctx.handoff_log[0].number == 1 && ctx.handoff_log[1].number == 2);
+    CHECK(ctx.handoff_log[0].task_id == "task-1" && ctx.handoff_log[1].task_id == "task-3");
+    CHECK(ctx.handoff_log[0].teammate == 0 && ctx.handoff_log[1].teammate == 1);
+    CHECK(ctx.handoff_log[0].round == 1 && ctx.handoff_log[0].sent_back_as == 0);
+    CHECK(ctx.handoffs_reply_left == kHandoffsPerTurn - 3);  // all three reached a teammate
+    // A normal hand-off never carries a send-back's fields.
+    CHECK(script.asked[0].redo_number == 0 && script.asked[0].round == 1 && script.asked[0].redo_of.empty());
+    CHECK(script.asked[0].earlier.empty());
+}
+
+// redo: N sends task N's answer back to the same teammate with the lead's fixes. The round counts up to 3, and the
+// third answer cannot be sent back. Each send-back is a hand-off, so it spends the message's and the reply's counts.
+static void test_send_back() {
+    Scripted script;
+    script.answers = {"First try.", "Second try.", "Third try."};
+    ToolContext ctx = scripted_context(script);
+    CHECK(run_block("name: hand_off\nto: Ada\n---\nWrite the intro", ctx).ok);
+    const int reply_before = ctx.handoffs_reply_left;
+    const int pass_before = ctx.handoffs_pass_left;
+
+    // Round 2: no to: line is needed, the request quotes the first answer, and the teammate is Ada (index 0).
+    const ToolResult second = run_block("name: hand_off\nredo: 1\n---\nMake it shorter", ctx);
+    CHECK(second.ok && second.text == "Ada answered:\nSecond try.\nThis was task 2, round 2 of 3.");
+    CHECK(second.label == "hand_off Ada, round 2");
+    CHECK(script.asked.size() == 2);
+    const HandoffRequest& again = script.asked[1];
+    CHECK(again.teammate == 0 && again.job == "Make it shorter" && again.round == 2);
+    CHECK(again.redo_number == 1 && again.redo_of == "task-1" && again.earlier == "First try.");
+    CHECK(ctx.handoffs_reply_left == reply_before - 1 && ctx.handoffs_pass_left == pass_before - 1);
+    CHECK(ctx.handoff_log.size() == 2 && ctx.handoff_log[0].sent_back_as == 2 && ctx.handoff_log[1].round == 2);
+
+    // Task 1 was sent back once: its send-back, task 2, is the one to send back now.
+    const ToolResult twice = run_block("name: hand_off\nredo: 1\n---\nAgain", ctx);
+    CHECK(!twice.ok && twice.text == "Task 1 was already sent back, as task 2. Send back task 2 instead, or use its answer.");
+    CHECK(script.asked.size() == 2 && ctx.handoffs_reply_left == reply_before - 1);  // nothing was spent
+
+    // Round 3 is the last: the lead is told so, and a send-back of it is refused.
+    const ToolResult third = run_block("name: hand_off\nredo: 2\n---\nOne more fix", ctx);
+    CHECK(third.ok && third.text == "Ada answered:\nThird try.\nThis was task 3, round 3 of 3. It cannot be sent back again.");
+    CHECK(script.asked[2].round == 3 && script.asked[2].redo_of == "task-2" && script.asked[2].earlier == "Second try.");
+    ctx.handoffs_pass_left = kHandoffsPerPass;  // the next message of the reply
+    const int spent = ctx.handoffs_reply_left;
+    const ToolResult fourth = run_block("name: hand_off\nredo: 3\n---\nAnd another", ctx);
+    CHECK(!fourth.ok && fourth.text == "Task 3 is on round 3 of 3, so it cannot be sent back again. Use its answer as it is, "
+                                       "or do that part yourself.");
+    CHECK(script.asked.size() == 3 && ctx.handoffs_reply_left == spent);
+}
+
+// The words of every refusal of a send-back, and what each leaves untouched.
+static void test_send_back_refusals() {
+    Scripted script;
+    ToolContext fresh = scripted_context(script);
+    // Nothing has been answered yet, so there is nothing to send back.
+    const ToolResult none = run_block("name: hand_off\nredo: 1\n---\nFix it", fresh);
+    CHECK(!none.ok && none.text == "There is no task 1 to send back: no task has been answered yet in this reply.");
+    CHECK(script.asked.empty() && fresh.handoffs_reply_left == kHandoffsPerTurn);
+
+    ToolContext ctx = scripted_context(script);
+    CHECK(run_block("name: hand_off\nto: Ada\n---\nPart one", ctx).ok);
+    CHECK(run_block("name: hand_off\nto: Ben\n---\nPart two", ctx).ok);
+    const size_t sent = script.asked.size();
+    const int left = ctx.handoffs_reply_left;
+    const std::string how = "redo: must be the number of an earlier task, like redo: 1.";
+    for (const char* bad : {"abc", "0", "-1", "1.5", "12345", "1 2", "#1"}) {
+        const ToolResult r = run_block(std::string("name: hand_off\nredo: ") + bad + "\n---\nFix it", ctx);
+        CHECK(!r.ok && r.text == how);
+    }
+    const ToolResult unknown = run_block("name: hand_off\nredo: 9\n---\nFix it", ctx);
+    CHECK(!unknown.ok && unknown.text == "There is no task 9 to send back. The tasks so far: 1, 2.");
+    // The number is shown as a number: leading zeros do not change which task it is.
+    const ToolResult zeros = run_block("name: hand_off\nredo: 0001\n---\nFix it", ctx);
+    CHECK(zeros.ok && zeros.text.find("This was task 3, round 2 of 3.") != std::string::npos);
+    CHECK(script.asked.back().redo_number == 1 && script.asked.back().teammate == 0);
+    const size_t after_zeros = script.asked.size();
+    const int left_after_zeros = ctx.handoffs_reply_left;
+
+    // A to: line is allowed when it names the task's teammate (in any case), and refused when it names another one.
+    ctx.handoffs_pass_left = kHandoffsPerPass;  // the next message of the reply
+    const ToolResult same = run_block("name: hand_off\nredo: 2\nto: BEN\n---\nFix it", ctx);
+    CHECK(same.ok && script.asked.back().teammate == 1 && script.asked.back().redo_number == 2);
+    const ToolResult other = run_block("name: hand_off\nredo: 3\nto: Ben\n---\nFix it", ctx);  // task 3 is Ada's
+    CHECK(!other.ok && other.text == "Task 3 is Ada's, so it goes back to Ada. Leave out the to: line.");
+
+    // The fixes are needed, and they are at most as long as a task.
+    const ToolResult empty = run_block("name: hand_off\nredo: 4\n---\n   ", ctx);
+    CHECK(!empty.ok && empty.text == "Write the fixes after the --- line.");
+    CHECK(run_block("name: hand_off\nto: Ada\n---\n   ", ctx).text == "Write the task after the --- line.");
+    const ToolResult long_fixes = run_block("name: hand_off\nredo: 4\n---\n" + std::string(2001, 'a'), ctx);
+    CHECK(!long_fixes.ok && long_fixes.text == "The fixes are longer than 2000 characters. Make them shorter.");
+    CHECK(run_block("name: hand_off\nto: Ada\n---\n" + std::string(2001, 'a'), ctx).text ==
+          "The task is longer than 2000 characters. Make it shorter.");
+    // None of the refusals above sent a job or spent a count.
+    CHECK(script.asked.size() == after_zeros + 1 && sent + 2 == script.asked.size());
+    CHECK(ctx.handoffs_reply_left == left_after_zeros - 1 && left - 2 == ctx.handoffs_reply_left);
+
+    // The limits come first, as they do for a new task.
+    ToolContext full = scripted_context(script);
+    CHECK(run_block("name: hand_off\nto: Ada\n---\nPart one", full).ok);
+    full.handoffs_pass_left = 0;
+    const ToolResult message_full = run_block("name: hand_off\nredo: 1\n---\nFix it", full);
+    CHECK(!message_full.ok &&
+          message_full.text == "You can hand off at most 3 tasks in one message. Do the rest in your next message.");
+    full.handoffs_reply_left = 0;
+    const ToolResult reply_full = run_block("name: hand_off\nredo: 1\n---\nFix it", full);
+    CHECK(!reply_full.ok && reply_full.text == "You can hand off at most 6 tasks in one reply.");
+    // Outside a team chat there is nothing to send back to.
+    ToolContext alone;
+    const ToolResult lonely = run_block("name: hand_off\nredo: 1\n---\nFix it", alone);
+    CHECK(!lonely.ok && lonely.text == "hand_off works only in a team chat.");
+}
+
+// A send-back that got no answer leaves the task as it was, so the lead may send it back again. Two send-backs of one
+// task in the same message are checked in order: the first is taken, the second is refused.
+static void test_send_back_failure_and_batch() {
+    Scripted script;
+    script.answers = {"First try.", "fail: no model", "Second try."};
+    ToolContext ctx = scripted_context(script);
+    CHECK(run_block("name: hand_off\nto: Ada\n---\nPart one", ctx).ok);
+    const ToolResult failed = run_block("name: hand_off\nredo: 1\n---\nFix it", ctx);
+    CHECK(!failed.ok && failed.text == "Ada could not answer: fail: no model");
+    CHECK(ctx.handoff_log.size() == 1 && ctx.handoff_log[0].sent_back_as == 0);
+    const ToolResult retry = run_block("name: hand_off\nredo: 1\n---\nFix it again", ctx);
+    CHECK(retry.ok && retry.text == "Ada answered:\nSecond try.\nThis was task 2, round 2 of 3.");
+    CHECK(ctx.handoff_log[0].sent_back_as == 2);
+
+    // plan_hand_off and finish_hand_off, the two halves the turn engine uses to run a message's hand-offs together.
+    Scripted other;
+    ToolContext batch = scripted_context(other);
+    CHECK(run_block("name: hand_off\nto: Ada\n---\nPart one", batch).ok);
+    CHECK(run_block("name: hand_off\nto: Ben\n---\nPart two", batch).ok);
+    const auto read = [](const std::string& block) {
+        ToolCall call;
+        std::string problem;
+        CHECK(parse_tool_block(block, call, problem));
+        return call;
+    };
+    batch.handoffs_pass_left = kHandoffsPerPass;  // a new message of the reply
+    const int pass_left = batch.handoffs_pass_left;
+    const HandoffPlan first = plan_hand_off(read("name: hand_off\nredo: 1\n---\nFix one"), batch);
+    const HandoffPlan again = plan_hand_off(read("name: hand_off\nredo: 1\n---\nFix one, differently"), batch);
+    const HandoffPlan fresh = plan_hand_off(read("name: hand_off\nto: Ben\n---\nPart three"), batch);
+    CHECK(first.ready && first.name == "Ada" && first.request.redo_number == 1 && first.request.round == 2);
+    CHECK(!again.ready && again.refused.name == "hand_off" && !again.refused.ok &&
+          again.refused.text == "Task 1 is already being sent back in this message.");
+    CHECK(fresh.ready && fresh.name == "Ben" && fresh.request.redo_number == 0);
+    CHECK(batch.handoffs_pass_left == pass_left - 2);  // the refused one spent nothing
+    // Finished in block order, the answers are numbered in block order, whichever finished first.
+    HandoffOutcome one;
+    one.answered = true;
+    one.answer = "Fixed one.";
+    one.task_id = "t-fix";
+    HandoffOutcome three;
+    three.answered = true;
+    three.answer = "Part three done.";
+    three.task_id = "t-three";
+    const ToolResult done_one = finish_hand_off(first, one, batch);
+    const ToolResult done_three = finish_hand_off(fresh, three, batch);
+    CHECK(done_one.text == "Ada answered:\nFixed one.\nThis was task 3, round 2 of 3.");
+    CHECK(done_three.text == "Ben answered:\nPart three done.\nThis was task 4.");
+    CHECK(batch.handoff_log.size() == 4 && batch.handoff_log[0].sent_back_as == 3);
+}
+
+// The message a teammate gets for a send-back, the fields of its board record, and what the lead's prompt says.
+static void test_send_back_texts() {
+    CHECK(sendback_message("Lead", "Old answer.", "Fix the date.", 2) ==
+          "Lead sends your answer back (round 2 of 3).\n\nYour earlier answer:\nOld answer.\n\nWhat needs to change:\n"
+          "Fix the date.\n\nDo the task again with these changes, then say what you made.");
+    CHECK(sendback_message("Lead", "A", "B", 3).find("(round 3 of 3)") != std::string::npos);
+
+    const Json first = new_task("t1", "bot", "Ada", "Write it", "2026-12-07T10:00:00Z");
+    CHECK(first.find("round") == nullptr && first.find("redo_of") == nullptr);  // a first try carries neither field
+    const Json second = new_task("t2", "bot", "Ada", "Make it shorter", "2026-12-07T10:05:00Z", 2, "t1");
+    CHECK(second.at("round").integer() == 2 && second.get_str("redo_of") == "t1" && second.get_str("status") == "working");
+    CHECK(second.get_str("text") == "Make it shorter" && second.at("tools").size() == 0);
+    const Json explicit_one = new_task("t3", "bot", "Ada", "x", "2026-12-07T10:00:00Z", 1, "ignored");
+    CHECK(explicit_one.find("round") == nullptr && explicit_one.find("redo_of") == nullptr);
+
+    const std::string block = team_block("Team", {TeamMember{"Ada", "Checks sums."}}, true);
+    CHECK(block.find("worked on at the same time") != std::string::npos);
+    CHECK(block.find("A part that builds on another goes in a later message.") != std::string::npos);
+    CHECK(block.find("This was task 1.") != std::string::npos);
+    CHECK(block.find("redo: and that number in place of to:") != std::string::npos);
+    CHECK(block.find("at most 2 times") != std::string::npos);
+    CHECK(kTaskRounds == kSendBacksPerTask + 1 && kSendBacksPerTask == 2);
 }
 
 // An unknown tool gets the tools its chat has. hand_off is among them only in a team chat, where it works.
@@ -658,6 +889,11 @@ void test_team() {
     test_clip_answer();
     test_hand_off_in_team();
     test_hand_off_files_line();
+    test_hand_off_numbers();
+    test_send_back();
+    test_send_back_refusals();
+    test_send_back_failure_and_batch();
+    test_send_back_texts();
     test_unknown_tool_names();
     test_short_line();
     test_quiet_answer();

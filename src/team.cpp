@@ -130,7 +130,14 @@ std::string team_block(std::string_view team_name, const std::vector<TeamMember>
                "your next message. An answer over " +
                std::to_string(kHandoffAnswerChars) + " characters is cut.\n";
     }
-    out += "- Write a teammate's name exactly as it is listed above.\n\n";
+    out += "- Write a teammate's name exactly as it is listed above.\n";
+    out += "- Tasks you hand off in the same message are worked on at the same time, so give each teammate a part that "
+           "does not need another teammate's answer. A part that builds on another goes in a later message.\n";
+    out += "- Every result ends with its task number, like \"This was task 1.\" To send a weak answer back, write "
+           "redo: and that number in place of to:, and the exact fixes after the --- line. The teammate gets its earlier "
+           "answer with your fixes. Send back the newest answer of a part, at most " +
+           std::to_string(kSendBacksPerTask) +
+           " times; after that, use the answer as it is or do that part yourself. A send-back counts as a hand-off.\n\n";
     out += "When the team's work is done, write the final answer for the person in your own words.";
     return out;
 }
@@ -149,6 +156,14 @@ std::string teammate_line(std::string_view lead_name, std::string_view team_name
 
 std::string handoff_message(std::string_view lead_name, std::string_view task) {
     return std::string(lead_name) + " hands you this task:\n\n" + std::string(task);
+}
+
+std::string sendback_message(std::string_view lead_name, std::string_view earlier_answer, std::string_view fixes,
+                             int round) {
+    return std::string(lead_name) + " sends your answer back (round " + std::to_string(round) + " of " +
+           std::to_string(kTaskRounds) + ").\n\nYour earlier answer:\n" + std::string(earlier_answer) +
+           "\n\nWhat needs to change:\n" + std::string(fixes) +
+           "\n\nDo the task again with these changes, then say what you made.";
 }
 
 // ---- the project
@@ -195,7 +210,7 @@ std::vector<ProjectTask> project_tasks(const Json& chat) {
 }
 
 Json new_task(const std::string& id, const std::string& teammate_id, const std::string& teammate_name,
-              const std::string& text, const std::string& created) {
+              const std::string& text, const std::string& created, int round, const std::string& redo_of) {
     Json task = Json::object();
     task.set("id", id);
     task.set("to", teammate_id);
@@ -206,6 +221,10 @@ Json new_task(const std::string& id, const std::string& teammate_id, const std::
     task.set("files", Json::array());
     task.set("note", "");
     task.set("created", created);
+    if (round > 1) {
+        task.set("round", round);
+        task.set("redo_of", redo_of);
+    }
     return task;
 }
 

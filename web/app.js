@@ -1116,6 +1116,8 @@
     reply.appendChild(avatar(mate || {}, 'mark'));
     const body = el('div', 'reply-body');
     body.appendChild(el('div', 'mate-name', name));
+    const round = TEAMS.roundText({ round: message.round });
+    if (round) body.appendChild(el('div', 'mate-round', round + ' \u00b7 sent back with fixes'));
     if (message.text) {
       const md = el('div', 'md');
       md.innerHTML = L.renderMarkdown(message.text);
@@ -1670,6 +1672,7 @@
     if (!inner || state.chatId !== turn.chatId) return;
     const card = teammateNode({
       text: event.text, from: event.from, from_name: event.name, tools: event.tools, files: event.files, task: event.taskId,
+      round: event.round,
     });
     const live = turn.mateCards.get(event.taskId);
     turn.mateCards.delete(event.taskId);
@@ -1699,6 +1702,8 @@
     reply.appendChild(avatar(mate || {}, 'mark'));
     const body = el('div', 'reply-body');
     body.appendChild(el('div', 'mate-name', mate ? mate.name : (task.name || 'Teammate')));
+    const round = TEAMS.roundText(task);
+    if (round) body.appendChild(el('div', 'mate-round', round + ' \u00b7 sent back with fixes'));
     body.appendChild(el('div', 'mate-state ' + task.status, mateLine(task)));
     const tools = toolRow(task.tools);
     if (tools) body.appendChild(tools);
@@ -5329,6 +5334,13 @@
     const head = el('div', 'task-head');
     head.appendChild(avatar(mate || {}, 'mark'));
     head.appendChild(el('span', 'task-name', mate ? mate.name : (task.name || 'Teammate')));
+    const round = TEAMS.roundText(task);
+    if (round) { // the lead sent the earlier answer back with fixes
+      row.dataset.round = String(task.round);
+      const chip = el('span', 'task-round', round);
+      chip.title = 'The lead sent this part back with fixes. This is try ' + task.round + ' of ' + TEAMS.ROUNDS_MAX + '.';
+      head.appendChild(chip);
+    }
     head.appendChild(el('span', 'task-status ' + task.status, TEAMS.statusText(task.status)));
     row.appendChild(head);
     const text = el('p', 'task-text', shortText(task.text, 400));
