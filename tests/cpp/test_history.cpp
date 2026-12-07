@@ -370,6 +370,9 @@ static void test_history_search(const fs::path& dir) {
                                           say("assistant", "The bakery is ready.")},
                                          team);
     make_chat(store, aether, "Empty chat", "2026-03-02T10:00:00.000Z", {});
+    // Chats that hold messages but nothing to show: every message hidden, or every message blank.
+    make_chat(store, aether, "Locked notes", "2026-03-01T10:00:00.000Z", {hidden_say("user", "x"), hidden_say("assistant", "y")});
+    make_chat(store, aether, "Blank talk", "2026-02-28T10:00:00.000Z", {say("user", "   "), say("assistant", "")});
     const std::string current = make_chat(store, aether, "Right now", "2026-03-06T10:00:00.000Z",
                                           {say("user", "Is pizza dough hard? zebra"), say("assistant", "Not very.")});
     make_chat(store, dee, "Dee's pizza", "2026-03-05T12:00:00.000Z", {say("user", "pizza for Dee, yak")});
@@ -436,6 +439,11 @@ static void test_history_search(const fs::path& dir) {
     // A chat with no messages is never listed.
     r = run("search_chats\nempty", ctx);
     CHECK(r.ok && has_part(r.text, "No chat holds"));
+    // Nor is a chat whose messages are all hidden, or all blank: it has nothing to show, not even by its title.
+    for (const char* word : {"locked", "notes", "blank", "talk"}) {
+        r = run(std::string("name: search_chats\nquery: ") + word, ctx);
+        CHECK(r.ok && r.text == std::string("No chat holds \"") + word + "\" in your other chats.\n");
+    }
 
     // No words: the newest chats.
     r = run("search_chats", ctx);
@@ -447,6 +455,7 @@ static void test_history_search(const fs::path& dir) {
                         quoted_title_line(4, "Homework help", homework, "2026-03-03", "2 messages") +
                         quoted_title_line(5, "Bakery launch", launch, "2026-03-02", "3 messages") +
                         "Read one with read_chat: chat is its id or its title.\n");
+    CHECK(!has_part(r.text, "Locked notes") && !has_part(r.text, "Blank talk") && !has_part(r.text, "0 messages"));
     // A query that is only marks has no words to look for.
     r = run("name: search_chats\nquery: ...", ctx);
     CHECK(!r.ok && r.text == "Write the words to look for, like query: pizza dough.");
