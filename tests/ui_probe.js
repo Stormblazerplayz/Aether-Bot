@@ -7146,6 +7146,24 @@ async function main() {
     await page.escape();
     await palWait($('#palette') + '.hidden', 3000);
 
+    // And Enter held down on a row that opens a field: the repeats do not act in that field. The editor of a new bot gives the
+    // keyboard to its name field, where Enter saves, and the name is still empty: a repeat that got there would save at once and
+    // put "Give the bot a name." in the editor before a single letter was typed
+    await palOpen();
+    await palSet('new bot');
+    await palEnter(false);
+    const palNewBotOpen = await palWait('!' + $('#bot-editor') + '.hidden && document.activeElement && document.activeElement.id === "bot-name"', 3000);
+    for (let i = 0; i < 4; i += 1) await palEnter(true);
+    await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    await sleep(300);
+    const palHeldNewBot = await page.eval(`({ open: !${$('#bot-editor')}.hidden, focus: document.activeElement.id, note: ${$('#bot-msg')}.textContent })`);
+    check('Enter held down on the New bot row opens the editor once: the repeats do not save from its name field, so no note asks for a name yet',
+      palNewBotOpen && palHeldNewBot.open && palHeldNewBot.focus === 'bot-name' && palHeldNewBot.note === '', palHeldNewBot);
+    await page.enter();
+    check('and a new press of Enter in that field is the person\'s own: it asks for the name', await palWait($('#bot-msg') + '.textContent === "Give the bot a name."', 3000));
+    await page.click('#bot-editor [data-close]');
+    await palWait($('#bot-editor') + '.hidden', 3000);
+
     // ---- Enter held down on a button or a link is one press: the repeats must not click again, nor click what the first press
     // put under the keyboard
     const palKeyUp = () => page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });

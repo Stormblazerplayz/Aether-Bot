@@ -678,6 +678,8 @@ static void test_history_read_tool(const fs::path& dir) {
     make_chat(store, aether, "Only hidden", "2026-02-03T10:00:00.000Z", {hidden_say("user", "x"), hidden_say("assistant", "y")});
     make_chat(store, aether, "Quote \"me\"", "2026-02-04T10:00:00.000Z", {say("user", "quoted title")});
     make_chat(store, aether, "id lemon", "2026-02-05T10:00:00.000Z", {say("user", "a title that starts like an id")});
+    make_chat(store, aether, "\"Best of\" list", "2026-02-09T10:00:00.000Z",
+              {say("user", "a title that starts with a quote mark")});
     make_chat_with_id(store, "abcdef00000000000000000000000001", aether, "Twin one", "2026-02-06T10:00:00.000Z",
                       {say("user", "one")});
     make_chat_with_id(store, "abcdef00000000000000000000000002", aether, "Twin two", "2026-02-07T10:00:00.000Z",
@@ -700,7 +702,9 @@ static void test_history_read_tool(const fs::path& dir) {
     CHECK(r.text == whole);
     for (const std::string& ref : {history_short_id(pizza), pizza.substr(0, 6), std::string("id ") + history_short_id(pizza),
                                    std::string("id: ") + history_short_id(pizza), std::string("ID ") + history_short_id(pizza),
-                                   std::string("\"Pizza night\""), std::string("'pizza  NIGHT'"), std::string("pizza night")}) {
+                                   std::string("\"Pizza night\""), std::string("'pizza  NIGHT'"), std::string("pizza night"),
+                                   std::string("\"'Pizza night'\""), std::string("\"\"Pizza night\"\""),
+                                   std::string("' \"pizza night\" '")}) {
         r = run("name: read_chat\nchat: " + ref, ctx);
         CHECK(r.ok && r.text == whole);
     }
@@ -711,6 +715,35 @@ static void test_history_read_tool(const fs::path& dir) {
     // The bare form: the first line is the tool, the rest is its argument. A body may name the chat too.
     r = run("read_chat\n" + history_short_id(pizza), ctx);
     CHECK(r.ok && r.text == whole);
+    // The reference in a body is cleaned by the tool alone: every pair of quote marks round it comes off, of either kind and
+    // in any order, and the start of an id is found inside them. A field loses one pair when the block is read, so it can
+    // hold one pair more than a body is able to, and still be read the same way.
+    for (const std::string& ref : {std::string("'Pizza night'"), std::string("\"'Pizza night'\""), std::string("'\"pizza night\"'"),
+                                   std::string("\"\"Pizza night\"\""), std::string("'") + history_short_id(pizza) + "'",
+                                   std::string("\"'id ") + history_short_id(pizza) + "'\""}) {
+        r = run("read_chat\n" + ref, ctx);
+        CHECK(r.ok && r.text == whole);
+    }
+    for (const std::string& ref : {std::string("\"'\"Pizza night\"'\""), std::string("'\"'pizza night'\"'"),
+                                   std::string("\"'\"") + history_short_id(pizza) + "\"'\""}) {
+        r = run("name: read_chat\nchat: " + ref, ctx);
+        CHECK(r.ok && r.text == whole);
+    }
+    // A quote mark at one end only is no pair: it is part of the title, which is found by its own words, and two different
+    // marks are no pair either. Nothing comes off either of them.
+    for (const std::string& ref : {std::string("\"Best of\" list"), std::string("\"best OF\" list")}) {
+        r = run("name: read_chat\nchat: " + ref, ctx);
+        CHECK(r.ok && has_part(r.text, "[1] Person: a title that starts with a quote mark\n"));
+        r = run("read_chat\n" + ref, ctx);
+        CHECK(r.ok && has_part(r.text, "[1] Person: a title that starts with a quote mark\n"));
+    }
+    for (const std::string& ref : {std::string("\"Pizza night'"), std::string("'Pizza night\""), std::string("\"Pizza night"),
+                                   std::string("Pizza night'")}) {
+        r = run("name: read_chat\nchat: " + ref, ctx);
+        CHECK(!r.ok && r.text.find("No chat has that id or that title.") == 0);
+        r = run("read_chat\n" + ref, ctx);
+        CHECK(!r.ok && r.text.find("No chat has that id or that title.") == 0);
+    }
     r = run("name: read_chat\n---\n" + pizza, ctx);
     CHECK(r.ok && r.text == whole);
     r = run("{\"name\": \"read_chat\", \"chat\": \"" + history_short_id(pizza) + "\"}", ctx);
