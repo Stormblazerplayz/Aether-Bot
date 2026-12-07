@@ -294,6 +294,12 @@ static void test_history_read() {
     CHECK(!second.cut && second.last == 1 && second.text == "[1] Person: short\n");
     const HistoryRead then_cut = history_read({{"Person", "short"}, {"Person", std::string(20000, 'x')}}, 2);
     CHECK(then_cut.cut && then_cut.first == 2 && then_cut.last == 2);
+    // A cut message ends the read: a short one after it is not added to the cut text, and it is where the next part starts.
+    const HistoryRead cut_then = history_read({{"Person", std::string(20000, 'x')}, {"Person", "after"}}, 1);
+    CHECK(cut_then.cut && cut_then.first == 1 && cut_then.last == 1);
+    CHECK(cut_then.text == "[1] Person: " + std::string(11908, 'x') + "\n[Cut here: 8092 more characters of this message.]\n");
+    const HistoryRead after_cut = history_read({{"Person", std::string(20000, 'x')}, {"Person", "after"}}, 2);
+    CHECK(!after_cut.cut && after_cut.first == 2 && after_cut.last == 2 && after_cut.text == "[2] Person: after\n");
 }
 
 static void test_history_ids() {
