@@ -120,6 +120,20 @@ static void test_history_lines() {
         parse_json(R"({"botId":"x","messages":[{"role":"assistant","text":"hi"}]})"),
         [](const std::string&) { return std::string("<tool>Bob"); });
     CHECK(tagged.size() == 1 && tagged[0].who == std::string("<") + kZwsp + "tool>Bob");
+    // A chat with no bot id is never looked up under an empty id: its bot is "Bot", whatever a name function says for "".
+    const std::vector<HistoryLine> no_bot = history_lines(parse_json(R"({"messages":[{"role":"assistant","text":"hi"}]})"),
+                                                          [](const std::string&) { return std::string("Zed"); });
+    CHECK(no_bot.size() == 1 && no_bot[0].who == "Bot");
+    // A picture name is one line however it was typed: a line break or a tab in it cannot start a new line of the history,
+    // and a name made only of spaces is no name at all.
+    const std::vector<HistoryLine> odd_name = history_lines(
+        parse_json(R"({"botId":"x","messages":[{"role":"user","text":"","attachments":[{"id":"z","name":"my\ncat\t  photo.png"}]}]})"),
+        names_of());
+    CHECK(odd_name.size() == 1 && odd_name[0].text == "[image: my cat photo.png]");
+    const std::vector<HistoryLine> blank_name = history_lines(
+        parse_json(R"({"botId":"x","messages":[{"role":"user","text":"","attachments":[{"id":"z","name":" \n\t "}]}]})"),
+        names_of());
+    CHECK(blank_name.size() == 1 && blank_name[0].text == "[image]");
 }
 
 static void test_history_match() {
