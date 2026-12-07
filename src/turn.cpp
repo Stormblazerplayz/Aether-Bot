@@ -990,33 +990,13 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
     // The hand-offs of one message work at the same time, but their records go on the board in block order, whichever
     // teammate starts first. A hand-off waits for its place (asked.order) before it makes its record, and passes the place
     // on when the record is made, or when it gives up before that.
-    struct Line {
-        std::mutex lock;
-        std::condition_variable changed;
-        size_t passed = 0;  // how many hand-offs of the message are past their record
-    } line;
+    PlaceLine line;  // how many hand-offs of the message are past their record
     const HandoffFn hand_off = [&](const HandoffRequest& asked) -> HandoffOutcome {
         const size_t index = asked.teammate;
         const std::string& job = asked.job;
         HandoffOutcome outcome;
-        struct Place {
-            Line& line;
-            bool passed = false;
-            void pass() {
-                if (passed) return;
-                passed = true;
-                {
-                    const std::lock_guard<std::mutex> guard(line.lock);
-                    ++line.passed;
-                }
-                line.changed.notify_all();
-            }
-            ~Place() { pass(); }
-        } place{line};
-        {
-            std::unique_lock<std::mutex> waiting(line.lock);
-            line.changed.wait(waiting, [&] { return line.passed >= asked.order; });
-        }
+        OwnPlace place(line);
+        line.wait_for(asked.order);
         const auto stop = [&]() -> HandoffOutcome {
             outcome.stopped = true;
             handed_off_stopped = true;
@@ -1435,10 +1415,7 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
                         ready.push_back(k);
                     }
                 }
-                {
-                    const std::lock_guard<std::mutex> guard(line.lock);
-                    line.passed = 0;
-                }
+                line.reset();
                 std::vector<std::thread> workers;
                 std::vector<size_t> waiting;  // no thread to spare for these: they work on this thread, after the first
                 for (size_t n = 1; n < ready.size(); ++n) {

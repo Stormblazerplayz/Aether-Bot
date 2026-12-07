@@ -2,10 +2,14 @@
 // file in the data folder (create, reload, change, delete with its team chats), the chats a team owns, the words the
 // lead and a teammate are given, the cut of a long answer, the hand_off tool's checks in a team chat, and the project
 // the team builds (the task records kept in the chat, the digest a teammate reads, and the files a hand-off reports).
+#include <atomic>
+#include <chrono>
 #include <filesystem>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -877,6 +881,86 @@ static void test_teammate_project_block() {
     CHECK(listed.compare(listed.size() - 12, 12, "- and 5 more") == 0 && listed.back() != '\n');
 }
 
+// The line the hand-offs of one message go through: whichever teammate gets going first, the step is passed in the
+// order of the places. Threads only record what they saw; the checks run here after they are joined.
+static void test_place_line() {
+    using namespace std::chrono_literals;
+    {
+        // Four teammates start together and the first one is the slowest to get going. The last place is asked first.
+        PlaceLine line;
+        std::mutex lock;
+        std::vector<size_t> order;
+        std::vector<std::thread> threads;
+        for (const size_t place : std::vector<size_t>{3, 2, 1, 0}) {
+            threads.emplace_back([&line, &lock, &order, place] {
+                OwnPlace mine(line);
+                if (place == 0) std::this_thread::sleep_for(250ms);
+                line.wait_for(place);
+                {
+                    const std::lock_guard<std::mutex> guard(lock);
+                    order.push_back(place);
+                }
+                mine.pass();
+            });
+        }
+        for (std::thread& thread : threads) thread.join();
+        CHECK((order == std::vector<size_t>{0, 1, 2, 3}));
+        CHECK(line.passed() == 4);
+    }
+    {
+        // Place 1 keeps waiting while place 0 has not passed, and goes on when place 0 gives up without a record.
+        PlaceLine line;
+        std::atomic<bool> through{false};
+        std::thread second([&line, &through] {
+            OwnPlace mine(line);
+            line.wait_for(1);
+            through = true;
+        });
+        std::this_thread::sleep_for(150ms);
+        CHECK(!through.load());
+        CHECK(line.passed() == 0);
+        {
+            OwnPlace first(line);  // it never calls pass(): leaving passes the place on
+        }
+        second.join();
+        CHECK(through.load());
+        CHECK(line.passed() == 2);
+    }
+    {
+        // A place passes once, however often it is asked to, and leaving does not pass it again.
+        PlaceLine line;
+        {
+            OwnPlace first(line);
+            first.pass();
+            first.pass();
+            CHECK(line.passed() == 1);
+        }
+        CHECK(line.passed() == 1);
+        // Place 2 is not let through by the one place that passed.
+        std::atomic<bool> through{false};
+        std::thread third([&line, &through] {
+            line.wait_for(2);
+            through = true;
+        });
+        std::this_thread::sleep_for(150ms);
+        CHECK(!through.load());
+        line.pass();
+        third.join();
+        CHECK(through.load());
+    }
+    {
+        // Place 0 never waits, and a new message starts the count again.
+        PlaceLine line;
+        line.wait_for(0);
+        line.pass();
+        line.pass();
+        CHECK(line.passed() == 2);
+        line.reset();
+        CHECK(line.passed() == 0);
+        line.wait_for(0);
+    }
+}
+
 void test_team() {
     const fs::path dir = fs::temp_directory_path() / ("aether-test-team-" + new_id());
     {
@@ -900,6 +984,7 @@ void test_team() {
     test_task_records();
     test_project_lead_text();
     test_teammate_project_block();
+    test_place_line();
     std::error_code ec;
     fs::remove_all(dir, ec);
 }

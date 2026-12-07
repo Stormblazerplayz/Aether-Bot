@@ -10,8 +10,10 @@
 // The rules and the texts the team uses are here, so the store, the routes, the turn engine and the tests agree.
 #pragma once
 
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -32,6 +34,60 @@ inline constexpr size_t kHandoffAnswerChars = 4000;  // a longer answer is cut, 
 // is kTaskRounds rounds. Only the newest answer of a job can be sent back.
 inline constexpr int kSendBacksPerTask = 2;
 inline constexpr int kTaskRounds = kSendBacksPerTask + 1;
+
+// Hand-offs of one message are worked on at the same time, but each goes through one step (making its record on the
+// board) in the order the lead wrote them. Each has a place (0 is the first). It waits at wait_for(place) until every
+// place before it has passed, and passes its own place when it is done with the step, or when it gives up before it,
+// so a failed hand-off never keeps the others waiting. reset() starts a new message.
+class PlaceLine {
+public:
+    void reset() {
+        {
+            const std::lock_guard<std::mutex> guard(lock_);
+            passed_ = 0;
+        }
+        changed_.notify_all();
+    }
+    void wait_for(size_t place) {
+        std::unique_lock<std::mutex> waiting(lock_);
+        changed_.wait(waiting, [&] { return passed_ >= place; });
+    }
+    void pass() {
+        {
+            const std::lock_guard<std::mutex> guard(lock_);
+            ++passed_;
+        }
+        changed_.notify_all();
+    }
+    size_t passed() const {
+        const std::lock_guard<std::mutex> guard(lock_);
+        return passed_;
+    }
+
+private:
+    mutable std::mutex lock_;
+    std::condition_variable changed_;
+    size_t passed_ = 0;  // how many places are past the step
+};
+
+// One hand-off's own place in a PlaceLine: it passes the place once, however often pass() is called, and passes it on
+// when it goes out of scope.
+class OwnPlace {
+public:
+    explicit OwnPlace(PlaceLine& line) : line_(line) {}
+    OwnPlace(const OwnPlace&) = delete;
+    OwnPlace& operator=(const OwnPlace&) = delete;
+    ~OwnPlace() { pass(); }
+    void pass() {
+        if (passed_) return;
+        passed_ = true;
+        line_.pass();
+    }
+
+private:
+    PlaceLine& line_;
+    bool passed_ = false;
+};
 
 // The project. A teammate with file tools has this many messages for one task: after each one the tools it asked for
 // run and the results come back, and the last message has its tools off, so it must say what it made.
