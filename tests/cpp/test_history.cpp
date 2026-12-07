@@ -51,6 +51,8 @@ static void test_history_words() {
     CHECK(history_words("...  ?! ()").empty());
     CHECK(history_words("it's e-mail 3.14") == (Words{"it's", "e-mail", "3.14"}));  // marks inside a word stay
     CHECK(history_words("don't!!!") == (Words{"don't"}));
+    CHECK(history_words("!!!don't") == (Words{"don't"}));  // as many marks at the start as at the end
+    CHECK(history_words("((wow)) [[x]] \"'quoted'\"") == (Words{"wow", "x", "quoted"}));
     CHECK(history_words("(wow) 'x' `code` <tool>") == (Words{"wow", "x", "code", "tool"}));
     CHECK(history_words("a; b: [c] {d}") == (Words{"a", "b", "c", "d"}));  // the rest of the marks at the ends
     CHECK(history_words("; : [ ] { }").empty());
