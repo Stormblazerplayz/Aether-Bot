@@ -54,6 +54,17 @@ inline constexpr size_t kLinkAddressChars = 300;
 // itself) and non-characters are not kept, so a page cannot hide words in a text or fake a link mark.
 bool keep_code_point(uint32_t cp);
 
+// A text as one line of words: every kind of white space and every control character becomes one space (never two in a
+// row), characters that cannot be seen are left out (see keep_code_point), bad bytes become U+FFFD, and the ends are
+// trimmed. A name or a value for a form is compared and shown only in this form, so what the bot reads in a listing is
+// what it can write back.
+std::string clean_text(std::string_view text);
+
+// What the bot typed into a text box, as one line: like clean_text, except that a zero width joiner, a zero width
+// non-joiner and a variation selector stay. In some writing they are part of the words (a Persian word, a name in an
+// Indian script) or of the picture (an emoji made of several), so a value without them is another value.
+std::string clean_typed(std::string_view text);
+
 // Cuts text to at most max bytes without splitting a character or a link mark. True when it cut.
 bool cut_text_safely(std::string& text, size_t max);
 

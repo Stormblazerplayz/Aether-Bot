@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -462,7 +463,8 @@ static void test_hand_off_numbers() {
     CHECK(ctx.handoffs_reply_left == kHandoffsPerTurn - 3);  // all three reached a teammate
     // A normal hand-off never carries a send-back's fields.
     CHECK(script.asked[0].redo_number == 0 && script.asked[0].round == 1 && script.asked[0].redo_of.empty());
-    CHECK(script.asked[0].earlier.empty());
+    CHECK(script.asked[0].earlier.empty() && script.asked[0].earlier_task.empty());
+    CHECK(ctx.handoff_log[0].task == "Part one" && ctx.handoff_log[1].task == "Part three");  // each keeps its own task
 }
 
 // redo: N sends task N's answer back to the same teammate with the lead's fixes. The round counts up to 3, and the
@@ -483,8 +485,11 @@ static void test_send_back() {
     const HandoffRequest& again = script.asked[1];
     CHECK(again.teammate == 0 && again.job == "Make it shorter" && again.round == 2);
     CHECK(again.redo_number == 1 && again.redo_of == "task-1" && again.earlier == "First try.");
+    CHECK(again.earlier_task == "Write the intro");  // the task the first answer was for, not the fixes
     CHECK(ctx.handoffs_reply_left == reply_before - 1 && ctx.handoffs_pass_left == pass_before - 1);
     CHECK(ctx.handoff_log.size() == 2 && ctx.handoff_log[0].sent_back_as == 2 && ctx.handoff_log[1].round == 2);
+    // A send-back stands for the job it sends back, so it keeps that job's task (the fixes are not a task).
+    CHECK(ctx.handoff_log[0].task == "Write the intro" && ctx.handoff_log[1].task == "Write the intro");
 
     // Task 1 was sent back once: its send-back, task 2, is the one to send back now.
     const ToolResult twice = run_block("name: hand_off\nredo: 1\n---\nAgain", ctx);
@@ -495,6 +500,9 @@ static void test_send_back() {
     const ToolResult third = run_block("name: hand_off\nredo: 2\n---\nOne more fix", ctx);
     CHECK(third.ok && third.text == "Ada answered:\nThird try.\nThis was task 3, round 3 of 3. It cannot be sent back again.");
     CHECK(script.asked[2].round == 3 && script.asked[2].redo_of == "task-2" && script.asked[2].earlier == "Second try.");
+    // Round 3 quotes the job's first task, not the round 2 fixes, so the task never drifts from what was asked.
+    CHECK(script.asked[2].earlier_task == "Write the intro" && script.asked[2].job == "One more fix");
+    CHECK(ctx.handoff_log[2].task == "Write the intro");
     ctx.handoffs_pass_left = kHandoffsPerPass;  // the next message of the reply
     const int spent = ctx.handoffs_reply_left;
     const ToolResult fourth = run_block("name: hand_off\nredo: 3\n---\nAnd another", ctx);
@@ -597,9 +605,10 @@ static void test_send_back_failure_and_batch() {
     const HandoffPlan again = plan_hand_off(read("name: hand_off\nredo: 1\n---\nFix one, differently"), batch);
     const HandoffPlan fresh = plan_hand_off(read("name: hand_off\nto: Ben\n---\nPart three"), batch);
     CHECK(first.ready && first.name == "Ada" && first.request.redo_number == 1 && first.request.round == 2);
+    CHECK(first.request.earlier_task == "Part one" && first.request.job == "Fix one");
     CHECK(!again.ready && again.refused.name == "hand_off" && !again.refused.ok &&
           again.refused.text == "Task 1 is already being sent back in this message.");
-    CHECK(fresh.ready && fresh.name == "Ben" && fresh.request.redo_number == 0);
+    CHECK(fresh.ready && fresh.name == "Ben" && fresh.request.redo_number == 0 && fresh.request.earlier_task.empty());
     CHECK(batch.handoffs_pass_left == pass_left - 2);  // the refused one spent nothing
     // Finished in block order, the answers are numbered in block order, whichever finished first.
     HandoffOutcome one;
@@ -615,14 +624,70 @@ static void test_send_back_failure_and_batch() {
     CHECK(done_one.text == "Ada answered:\nFixed one.\nThis was task 3, round 2 of 3.");
     CHECK(done_three.text == "Ben answered:\nPart three done.\nThis was task 4.");
     CHECK(batch.handoff_log.size() == 4 && batch.handoff_log[0].sent_back_as == 3);
+    // The send-back's entry keeps the job's first task, the new task its own.
+    CHECK(batch.handoff_log[2].task == "Part one" && batch.handoff_log[3].task == "Part three");
+}
+
+// A teammate's turn that throws is a task that could not be finished, not a tool that went wrong: the lead is told
+// which teammate failed, the numbers keep no gap, and a send-back that was being made gives its task back, so the
+// lead may send it again (the tool's own guard would have left it "taken" for good).
+static void test_hand_off_that_throws() {
+    int calls = 0;
+    int throws_on = 2;
+    ToolContext ctx;
+    ctx.teammate_names = {"Ada", "Ben"};
+    ctx.handoff = [&](const HandoffRequest&) -> HandoffOutcome {
+        ++calls;
+        if (calls == throws_on) throw std::runtime_error("the model went away");
+        HandoffOutcome outcome;
+        outcome.task_id = "task-" + std::to_string(calls);
+        outcome.answered = true;
+        outcome.answer = "Try " + std::to_string(calls) + ".";
+        return outcome;
+    };
+    CHECK(run_block("name: hand_off\nto: Ada\n---\nPart one", ctx).ok);
+    const int reply_left = ctx.handoffs_reply_left;
+
+    // The send-back throws: the lead reads that Ada could not answer (not "the tool could not finish"), the try counts
+    // as a hand-off made, the log keeps task 1 only, and task 1 is free to be sent back again.
+    const ToolResult broke = run_block("name: hand_off\nredo: 1\n---\nFix it", ctx);
+    CHECK(!broke.ok && broke.text == "Ada could not answer: The teammate could not finish this task.");
+    CHECK(broke.label == "hand_off Ada, round 2" && broke.text.find("This was task") == std::string::npos);
+    CHECK(ctx.handoff_log.size() == 1 && ctx.handoff_log[0].sent_back_as == 0);
+    CHECK(calls == 2 && ctx.handoffs_reply_left == reply_left - 1);  // it reached a teammate, so it was counted
+    const ToolResult again = run_block("name: hand_off\nredo: 1\n---\nFix it again", ctx);
+    CHECK(again.ok && again.text == "Ada answered:\nTry 3.\nThis was task 2, round 2 of 3.");
+    CHECK(ctx.handoff_log.size() == 2 && ctx.handoff_log[0].sent_back_as == 2 && ctx.handoff_log[1].round == 2);
+
+    // A new task that throws gets no number, and the next answer is numbered as if it never happened. This is a new
+    // message of the lead (the first one has made the three hand-offs a message may make).
+    ctx.handoffs_pass_left = kHandoffsPerPass;
+    throws_on = calls + 1;
+    const ToolResult lost = run_block("name: hand_off\nto: Ben\n---\nPart two", ctx);
+    CHECK(!lost.ok && lost.text == "Ben could not answer: The teammate could not finish this task.");
+    CHECK(ctx.handoff_log.size() == 2);
+    const ToolResult next = run_block("name: hand_off\nto: Ben\n---\nPart two, again", ctx);
+    CHECK(next.ok && next.text == "Ben answered:\nTry 5.\nThis was task 3.");
+    CHECK(ctx.handoff_log.size() == 3 && ctx.handoff_log[2].number == 3);
+    CHECK(ctx.handoff_log[2].task == "Part two, again");
 }
 
 // The message a teammate gets for a send-back, the fields of its board record, and what the lead's prompt says.
 static void test_send_back_texts() {
-    CHECK(sendback_message("Lead", "Old answer.", "Fix the date.", 2) ==
-          "Lead sends your answer back (round 2 of 3).\n\nYour earlier answer:\nOld answer.\n\nWhat needs to change:\n"
-          "Fix the date.\n\nDo the task again with these changes, then say what you made.");
-    CHECK(sendback_message("Lead", "A", "B", 3).find("(round 3 of 3)") != std::string::npos);
+    // The teammate has no memory of its first try, so the message holds everything: the task, the answer, the fixes.
+    CHECK(sendback_message("Lead", "Write the date.", "Old answer.", "Fix the date.", 2) ==
+          "Lead sends your answer back (round 2 of 3).\n\nThe task was:\nWrite the date.\n\nYour earlier answer:\n"
+          "Old answer.\n\nWhat needs to change:\nFix the date.\n\n"
+          "Do the task again with these changes, then say what you made.");
+    CHECK(sendback_message("Lead", "T", "A", "B", 3).find("(round 3 of 3)") != std::string::npos);
+    // Each part is in the message once, in this order, so a teammate reads the task first and the fixes last.
+    const std::string whole = sendback_message("Lead", "TASK-WORDS", "ANSWER-WORDS", "FIX-WORDS", 2);
+    const size_t at_task = whole.find("TASK-WORDS");
+    const size_t at_answer = whole.find("ANSWER-WORDS");
+    const size_t at_fix = whole.find("FIX-WORDS");
+    CHECK(at_task != std::string::npos && at_task < at_answer && at_answer < at_fix);
+    CHECK(whole.find("TASK-WORDS", at_task + 1) == std::string::npos);
+    CHECK(whole.find("FIX-WORDS", at_fix + 1) == std::string::npos);
 
     const Json first = new_task("t1", "bot", "Ada", "Write it", "2026-12-07T10:00:00Z");
     CHECK(first.find("round") == nullptr && first.find("redo_of") == nullptr);  // a first try carries neither field
@@ -631,6 +696,12 @@ static void test_send_back_texts() {
     CHECK(second.get_str("text") == "Make it shorter" && second.at("tools").size() == 0);
     const Json explicit_one = new_task("t3", "bot", "Ada", "x", "2026-12-07T10:00:00Z", 1, "ignored");
     CHECK(explicit_one.find("round") == nullptr && explicit_one.find("redo_of") == nullptr);
+    // The reply that handed the task off is kept, so taking that reply back takes the task too.
+    CHECK(first.find("turn") == nullptr && second.find("turn") == nullptr);
+    const Json handed = new_task("t4", "bot", "Ada", "x", "2026-12-07T10:00:00Z", 2, "t1", "reply-9");
+    CHECK(handed.get_str("turn") == "reply-9" && handed.get_str("redo_of") == "t1");
+    CHECK(handed.at("round").integer() == 2);
+    CHECK(new_task("t5", "bot", "Ada", "x", "2026-12-07T10:00:00Z", 1, {}, "reply-9").get_str("turn") == "reply-9");
 
     const std::string block = team_block("Team", {TeamMember{"Ada", "Checks sums."}}, true);
     CHECK(block.find("worked on at the same time") != std::string::npos);
@@ -743,6 +814,23 @@ static void test_task_records() {
     Json none = Json::object();
     remove_tasks(none, {"a"});  // no tasks field: nothing to do, and none is made
     CHECK(none.find("tasks") == nullptr);
+
+    // Remove by reply: the records handed off in a reply that is taken back go, answered or not. A record with no
+    // reply (an older chat) goes only by its own id, and a reply that handed nothing off takes nothing.
+    Json replies = Json::object();
+    for (const char* id : {"a", "b", "c", "d", "e"}) {
+        Json made = record(id, id == std::string("b") ? "failed" : "done");
+        if (id != std::string("d")) made.set("turn", id == std::string("e") ? "r2" : "r1");
+        upsert_task(replies, made);
+    }
+    remove_tasks(replies, {}, {"nothing"});
+    CHECK(ids_of(replies) == (std::vector<std::string>{"a", "b", "c", "d", "e"}));
+    remove_tasks(replies, {"c"}, {"r2"});  // both ways at once
+    CHECK(ids_of(replies) == (std::vector<std::string>{"a", "b", "d"}));
+    remove_tasks(replies, {}, {"r1", ""});  // an empty reply id never matches a record that has no reply
+    CHECK(ids_of(replies) == (std::vector<std::string>{"d"}));
+    remove_tasks(replies, {}, {});
+    CHECK(ids_of(replies) == (std::vector<std::string>{"d"}));
 
     // Settle: only "working" changes, to "stopped". The answer says whether anything changed.
     Json run = Json::object();
@@ -977,6 +1065,7 @@ void test_team() {
     test_send_back();
     test_send_back_refusals();
     test_send_back_failure_and_batch();
+    test_hand_off_that_throws();
     test_send_back_texts();
     test_unknown_tool_names();
     test_short_line();

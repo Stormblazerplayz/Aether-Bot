@@ -134,8 +134,8 @@ std::string team_block(std::string_view team_name, const std::vector<TeamMember>
     out += "- Tasks you hand off in the same message are worked on at the same time, so give each teammate a part that "
            "does not need another teammate's answer. A part that builds on another goes in a later message.\n";
     out += "- Every result ends with its task number, like \"This was task 1.\" To send a weak answer back, write "
-           "redo: and that number in place of to:, and the exact fixes after the --- line. The teammate gets its earlier "
-           "answer with your fixes. Send back the newest answer of a part, at most " +
+           "redo: and that number in place of to:, and the exact fixes after the --- line. The teammate gets the task, "
+           "its earlier answer and your fixes. Send back the newest answer of a part, at most " +
            std::to_string(kSendBacksPerTask) +
            " times; after that, use the answer as it is or do that part yourself. A send-back counts as a hand-off.\n\n";
     out += "When the team's work is done, write the final answer for the person in your own words.";
@@ -158,11 +158,11 @@ std::string handoff_message(std::string_view lead_name, std::string_view task) {
     return std::string(lead_name) + " hands you this task:\n\n" + std::string(task);
 }
 
-std::string sendback_message(std::string_view lead_name, std::string_view earlier_answer, std::string_view fixes,
-                             int round) {
+std::string sendback_message(std::string_view lead_name, std::string_view task, std::string_view earlier_answer,
+                             std::string_view fixes, int round) {
     return std::string(lead_name) + " sends your answer back (round " + std::to_string(round) + " of " +
-           std::to_string(kTaskRounds) + ").\n\nYour earlier answer:\n" + std::string(earlier_answer) +
-           "\n\nWhat needs to change:\n" + std::string(fixes) +
+           std::to_string(kTaskRounds) + ").\n\nThe task was:\n" + std::string(task) + "\n\nYour earlier answer:\n" +
+           std::string(earlier_answer) + "\n\nWhat needs to change:\n" + std::string(fixes) +
            "\n\nDo the task again with these changes, then say what you made.";
 }
 
@@ -210,7 +210,8 @@ std::vector<ProjectTask> project_tasks(const Json& chat) {
 }
 
 Json new_task(const std::string& id, const std::string& teammate_id, const std::string& teammate_name,
-              const std::string& text, const std::string& created, int round, const std::string& redo_of) {
+              const std::string& text, const std::string& created, int round, const std::string& redo_of,
+              const std::string& turn_id) {
     Json task = Json::object();
     task.set("id", id);
     task.set("to", teammate_id);
@@ -225,6 +226,7 @@ Json new_task(const std::string& id, const std::string& teammate_id, const std::
         task.set("round", round);
         task.set("redo_of", redo_of);
     }
+    if (!turn_id.empty()) task.set("turn", turn_id);
     return task;
 }
 
@@ -246,15 +248,19 @@ void upsert_task(Json& chat, const Json& task) {
     if (records.size() > kMaxTasks) records.erase(records.begin(), records.end() - static_cast<std::ptrdiff_t>(kMaxTasks));
 }
 
-void remove_tasks(Json& chat, const std::vector<std::string>& ids) {
+void remove_tasks(Json& chat, const std::vector<std::string>& ids, const std::vector<std::string>& reply_ids) {
     Json* list = chat.find("tasks");
-    if (!list || !list->is_array() || ids.empty()) return;
+    if (!list || !list->is_array() || (ids.empty() && reply_ids.empty())) return;
     std::vector<Json>& records = list->items();
     std::vector<Json> kept;
     for (Json& record : records) {
         bool gone = false;
         for (const std::string& id : ids) {
             if (record.get_str("id") == id) gone = true;
+        }
+        const std::string turn = record.get_str("turn");
+        for (const std::string& reply : reply_ids) {
+            if (!turn.empty() && turn == reply) gone = true;
         }
         if (!gone) kept.push_back(std::move(record));
     }

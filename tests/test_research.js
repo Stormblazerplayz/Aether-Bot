@@ -306,28 +306,30 @@ test('toolPage: an address that is not safe to open never becomes a link, whatev
   assert.ok(R.toolPage({ ok: true, url: 'https://example.com/' + 'a'.repeat(1980), title: 'x' }), 'exactly 2000 bytes');
 });
 
-test('toolPage: the title is tidied and cut like a source title, and the tooltip address is cut at 200 letters', () => {
-  assert.equal(R.MAX_TIP_URL, 200);
+test('toolPage: the title is tidied and cut like a source title, and the tooltip holds the whole address', () => {
+  assert.equal(R.MAX_TIP_URL, undefined, 'the address under the pointer is never cut, so there is no limit to name');
   assert.equal(R.toolPage({ ok: true, url: BASE, title: ' Hello \n  world\u202e ' }).title, 'Hello world');
   assert.equal(R.toolPage({ ok: true, url: BASE, title: 'T'.repeat(300) }).title, 'T'.repeat(R.MAX_TITLE_CHARS));
   assert.equal(R.toolPage({ ok: true, url: BASE, title: '\u200b\u202e' }).title, 'example.com', 'only invisible');
   assert.equal(R.toolPage({ ok: true, url: BASE, title: 5 }).title, 'example.com', 'not text');
-  const exact = BASE + 'a'.repeat(200 - BASE.length); // 200 letters: kept whole
-  assert.equal(R.toolPage({ ok: true, url: exact, title: 'T' }).tip, 'T · ' + exact);
-  const over = BASE + 'a'.repeat(201 - BASE.length); // 201 letters: cut, with a mark that it was
-  assert.equal(R.toolPage({ ok: true, url: over, title: 'T' }).tip, 'T · ' + over.slice(0, 200) + '…');
-  // The link itself is never cut: only the words shown for it.
-  assert.equal(R.toolPage({ ok: true, url: over, title: 'T' }).url, over);
+  // A form that was sent is a chip too: its address holds every word that was sent (up to 1,500 characters of them),
+  // and the person sees all of it under the pointer, with nothing cut and no mark that something was.
+  const long = BASE + 'a'.repeat(1900 - BASE.length); // 1,900 letters: far past the old cut at 200
+  const sent = R.toolPage({ ok: true, url: long, title: 'T' });
+  assert.equal(sent.tip, 'T · ' + long);
+  assert.equal(sent.url, long);
+  assert.ok(!sent.tip.includes('…'), 'no mark of a cut');
+  const exact = R.toolPage({ ok: true, url: BASE + 'a'.repeat(1980), title: 'T' }); // exactly 2000 bytes, the most
+  assert.equal(exact.tip, 'T · ' + BASE + 'a'.repeat(1980));
+  assert.equal(R.toolPage({ ok: true, url: BASE, title: '' }).tip, BASE, 'no title: the address alone');
 });
 
-test('toolPage: the tooltip is cut by letters, so a letter outside the basic range is never split', () => {
+test('toolPage: an address with letters outside the basic range comes through whole', () => {
   const emoji = BASE + '\u{1F600}'.repeat(300); // 320 letters, 1220 bytes
   const out = R.toolPage({ ok: true, url: emoji, title: 'T' });
   assert.equal(out.url, emoji);
-  const letters = Array.from(out.tip);
-  assert.equal(letters.length, 'T · '.length + 200 + 1);
-  assert.equal(letters[letters.length - 1], '…');
-  assert.equal(letters[letters.length - 2], '\u{1F600}');
+  assert.equal(out.tip, 'T · ' + emoji);
+  assert.equal(Array.from(out.tip).length, 'T · '.length + 320);
   assert.doesNotThrow(() => encodeURIComponent(out.tip), 'no lone half of a pair was left behind');
 });
 

@@ -569,19 +569,30 @@ Aether sends the form like a search typed into the site (the fields go in the ad
 reads what comes back as a page, with its own links and forms. That page is a chip too.
 
 - **Only a search or a filter.** The form has to send with `GET` (a form that names no method does), to the same
-  site the page is on, with no password field. Any other form (one that posts, asks for a password, goes to another
-  site, or has no address Aether can open, such as one a script fills in) is still mentioned, as *(A form is here
-  that Aether cannot send: it sends with POST.)* with the reason in plain words, and it has no number, so it cannot
-  be used.
+  site the page is on, and ask for nothing private: no password, email address, phone number, file or long message
+  box, no personal details (the page's own `autocomplete` words say which), no field named like a secret (a token,
+  a card number, a PIN), and no button that sends somewhere else or with POST (`formaction`, `formmethod`). Any
+  other form (one that posts, asks for one of those, goes to another site, has too many fields, or has no address
+  Aether can open, such as one a script fills in) is still mentioned, as *(A form is here that Aether cannot send:
+  it sends with POST.)* with the reason in plain words, and it has no number, so it cannot be used. A menu, a
+  group of radio buttons or a group of boxes whose choice the page already made past the first 40 is not used
+  either, because Aether would send something a browser would not.
 - **Fields.** Words, numbers, dates (written like `2026-03-31`), one choice from a menu or a group of radio
   buttons, several choices (a line for each, or separated by commas), and tick boxes (`yes` ticks one). A field
-  the page fills in by itself (a hidden one) is sent as the page has it and cannot be changed. A choice the form
-  does not have, a number that is not a number, a field the form does not have, or a field written twice is turned
-  down in plain words, and nothing is sent. A field name is not case-sensitive.
+  the page fills in by itself (a hidden one) is sent as the page has it and cannot be changed. A field that is
+  switched off (`disabled`, or inside a `<fieldset disabled>`) is left out, as a browser leaves it out. When two
+  fields have the same name, only the first can be set, the others keep the value the page gives them, and the
+  listing says so. A choice the form does not have, a number that is not a number, a field the form does not have,
+  or a field written twice is turned down in plain words, and nothing is sent. A field name is not
+  case-sensitive, and invisible characters and odd spaces (a no-break space, a zero-width space) in a name or a
+  word count as nothing or as one space. The one exception is what the bot types into a text box: a zero-width
+  joiner, a zero-width non-joiner and a variation selector stay there, because in some writing and in some
+  emoji they are part of the word.
 - **Small on purpose.** What the bot writes in one field is at most 200 characters, and everything one form sends is
   at most 1,500. A reply sends at most 12 forms (the same form sent again with the same words is not counted
-  twice) and numbers at most 60. A page keeps its first 8 forms, a form its first 24 fields, and a menu its first
-  40 choices; what is left out is said.
+  twice) and numbers at most 60. A page keeps its first 8 forms and a menu its first 40 choices, and what is left
+  out is said. A form is not used when it has more than 24 fields, more than 200 controls (buttons and boxes without a
+  name count), a field name longer than 64 characters or a value longer than 500, and the listing says which.
 - **The answer stays on the site.** If the site answers by sending the bot on to another site, Aether stops there
   and says so, so a site cannot pass on what the form carried. Redirects inside the site are followed.
 - **Nothing of you goes along.** Only the fields the bot wrote, as in a search, with the same plain request as any
@@ -605,8 +616,8 @@ Aether keeps these rules itself. The bot cannot change them, and a page cannot t
   names like `localhost`, `*.local` or `*.internal`, names with no dot, and number forms that hide one of those
   are refused at the first address, at every redirect, and for every number a name looks up to.
 - **Plain pages only.** `http` and `https`, no user name in the address, no files, no logins, and no form
-  except a plain search or filter (see [Forms](#forms)). A picture, a PDF or another download is not opened. A page is read up to 2 MB and 400,000 characters of text,
-  and one fetch gets 30 seconds and five redirects.
+  except a plain search or filter (see [Forms](#forms)). A picture, a PDF or another download is not opened. A page
+  is read up to 2 MB and 400,000 characters of text, and one fetch gets 30 seconds and five redirects.
 - **Nothing of you goes along.** The request carries a generic browser name (`Mozilla/5.0 (compatible;
   Aether/1.0.0)`, with the app's own version), no cookie and no key. A cookie a site sets is dropped when
   that one fetch ends.
@@ -626,10 +637,12 @@ be opened is a red chip that says *(failed)*, and the reason is in plain words u
 *That page was not found (error 404).* or *The site took too long to answer.* An address that was turned down
 because nobody showed it is a red chip too.
 
-A form that was sent is a chip that says `form` and then where it went, such as `read_page form shop.example/find?q=red+...`
-(cut to 40 characters), and it links to the page the answer came from. One that was turned down is red, with
-the reason under the pointer: *There is no form 3. Forms are numbered 1 to 2 on the pages you have read.* or *The
-site tried to send the answer to another site, so Aether stopped.*
+A form that was sent is a chip that says `form` and then where it went, such as
+`read_page form shop.example/find?q=red+...` (cut to 40 characters), and it links to the address the form sent to,
+with your words in it, even when the site then sent the reader on to another page of its own (the bot is told where
+the answer landed). One that was turned down is red, with the reason under the pointer: *There is no form 3. Forms
+are numbered 1 to 2 on the pages you have read.* or *The site tried to send the answer to another site, so Aether
+stopped.*
 
 ### What it cannot do
 
@@ -638,9 +651,16 @@ site tried to send the answer to another site, so Aether stopped.*
   link and sending a plain search or filter form are the only clicking it does.
 - A model on this PC reads smaller parts. A teammate in a team chat cannot open pages (the lead can).
 - Forms are read as the page's HTML says. A field that sits outside its form or points at one with a `form=`
-  attribute, a button with its own `formaction`, a field a style sheet hides, and a `<legend>` are not read. A field
-  whose name has a colon or an equals sign in it cannot be set, because the bot writes `name: value`, and a menu with
-  more than 40 choices offers the first 40. A form that needs a script to work has nothing for Aether to send.
+  attribute, a field a style sheet hides, and a `<legend>` are not read. A field whose name has a colon or an equals
+  sign in it cannot be set, because the bot writes `name: value`, and a menu with more than 40 choices offers the
+  first 40. A form that needs a script to work has nothing for Aether to send.
+- Some edges of the HTML are read more simply than a browser reads them. A `<fieldset disabled>` switches off every
+  field after it until its `</fieldset>`, with no exception for the first `<legend>`, and one that is never closed
+  switches off the rest of the page. In a part of the page that is hidden (`hidden`, `display:none`,
+  `visibility:hidden`) only a `type=hidden` field is kept: a text field there is left out, though a browser would
+  still send it. A `<fieldset disabled>` in or around a hidden part still switches off the `type=hidden` fields inside
+  it, as in a browser. The words of a `<legend>` run into the words after
+  it. An empty `formaction=""` counts as an address of its own, so that form is left out.
 - A page could tell the bot to put something it read earlier into a search box. The form goes only to the site the
   page is on, what it carries is capped, the bot is told never to put anything private in one, and the chip shows
   where it went, but Aether cannot tell which words are private.
@@ -818,10 +838,14 @@ The rules are these:
   in one message and 6 in one reply. A task is up to 2,000 characters.
 - **Tasks in one message run at the same time.** The teammates work side by side, so a job that is split into
   three parts takes as long as the slowest part, not all three. The lead gets the answers back in the order it
-  wrote the hand-offs, and the board lists the tasks in that order too. Pressing Stop stops every teammate at work.
+  wrote the hand-offs, and the board shows the newest task first. Pressing Stop stops every teammate at work.
+  The chat shows each answer as it arrives, so its cards can come in a different order from the one the lead reads
+  them in. Teammates on a model on this PC take turns instead: that model answers one request at a time, so two at
+  once would only slow both down. A teammate that is waiting for its turn shows as working, and Stop ends the wait.
 - **The lead reviews and sends weak work back.** Every answer the lead reads ends with its number (`This was
   task 2.`). To send one back, the lead writes `redo:` and that number in place of `to:`, and the exact fixes after
-  the `---` line. The same teammate gets its earlier answer together with the fixes and does the task again. A part
+  the `---` line. The same teammate gets the task, its earlier answer and the fixes (it has no memory of its first
+  try, so all three are in the message) and does the task again. A part
   can be sent back at most **2 times** (3 rounds in all): Aether counts the rounds itself, so a lead that asks for a
   fourth try is told no and has to use the answer as it is or do that part itself. A send-back counts as a
   hand-off, so it fits in the same limits (3 in one message, 6 in one reply). Only the newest answer of a part can
@@ -846,6 +870,10 @@ The rules are these:
   capital letters A to Z, such as `Ada` and `ada`.
 - A bot that answers through the Console agent cannot join a team. Turn that off first.
 - A bot that is in a team cannot be deleted. Take it out of the team first.
+- **Two limits to know.** A Claude teammate that falls back to a model on this PC (Claude's limit was reached)
+  does not wait for its turn, so it can answer at the same time as a teammate that already runs on this PC.
+  Writes and file listings in the project folder take turns, one at a time; when a file is locked by another
+  program, a write is tried again for up to about 4 seconds and the other writes and listings wait for it.
 - **Delete team** removes the team and its chats.
 
 ## Local AI
@@ -1006,11 +1034,11 @@ We could not find a source we could open that lists the Grok chat app's current 
 
 ### The ten Grok bot perks that were asked for
 
-A request for "the same perks as the Grok bot" came with a list of ten. Each is marked **Built** (made for that request), **Already had** (Aether had it before), **Partly** (some of it, with what is missing named) or **Skipped** (not built, with the reason). The list came with the request; it was not checked against Grok itself.
+A request for "the same perks as the Grok bot" came with a list of ten. Each is marked **Built** (made for that request), **Already had** (Aether had it before), **Already had, then finished** (Aether had it, and this job closed the gaps in it), **Partly** (some of it, with what is missing named) or **Skipped** (not built, with the reason). The list came with the request; it was not checked against Grok itself.
 
 | # | Perk | Status | In Aether |
 |---|---|---|---|
-| 1 | A lead bot that splits a big job across teammates and puts the results together | Already had | Teams: the lead hands tasks to 1 to 4 teammates who work at the same time, reads their answers and sends weak ones back (up to twice, counted by the app), each team chat keeps its own history, and the project board shows the rounds and the files they wrote. Missing: no @mentions, and a team holds 5 bots (the list said 6) |
+| 1 | A lead bot that splits a big job across teammates and puts the results together | Already had, then finished | Teams: the lead hands tasks to 1 to 4 teammates who work at the same time, reads their answers and sends weak ones back (up to twice, counted by the app), each team chat keeps its own history, and the project board shows the rounds and the files they wrote. Missing: no @mentions, and a team holds 5 bots (the list said 6) |
 | 2 | Buttons that offer the next step | Already had | The **Be proactive** switch: up to four next-step buttons under the newest reply |
 | 3 | Files, tests and an agent with a console | Partly | File tools in the chat's own folder, `run_tests`, the opt-in Console agent, and web pages a bot opens and reads as text, with the search and filter forms on them (see [Reading web pages](#reading-web-pages)). Skipped: watching the screen, and browsing that needs scripts, logins or clicks |
 | 4 | Memory and notes | Partly | The Memory manager, and per-bot notes that a restarted bot reads first. Skipped: facts shared between bots, browser sessions |
@@ -1089,6 +1117,10 @@ only the Node tests, use this command (all twenty-two files):
 ```powershell
 node --test tests/test_markdown.js tests/test_icons.js tests/test_page.js tests/test_work.js tests/test_sounds.js tests/test_orb.js tests/test_effects.js tests/test_teams.js tests/test_research.js tests/test_voice.js tests/test_companions.js tests/test_memory.js tests/test_agent.js tests/test_demos.js tests/test_share.js tests/test_skills.js tests/test_routines.js tests/test_prompts.js tests/test_jobs.js tests/test_prefs.js tests/test_palette.js tests/test_design.js
 ```
+
+The C++ tests are one program, `aether_tests.exe`. With no arguments it runs every group and that whole run is the
+one that counts. Names after it run only those groups, which makes a change to one part quick to check, for example
+`aether_tests.exe tools web_forms` (a name that is not a group stops with a list of the groups and exit code 2).
 
 The second command drives the real window off-screen against the stand-ins, checks every screen and state
 (first run, chats, Stop, errors, to-do lists, bots and their faces, next-step buttons, Think and Search, web pages,

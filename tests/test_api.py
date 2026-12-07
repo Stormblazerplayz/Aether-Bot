@@ -3888,6 +3888,10 @@ class WebPagesTests(ServerCase):
         self.assertIn("- read_page: open a web page and read it as plain text.", system)
         self.assertIn("A page opens as text only: no scripts, logins or downloads.", system)
         self.assertIn("A form can be sent only when the page shows it as [form N]", system)
+        # Search off still lets the bot send a form, so it is told what may go into one.
+        self.assertIn("Put only the words of the search or the filter in a form, never anything private about the "
+                      "person.", system)
+        self.assertIn("A [form N] number belongs to the reply that showed it, like a link number.", system)
         self.assertNotIn("Web work:", system)
         _, _, calls, _ = self.run_chat("read", "Read SITE/ now.", search=True)
         system = calls[0]["system"]
@@ -5804,6 +5808,19 @@ class ProjectTurnTests(ServerCase):
         self.assertEqual(len(self.mate_messages(chat)), 1)
         self.assertEqual(self.files(chat), [("index.html", 24)])
 
+    def test_regenerate_also_takes_back_a_task_that_never_got_an_answer(self):
+        app = self.app
+        chat, events, lead, mates = self.run_team("[team-fail] Build a page.")
+        first = self.tasks(chat)
+        self.assertEqual([t["status"] for t in first], ["failed"])
+        self.assertEqual(self.mate_messages(chat), [])  # no answer, so no saved message names this task
+        events = app.ask(chat, "", regenerate=True)
+        self.assertEqual(kinds_of(events)[-1], "done")
+        now = self.tasks(chat)
+        # The old failed card went with the reply that handed it off: only the new try's card is on the board.
+        self.assertEqual([t["status"] for t in now], ["failed"])
+        self.assertNotEqual(now[0]["id"], first[0]["id"])
+
     def test_the_file_route_shows_text_files_and_says_why_it_cannot_show_others(self):
         app = self.app
         chat = self.start()
@@ -5849,12 +5866,16 @@ DRAFT_THREE = "Draft three: 40 + 2 = 42, shown in one sentence."
 CANNOT_AGAIN = ("Task 4 is on round 3 of 3, so it cannot be sent back again. Use its answer as it is, or do that part "
                 "yourself.")
 FAILED_REASON = "Claude refused the request: messages: something is wrong"
+# Task 1 of the [team-review] scenario, as the lead wrote it.
+REVIEW_TASK = "[team-task] [team-draft] [meet-2] Add 40 and 2."
+ROUNDS_TASK = "[team-task] [team-draft] Add 40 and 2."  # task 1 of the [team-rounds] scenario
 
 
-def sent_back_text(round_number, earlier, fixes):
-    """What a teammate is told when the lead sends its answer back."""
-    return ("Nora sends your answer back (round %d of 3).\n\nYour earlier answer:\n%s\n\nWhat needs to change:\n%s\n\n"
-            "Do the task again with these changes, then say what you made." % (round_number, earlier, fixes))
+def sent_back_text(round_number, task, earlier, fixes):
+    """What a teammate is told when the lead sends its answer back: the task, its earlier answer and the fixes."""
+    return ("Nora sends your answer back (round %d of 3).\n\nThe task was:\n%s\n\nYour earlier answer:\n%s\n\n"
+            "What needs to change:\n%s\n\nDo the task again with these changes, then say what you made."
+            % (round_number, task, earlier, fixes))
 
 
 class ReviewTurnTests(ServerCase):
@@ -5905,9 +5926,9 @@ class ReviewTurnTests(ServerCase):
                       "message.\n", system)
         self.assertIn("- Every result ends with its task number, like \"This was task 1.\" To send a weak answer back, "
                       "write redo: and that number in place of to:, and the exact fixes after the --- line. The "
-                      "teammate gets its earlier answer with your fixes. Send back the newest answer of a part, at most "
-                      "2 times; after that, use the answer as it is or do that part yourself. A send-back counts as a "
-                      "hand-off.\n", system)
+                      "teammate gets the task, its earlier answer and your fixes. Send back the newest answer of a "
+                      "part, at most 2 times; after that, use the answer as it is or do that part yourself. A "
+                      "send-back counts as a hand-off.\n", system)
         self.assertIn("\nname: hand_off\nto: Ada\n---\n", system)
 
     def test_hand_offs_of_one_message_are_worked_on_at_the_same_time(self):
@@ -5943,11 +5964,16 @@ class ReviewTurnTests(ServerCase):
         self.assertIn("[1] hand_off Ada, round 3: ok\nAda answered:\n" + DRAFT_THREE +
                       "\nThis was task 4, round 3 of 3. It cannot be sent back again.", lead[3]["text"])
         self.assertIn("[1] hand_off: failed\n" + CANNOT_AGAIN, lead[4]["text"])
-        # The teammate gets its earlier answer and the lead's fixes, and is told which round it is.
+        # The teammate gets the task, its earlier answer and the lead's fixes, and is told which round it is. It has no
+        # memory of its first try, so the task is in the message, and round 3 quotes the job's first task, not the
+        # round 2 fixes.
         sent = [c for c in mates if c["textsAll"].startswith(SENT_BACK_FROM_NORA)]
         self.assertEqual([c["text"] for c in sent],
-                         [sent_back_text(2, DRAFT_ONE, "[team-task] [team-draft] Show the steps."),
-                          sent_back_text(3, DRAFT_TWO, "[team-task] [team-draft] Say it in one sentence.")])
+                         [sent_back_text(2, REVIEW_TASK, DRAFT_ONE, "[team-task] [team-draft] Show the steps."),
+                          sent_back_text(3, REVIEW_TASK, DRAFT_TWO,
+                                         "[team-task] [team-draft] Say it in one sentence.")])
+        # The quoted task has [meet-2] in it. It did not make a send-back wait for a meeting: only the first two met.
+        self.assertEqual(len(fake.meets), 2)
         self.assertIn("You answer for Nora in the team Crew. Give your part of the work only, in plain words.",
                       sent[0]["system"])
         # The board keeps each round as its own task, and a send-back points at the task it came from.
@@ -5993,8 +6019,9 @@ class ReviewTurnTests(ServerCase):
         self.assertIn("[1] hand_off: failed\n" + CANNOT_AGAIN.replace("Task 4", "Task 3"), lead[4]["text"])
         sent = [c for c in mates if c["textsAll"].startswith(SENT_BACK_FROM_NORA)]
         self.assertEqual([c["text"] for c in sent],
-                         [sent_back_text(2, DRAFT_ONE, "[team-task] [team-draft] Show the steps."),
-                          sent_back_text(3, DRAFT_TWO, "[team-task] [team-draft] Say it in one sentence.")])
+                         [sent_back_text(2, ROUNDS_TASK, DRAFT_ONE, "[team-task] [team-draft] Show the steps."),
+                          sent_back_text(3, ROUNDS_TASK, DRAFT_TWO,
+                                         "[team-task] [team-draft] Say it in one sentence.")])
         tasks = self.tasks(chat)
         self.assertEqual([(t["name"], t["status"], t["note"]) for t in tasks],
                          [("Ada", "done", DRAFT_ONE), ("Ada", "done", DRAFT_TWO), ("Ada", "done", DRAFT_THREE)])

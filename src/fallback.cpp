@@ -56,10 +56,11 @@ const char kNoSearch[] =
 const char kNoSearchPages[] =
     "Web work: this reply has no web search. You are a model on this PC and cannot look anything up on your own. You "
     "can open a page with read_page, but only an address the person wrote or a link a page you read listed. You can "
-    "also send a search or filter form such a page showed, as [form N]. When an "
-    "answer depends on news, prices, dates, versions or a link, and no page you read says it, say that you cannot "
-    "check it and answer from what you know, with how sure you are. Never write a link, a quote or a number you are "
-    "not sure of.";
+    "also send a search or filter form such a page showed, as [form N]: put only the words of the search or the "
+    "filter in it, never anything private about the person, and know that a [form N] number belongs to the reply "
+    "that showed it. When an answer depends on news, prices, dates, versions or a link, and no page you read says "
+    "it, say that you cannot check it and answer from what you know, with how sure you are. Never write a link, a "
+    "quote or a number you are not sure of.";
 
 // The words of one message: a plain text, or the text blocks of a list of blocks. A picture is left out, and a note says
 // where it was (a message that held only a picture is then not empty, so the turn stays in the conversation).

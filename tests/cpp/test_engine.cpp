@@ -8,6 +8,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -1683,6 +1684,333 @@ static void check_think_and_search_team(Store& store) {
     CHECK(of_kind(events, "done").size() == 1);
 }
 
+// A team chat for the checks below: a lead on Claude, and a teammate for each (name, model) pair. Returns the chat's
+// id.
+static std::string make_team_chat(Store& store, const std::vector<std::pair<std::string, std::string>>& mates,
+                                  const std::string& lead_model = config::kDefaultModel) {
+    std::vector<std::string> members;
+    members.push_back(store.create_bot("Lead", "aqua", "robot", lead_model, false, true, Json()).get_str("id"));
+    for (const auto& mate : mates) {
+        members.push_back(store.create_bot(mate.first, "blue", "book", mate.second, false, true, Json()).get_str("id"));
+    }
+    const std::string team = store.create_team("Crew", members).get_str("id");
+    return store.create_chat(members[0], lead_model, team).get_str("id");
+}
+
+// A teammate's hand-off, one block, as the lead writes it.
+static std::string hand_off_block(const std::string& to, const std::string& task) {
+    return "<tool>\nname: hand_off\nto: " + to + "\n---\n" + task + "\n</tool>\n";
+}
+
+// What the board kept: a task's name and status, in the order of the chat's task list.
+static std::vector<std::string> board_of(Store& store, const std::string& chat) {
+    std::vector<std::string> board;
+    const Json saved = store.get_chat(chat);
+    const Json* tasks = saved.find("tasks");
+    if (!tasks) return board;
+    for (const Json& task : tasks->items()) board.push_back(task.get_str("name") + ":" + task.get_str("status"));
+    return board;
+}
+
+// An event sink that fails while a teammate works must not leave the task "working" on the board, and must not end the
+// reply: the task is settled as failed, the lead is told so (as it is for any other failure), and the reply finishes.
+// When only the news of an answer fails, the answer is already saved, so the task stays done and the lead has it.
+static void check_team_event_failures(Store& store) {
+    ActiveStreams active;
+    int64_t clock = 1000;
+    Notifier notifier;
+    const std::string failed_words = "could not answer: The teammate could not finish this task.";
+
+    // The page fails the moment the teammate's task begins: its model is never asked. It makes no difference what the
+    // page threw: an exception, or a thing that is not one (the second time round, a plain number).
+    for (const bool plain_number : {false, true}) {
+        const std::string chat = make_team_chat(store, {{"Ada", config::kDefaultModel}});
+        Reports reports;
+        reports.act = [](int number, const Reports::Say& say, Usage&) {
+            say(number == 0 ? "Asking.\n" + hand_off_block("Ada", "Check the sums") : "I did it myself.");
+        };
+        TurnOptions options = options_for(clock, notifier);
+        options.claude_stream = reporting(reports);
+        const Streamer stream = reporting(reports);
+        const Turn turn = start_turn(store, active, kWithKey, kLocalReady, "", chat,
+                                     body_of("{\"text\": \"Check it\"}"), options);
+        std::vector<Json> events;
+        bool thrown = false;
+        run_turn(store, active, stream, turn, options, [&](const Json& event) -> bool {
+            if (!thrown && event.get_str("t") == "task" && event.at("task").get_str("status") == "working") {
+                thrown = true;
+                if (plain_number) throw 42;
+                throw std::runtime_error("the page went away");
+            }
+            events.push_back(event);
+            return true;
+        });
+        CHECK(thrown);
+        CHECK(reports.calls == 2);  // the lead twice; Ada's model was never asked
+        CHECK(board_of(store, chat) == std::vector<std::string>({"Ada:failed"}));
+        const Json record = store.get_chat(chat).at("tasks").items()[0];
+        CHECK(record.get_str("note") == "The teammate could not finish this task.");
+        CHECK(!record.get_str("finished").empty());
+        // The page hears of the failed record, not of a working one.
+        const std::vector<Json> told = of_kind(events, "task");
+        CHECK(told.size() == 1 && told[0].at("task").get_str("status") == "failed");
+        CHECK(of_kind(events, "handoff").empty());
+        const std::vector<Json> tools = of_kind(events, "tool");
+        CHECK(tools.size() == 1 && tools[0].get_str("name") == "hand_off" && !tools[0].at("ok").boolean());
+        CHECK(reports.requests.back().dump().find("Ada " + failed_words) != std::string::npos);
+        CHECK(of_kind(events, "done").size() == 1);
+    }
+
+    // The page fails on the news of the answer: the answer is saved and the task is done, and the lead gets the answer.
+    {
+        const std::string chat = make_team_chat(store, {{"Ada", config::kDefaultModel}});
+        Reports reports;
+        reports.act = [](int number, const Reports::Say& say, Usage&) {
+            if (number == 0) say("Asking.\n" + hand_off_block("Ada", "Check the sums"));
+            else if (number == 1) say("The sums are right.");  // Ada
+            else say("Ada says the sums are right.");
+        };
+        TurnOptions options = options_for(clock, notifier);
+        options.claude_stream = reporting(reports);
+        const Streamer stream = reporting(reports);
+        const Turn turn = start_turn(store, active, kWithKey, kLocalReady, "", chat,
+                                     body_of("{\"text\": \"Check it\"}"), options);
+        std::vector<Json> events;
+        bool thrown = false;
+        run_turn(store, active, stream, turn, options, [&](const Json& event) -> bool {
+            if (!thrown && event.get_str("t") == "handoff") {
+                thrown = true;
+                throw std::runtime_error("the page went away");
+            }
+            events.push_back(event);
+            return true;
+        });
+        CHECK(thrown);
+        CHECK(reports.calls == 3);
+        CHECK(board_of(store, chat) == std::vector<std::string>({"Ada:done"}));
+        int saved_answers = 0;
+        for (const Json& message : messages_of(store, chat)) {
+            if (message.get_str("from_name") == "Ada" && message.get_str("text") == "The sums are right.") {
+                ++saved_answers;
+            }
+        }
+        CHECK(saved_answers == 1);
+        CHECK(of_kind(events, "handoff").empty());  // the page never heard of it, but the lead did
+        const std::vector<Json> tools = of_kind(events, "tool");
+        CHECK(tools.size() == 1 && tools[0].at("ok").boolean());
+        CHECK(reports.requests.back().dump().find("Ada answered:\\nThe sums are right.\\nThis was task 1.") !=
+              std::string::npos);
+        CHECK(of_kind(events, "done").size() == 1);
+    }
+
+    // Two teammates at the same time, the second on its own thread: only the second one's page fails. The first is
+    // done, the second is failed, and the lead reads both results in block order.
+    {
+        const std::string chat =
+            make_team_chat(store, {{"Ada", config::kDefaultModel}, {"Ben", config::kDefaultModel}});
+        Reports reports;
+        reports.act = [](int number, const Reports::Say& say, Usage&) {
+            if (number == 0) {
+                say("Asking both.\n" + hand_off_block("Ada", "Check the sums") +
+                    hand_off_block("Ben", "Check the dates"));
+            } else if (number == 1) {
+                say("The sums are right.");  // Ada: Ben's model is never asked
+            } else {
+                say("Ada's part is in.");
+            }
+        };
+        TurnOptions options = options_for(clock, notifier);
+        options.claude_stream = reporting(reports);
+        const Streamer stream = reporting(reports);
+        const Turn turn = start_turn(store, active, kWithKey, kLocalReady, "", chat,
+                                     body_of("{\"text\": \"Check both\"}"), options);
+        std::vector<Json> events;
+        bool thrown = false;
+        run_turn(store, active, stream, turn, options, [&](const Json& event) -> bool {
+            if (!thrown && event.get_str("t") == "task" && event.at("task").get_str("name") == "Ben" &&
+                event.at("task").get_str("status") == "working") {
+                thrown = true;
+                throw std::runtime_error("the page went away");
+            }
+            events.push_back(event);
+            return true;
+        });
+        CHECK(thrown);
+        CHECK(reports.calls == 3);
+        CHECK(board_of(store, chat) == std::vector<std::string>({"Ada:done", "Ben:failed"}));
+        const std::vector<Json> tools = of_kind(events, "tool");
+        CHECK(tools.size() == 2 && tools[0].at("ok").boolean() && !tools[1].at("ok").boolean());
+        const std::string told = reports.requests.back().dump();
+        CHECK(told.find("Ada answered:\\nThe sums are right.\\nThis was task 1.") != std::string::npos);
+        CHECK(told.find("Ben " + failed_words) != std::string::npos);
+        CHECK(told.find("Ada answered") < told.find("Ben could not answer"));
+        CHECK(of_kind(events, "done").size() == 1);
+    }
+}
+
+// A teammate on Claude needs the saved key. A lead on Claude lends its own, but a lead on a model on this PC has none,
+// so each teammate reads the key for itself. A key that is not saved, or cannot be read, fails that task alone, in
+// words the person can act on, and the lead is told so. Whatever the key reader throws, even a thing that is not an
+// exception, one teammate's failure does not end the reply or stop the program, and the teammate beside it finishes.
+static void check_team_key_failures(Store& store) {
+    ActiveStreams active;
+    int64_t clock = 1000;
+    Notifier notifier;
+    const std::string local = "local:qwen3:4b";
+
+    struct Case {
+        std::function<std::optional<std::string>()> get_key;
+        std::string words;
+    };
+    const std::vector<Case> cases = {
+        {[] { return std::optional<std::string>(); }, "Add your API key in Settings first."},
+        {[]() -> std::optional<std::string> { throw std::runtime_error("the store is locked"); },
+         "The saved key could not be read on this PC. Save it again."},
+    };
+    for (const Case& one : cases) {
+        const std::string chat = make_team_chat(store, {{"Ada", config::kDefaultModel}}, local);
+        Reports reports;
+        reports.act = [](int number, const Reports::Say& say, Usage&) {
+            say(number == 0 ? "Asking.\n" + hand_off_block("Ada", "Check the sums") : "I did it myself.");
+        };
+        TurnOptions options = options_for(clock, notifier);
+        options.claude_stream = reporting(reports);
+        options.get_key = one.get_key;
+        const Streamer stream = reporting(reports);
+        const Turn turn = start_turn(store, active, kWithKey, kLocalReady, "", chat,
+                                     body_of("{\"text\": \"Check it\"}"), options);
+        const std::vector<Json> events = run_collect(store, active, stream, turn, options);
+        CHECK(reports.calls == 2);  // the lead twice; Ada's model was never asked
+        CHECK(board_of(store, chat).empty());  // the task never got as far as a record
+        CHECK(reports.requests.back().dump().find("Ada could not answer: " + one.words) != std::string::npos);
+        const std::vector<Json> tools = of_kind(events, "tool");
+        CHECK(tools.size() == 1 && tools[0].get_str("name") == "hand_off" && !tools[0].at("ok").boolean());
+        CHECK(of_kind(events, "handoff").empty() && of_kind(events, "done").size() == 1);
+    }
+
+    // Two teammates at the same time, the second reading the key on its own thread, where the reader throws a plain
+    // number: the first answers, the second is a failed task, the lead reads both in block order, the reply finishes.
+    {
+        const std::string chat =
+            make_team_chat(store, {{"Ada", config::kDefaultModel}, {"Ben", config::kDefaultModel}}, local);
+        Reports reports;
+        reports.act = [](int number, const Reports::Say& say, Usage&) {
+            if (number == 0) {
+                say("Asking both.\n" + hand_off_block("Ada", "Check the sums") +
+                    hand_off_block("Ben", "Check the dates"));
+            } else if (number == 1) {
+                say("The sums are right.");  // Ada: Ben's model is never asked
+            } else {
+                say("Ada's part is in.");
+            }
+        };
+        std::atomic<int> reads{0};
+        TurnOptions options = options_for(clock, notifier);
+        options.claude_stream = reporting(reports);
+        options.get_key = [&reads]() -> std::optional<std::string> {
+            if (++reads == 2) throw 42;
+            return std::string("sk-test");
+        };
+        const Streamer stream = reporting(reports);
+        const Turn turn = start_turn(store, active, kWithKey, kLocalReady, "", chat,
+                                     body_of("{\"text\": \"Check both\"}"), options);
+        const std::vector<Json> events = run_collect(store, active, stream, turn, options);
+        CHECK(reads == 2 && reports.calls == 3);
+        CHECK(board_of(store, chat) == std::vector<std::string>({"Ada:done"}));
+        const std::string told = reports.requests.back().dump();
+        CHECK(told.find("Ada answered:\\nThe sums are right.\\nThis was task 1.") != std::string::npos);
+        CHECK(told.find("Ben could not answer: The teammate could not finish this task.") != std::string::npos);
+        CHECK(told.find("Ada answered") < told.find("Ben could not answer"));
+        const std::vector<Json> tools = of_kind(events, "tool");
+        CHECK(tools.size() == 2 && tools[0].at("ok").boolean() && !tools[1].at("ok").boolean());
+        CHECK(of_kind(events, "handoff").size() == 1 && of_kind(events, "done").size() == 1);
+    }
+}
+
+// Teammates on a model on this PC take turns, because that model answers one request at a time; Stop ends the wait of
+// the ones that have not had their turn. (Teammates on Claude work at the same time: the API tests show that.)
+static void check_team_local_turns(Store& store) {
+    ActiveStreams active;
+    int64_t clock = 1000;
+    Notifier notifier;
+    const std::string local = "local:qwen3:4b";
+
+    // Two local teammates in one message: never two requests at the model at once, and both answer.
+    {
+        const std::string chat = make_team_chat(store, {{"Ada", local}, {"Ben", local}});
+        Reports reports;
+        reports.act = [](int number, const Reports::Say& say, Usage&) {
+            say(number == 0 ? "Asking both.\n" + hand_off_block("Ada", "Check the sums") +
+                                  hand_off_block("Ben", "Check the dates")
+                            : "Both parts are in.");
+        };
+        std::atomic<int> inside{0};
+        std::atomic<int> most{0};
+        std::atomic<int> asked{0};
+        TurnOptions options = options_for(clock, notifier);
+        options.local_stream = [&](const std::string&, const Json& request, const Reports::Say& on_text,
+                                   const std::function<bool()>&, Usage& usage) -> std::optional<UpstreamError> {
+            const int now = ++inside;
+            int seen = most.load();
+            while (now > seen && !most.compare_exchange_weak(seen, now)) {
+            }
+            ++asked;
+            // Long enough for the other teammate to try to start while this one is at the model.
+            std::this_thread::sleep_for(std::chrono::milliseconds(150));
+            // Only the message tells which task this is: the instructions list the other tasks on the board too.
+            const bool dates = request.at("messages").dump().find("Check the dates") != std::string::npos;
+            on_text(dates ? "The dates are fine." : "The sums are right.");
+            usage.stop_reason = "end_turn";
+            --inside;
+            return std::nullopt;
+        };
+        const Streamer stream = reporting(reports);
+        const Turn turn = start_turn(store, active, kWithKey, kLocalReady, "", chat,
+                                     body_of("{\"text\": \"Check both\"}"), options);
+        const std::vector<Json> events = run_collect(store, active, stream, turn, options);
+        CHECK(asked == 2 && most == 1);
+        CHECK(board_of(store, chat) == std::vector<std::string>({"Ada:done", "Ben:done"}));
+        const std::string told = reports.requests.back().dump();
+        CHECK(told.find("Ada answered:\\nThe sums are right.\\nThis was task 1.") != std::string::npos);
+        CHECK(told.find("Ben answered:\\nThe dates are fine.\\nThis was task 2.") != std::string::npos);
+        CHECK(of_kind(events, "handoff").size() == 2 && of_kind(events, "done").size() == 1);
+    }
+
+    // Stop while the first one is at the model: the other has made its record and is waiting for its turn. Both end
+    // stopped, the model is asked once, and the lead gets no second message.
+    {
+        const std::string chat = make_team_chat(store, {{"Ada", local}, {"Ben", local}});
+        Reports reports;
+        reports.act = [](int, const Reports::Say& say, Usage&) {
+            say("Asking both.\n" + hand_off_block("Ada", "Check the sums") + hand_off_block("Ben", "Check the dates"));
+        };
+        CancelFlag cancel;
+        std::atomic<int> asked{0};
+        TurnOptions options = options_for(clock, notifier);
+        options.local_stream = [&](const std::string&, const Json&, const Reports::Say&,
+                                   const std::function<bool()>& cancelled, Usage&) -> std::optional<UpstreamError> {
+            ++asked;
+            // Both records are on the board before Stop comes, so the second teammate is at its wait.
+            for (int waited = 0; waited < 5000 && board_of(store, chat).size() < 2; ++waited) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            cancel->store(true);
+            while (!cancelled()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            return std::nullopt;
+        };
+        const Streamer stream = reporting(reports);
+        const Turn turn = start_turn(store, active, kWithKey, kLocalReady, "", chat,
+                                     body_of("{\"text\": \"Check both\"}"), options);
+        cancel = turn.cancel;
+        const std::vector<Json> events = run_collect(store, active, stream, turn, options);
+        CHECK(asked == 1);
+        CHECK(board_of(store, chat) == std::vector<std::string>({"Ada:stopped", "Ben:stopped"}));
+        CHECK(of_kind(events, "handoff").empty());
+        CHECK(reports.calls == 1);
+        CHECK(!events.empty() && events.back().get_str("t") == "stopped");
+    }
+}
+
 // Thinking over several passes and in odd moments: each pass of a tool run or a timed run keeps its own thoughts and
 // their time, Stop keeps what was thought so far, and the thinking is shown but never remembered (it is not sent back to
 // the bot, and Regenerate takes it away with the reply).
@@ -2249,6 +2577,9 @@ void test_engine() {
         check_think_and_search_limits(store);
         check_think_and_search_unavailable(store);
         check_think_and_search_team(store);
+        check_team_event_failures(store);
+        check_team_key_failures(store);
+        check_team_local_turns(store);
         check_think_in_runs(store);
         check_fallback_note(store);
     }

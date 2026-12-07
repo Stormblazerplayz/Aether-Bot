@@ -195,9 +195,18 @@
         return counts;
     }
 
-    // How many tasks are send-backs: a part the lead sent back with fixes, in its second or third round.
+    // How many parts the lead sent back with fixes. Each part is counted once per send-back, by the task that was sent
+    // back, and only a send-back that is working or done counts: one that failed or was stopped sent nothing back (the
+    // lead may send the same task again, and that try is the one that counts), so a part tried three times in a row is
+    // still one send-back, and a part sent back in round 2 and again in round 3 is two.
     function sentBackCount(list) {
-        return taskList(list).filter((task) => task.round > 1).length;
+        const sentBack = new Set();
+        for (const task of taskList(list)) {
+            if (task.round > 1 && (task.status === 'working' || task.status === 'done')) {
+                sentBack.add(task.redoOf || task.id);
+            }
+        }
+        return sentBack.size;
     }
 
     // The words for a task's round, or '' for a first try: "Round 2 of 3".

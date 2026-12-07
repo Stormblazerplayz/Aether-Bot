@@ -45,7 +45,7 @@ inline constexpr size_t kWebSeenPerRead = 200;               // addresses one re
 
 // Forms: a search or filter form on a page can be filled in and sent with GET to the same site. These keep that small.
 inline constexpr size_t kWebFormsPerPage = 8;                // forms kept for one page
-inline constexpr size_t kWebFormFields = 24;                 // fields kept for one form
+inline constexpr size_t kWebFormFields = 24;                 // most fields a form may have (one with more is not sent)
 inline constexpr size_t kWebFormOptions = 40;                // choices kept for one menu or group
 inline constexpr size_t kWebFormNameChars = 64;              // a field's name (what is sent)
 inline constexpr size_t kWebFormLabelChars = 80;             // the words shown for a field or a choice
@@ -184,6 +184,10 @@ struct WebFormField {
     std::string value;
     bool on = false;                     // Check: it starts ticked
     bool group = false;                  // Choice, Multi: made of radio buttons or check boxes (not a menu)
+    // Another field before it has the same name (letter case aside), and a line the bot writes for that name goes to
+    // that one: this one keeps the value the page gives it, as in a browser, and is shown to the bot as one it cannot
+    // set.
+    bool shadowed = false;
     std::vector<WebFormOption> options;  // Choice, Multi
     size_t more_options = 0;             // choices the page has that were not kept
 };
@@ -193,7 +197,9 @@ struct WebForm {
     std::string action;   // the address it sends to; empty when it has none that can be used
     std::string problem;  // why a bot cannot use it, in plain words; empty when it can
     std::vector<WebFormField> fields;
-    std::string button_name, button_value;  // the page's first submit button, when it has a name: sent with the rest
+    // The first button the page has that sends the form (named or not: it is the one a browser presses), when it has a
+    // name: its name and value are sent with the rest, after the fields.
+    std::string button_name, button_value;
 };
 
 struct WebDoc {
@@ -228,7 +234,10 @@ struct WebRead {
     bool ok = false;
     std::string text;      // what the bot is told (the page's part, or why there is none)
     std::string summary;   // one short line for the person
-    std::string address;   // the page, when it was read
+    std::string address;   // the page, when it was read (after any redirects)
+    // The address a form was sent to, with the fields in it, before any redirect: what the person is shown as sent
+    // (empty for a page that was only read).
+    std::string sent_to;
     std::string title;
     std::vector<std::string> seen;  // addresses the bot was shown by this read (the page, its listed links)
 };

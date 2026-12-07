@@ -1054,10 +1054,13 @@ std::string page_name(const std::string& address) {
     return cut_chars(s, 70);
 }
 
+// What the bot is told when a read or a send cannot be done. Some of the words are the page's own (a field's name, a
+// choice's value), so a tag the page wrote out cannot reach the bot as a working one; the summary is only shown to the
+// person, as text.
 WebRead refusal(const std::string& why) {
     WebRead r;
     r.ok = false;
-    r.text = why;
+    r.text = neutralize_control_tags(why);
     r.summary = cut_chars(why, kSummaryChars);
     return r;
 }
@@ -1070,37 +1073,24 @@ constexpr size_t kFormRoom = 3500;            // one form's listing
 constexpr size_t kFormRoomLocal = 1300;
 constexpr size_t kFieldChoiceChars = 1200;    // the choices of one field
 constexpr size_t kFieldChoiceCharsLocal = 400;
-constexpr size_t kFormsListedPerPart = 4;
 constexpr size_t kFormMaxLines = 100;         // lines the bot may write for one form
 constexpr size_t kFormNameHints = 12;         // field names or choices listed in a refusal
 
 using FormValues = std::vector<std::pair<std::string, std::string>>;
-
-// White space and control characters become one space, and the ends are trimmed.
-std::string clean_text(std::string_view text) {
-    std::string out;
-    bool space = true;
-    for (const char c : text) {
-        const unsigned char u = static_cast<unsigned char>(c);
-        if (u <= 0x20 || u == 0x7F) {
-            if (!space) out += ' ';
-            space = true;
-        } else {
-            out += c;
-            space = false;
-        }
-    }
-    while (!out.empty() && out.back() == ' ') out.pop_back();
-    return out;
-}
 
 // A text shown on one line, cut to max_chars characters.
 std::string one_line(std::string_view text, size_t max_chars) { return cut_chars(clean_text(text), max_chars); }
 
 std::string in_quotes(std::string_view text) { return "\"" + std::string(text) + "\""; }
 
+// A choice's value as the bot reads it: on one line, and "(empty)" when it has no words in it.
+std::string shown_value(const WebFormOption& o, size_t max_chars) {
+    const std::string text = one_line(o.value, max_chars);
+    return text.empty() ? std::string("(empty)") : text;
+}
+
 std::string option_text(const WebFormOption& o) {
-    std::string s = o.value.empty() ? std::string("(empty)") : one_line(o.value, 60);
+    std::string s = shown_value(o, 60);
     if (!o.label.empty()) s += " = " + one_line(o.label, 60);
     if (o.selected) s += " (now)";
     return s;
@@ -1173,11 +1163,24 @@ std::string form_listing(int number, const WebForm& form, size_t room, size_t ch
     const std::string where = form.action.substr(0, form.action.find('?'));
     out += "It sends to " + cut_chars(where, 300) + "\n";
     std::vector<std::string> hidden;
+    std::vector<std::pair<std::string, size_t>> repeated;  // names a later field uses again, and how many such fields
     bool several = false;
     size_t left_out = 0;
     for (const WebFormField& f : form.fields) {
         if (f.kind == WebFieldKind::Hidden) {
             hidden.push_back(one_line(f.name, kWebFormNameChars));
+            continue;
+        }
+        if (f.shadowed) {  // the first field with this name is the one the bot can set
+            const std::string name = one_line(f.name, kWebFormNameChars);
+            const auto same = std::find_if(repeated.begin(), repeated.end(), [&name](const auto& entry) {
+                return lower_text(entry.first) == lower_text(name);
+            });
+            if (same == repeated.end()) {
+                repeated.emplace_back(name, 1);
+            } else {
+                ++same->second;
+            }
             continue;
         }
         if (out.size() + 100 > room) {
@@ -1198,12 +1201,23 @@ std::string form_listing(int number, const WebForm& form, size_t room, size_t ch
         if (hidden.size() > 8) out += ", and " + std::to_string(hidden.size() - 8) + " more";
         out += ".\n";
     }
+    if (!repeated.empty()) {
+        out += "  These names belong to more than one field. You can set only the first field with a name; the others "
+               "keep the value the page gives them: ";
+        for (size_t k = 0; k < repeated.size() && k < 8; ++k) {
+            out += (k ? ", " : "") + repeated[k].first + " (" + std::to_string(repeated[k].second) + " more)";
+        }
+        if (repeated.size() > 8) out += ", and " + std::to_string(repeated.size() - 8) + " more";
+        out += ".\n";
+    }
     if (several) out += "  For a field that takes several, write its line once for each choice, or separate them with commas.\n";
     while (!out.empty() && out.back() == '\n') out.pop_back();
     return out;
 }
 
 // What a form holds, as one text: a page read again that holds another form at the same place gets another number.
+// (Whether a field's name is one an earlier field has too follows from the names and kinds, so it is not written
+// again.)
 std::string form_signature(const WebForm& f) {
     std::string s = f.action + "\n" + f.name + "\n" + f.button_name + "=" + f.button_value + "\n";
     for (const WebFormField& field : f.fields) {
@@ -1233,7 +1247,9 @@ bool parse_form_values(std::string_view text, FormValues& out, std::string& prob
         }
         if (line.empty()) continue;
         const size_t cut = line.find_first_of(":=");
-        const std::string name(cut == std::string_view::npos ? std::string_view() : trim_ascii(line.substr(0, cut)));
+        // The name as the listing shows it (see clean_text), so a name copied from the listing is the name the form
+        // has.
+        const std::string name = cut == std::string_view::npos ? std::string() : clean_text(line.substr(0, cut));
         if (name.empty()) {
             problem = "Write each field of the form as name: value, one on each line. This line has no name before its "
                       "colon: " + in_quotes(one_line(line, 60));
@@ -1253,7 +1269,7 @@ std::string fields_hint(const WebForm& form) {
     std::string names;
     size_t count = 0;
     for (const WebFormField& f : form.fields) {
-        if (f.kind == WebFieldKind::Hidden) continue;
+        if (f.kind == WebFieldKind::Hidden || f.shadowed) continue;  // a repeated name is listed at its first field
         if (++count <= kFormNameHints) names += (names.empty() ? "" : ", ") + one_line(f.name, kWebFormNameChars);
     }
     if (count == 0) return "It has no field you can set.";
@@ -1265,21 +1281,27 @@ std::string choices_hint(const WebFormField& f) {
     std::string values;
     size_t count = 0;
     for (const WebFormOption& o : f.options) {
-        if (++count <= kFormNameHints) values += (values.empty() ? "" : ", ") + (o.value.empty() ? std::string("(empty)") : one_line(o.value, 40));
+        if (++count <= kFormNameHints) values += (values.empty() ? "" : ", ") + shown_value(o, 40);
     }
     if (count > kFormNameHints) values += ", and " + std::to_string(count - kFormNameHints) + " more";
     return "The choices: " + values + ".";
 }
 
-// The choice a text names: a value or the words shown for it (any letter case), the value first.
+// The choice a text names: a value or the words shown for it (any letter case, as the listing shows them: on one line),
+// the value first. "(empty)", which the listing writes for a value with no words in it, names the first such choice.
 const WebFormOption* find_option(const WebFormField& f, std::string_view text) {
-    const std::string wanted = lower_text(trim_ascii(text));
+    const std::string wanted = lower_text(clean_text(text));
     for (const WebFormOption& o : f.options) {
-        if (lower_text(o.value) == wanted) return &o;
+        if (lower_text(clean_text(o.value)) == wanted) return &o;
     }
     if (wanted.empty()) return nullptr;
     for (const WebFormOption& o : f.options) {
-        if (!o.label.empty() && lower_text(o.label) == wanted) return &o;
+        if (!o.label.empty() && lower_text(clean_text(o.label)) == wanted) return &o;
+    }
+    if (wanted == "(empty)") {
+        for (const WebFormOption& o : f.options) {
+            if (clean_text(o.value).empty()) return &o;
+        }
     }
     return nullptr;
 }
@@ -1365,14 +1387,16 @@ bool word_is(const std::string& text, std::initializer_list<const char*> words) 
 // answer is the problem in plain words, or "" when the query is made. sent says in words what the bot set.
 std::string form_query(const WebForm& form, const FormValues& given, std::string& query, std::string& sent) {
     const size_t count = form.fields.size();
+    std::vector<std::string> keys(count);  // each field's name as the listing shows it, in lower case
+    for (size_t k = 0; k < count; ++k) keys[k] = lower_text(clean_text(form.fields[k].name));
     std::vector<std::vector<std::string>> lines(count);  // what the bot wrote for each field
     std::vector<char> set(count, 0);
     for (const auto& entry : given) {
-        const std::string wanted = lower_text(entry.first);
+        const std::string wanted = lower_text(clean_text(entry.first));
         size_t at = count;
         bool is_hidden = false;
         for (size_t k = 0; k < count; ++k) {
-            if (lower_text(form.fields[k].name) != wanted) continue;
+            if (keys[k] != wanted) continue;
             if (form.fields[k].kind == WebFieldKind::Hidden) {
                 is_hidden = true;
                 continue;  // a field the bot may set with the same name wins
@@ -1398,7 +1422,8 @@ std::string form_query(const WebForm& form, const FormValues& given, std::string
     std::vector<std::string> said;  // what the bot set, in words
     for (size_t k = 0; k < count; ++k) {
         const WebFormField& f = form.fields[k];
-        const std::string field_name = in_quotes(one_line(f.name, kWebFormNameChars));
+        const std::string name_text = one_line(f.name, kWebFormNameChars);  // as the bot reads it
+        const std::string field_name = in_quotes(name_text);
         switch (f.kind) {
             case WebFieldKind::Hidden:
                 pairs.emplace_back(f.name, f.value);
@@ -1406,12 +1431,12 @@ std::string form_query(const WebForm& form, const FormValues& given, std::string
             case WebFieldKind::Text: {
                 std::string value = f.value;
                 if (set[k]) {
-                    value = clean_text(lines[k][0]);
+                    value = clean_typed(lines[k][0]);
                     if (utf8_count(value) > kWebFormValueChars) {
                         return "The value for " + field_name + " is longer than " + std::to_string(kWebFormValueChars) +
                                " characters. Make it shorter.";
                     }
-                    said.push_back(f.name + ": " + one_line(value, 60));
+                    said.push_back(name_text + ": " + one_line(value, 60));
                 }
                 pairs.emplace_back(f.name, value);
                 break;
@@ -1421,7 +1446,7 @@ std::string form_query(const WebForm& form, const FormValues& given, std::string
                 if (set[k]) {
                     value = clean_text(lines[k][0]);
                     if (!is_plain_number(value)) return "The field " + field_name + " takes a number, like 20 or 3.5.";
-                    said.push_back(f.name + ": " + value);
+                    said.push_back(name_text + ": " + value);
                 }
                 pairs.emplace_back(f.name, value);
                 break;
@@ -1433,7 +1458,7 @@ std::string form_query(const WebForm& form, const FormValues& given, std::string
                     if (!fits_date_shape(value, f.shape)) {
                         return "The field " + field_name + " takes " + date_word(f.shape) + " written " + f.shape + ".";
                     }
-                    said.push_back(f.name + ": " + value);
+                    said.push_back(name_text + ": " + value);
                 }
                 pairs.emplace_back(f.name, value);
                 break;
@@ -1446,7 +1471,7 @@ std::string form_query(const WebForm& form, const FormValues& given, std::string
                     if (!chosen) {
                         return "The field " + field_name + " has no choice " + in_quotes(one_line(text, 60)) + ". " + choices_hint(f);
                     }
-                    said.push_back(f.name + ": " + (chosen->value.empty() ? std::string("(empty)") : one_line(chosen->value, 60)));
+                    said.push_back(name_text + ": " + shown_value(*chosen, 60));
                 } else {
                     for (const WebFormOption& o : f.options) {
                         if (o.selected) chosen = &o;
@@ -1484,10 +1509,10 @@ std::string form_query(const WebForm& form, const FormValues& given, std::string
                         const size_t at = static_cast<size_t>(o - f.options.data());
                         if (!take[at]) {
                             take[at] = 1;
-                            chosen_text += (chosen_text.empty() ? "" : ", ") + (o->value.empty() ? std::string("(empty)") : one_line(o->value, 40));
+                            chosen_text += (chosen_text.empty() ? "" : ", ") + shown_value(*o, 40);
                         }
                     }
-                    said.push_back(f.name + ": " + (chosen_text.empty() ? std::string("none") : chosen_text));
+                    said.push_back(name_text + ": " + (chosen_text.empty() ? std::string("none") : chosen_text));
                 } else {
                     for (size_t m = 0; m < f.options.size(); ++m) take[m] = f.options[m].selected ? 1 : 0;
                 }
@@ -1507,7 +1532,7 @@ std::string form_query(const WebForm& form, const FormValues& given, std::string
                     } else {
                         return "The field " + field_name + " is a tick box. Write yes to tick it or no to clear it.";
                     }
-                    said.push_back(f.name + ": " + (on ? "yes" : "no"));
+                    said.push_back(name_text + ": " + (on ? "yes" : "no"));
                 }
                 if (on) pairs.emplace_back(f.name, f.value);
                 break;
@@ -1668,8 +1693,8 @@ WebRead WebSession::render(const Page& page, int part_number, const std::string&
                 }
                 const int would_be = known > 0 ? known : static_cast<int>(forms_.size()) + 1;
                 const std::string text = form_listing(would_be, form, form_room, choice_room);
-                if (forms_listed.size() >= kFormsListedPerPart || text.size() + 1 > form_budget) {
-                    note("(A form is here, but there is no room to show its fields in this part.)");
+                if (text.size() + 1 > form_budget) {
+                    note("(A form is here that Aether cannot send: this part has no room left to list its fields.)");
                     continue;
                 }
                 const int number = known > 0 ? known : form_number_of(page, form_index - 1, true);
@@ -1928,7 +1953,10 @@ WebRead WebSession::submit(std::string_view form_text, std::string_view values, 
     if (!why.empty()) return refusal(why);
     WebRead r = render(page, page_number,
                        "form " + std::to_string(number) + (sent.empty() ? std::string(" as the page has it") : " with " + sent));
-    r.summary = cut_chars("Sent a form to " + page_name(page.address), kSummaryChars);
+    // What the person is shown as sent is the address the form sent to, with its words in it; the page it was read at
+    // afterwards (the site may send the reader on) is r.address.
+    r.sent_to = address_text(target);
+    r.summary = cut_chars("Sent a form to " + page_name(r.sent_to), kSummaryChars);
     return r;
 }
 

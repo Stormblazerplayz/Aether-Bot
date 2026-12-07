@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstring>
 #include <map>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -39,6 +40,42 @@ bool webinternal::keep_code_point(uint32_t cp) {
     if (cp >= 0xE0000) return false;                     // "tag" characters, more variation selectors, private use
     return true;
 }
+
+namespace {
+
+// A zero width joiner or non-joiner, or a variation selector: nobody sees it, but in some writing and in emoji it is
+// part of what is written.
+bool is_joiner_or_selector(uint32_t cp) {
+    return cp == 0x200C || cp == 0x200D || (cp >= 0xFE00 && cp <= 0xFE0F) || (cp >= 0xE0100 && cp <= 0xE01EF);
+}
+
+std::string one_line_of(std::string_view text, bool keep_joiners) {
+    std::string out;
+    bool space = true;  // nothing written yet, or a space was: no second one
+    size_t i = 0;
+    while (i < text.size()) {
+        uint32_t cp = utf8_next(text, i);
+        if (cp == 0xFFFFFFFF) cp = 0xFFFD;
+        if (cp <= 0x20 || cp == 0x7F || is_space_cp(cp)) {
+            if (!space) out += ' ';
+            space = true;
+            continue;
+        }
+        if (!(keep_joiners && is_joiner_or_selector(cp)) && !keep_code_point(cp)) {
+            continue;  // not shown to anyone, so not one of the words
+        }
+        utf8_append(out, cp);
+        space = false;
+    }
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    return out;
+}
+
+}  // namespace
+
+std::string webinternal::clean_text(std::string_view text) { return one_line_of(text, false); }
+
+std::string webinternal::clean_typed(std::string_view text) { return one_line_of(text, true); }
 
 bool webinternal::cut_text_safely(std::string& text, size_t max) {
     if (text.size() <= max) return false;
@@ -379,8 +416,9 @@ std::string decode_attribute(std::string_view raw, bool drop_breaks = false) {
 struct Attrs {
     std::string href, alt, title, aria_label, style, content, http_equiv, type;
     // What a form and its fields are made of.
-    std::string name, value, action, method, placeholder, id, for_id, autocomplete, label;
+    std::string name, value, action, method, placeholder, id, for_id, autocomplete, label, formmethod;
     bool has_href = false;
+    bool has_formaction = false;  // a button that sends to an address of its own (formaction="...")
     bool has_value = false;
     bool hidden = false;
     bool checked = false;
@@ -408,6 +446,8 @@ constexpr unsigned kBitDisabled = 1u << 20;
 constexpr unsigned kBitReadonly = 1u << 21;
 constexpr unsigned kBitForm = 1u << 22;
 constexpr unsigned kBitLabel = 1u << 23;
+constexpr unsigned kBitFormAction = 1u << 24;
+constexpr unsigned kBitFormMethod = 1u << 25;
 
 bool is_void_element(std::string_view n) {
     static const char* const names[] = {"area", "base", "br",    "col",   "embed", "hr",    "img",
@@ -433,7 +473,7 @@ bool is_skipped_element(std::string_view n) {
 // Tags whose name, value and the like are read, for the forms.
 bool is_formish_element(std::string_view n) {
     return n == "form" || n == "input" || n == "select" || n == "option" || n == "optgroup" || n == "textarea" ||
-           n == "button" || n == "label";
+           n == "button" || n == "label" || n == "fieldset";
 }
 
 bool is_block_element(std::string_view n) {
@@ -594,6 +634,12 @@ bool private_name(std::string_view name) {
     return false;
 }
 
+// Why a form is not used when the choice the page itself made (a menu's selected choice, a radio button or a box that
+// is checked) is past the choices that are kept: sending it without that choice would not be what a browser sends.
+std::string lost_choice_problem() {
+    return "the page has picked a choice past the first " + std::to_string(kWebFormOptions) + " of a long list";
+}
+
 class HtmlText {
 public:
     explicit HtmlText(const WebAddress& base) : base_(base) {}
@@ -618,14 +664,17 @@ private:
         bool checked = false;
         bool readonly = false;
         bool multiple = false;
+        bool own_address = false;  // a button that names an address of its own (formaction)
+        std::string own_method;    // ... and a method of its own (formmethod, lower case)
         std::vector<WebFormOption> options;  // a menu's choices
         size_t more_options = 0;
     };
     struct RawForm {
         std::string name, action, problem;  // problem: found from the form's own tag (its method and its address)
         std::vector<RawControl> controls;
-        bool overflow = false;  // it had more controls than are kept
-        bool oversize = false;  // a name or a value was too long to be kept as it was
+        bool overflow = false;     // it had more controls than are kept
+        bool oversize = false;     // a name or a value was too long to be kept as it was
+        bool lost_choice = false;  // the page's own choice in a menu was past the choices that are kept
     };
     static constexpr size_t kNoForm = static_cast<size_t>(-1);
     static constexpr size_t kMaxControls = 200;  // controls kept for one form
@@ -645,6 +694,13 @@ private:
     void select_text(std::string_view raw);
     void finish_option();
     void end_select();
+    void open_fieldset(const Attrs& a);
+    void close_fieldset();
+    void enter_fieldset(const Attrs& a);
+    void leave_fieldset();
+    void add_hidden_input(const Attrs& a);
+    bool disabled_here(const Attrs& a) const { return a.disabled || disabled_fieldsets_ > 0; }
+    static bool sends_form(const RawControl& c);
     void finish_forms();
     WebForm make_form(const RawForm& raw) const;
     std::string control_problem(const RawForm& raw) const;
@@ -653,6 +709,9 @@ private:
     std::vector<RawForm> forms_raw_;
     size_t cur_form_ = kNoForm;  // the form being read (an index of forms_raw_), when it is one that is kept
     bool form_open_ = false;     // inside a <form> (kept or not)
+    bool forms_dropped_ = false;  // a form past the ones that are kept was met, and the page's words say so
+    std::vector<char> fieldsets_;  // the <fieldset>s that are open: 1 for one that is disabled
+    int disabled_fieldsets_ = 0;   // how many of them are disabled: every control inside one is switched off
     std::map<std::string, std::string> label_by_id_;  // <label for="id"> -> its words
     bool label_open_ = false;
     std::string label_for_;
@@ -691,9 +750,13 @@ private:
     void meta_refresh(const Attrs& a);
 
     bool skipping() const { return !skip_name_.empty(); }
-    void begin_skip(const std::string& name) {
+    // hidden: what is skipped is hidden from the person (not an element whose content is not part of the page at all),
+    // so a hidden box in it still goes with its form.
+    void begin_skip(const std::string& name, bool hidden = false) {
         skip_name_ = name;
         skip_depth_ = 1;
+        skip_hidden_ = hidden;
+        skip_fieldsets_ = fieldsets_.size();
     }
 
     WebAddress base_;
@@ -707,6 +770,8 @@ private:
     std::vector<int> lists_;  // 0 for a bulleted list, else the number the next item gets
     std::string skip_name_;
     int skip_depth_ = 0;
+    bool skip_hidden_ = false;
+    size_t skip_fieldsets_ = 0;  // how many fieldsets were open where the skipped part began
     bool anchor_open_ = false;
     int anchor_link_ = 0;
     bool anchor_has_text_ = false;
@@ -792,6 +857,8 @@ size_t HtmlText::parse_tag(std::string_view s, size_t i, std::string& name, Attr
             else if (attribute == "readonly") bit = kBitReadonly;
             else if (attribute == "form") bit = kBitForm;
             else if (attribute == "label") bit = kBitLabel;
+            else if (attribute == "formaction") bit = kBitFormAction;
+            else if (attribute == "formmethod") bit = kBitFormMethod;
         }
         if (bit == 0 || (taken & bit) != 0) continue;
         taken |= bit;
@@ -829,6 +896,8 @@ size_t HtmlText::parse_tag(std::string_view s, size_t i, std::string& name, Attr
             case kBitReadonly: attrs.readonly = true; break;
             case kBitForm: attrs.has_form_attr = true; break;
             case kBitLabel: attrs.label = limited(400); break;
+            case kBitFormAction: attrs.has_formaction = true; break;
+            case kBitFormMethod: attrs.formmethod = limited(20); break;
             default: break;
         }
     }
@@ -1096,7 +1165,13 @@ void HtmlText::open_tag(const std::string& name, const Attrs& a) {
     // "<svg/>" and "<math/>" are complete in themselves (inside them a slash ends a tag), so nothing follows to skip.
     if (a.self_closing && (name == "svg" || name == "math")) return;
     if (skipping()) {
-        if (name == skip_name_ && !is_void_element(name)) ++skip_depth_;
+        // A fieldset inside a part that is only hidden still switches off the boxes inside it, as in a browser.
+        if (name == "fieldset" && skip_hidden_) enter_fieldset(a);
+        if (name == skip_name_ && !is_void_element(name)) {
+            ++skip_depth_;
+        } else if (name == "input" && skip_hidden_) {
+            add_hidden_input(a);
+        }
         return;
     }
     if (in_select_) {
@@ -1105,7 +1180,13 @@ void HtmlText::open_tag(const std::string& name, const Attrs& a) {
     }
     if (a.hidden || hidden_style(a.style)) {
         if (!is_void_element(name)) {
-            begin_skip(name);
+            begin_skip(name, true);
+            if (name == "fieldset") enter_fieldset(a);  // its own disabled mark counts for the boxes inside it
+            return;
+        }
+        // A hidden box that holds a value for the form still goes with it, as in a browser.
+        if (name == "input") {
+            add_hidden_input(a);
             return;
         }
         // A hidden picture or rule shows nothing. (A hidden <meta>, <base> or <link> still does what it does.)
@@ -1158,6 +1239,8 @@ void HtmlText::open_tag(const std::string& name, const Attrs& a) {
         add_button(a);
     } else if (name == "label") {
         open_label(a);
+    } else if (name == "fieldset") {
+        open_fieldset(a);
     } else if (name == "img") {
         image(a);
     } else if (name == "br") {
@@ -1206,9 +1289,13 @@ void HtmlText::open_tag(const std::string& name, const Attrs& a) {
 
 void HtmlText::close_tag(const std::string& name) {
     if (skipping()) {
+        if (name == "fieldset" && skip_hidden_) leave_fieldset();
         if (name == skip_name_ && --skip_depth_ <= 0) {
+            // A fieldset that was opened in the skipped part and never closed ends with it, as in a browser.
+            while (fieldsets_.size() > skip_fieldsets_) leave_fieldset();
             skip_name_.clear();
             skip_depth_ = 0;
+            skip_hidden_ = false;
         }
         return;
     }
@@ -1224,6 +1311,8 @@ void HtmlText::close_tag(const std::string& name) {
         close_form();
     } else if (name == "label") {
         close_label();
+    } else if (name == "fieldset") {
+        close_fieldset();
     } else if (heading_level(name) || name == "p" || name == "li" || name == "tr" || is_block_element(name)) {
         block_break(1);
     } else if (name == "pre") {
@@ -1242,7 +1331,16 @@ void HtmlText::open_form(const Attrs& a) {
     if (form_open_) return;  // a <form> inside a form is left out, as in a browser: its fields belong to the outer one
     form_open_ = true;
     cur_form_ = kNoForm;
-    if (forms_raw_.size() >= kWebFormsPerPage) return;  // more forms than are kept: its fields are left out
+    if (forms_raw_.size() >= kWebFormsPerPage) {
+        // More forms than are kept: its fields are left out. The page's words say so once, where the first of them is.
+        if (!forms_dropped_) {
+            forms_dropped_ = true;
+            text += "(Aether keeps the first " + std::to_string(kWebFormsPerPage) +
+                    " forms of a page. This form and the ones after it are left out.)";
+            block_break(1);
+        }
+        return;
+    }
     RawForm raw;
     raw.name = cut_label(a.aria_label.empty() ? a.title : a.aria_label);
 
@@ -1302,6 +1400,8 @@ HtmlText::RawControl* HtmlText::collect(const Attrs& a, const char* tag) {
     c.has_value = a.has_value;
     c.id = std::string(trim_ascii(a.id));
     c.autocomplete = a.autocomplete;
+    c.own_address = a.has_formaction;
+    c.own_method = lower_text(trim_ascii(a.formmethod));
     c.hint = cut_label(!a.aria_label.empty() ? a.aria_label : (!a.title.empty() ? a.title : a.placeholder));
     // The first control inside a <label> that has no "for" is the one the label names.
     if (label_open_ && label_for_.empty() && label_control_ == kNoForm) {
@@ -1312,7 +1412,7 @@ HtmlText::RawControl* HtmlText::collect(const Attrs& a, const char* tag) {
 }
 
 void HtmlText::add_input(const Attrs& a) {
-    if (cur_form_ == kNoForm || a.disabled) return;
+    if (cur_form_ == kNoForm || disabled_here(a)) return;
     static const char* const types[] = {"button", "checkbox", "color",  "date",   "datetime-local", "email",
                                         "file",   "hidden",   "image",  "month",  "number",         "password",
                                         "radio",  "range",    "reset",  "search", "submit",         "tel",
@@ -1331,7 +1431,7 @@ void HtmlText::add_input(const Attrs& a) {
 }
 
 void HtmlText::add_button(const Attrs& a) {
-    if (cur_form_ == kNoForm || a.disabled) return;
+    if (cur_form_ == kNoForm || disabled_here(a)) return;
     std::string type = lower_text(trim_ascii(a.type));
     if (type != "button" && type != "reset") type = "submit";  // a button sends unless it says it does not
     RawControl* c = collect(a, "button");
@@ -1339,9 +1439,48 @@ void HtmlText::add_button(const Attrs& a) {
 }
 
 void HtmlText::add_textarea(const Attrs& a) {
-    if (cur_form_ == kNoForm || a.disabled) return;
+    if (cur_form_ == kNoForm || disabled_here(a)) return;
     RawControl* c = collect(a, "textarea");
     if (c) c->type = "textarea";
+}
+
+// A box with type "hidden" that sits where nobody sees it (inside an element that is hidden, or with the hidden mark
+// of its own) still goes with its form, as in a browser. Its value is never shown to the bot, so this carries no words
+// to it.
+void HtmlText::add_hidden_input(const Attrs& a) {
+    if (cur_form_ == kNoForm || disabled_here(a)) return;
+    if (lower_text(trim_ascii(a.type)) != "hidden") return;  // any other box that is hidden is left out
+    RawControl* c = collect(a, "input");
+    if (c) c->type = "hidden";
+}
+
+// <fieldset disabled> switches off every control inside it, however deep, until its end tag. (The one exception a
+// browser makes, the controls inside the fieldset's first <legend>, is not made: they are switched off too.)
+void HtmlText::open_fieldset(const Attrs& a) {
+    block_break(1);
+    enter_fieldset(a);
+}
+
+void HtmlText::close_fieldset() {
+    block_break(1);
+    leave_fieldset();
+}
+
+void HtmlText::enter_fieldset(const Attrs& a) {
+    fieldsets_.push_back(a.disabled ? 1 : 0);
+    if (a.disabled) ++disabled_fieldsets_;
+}
+
+// Ends the fieldset that was opened last. (An end tag with no start tag ends none.)
+void HtmlText::leave_fieldset() {
+    if (fieldsets_.empty()) return;
+    if (fieldsets_.back() != 0) --disabled_fieldsets_;
+    fieldsets_.pop_back();
+}
+
+// A control that sends the form when it is pressed: a button that submits, or a picture or a "submit" box.
+bool HtmlText::sends_form(const RawControl& c) {
+    return (c.tag == "button" && c.type == "submit") || (c.tag == "input" && (c.type == "submit" || c.type == "image"));
 }
 
 void HtmlText::open_label(const Attrs& a) {
@@ -1371,7 +1510,7 @@ void HtmlText::begin_select(const Attrs& a) {
     in_option_ = false;
     group_disabled_ = false;
     select_control_ = kNoForm;
-    if (cur_form_ == kNoForm || a.disabled) return;
+    if (cur_form_ == kNoForm || disabled_here(a)) return;
     RawControl* c = collect(a, "select");
     if (!c) return;
     c->type = "select";
@@ -1438,7 +1577,7 @@ void HtmlText::finish_option() {
     o.selected = option_selected_;
     if (menu.options.size() >= kWebFormOptions) {
         ++menu.more_options;
-        if (o.selected) form.oversize = true;  // the page's own choice is one that is not kept
+        if (o.selected) form.lost_choice = true;  // the page's own choice is one that is not kept
         return;
     }
     menu.options.push_back(std::move(o));
@@ -1466,6 +1605,7 @@ std::string HtmlText::label_of(const RawControl& c) const {
 std::string HtmlText::control_problem(const RawForm& raw) const {
     if (raw.overflow) return "it has too many fields";
     if (raw.oversize) return "a name or a value in it is too long";
+    if (raw.lost_choice) return lost_choice_problem();
     for (const RawControl& c : raw.controls) {
         if (c.tag == "textarea") return "it has a box for a longer message";
         if (c.tag == "input") {
@@ -1475,6 +1615,15 @@ std::string HtmlText::control_problem(const RawForm& raw) const {
         }
         if (!c.autocomplete.empty() && private_autocomplete(c.autocomplete)) return "it asks for personal details";
         if (!c.name.empty() && private_name(c.name)) return "it asks for something private";
+    }
+    // The first button that sends is the one pressed, and it may send somewhere else or some other way than its form
+    // does (formaction, formmethod). Aether sends a form only to the address and the way the form itself names.
+    for (const RawControl& c : raw.controls) {
+        if (!sends_form(c)) continue;
+        if (c.own_address) return "its button sends to an address of its own";
+        if (c.own_method == "post") return "its button sends with POST";
+        if (c.own_method == "dialog") return "its button is not a search";
+        break;
     }
     return std::string();
 }
@@ -1492,9 +1641,11 @@ WebForm HtmlText::make_form(const RawForm& raw) const {
     }
     std::map<std::string, size_t> group_at;  // "r" or "c" and a name -> the field made of those radio buttons or boxes
     bool submit_seen = false;
+    bool lost_choice = false;  // a radio button or a box the page checked is past the choices that are kept
     const auto add_choice = [&](WebFormField& field, const RawControl& c, bool radio) {
         if (field.options.size() >= kWebFormOptions) {
             ++field.more_options;
+            if (c.checked) lost_choice = true;
             return;
         }
         WebFormOption o;
@@ -1521,9 +1672,7 @@ WebForm HtmlText::make_form(const RawForm& raw) const {
 
     for (const RawControl& c : raw.controls) {
         // The page's first button that sends is the one pressed: its name and value go with the rest.
-        const bool presses = (c.tag == "button" && c.type == "submit") ||
-                             (c.tag == "input" && (c.type == "submit" || c.type == "image"));
-        if (presses) {
+        if (sends_form(c)) {
             if (!submit_seen) {
                 submit_seen = true;
                 if (c.tag == "button" || c.type == "submit") {
@@ -1537,7 +1686,8 @@ WebForm HtmlText::make_form(const RawForm& raw) const {
         }
         if (c.tag == "button" || c.tag == "textarea") continue;
         if (c.tag == "input" && (c.type == "button" || c.type == "reset")) continue;
-        if (c.name.empty()) continue;  // nothing is sent without a name
+        // nothing is sent without a name, nor one nobody can read
+        if (c.name.empty() || clean_text(c.name).empty()) continue;
 
         if (c.tag == "select") {
             if (c.options.empty()) continue;
@@ -1591,11 +1741,23 @@ WebForm HtmlText::make_form(const RawForm& raw) const {
         }
         f.fields.push_back(std::move(t));
     }
-    if (f.fields.size() > kWebFormFields) {
+    if (lost_choice) {
+        f.problem = lost_choice_problem();
+    } else if (f.fields.size() > kWebFormFields) {
         f.problem = "it has more than " + std::to_string(kWebFormFields) + " fields";
+    }
+    if (!f.problem.empty()) {
         f.fields.clear();
         f.button_name.clear();
         f.button_value.clear();
+        return f;
+    }
+    // A name that more than one field has (names are told apart without regard to letter case): a line the bot writes
+    // for that name goes to the first of them, so each later one keeps the value the page gives it, and is marked.
+    std::set<std::string> named;
+    for (WebFormField& field : f.fields) {
+        if (field.kind == WebFieldKind::Hidden) continue;  // the page's own: a field the bot may set with its name wins
+        if (!named.insert(lower_text(clean_text(field.name))).second) field.shadowed = true;
     }
     return f;
 }

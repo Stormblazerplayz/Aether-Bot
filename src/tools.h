@@ -81,7 +81,8 @@ struct ToolResult {
     std::string summary;  // one short line for the person
     std::string path;     // write_file, when the file was written: its cleaned path in the folder
     // read_page, when a page was read: its address (after redirects) and title for the chip, and the addresses the bot
-    // was shown by it (the turn engine saves them, so a later reply may open them too).
+    // was shown by it (the turn engine saves them, so a later reply may open them too). For a form that was sent the
+    // address is the one the form sent to, with its words in it, even when the site then sent the reader on.
     std::string url;
     std::string title;
     std::vector<std::string> seen;
@@ -95,6 +96,7 @@ struct HandoffRequest {
     int redo_number = 0;    // a send-back: the number of the task it sends back (0 for a new task)
     std::string redo_of;    // a send-back: the board id of that task
     std::string earlier;    // a send-back: the answer that is sent back, as the lead was given it
+    std::string earlier_task;  // a send-back: the task that answer was for, as the lead first wrote it (not the fixes)
     size_t order = 0;       // its place among the hand-offs of one message that start together (0 is the first)
 };
 
@@ -113,16 +115,18 @@ struct HandoffOutcome {
 // tasks the lead hands off in one message are worked on at the same time.
 using HandoffFn = std::function<HandoffOutcome(const HandoffRequest&)>;
 
-// One hand-off of this reply, numbered from 1 in the order the lead was given the results. The lead sends an answer
-// back by number (redo: N).
+// One answered hand-off of this reply, numbered from 1 in the order the lead was given the results. The lead sends an
+// answer back by number (redo: N). Only a task that was answered has an entry, so every entry has an answer.
 struct HandoffEntry {
     int number = 0;
     size_t teammate = 0;
     std::string task_id;
-    bool answered = false;
+    std::string task;        // the task as the lead first wrote it (a send-back keeps the task it sends back)
     std::string answer;      // as the lead was given it
     int round = 1;
-    int sent_back_as = 0;    // the number of the send-back that followed, 0 when there is none yet
+    // 0: not sent back yet. -1: a send-back of it is being worked on right now (a second one is refused). Above 0: the
+    // number of the send-back that followed.
+    int sent_back_as = 0;
 };
 
 struct ToolContext {

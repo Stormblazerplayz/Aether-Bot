@@ -445,6 +445,11 @@ void check_search_rules() {
                                "you read listed."));
         CHECK(!contains(system, "cannot look anything up, open a page or check a source"));  // the notice without pages
         CHECK(contains(system, "Never write a link, a quote or a number you are not sure of."));
+        // A form such a page showed can be sent, and the notice says what may go into it.
+        CHECK(contains(system,
+                       "You can also send a search or filter form such a page showed, as [form N]: put only the words "
+                       "of the search or the filter in it, never anything private about the person, and know that a "
+                       "[form N] number belongs to the reply that showed it."));
     }
     // With the tool and no rules in the text, the tools list in the text says which notice: read_page is named there.
     out = local_request(claude_request("Be kind. Tools: calc, read_page.", messages), "qwen3:4b");

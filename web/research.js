@@ -20,7 +20,6 @@
   const MAX_SOURCES = 10; // pages shown for one reply (kMaxSources)
   const MAX_URL_BYTES = 2000; // the longest page address, in bytes (kMaxSourceUrlChars)
   const MAX_TITLE_CHARS = 160; // letters of a page title (kMaxSourceTitleChars)
-  const MAX_TIP_URL = 200; // letters of a page address shown in a tooltip
   const MAX_THOUGHT_MS = 24 * 60 * 60 * 1000; // a thinking time above a day cannot be right
 
   const REASONS = {
@@ -199,16 +198,16 @@
 
   // The page a tool chip opens, or null when the chip is no link: only a tool that worked (ok is exactly true) and has a
   // safe address. The words are the page's title cut to 160 letters (the name of the site when it has none), and the
-  // tip is what shows when the pointer rests on the chip: the title, and the address it will open, cut to 200 letters.
+  // tip is what shows when the pointer rests on the chip: the title, and the whole address it will open. The address is
+  // never cut: for a form that was sent it is the person's only record of the words that went to the site, and it is at
+  // most 2000 bytes (safeUrl).
   function toolPage(tool) {
     if (!tool || typeof tool !== 'object' || tool.ok !== true) return null;
     const url = safeUrl(tool.url);
     if (!url) return null;
     const host = hostOf(url);
     const title = titleOf(tool.title, url);
-    const letters = Array.from(url);
-    const shown = letters.length > MAX_TIP_URL ? letters.slice(0, MAX_TIP_URL).join('') + '…' : url;
-    return { url: url, host: host, title: title, tip: title === host ? shown : title + ' · ' + shown };
+    return { url: url, host: host, title: title, tip: title === host ? url : title + ' · ' + url };
   }
 
   // The searches of a reply: only text, one line each, at most 200 letters, at most six of them.
@@ -390,7 +389,7 @@
   }
 
   return {
-    MAX_THOUGHT_CHARS, MAX_QUERIES, MAX_QUERY_CHARS, MAX_SOURCES, MAX_URL_BYTES, MAX_TITLE_CHARS, MAX_TIP_URL,
+    MAX_THOUGHT_CHARS, MAX_QUERIES, MAX_QUERY_CHARS, MAX_SOURCES, MAX_URL_BYTES, MAX_TITLE_CHARS,
     MAX_THOUGHT_MS, REASONS, SHORT_REASONS, PAUSE_NOTE, REFUSED_HINT, LIMIT_LEAD, LIMIT_TURN_ON, FALLBACK_OFF,
     cleanLine, hostOf, safeUrl, titleOf, sourceList, toolPage, queryList, thoughtOf,
     spanWords, thoughtLabel, thinkingLabel, switchesFrom, switchesText, reasonFor, shortReasonFor, pillsFor, requestFor,

@@ -26,6 +26,7 @@
 #include "tests.h"
 #include "util.h"
 #include "web.h"
+#include "web_internal.h"
 
 using namespace aether;
 
@@ -1484,11 +1485,15 @@ bool is_form_reason(const std::string& why) {
                                           "it asks for a file",
                                           "it asks for an email address or a phone number",
                                           "it asks for personal details",
-                                          "it asks for something private"};
+                                          "it asks for something private",
+                                          "its button sends to an address of its own",
+                                          "its button sends with POST",
+                                          "its button is not a search"};
     for (const char* reason : reasons) {
         if (why == reason) return true;
     }
-    return why == "it has more than " + std::to_string(kWebFormFields) + " fields";
+    return why == "it has more than " + std::to_string(kWebFormFields) + " fields" ||
+           why == "the page has picked a choice past the first " + std::to_string(kWebFormOptions) + " of a long list";
 }
 
 // "" when the forms of a page keep the promises of web.h: few; each has its place in the text once, in order; each is
@@ -1533,8 +1538,20 @@ std::string forms_problem(const WebDoc& doc, const std::string& base) {
         if (utf8_count(form.button_name) > kWebFormNameChars || utf8_count(form.button_value) > kWebFormHiddenChars) {
             return "a button name or value longer than the limit";
         }
+        std::set<std::string> names;  // the names of the fields before this one, as the bot reads them (lower case)
         for (const WebFormField& f : form.fields) {
             if (f.name.empty()) return "a field with no name";
+            const std::string read = lowered(webinternal::clean_text(f.name));
+            if (read.empty()) return "a field with a name nobody can read: " + escaped(f.name, 80);
+            if (f.kind == WebFieldKind::Hidden) {
+                if (f.shadowed) return "a hidden field marked as one that is shadowed";
+            } else {
+                const bool again = !names.insert(read).second;
+                if (f.shadowed != again) {
+                    return std::string(again ? "a later field of a name that is not marked: " : "a first field of a name that is marked: ") +
+                           escaped(f.name, 80);
+                }
+            }
             if (!utf8_valid(f.name) || !utf8_valid(f.label) || !utf8_valid(f.value) || !utf8_valid(f.shape)) {
                 return "a field that is not UTF-8";
             }
@@ -1543,7 +1560,9 @@ std::string forms_problem(const WebDoc& doc, const std::string& base) {
             if (utf8_count(f.value) > kWebFormHiddenChars) return "a field value longer than the limit";
             const std::string name = lowered(f.name);
             for (const char* secret : {"password", "token", "csrf", "secret"}) {
-                if (name.find(secret) != std::string::npos) return "a field named like a secret: " + escaped(f.name, 80);
+                if (name.find(secret) != std::string::npos || read.find(secret) != std::string::npos) {
+                    return "a field named like a secret: " + escaped(f.name, 80);
+                }
             }
             const bool choice = f.kind == WebFieldKind::Choice || f.kind == WebFieldKind::Multi;
             if (!choice && (!f.options.empty() || f.more_options != 0 || f.group)) return "options on a field that has none";
@@ -1770,13 +1789,45 @@ const char* const kFormControls[] = {
     "text ", "<br>", "<a href=/l>link</a>", "<b>", "<div hidden>", "<div style=display:none>", "<script>", "</script>",
     "<!--", "-->", "<input name=\"a&amp;b\" value=\"x&lt;y\">", "<input name=\"caf\xC3\xA9\" value=\"\xE2\x82\xAC\">",
     "<input name=q value=\"line\nbreak\">", "<input type=checkbox name=e value=\"\">", "<input type=radio name=e2>",
-    "<label for=n>Count</label>", "<label for=d>Day</label>"};
+    "<label for=n>Count</label>", "<label for=d>Day</label>",
+    // Switched off by a <fieldset>, a button with an address or a way of its own, a box that is hidden and still sent,
+    // names that are told apart only by their letters, and names with characters nobody sees
+    "<fieldset disabled>", "<input type=submit formaction=/other value=Go>", "<button formmethod=post name=pb>",
+    "<input type=submit formmethod=dialog>", "<button formaction=/y formmethod=get name=gb>", "<input type=image formaction=/z>",
+    "<div hidden><input type=hidden name=hh value=1></div>", "<div style='display: none'><input type=hidden name=hd value=2></div>",
+    "<input type=hidden name=h3 value=3 hidden>", "<div hidden><input name=hidden_text></div>", "<template><input name=tpl></template>",
+    "<input name=Q>", "<input name=Q value=again>", "<input name=\"q&#8203;\">", "<input name=\"&#xA0;q&nbsp;\">",
+    "<input name=\"\xC2\xA0q\xC2\xA0\">", "<input name=\"\xC2\xA0\">", "<input name=' '>", "<input name=\"a  b\">",
+    "<input name=\"pass&#x200B;word\">", "<input type=checkbox name=\"c&#x202E;\" value=3>"};
+
+// Half the forms are made of pieces that never make Aether turn a form down, so that the sweep also meets a good many
+// forms that are used (and the several-choice fields, repeated names and hidden fields in them).
+const char* const kGentleOpens[] = {"<form>", "<form action=/s>", "<form action=\"/s?x=1&amp;y=2\" method=get>",
+                                    "<form method=GET action=search>", "<form aria-label='Find things' action=/f>",
+                                    "<form action=/s method=''>", "<form action=http://example.com/s>"};
+
+const char* const kGentleControls[] = {
+    "<input name=q>", "<input name=q type=search value='cats'>", "<input type=text name=city value=\"Oslo\">",
+    "<input type=hidden name=h value=1>", "<input type=checkbox name=c value=1>",
+    "<input type=checkbox name=c value=2 checked>", "<input type=checkbox name=c value=3>",
+    "<input type=checkbox name=solo>", "<input type=radio name=r value=a>", "<input type=radio name=r value=b checked>",
+    "<input type=number name=n value=3>", "<input type=date name=d>", "<input type=time name=t value=10:30>",
+    "<input type=submit name=go value=Go>", "<button name=b value=v>",
+    "<select name=s><option value=1>One<option value=2 selected>Two</select>",
+    "<select name=s2 multiple><option>a<option selected>b<option>c</select>",
+    "<select name=s2 multiple><option value=x>X<option value=y>Y</select>",
+    "<select name=s3><optgroup label=g disabled><option>x</optgroup><option>y</select>",
+    "<label for=q>Query</label>", "<label>Place <input name=place></label>", "<fieldset><input name=in_set></fieldset>",
+    "<fieldset disabled><input name=off></fieldset>", "<div hidden><input type=hidden name=hh value=1></div>",
+    "<input name=Q>", "<input name=Q value=again>", "<input readonly name=ro value=fixed>", "<input name=\"q&#8203;\">",
+    "text ", "<br>", "<p>"};
 
 std::string form_soup(Dice& dice) {
     std::string out = "<title>Find</title>";
     const size_t forms = 1 + dice.below(10);  // more than the page keeps
     for (size_t k = 0; k < forms; ++k) {
-        out += pick(dice, kFormOpens);
+        const bool gentle = dice.chance(2);
+        out += gentle ? pick(dice, kGentleOpens) : pick(dice, kFormOpens);
         const size_t n = dice.chance(12) ? 20 + dice.below(280) : dice.below(14);
         for (size_t i = 0; i < n; ++i) {
             if (dice.chance(25)) {  // a menu that can be longer than the engine keeps
@@ -1789,7 +1840,7 @@ std::string form_soup(Dice& dice) {
                 }
                 out += "</select>";
             } else {
-                out += pick(dice, kFormControls);
+                out += gentle ? pick(dice, kGentleControls) : pick(dice, kFormControls);
             }
         }
         if (!dice.chance(5)) out += "</form>";
@@ -1814,12 +1865,15 @@ void sweep_page(Broken& broken, const std::string& body, const char* type, const
     if (!doc.forms.empty()) broken.saw("page with a form");
     for (const WebForm& form : doc.forms) {
         broken.saw(form.problem.empty() ? "form that can be sent" : "form that cannot be sent");
+        if (form.problem.compare(0, 11, "its button ") == 0) broken.saw("form refused for its button");
+        if (form.problem.compare(0, 13, "the page has ") == 0) broken.saw("form refused for a choice that is lost");
         for (const WebFormField& f : form.fields) {
             if (f.kind == WebFieldKind::Choice) broken.saw("choice field");
             if (f.kind == WebFieldKind::Multi) broken.saw("several-choice field");
             if (f.kind == WebFieldKind::Check) broken.saw("tick box field");
             if (f.kind == WebFieldKind::Hidden) broken.saw("hidden field");
             if (f.kind == WebFieldKind::Date) broken.saw("date field");
+            if (f.shadowed) broken.saw("field with a name used before");
         }
     }
     if (cut && !doc.cut) broken.note("page: a cut page is not marked cut", body, kind);
@@ -1851,7 +1905,8 @@ void check_random_forms() {
         sweep_page(broken, form_soup(dice), "text/html", pick(dice, kCharsets), pick(dice, kBases), false);
     }
     for (const char* kind : {"page with a form", "form that can be sent", "form that cannot be sent", "choice field",
-                             "several-choice field", "tick box field", "hidden field", "date field"}) {
+                             "several-choice field", "tick box field", "hidden field", "date field", "field with a name used before",
+                             "form refused for its button", "form refused for a choice that is lost"}) {
         broken.expect_seen(kind, 30);
     }
     CHECK(broken.none());

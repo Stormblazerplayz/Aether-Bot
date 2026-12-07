@@ -127,10 +127,11 @@ std::string teammate_line(std::string_view lead_name, std::string_view team_name
 // The one message a teammate is asked: the lead's task, under the lead's name.
 std::string handoff_message(std::string_view lead_name, std::string_view task);
 
-// The one message a teammate is asked when the lead sends its answer back: the round, the answer that is sent back, and
-// the exact fixes the lead wrote. The teammate has no memory of its first try, so it is quoted whole.
-std::string sendback_message(std::string_view lead_name, std::string_view earlier_answer, std::string_view fixes,
-                             int round);
+// The one message a teammate is asked when the lead sends its answer back: the round, the task the answer was for, the
+// answer that is sent back, and the exact fixes the lead wrote. The teammate has no memory of its first try, so the
+// task and the answer are both quoted whole (the fixes alone would not say what they are fixes to).
+std::string sendback_message(std::string_view lead_name, std::string_view task, std::string_view earlier_answer,
+                             std::string_view fixes, int round);
 
 // ---- the project
 
@@ -160,16 +161,20 @@ std::vector<ProjectTask> project_tasks(const Json& chat);
 
 // A record for a task that has just begun: status "working", no tools used, no files written. A send-back (round 2 or
 // 3) also says its round and the id of the task it sends back ("round" and "redo_of"); a first try has neither field.
+// turn_id is the id of the lead's reply that handed the task off ("turn"): taking that reply back takes the task with
+// it, even a task that never got an answer. A record made without it (an older chat) has no such field.
 Json new_task(const std::string& id, const std::string& teammate_id, const std::string& teammate_name,
-              const std::string& text, const std::string& created, int round = 1, const std::string& redo_of = {});
+              const std::string& text, const std::string& created, int round = 1, const std::string& redo_of = {},
+              const std::string& turn_id = {});
 
 // Puts a record in the chat's "tasks" list: it replaces the record with the same id, else it goes at the end. The list
 // keeps its newest kMaxTasks records.
 void upsert_task(Json& chat, const Json& task);
 
-// Takes the records with these ids out of the chat's "tasks" list (a reply taken back by Regenerate takes its tasks with
-// it). Ids that are not there are ignored.
-void remove_tasks(Json& chat, const std::vector<std::string>& ids);
+// Takes the records with these ids out of the chat's "tasks" list, and the records handed off in the replies with the
+// ids in reply_ids (a reply taken back by Regenerate takes its tasks with it, answered or not). Ids that are not there
+// are ignored.
+void remove_tasks(Json& chat, const std::vector<std::string>& ids, const std::vector<std::string>& reply_ids = {});
 
 // Records that are still "working" when no reply is running are left over from a reply that ended without saving (the
 // app was closed, or it crashed). They become "stopped". True when a record was changed.

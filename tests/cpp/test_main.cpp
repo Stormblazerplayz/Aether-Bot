@@ -1712,45 +1712,72 @@ static void test_web_sources() {
     CHECK(source_host("").empty());
 }
 
-int main() {
-    test_json();
-    test_util();
-    test_messages();
-    test_bot_icons();
-    test_upstream_helpers();
-    test_store_and_vault();
-    test_sha256();
-    test_versions();
-    test_urls_and_sources();
-    test_releases();
-    test_checksums_and_exes();
-    test_todo_blocks();
-    test_todo_json();
-    test_todo_blocked();
-    test_tag_filter();
-    test_both_filters();
-    test_proactive();
-    test_starters();
-    test_local_rules();
-    test_local_http_pieces();
-    test_clean_line();
-    test_web_sources();
-    test_work();
-    test_notify();
-    test_reminders();
-    test_settings();
-    test_tools();
-    test_command();
-    test_console();
-    test_engine();
-    test_team();
-    test_skills();
-    test_routines();
-    test_prompts();
-    test_fallback();
-    test_prefs();
-    test_web();
-    test_web_forms();
+// One test group: its name (the part after "test_") and the function that runs it.
+struct Group {
+    const char* name;
+    void (*run)();
+};
+
+static const Group kGroups[] = {
+    {"json", test_json},
+    {"util", test_util},
+    {"messages", test_messages},
+    {"bot_icons", test_bot_icons},
+    {"upstream_helpers", test_upstream_helpers},
+    {"store_and_vault", test_store_and_vault},
+    {"sha256", test_sha256},
+    {"versions", test_versions},
+    {"urls_and_sources", test_urls_and_sources},
+    {"releases", test_releases},
+    {"checksums_and_exes", test_checksums_and_exes},
+    {"todo_blocks", test_todo_blocks},
+    {"todo_json", test_todo_json},
+    {"todo_blocked", test_todo_blocked},
+    {"tag_filter", test_tag_filter},
+    {"both_filters", test_both_filters},
+    {"proactive", test_proactive},
+    {"starters", test_starters},
+    {"local_rules", test_local_rules},
+    {"local_http_pieces", test_local_http_pieces},
+    {"clean_line", test_clean_line},
+    {"web_sources", test_web_sources},
+    {"work", test_work},
+    {"notify", test_notify},
+    {"reminders", test_reminders},
+    {"settings", test_settings},
+    {"tools", test_tools},
+    {"command", test_command},
+    {"console", test_console},
+    {"engine", test_engine},
+    {"team", test_team},
+    {"skills", test_skills},
+    {"routines", test_routines},
+    {"prompts", test_prompts},
+    {"fallback", test_fallback},
+    {"prefs", test_prefs},
+    {"web", test_web},
+    {"web_forms", test_web_forms},
+};
+
+// aether_tests.exe runs every group. Names after it (as in "aether_tests.exe tools web_forms") run only those groups,
+// which makes a change to one part quick to check. The whole run is the one that counts.
+int main(int argc, char** argv) {
+    std::set<std::string> chosen;
+    for (int i = 1; i < argc; ++i) {
+        const std::string name = argv[i];
+        bool known = false;
+        for (const Group& group : kGroups) known = known || name == group.name;
+        if (!known) {
+            std::fprintf(stderr, "There is no test group called %s. The groups are:", name.c_str());
+            for (const Group& group : kGroups) std::fprintf(stderr, " %s", group.name);
+            std::fprintf(stderr, "\n");
+            return 2;
+        }
+        chosen.insert(name);
+    }
+    for (const Group& group : kGroups) {
+        if (chosen.empty() || chosen.count(group.name) != 0) group.run();
+    }
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

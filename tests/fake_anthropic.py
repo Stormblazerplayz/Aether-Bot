@@ -529,6 +529,22 @@ TEAM_LEAD = re.compile(r"\[team-(ada|cy|lena|four|six|cut|edge|over|zed|site|two
 # tools is asked again after each of its tool blocks, so its request can hold several messages.
 HANDED = re.compile(r"^[^\n]{1,40} (?:hands you this task:|sends your answer back \(round \d of \d\)\.)\n\n")
 ROUND = re.compile(r"\(round (\d) of 3\)")
+# A send-back quotes the task and the earlier answer before the fixes. Only the fixes are asked now, so a marker in the
+# quoted parts must not act a second time (a [meet-2] in the task would make the send-back wait for a meeting that is
+# not there, and an [error-...] in it would fail the send-back for the first try's sake).
+SEND_BACK = re.compile(r"^[^\n]{1,40} sends your answer back \(round \d of \d\)\.\n\n")
+FIXES_HEAD = "\n\nWhat needs to change:\n"
+
+
+def asked_words(text):
+    """The words a teammate is asked now: the whole message, or only the lead's fixes when an answer is sent back."""
+    if SEND_BACK.match(text):
+        _, found, fixes = text.partition(FIXES_HEAD)
+        if found:
+            return fixes
+    return text
+
+
 # [team-draft] in a task makes the teammate's answer depend on the round: a weak first try, then better ones.
 DRAFTS = {1: "Draft one: the sum is 41.", 2: "Draft two: the sum is 42, but the steps are missing.",
           3: "Draft three: 40 + 2 = 42, shown in one sentence."}
@@ -671,16 +687,17 @@ def team_reply(messages):
     if not messages:
         return None
     first = _text_of(messages[0])
+    asked = asked_words(first)
     # The lead's later requests quote its own hand-offs, which carry TEAM_TASK too, so only a request that starts with
     # a handed task is a teammate's. With a [mate-...] marker it follows that script, message by message.
-    if HANDED.match(first) and TEAM_TASK in first:
-        found_mate = MATE.search(first)
+    if HANDED.match(first) and TEAM_TASK in asked:
+        found_mate = MATE.search(asked)
         if found_mate:
             return _mate(found_mate.group(1), (len(messages) + 1) // 2), 40
-        if "[team-draft]" in first:
-            found_round = ROUND.search(first)
+        if "[team-draft]" in asked:
+            found_round = ROUND.search(first)  # the round is in the first line, which a send-back adds
             return DRAFTS[int(found_round.group(1)) if found_round else 1], 500
-        answer = TEAM_CUT if "[team-answer-cut]" in first else TEAM_ANSWER
+        answer = TEAM_CUT if "[team-answer-cut]" in asked else TEAM_ANSWER
         return answer, 500
     found = TEAM_LEAD.search(first)
     if not found:
@@ -821,8 +838,8 @@ class FakeAnthropic:
             self.calls.append(call)
         text = call["text"]
         # The app joins an unanswered message with the next one: act on the newest words only.
-        newest = ([b.get("text", "") for b in blocks if b.get("type") == "text"
-                   and not b.get("text", "").startswith("[image ")] or [text])[-1]
+        newest = asked_words(([b.get("text", "") for b in blocks if b.get("type") == "text"
+                               and not b.get("text", "").startswith("[image ")] or [text])[-1])
 
         if not key.startswith("sk-ant-") or "reject" in key:
             return self._error(handler, "auth")
@@ -853,7 +870,7 @@ class FakeAnthropic:
         if "[hold]" in newest:
             self.hold.wait(60)
         opener = _text_of(messages[0]) if messages else ""
-        found_meet = MEET.search(opener) if len(messages) == 1 and HANDED.match(opener) else None
+        found_meet = MEET.search(asked_words(opener)) if len(messages) == 1 and HANDED.match(opener) else None
         if found_meet:
             self.meet(int(found_meet.group(1)))
         self._stream(handler, body, text, newest)

@@ -178,12 +178,14 @@ bool take_back(const Json& message) {
 void take_back_replies(Json& chat, const char* none) {
     std::optional<Json> before;  // the list before the earliest reply taken back
     std::optional<Json> after;   // the list after the latest reply taken back
-    std::vector<std::string> tasks;  // the tasks whose answers are taken back (a team chat's)
+    std::vector<std::string> tasks;    // the tasks whose answers are taken back (a team chat's)
+    std::vector<std::string> replies;  // the replies taken back: a task they handed off goes too, answered or not
     while (true) {
         Json* list = chat.find("messages");
         if (!list || list->items().empty() || !take_back(list->items().back())) break;
         const Json& last = list->items().back();
         if (!last.get_str("task").empty()) tasks.push_back(last.get_str("task"));
+        replies.push_back(last.get_str("id"));
         if (last.get_str("role") == "assistant") {
             if (!after) {
                 if (const Json* value = last.find("todoAfter")) after = *value;
@@ -200,7 +202,7 @@ void take_back_replies(Json& chat, const char* none) {
         todos_to_json(todos_from_json(chat.at("todos"))).dump() == todos_to_json(todos_from_json(*after)).dump()) {
         chat.set("todos", todos_to_json(todos_from_json(*before)));
     }
-    remove_tasks(chat, tasks);  // the files the teammates wrote stay in the folder
+    remove_tasks(chat, tasks, replies);  // the files the teammates wrote stay in the folder
 }
 
 // The name a first message gives its chat: its first line, or the name of its picture when it has no words.
@@ -455,9 +457,11 @@ Json teammate_request(const Teammate& mate, const std::string& lead_name, const 
                       const HandoffRequest& asked) {
     Json message = Json::object();
     message.set("role", "user");
-    // A send-back quotes the teammate's earlier answer, because the teammate has no memory of its first try.
+    // A send-back quotes the task and the teammate's earlier answer, because the teammate has no memory of its first
+    // try.
     message.set("content", text_content(asked.redo_number > 0
-                                            ? sendback_message(lead_name, asked.earlier, task, asked.round)
+                                            ? sendback_message(lead_name, asked.earlier_task, asked.earlier, task,
+                                                               asked.round)
                                             : handoff_message(lead_name, task)));
     Json messages = Json::array();
     messages.push(std::move(message));
@@ -1048,6 +1052,9 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
     // teammate starts first. A hand-off waits for its place (asked.order) before it makes its record, and passes the place
     // on when the record is made, or when it gives up before that.
     PlaceLine line;  // how many hand-offs of the message are past their record
+    // A model on this PC answers one request at a time, so the teammates that use one take turns (see below). The
+    // others work at the same time as ever.
+    std::timed_mutex pc_gate;
     const HandoffFn hand_off = [&](const HandoffRequest& asked) -> HandoffOutcome {
         const size_t index = asked.teammate;
         const std::string& job = asked.job;
@@ -1086,7 +1093,8 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
         // The task's record. A record that cannot be saved does not stop the work; a chat that is gone does.
         const std::string task_id = new_id();
         outcome.task_id = task_id;
-        Json task = new_task(task_id, mate.id, mate.name, job, now_iso(), asked.round, asked.redo_of);
+        Json task =
+            new_task(task_id, mate.id, mate.name, job, now_iso(), asked.round, asked.redo_of, turn.assistant_id);
         const auto keep_task = [&]() {
             try {
                 store.mutate_chat(turn.chat_id, [&](Json& c) { upsert_task(c, task); });
@@ -1100,61 +1108,6 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
             event.set("task", task);
             send(event);
         };
-        keep_task();
-        place.pass();
-        if (chat_gone) return stop();
-
-        // The teammate's request: its own model and words, and the lead's task as the one message. With file tools it is
-        // also told about the project as it stands now: what was asked, what the others did, and the files there.
-        Json mate_request = teammate_request(mate, turn.bot_name, job, asked);
-        if (turn.teammate_files) {
-            std::string system = mate.system;
-            std::vector<ProjectTask> before;
-            try {
-                for (ProjectTask& item : project_tasks(store.get_chat(turn.chat_id))) {
-                    if (item.id != task_id) before.push_back(std::move(item));
-                }
-            } catch (const std::exception&) {
-                // Without the list of earlier tasks the teammate still has the files and the goal.
-            }
-            std::vector<ProjectFile> files;
-            const Json listing = workspace_listing(turn.workspace);
-            for (const Json& file : listing.items()) {
-                files.push_back(ProjectFile{file.get_str("path"), static_cast<uint64_t>(file.at("size").integer())});
-            }
-            add_part(system, teammate_project_block(turn.bot_name, goal, before, files));
-            add_part(system, teammate_tools_instructions(mate.local));
-            mate_request.set("system", system);
-        }
-        ToolContext mate_ctx;
-        mate_ctx.settings = options.tools;
-        mate_ctx.workspace = turn.workspace;
-        mate_ctx.store = &store;
-        mate_ctx.bot_id = mate.id;
-        mate_ctx.bot_name = mate.name;
-        mate_ctx.cancel = turn.cancel.get();
-        mate_ctx.now_ms = options.now_ms;
-        mate_ctx.rng = options.rng;
-        mate_ctx.teammate = true;
-
-        std::vector<std::string>& written = outcome.files;  // the files the teammate wrote, each once
-        const auto on_tool = [&](const ToolResult& result) {
-            Json chip = Json::object();
-            chip.set("name", result.name);
-            chip.set("label", result.label);
-            chip.set("ok", result.ok);
-            chip.set("summary", result.summary);
-            task.find("tools")->push(std::move(chip));
-            if (result.ok && !result.path.empty() &&
-                std::find(written.begin(), written.end(), result.path) == written.end()) {
-                written.push_back(result.path);
-                task.find("files")->push(result.path);
-            }
-            keep_task();
-        };
-        const MateWork work = run_teammate(mate, mate_stream, key, mate_request, turn.teammate_files, mate_ctx,
-                                           *turn.cancel, on_tool);
-
         // The record's last state. The page hears of it before the answer, which the "handoff" event carries.
         const auto settle_task = [&](const char* status, const std::string& note) {
             task.set("status", status);
@@ -1162,50 +1115,138 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
             task.set("finished", now_iso());
             keep_task();
         };
-        if (work.stopped) {
-            settle_task("stopped", "");
-            return stop();
-        }
-        if (work.error) {
-            settle_task("failed", short_line(work.error->message, kTaskNoteChars));
-            outcome.problem = work.error->message;
+        // Whatever goes wrong from here on, the record must not stay "working": the board says the teammate failed, and
+        // the lead is told so, as it is for any other failure. An answer that was already saved stays as it is (then
+        // only the news to the page failed).
+        const auto broke = [&]() -> HandoffOutcome {
+            if (outcome.answered) return outcome;
+            outcome.problem = "The teammate could not finish this task.";
+            try {
+                settle_task("failed", short_line(outcome.problem, kTaskNoteChars));
+            } catch (...) {
+                // keep_task saves the record before it tells the page, so the board is right even now
+            }
             return outcome;
-        }
-        std::string answer = clip_answer(work.answer);
-        if (answer.empty()) answer = quiet_answer(outcome.files);
-        settle_task("done", short_line(answer, kTaskNoteChars));
-        if (chat_gone) return stop();
-        Json saved_message = Json::object();
-        saved_message.set("id", new_id());
-        saved_message.set("role", "assistant");
-        saved_message.set("text", answer);
-        saved_message.set("from", mate.id);
-        saved_message.set("from_name", mate.name);
-        saved_message.set("task", task_id);
-        if (asked.round > 1) saved_message.set("round", asked.round);
-        saved_message.set("created", now_iso());
-        if (const Json* chips = task.find("tools"); chips && chips->size() > 0) saved_message.set("tools", *chips);
+        };
         try {
-            store.mutate_chat(turn.chat_id, [&](Json& c) { c.find("messages")->push(saved_message); });
-        } catch (const NotFound&) {
-            chat_gone = true;  // the chat was deleted while the teammate was answering
-            return stop();
-        } catch (const std::exception&) {
-            outcome.problem = "The answer could not be saved on this PC.";
+            keep_task();
+            place.pass();
+            if (chat_gone) return stop();
+
+            // The teammate's request: its own model and words, and the lead's task as the one message. With file tools
+            // it is also told about the project as it stands now: what was asked, what the others did, and the files
+            // there.
+            Json mate_request = teammate_request(mate, turn.bot_name, job, asked);
+            if (turn.teammate_files) {
+                std::string system = mate.system;
+                std::vector<ProjectTask> before;
+                try {
+                    for (ProjectTask& item : project_tasks(store.get_chat(turn.chat_id))) {
+                        if (item.id != task_id) before.push_back(std::move(item));
+                    }
+                } catch (const std::exception&) {
+                    // Without the list of earlier tasks the teammate still has the files and the goal.
+                }
+                std::vector<ProjectFile> files;
+                const Json listing = workspace_listing(turn.workspace);
+                for (const Json& file : listing.items()) {
+                    files.push_back(
+                        ProjectFile{file.get_str("path"), static_cast<uint64_t>(file.at("size").integer())});
+                }
+                add_part(system, teammate_project_block(turn.bot_name, goal, before, files));
+                add_part(system, teammate_tools_instructions(mate.local));
+                mate_request.set("system", system);
+            }
+            ToolContext mate_ctx;
+            mate_ctx.settings = options.tools;
+            mate_ctx.workspace = turn.workspace;
+            mate_ctx.store = &store;
+            mate_ctx.bot_id = mate.id;
+            mate_ctx.bot_name = mate.name;
+            mate_ctx.cancel = turn.cancel.get();
+            mate_ctx.now_ms = options.now_ms;
+            mate_ctx.rng = options.rng;
+            mate_ctx.teammate = true;
+
+            std::vector<std::string>& written = outcome.files;  // the files the teammate wrote, each once
+            const auto on_tool = [&](const ToolResult& result) {
+                Json chip = Json::object();
+                chip.set("name", result.name);
+                chip.set("label", result.label);
+                chip.set("ok", result.ok);
+                chip.set("summary", result.summary);
+                task.find("tools")->push(std::move(chip));
+                if (result.ok && !result.path.empty() &&
+                    std::find(written.begin(), written.end(), result.path) == written.end()) {
+                    written.push_back(result.path);
+                    task.find("files")->push(result.path);
+                }
+                keep_task();
+            };
+            // The record is made (in block order) and the teammate waits here for its turn on the PC. Stop ends the
+            // wait.
+            std::unique_lock<std::timed_mutex> pc_turn(pc_gate, std::defer_lock);
+            if (mate.local) {
+                while (!turn.cancel->load() && !chat_gone && !pc_turn.try_lock_for(std::chrono::milliseconds(50))) {
+                }
+                if (turn.cancel->load() || chat_gone) {
+                    settle_task("stopped", "");
+                    return stop();
+                }
+            }
+            const MateWork work = run_teammate(mate, mate_stream, key, mate_request, turn.teammate_files, mate_ctx,
+                                               *turn.cancel, on_tool);
+            if (pc_turn.owns_lock()) pc_turn.unlock();  // the next teammate on the PC may ask now
+
+            if (work.stopped) {
+                settle_task("stopped", "");
+                return stop();
+            }
+            if (work.error) {
+                settle_task("failed", short_line(work.error->message, kTaskNoteChars));
+                outcome.problem = work.error->message;
+                return outcome;
+            }
+            std::string answer = clip_answer(work.answer);
+            if (answer.empty()) answer = quiet_answer(outcome.files);
+            settle_task("done", short_line(answer, kTaskNoteChars));
+            if (chat_gone) return stop();
+            Json saved_message = Json::object();
+            saved_message.set("id", new_id());
+            saved_message.set("role", "assistant");
+            saved_message.set("text", answer);
+            saved_message.set("from", mate.id);
+            saved_message.set("from_name", mate.name);
+            saved_message.set("task", task_id);
+            if (asked.round > 1) saved_message.set("round", asked.round);
+            saved_message.set("created", now_iso());
+            if (const Json* chips = task.find("tools"); chips && chips->size() > 0) saved_message.set("tools", *chips);
+            try {
+                store.mutate_chat(turn.chat_id, [&](Json& c) { c.find("messages")->push(saved_message); });
+            } catch (const NotFound&) {
+                chat_gone = true;  // the chat was deleted while the teammate was answering
+                return stop();
+            } catch (const std::exception&) {
+                outcome.problem = "The answer could not be saved on this PC.";
+                return outcome;
+            }
+            Json event = event_of("handoff");
+            event.set("from", mate.id);
+            event.set("name", mate.name);
+            event.set("text", answer);
+            event.set("taskId", task_id);
+            if (asked.round > 1) event.set("round", asked.round);
+            event.set("tools", *task.find("tools"));
+            event.set("files", *task.find("files"));
+            outcome.answered = true;  // the answer is saved: the lead has it even if the page cannot be told
+            outcome.answer = answer;
+            send(event);
             return outcome;
+        } catch (const std::exception&) {
+            return broke();
+        } catch (...) {
+            return broke();
         }
-        Json event = event_of("handoff");
-        event.set("from", mate.id);
-        event.set("name", mate.name);
-        event.set("text", answer);
-        event.set("taskId", task_id);
-        if (asked.round > 1) event.set("round", asked.round);
-        event.set("tools", *task.find("tools"));
-        event.set("files", *task.find("files"));
-        send(event);
-        outcome.answered = true;
-        outcome.answer = answer;
-        return outcome;
     };
     // Only a team chat has teammates to hand a task to. A normal chat keeps handoff empty, so hand_off
     // answers that it works only in a team chat.
@@ -1460,7 +1501,7 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
                 const auto work = [&](size_t k) {
                     try {
                         outcomes[k] = ctx.handoff(plans[k].request);
-                    } catch (const std::exception&) {
+                    } catch (...) {
                         outcomes[k] = HandoffOutcome();
                         outcomes[k].problem = "The teammate could not finish this task.";
                     }
@@ -1474,17 +1515,28 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
                 }
                 line.reset();
                 std::vector<std::thread> workers;
+                workers.reserve(ready.size());  // no thread is made before there is room for it in the list
+                // However this ends, every worker is joined before the things it uses (plans, outcomes, line) go away.
+                struct Joiner {
+                    std::vector<std::thread>& threads;
+                    void join_all() {
+                        for (std::thread& worker : threads) {
+                            if (worker.joinable()) worker.join();
+                        }
+                    }
+                    ~Joiner() { join_all(); }
+                } joiner{workers};
                 std::vector<size_t> waiting;  // no thread to spare for these: they work on this thread, after the first
                 for (size_t n = 1; n < ready.size(); ++n) {
                     try {
                         workers.emplace_back(work, ready[n]);
-                    } catch (const std::system_error&) {
+                    } catch (const std::exception&) {  // no thread could be made (a system_error), or no memory for it
                         waiting.push_back(ready[n]);
                     }
                 }
                 if (!ready.empty()) work(ready[0]);
                 for (const size_t k : waiting) work(k);
-                for (std::thread& worker : workers) worker.join();
+                joiner.join_all();
                 for (size_t k = 0; k < plans.size(); ++k) {
                     give(plans[k].ready ? finish_hand_off(plans[k], outcomes[k], ctx) : plans[k].refused);
                 }

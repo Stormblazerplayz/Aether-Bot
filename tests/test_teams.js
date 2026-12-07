@@ -287,10 +287,28 @@ test('the line under the board heading counts tasks, those working or failed, an
     assert.equal(
         T.projectSummary([taskOf('a', 'done'), taskOf('b', 'working', { round: 2, redo_of: 'a' })], 1),
         '2 tasks' + dot + '1 working' + dot + '1 sent back' + dot + '1 file');
+    // A send-back that failed sent nothing back, and the lead's second try of the same task is the one that counts.
     assert.equal(
         T.projectSummary([taskOf('a', 'done'), taskOf('b', 'failed', { round: 2, redo_of: 'a' }),
+            taskOf('c', 'done', { round: 2, redo_of: 'a' })], 0),
+        '3 tasks' + dot + '1 failed' + dot + '1 sent back');
+    // A part sent back twice (rounds 2 and 3) is two send-backs.
+    assert.equal(
+        T.projectSummary([taskOf('a', 'done'), taskOf('b', 'done', { round: 2, redo_of: 'a' }),
             taskOf('c', 'done', { round: 3, redo_of: 'b' })], 0),
-        '3 tasks' + dot + '1 failed' + dot + '2 sent back');
+        '3 tasks' + dot + '2 sent back');
+    // Two different parts, each sent back once, are two send-backs.
+    assert.equal(T.sentBackCount([taskOf('a', 'done'), taskOf('b', 'done'),
+        taskOf('c', 'done', { round: 2, redo_of: 'a' }), taskOf('d', 'working', { round: 2, redo_of: 'b' })]), 2);
+    // A send-back that only failed, or was stopped, is a task on the board and not a send-back.
+    assert.equal(T.projectSummary([taskOf('a', 'done'), taskOf('b', 'failed', { round: 2, redo_of: 'a' })], 0),
+        '2 tasks' + dot + '1 failed');
+    assert.equal(T.projectSummary([taskOf('a', 'done'), taskOf('b', 'stopped', { round: 2, redo_of: 'a' })], 0),
+        '2 tasks');
+    // Many tries of one task count once; a record that lost the id it came from still counts, once.
+    assert.equal(T.sentBackCount([taskOf('a', 'done'), taskOf('b', 'done', { round: 2, redo_of: 'a' }),
+        taskOf('c', 'done', { round: 2, redo_of: 'a' }), taskOf('d', 'done', { round: 2, redo_of: 'a' })]), 1);
+    assert.equal(T.sentBackCount([taskOf('x', 'done', { round: 2 }), taskOf('y', 'done', { round: 2 })]), 2);
     // A stopped task is counted as a task and says nothing more; a count that is not a whole number is cut down.
     assert.equal(T.projectSummary([taskOf('a', 'stopped')], 0), '1 task');
     assert.equal(T.projectSummary([], 2.9), '2 files');
