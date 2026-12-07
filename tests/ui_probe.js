@@ -6197,6 +6197,607 @@ async function main() {
     check('the chat answers the next message', await page.eval(count('#thread .msg.assistant') + ' >= 2 && !' +
       $('#btn-send') + '.classList.contains("stop")'));
     check('no errors in the page during the web steps', page.errors.length === 0, page.errors);
+
+    // ---- the search box (Ctrl+K), Copy this chat, and Edit and Send again. Its own data folder: a fresh run with three
+    // bots, a team and eight chats made through the engine, so the box has something to list. The stand-in Claude answers
+    // "You said: <the words>." to every message, which is what the copied chat and the edited answer are read against.
+    await stop(app);
+    app = null;
+    app = await launch(path.join(temp, 'palette-data'), env({}), '1280x820');
+    page = app.page;
+    await page.waitFor(count('#bot-list .bot-btn') + ' === 2');
+    await post('/api/fallback', { on: false });
+    await post('/api/key', { key: 'sk-ant-test-ui-probe-0123456789abcdef' });
+    const palState = await get('/api/state');
+    const palLightning = palState.bots[0];
+    const palClaude = palState.bots[1];
+    const palStudy = await post('/api/bots', { name: 'Study buddy', instructions: 'Be brief.' });
+    const palCrew = await post('/api/teams', { name: 'Study crew', bots: [palLightning.id, palStudy.id] });
+    // The chats are made oldest first, so the newest is the last one: the box lists the six newest of them when nothing is typed.
+    const PAL_CHATS = [
+      { title: 'Math homework: fractions', bot: palLightning },
+      { title: 'Ideas for a robot name', bot: palLightning },
+      { title: 'Spanish words to learn', bot: palClaude },
+      { title: 'Book report on Holes', bot: palLightning },
+      { title: 'Plan for the science fair', team: palCrew },
+      { title: 'Dinner ideas', bot: palClaude },
+      { title: 'Soccer practice schedule', bot: palLightning },
+      { title: 'Notes on volcanoes', bot: palLightning },
+    ];
+    const palIds = [];
+    for (const wanted of PAL_CHATS) {
+      const made = wanted.team ? await post('/api/teams/' + wanted.team.id + '/chats', {}) : await post('/api/chats', { botId: wanted.bot.id });
+      await post('/api/chats/' + made.id + '/update', { title: wanted.title });
+      palIds.push(made.id);
+      await sleep(25);
+    }
+    check('the search box has something to list: three bots, a team and eight named chats were made through the engine',
+      palIds.length === 8 && palIds.every((id) => typeof id === 'string' && id !== '') && typeof palStudy.id === 'string' && typeof palCrew.id === 'string' &&
+      (await get('/api/chats')).chats.map((c) => c.title).sort().join('|') === PAL_CHATS.map((c) => c.title).sort().join('|'), palIds);
+    await reload(page);
+    await page.waitFor(count('#bot-list .bot-btn') + ' === 3 && ' + count('#team-list .team-btn') + ' === 1');
+
+    // What the box shows, read from the page the way a person sees it
+    const palRows = () => page.eval(`[...document.querySelectorAll("#palette-list .palette-row")].map((r) => ({
+      id: r.dataset.id, label: r.querySelector(".palette-label").textContent,
+      hint: r.querySelector(".palette-hint") ? r.querySelector(".palette-hint").textContent : "",
+      kind: r.querySelector(".palette-kind").textContent, marked: [...r.querySelectorAll(".palette-label mark")].map((m) => m.textContent),
+      selected: r.getAttribute("aria-selected") === "true" }))`);
+    const palAt = async () => (await palRows()).findIndex((r) => r.selected);
+    const palHidden = () => page.eval($('#palette') + '.hidden');
+    const palWait = (expression, ms) => page.waitFor(expression, ms || 6000).then(() => true, () => false);
+    const palActive = () => page.eval('(() => { const a = document.activeElement; return a ? (a.id || a.className || a.tagName) : ""; })()');
+    // A key pressed together with Ctrl (2), Command (4), Alt (1) or Shift (8): the page's own key helper has no modifiers
+    const palChord = async (key, code, vk, modifiers) => {
+      await page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code, windowsVirtualKeyCode: vk, modifiers });
+      await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk, modifiers });
+    };
+    const palK = (modifiers) => palChord('k', 'KeyK', 75, modifiers);
+    const palOpen = async () => {
+      await palK(2);
+      return palWait('!' + $('#palette') + '.hidden', 4000);
+    };
+    // The field is set the way typing sets it: the value, then the input event the page listens for
+    const palSet = (text) => page.eval('(() => { const f = document.querySelector("#palette-input"); f.focus(); f.value = ' +
+      JSON.stringify(text) + '; f.dispatchEvent(new Event("input", {bubbles: true})); })()');
+    const palToasts = () => page.eval('[...document.querySelectorAll("#toast .toast-text")].map((t) => t.textContent)');
+    const palClearToasts = () => page.eval('document.querySelectorAll("#toast .toast-item").forEach((t) => t.click())');
+    const palClipboard = () => page.eval('navigator.clipboard.writeText = (t) => { window.__copied = t; return Promise.resolve(); }');
+    const palClean = async () => {
+      await page.click('#new-chat');
+      await page.waitFor($('#empty') + '.hidden === false');
+    };
+    const palCenter = (selector) => page.eval(`(() => { const b = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+      return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }; })()`);
+    const palThread = () => page.eval(`({ users: [...document.querySelectorAll("#thread .msg.user .bubble")].map((b) => b.textContent),
+      replies: [...document.querySelectorAll("#thread .msg.assistant .md")].map((b) => b.textContent.trim()),
+      editBtns: document.querySelectorAll("#thread .edit-btn").length, boxes: document.querySelectorAll("#thread .edit-box").length,
+      tags: [...document.querySelectorAll("#thread .user-foot .tag")].map((t) => t.textContent) })`);
+    const palSetEdit = (text) => page.eval('(() => { const e = document.querySelector("#thread .edit-input"); e.focus(); e.value = ' +
+      JSON.stringify(text) + '; e.dispatchEvent(new Event("input", {bubbles: true})); })()');
+    const palSaveEdit = '#thread .edit-row button.btn.small:not(.ghost)';
+    const palCancelEdit = '#thread .edit-row button.btn.ghost';
+    const palCalls = async () => (await calls()).length;
+    await palClipboard();
+
+    // ---- the empty box on a clean page
+    await palClean();
+    await page.eval($('#input') + '.focus()');
+    const opened = await palOpen();
+    const openFacts = await page.eval(`({ focus: document.activeElement.id, inert: ${$('#app')}.inert, role: ${$('#palette-input')}.getAttribute("role"),
+      modal: ${$('#palette .modal-card')}.getAttribute("aria-modal"), controls: ${$('#palette-input')}.getAttribute("aria-controls"),
+      listRole: ${$('#palette-list')}.getAttribute("role"), title: ${$('#palette-title')}.textContent })`);
+    check('Ctrl+K opens the search box: the cursor is in its field, the page behind takes no keys, and it is a dialog with a list of options',
+      opened && openFacts.focus === 'palette-input' && openFacts.inert === true && openFacts.role === 'combobox' && openFacts.modal === 'true' &&
+      openFacts.controls === 'palette-list' && openFacts.listRole === 'listbox' && openFacts.title === 'Search and commands', openFacts);
+    const emptyRows = await palRows();
+    const wantEmpty = ['new-chat', 'new-bot', 'new-team', 'shortcuts',
+      'chat:' + palIds[7], 'chat:' + palIds[6], 'chat:' + palIds[5], 'chat:' + palIds[4], 'chat:' + palIds[3], 'chat:' + palIds[2],
+      'bot:' + palLightning.id, 'bot:' + palClaude.id, 'bot:' + palStudy.id, 'team:' + palCrew.id]
+      .concat(['claude', 'local', 'tools', 'console', 'sound', 'skills', 'routines', 'updates'].map((tab) => 'settings:' + tab));
+    check('with nothing typed it lists the actions, the six newest chats, the bots, the team and the eight Settings pages, in that order',
+      JSON.stringify(emptyRows.map((r) => r.id)) === JSON.stringify(wantEmpty), emptyRows.map((r) => r.id));
+    check('the two oldest chats are not listed until something is typed (the box would be mostly chats)',
+      !emptyRows.some((r) => r.id === 'chat:' + palIds[0] || r.id === 'chat:' + palIds[1]));
+    check('each row says what it is: Action, Chat, Bot, Team or Settings, and New chat names the bot it is for',
+      emptyRows[0].kind === 'Action' && emptyRows[0].label === 'New chat' && emptyRows[0].hint === 'with Lightning' &&
+      emptyRows.filter((r) => r.kind === 'Chat').length === 6 && emptyRows.filter((r) => r.kind === 'Bot').length === 3 &&
+      emptyRows.filter((r) => r.kind === 'Team').length === 1 && emptyRows.filter((r) => r.kind === 'Settings').length === 8 &&
+      emptyRows.find((r) => r.id === 'settings:local').label === 'Settings: Local AI', emptyRows.slice(0, 5));
+    const chatHints = emptyRows.filter((r) => r.kind === 'Chat').map((r) => r.hint);
+    check('a chat says whose it is and how long ago: the bot, or the team for a team chat',
+      /^Lightning · (just now|\d+ min ago)$/.test(chatHints[0]) && /^Claude · (just now|\d+ min ago)$/.test(chatHints[2]) &&
+      /^Study crew · (just now|\d+ min ago)$/.test(chatHints[3]), chatHints);
+    check('the first row is the one Enter opens: it is marked, and the field tells a screen reader which row it is', await page.eval(
+      `${$('#palette-list .palette-row')}.getAttribute("aria-selected") === "true" && ${$('#palette-input')}.getAttribute("aria-activedescendant") === "palette-row-0"`));
+    check('the line under the rows counts them', (await page.eval(textOf('#palette-status'))) === '22 results.', await page.eval(textOf('#palette-status')));
+    await page.layout('the search box');
+    await page.shot('palette-empty');
+
+    // ---- typing: every chat is searched, the letters that matched are marked, and a word the row is also known by finds it
+    await page.type('#palette-input', 'math');
+    const mathRows = await palRows();
+    check('typing searches every chat, the old ones too: "math" finds "Math homework: fractions" first, with the letters that matched marked',
+      mathRows.length >= 1 && mathRows[0].id === 'chat:' + palIds[0] && mathRows[0].label === 'Math homework: fractions' &&
+      mathRows[0].marked.join('') === 'Math' && mathRows[0].kind === 'Chat' && mathRows[0].selected, mathRows.slice(0, 3));
+    await page.layout('the search box with a search typed');
+    await page.shot('palette-typed');
+    await page.enter();
+    const mathOpen = await palWait(textOf('#chat-title') + ' === "Math homework: fractions" && ' + $('#palette') + '.hidden', 8000);
+    check('Enter opens the chat that was found: the box closes and the chat is open with its name above',
+      mathOpen && (await palActive()) !== 'palette-input' && (await page.eval($('#app') + '.inert')) === false, await page.eval(textOf('#chat-title')));
+    await palOpen();
+    await page.type('#palette-input', 'hotkeys');
+    const hotRows = await palRows();
+    check('a word a row is also known by finds it, and says so: "hotkeys" finds Keyboard shortcuts, as Found by "hotkeys"',
+      hotRows.length >= 1 && hotRows[0].id === 'shortcuts' && hotRows[0].hint === 'Found by "hotkeys"' && hotRows[0].label === 'Keyboard shortcuts', hotRows.slice(0, 3));
+    await page.type('#palette-input', 'ollama');
+    const ollamaRows = await palRows();
+    check('"ollama" finds the Local AI page of Settings',
+      ollamaRows.length >= 1 && ollamaRows[0].id === 'settings:local' && ollamaRows[0].kind === 'Settings' && ollamaRows[0].hint === 'Found by "ollama"', ollamaRows.slice(0, 3));
+    await page.enter();
+    const onLocal = await palWait($('#settings') + '.hidden === false && ' + $('#settings .tab.on') + '.dataset.tab === "local" && ' + $('#palette') + '.hidden', 6000);
+    check('Enter on a Settings row opens Settings on that page, and the box has closed', onLocal);
+    await page.escape();
+    await palWait($('#settings') + '.hidden', 4000);
+
+    // ---- nothing found, a very long search, and the field cleared again
+    await palOpen();
+    await page.type('#palette-input', 'zzzzqq');
+    const noneFacts = await page.eval(`({ rows: document.querySelectorAll("#palette-list .palette-row").length, listHidden: ${$('#palette-list')}.hidden,
+      emptyShown: !${$('#palette-empty')}.hidden, title: ${$('#palette-empty-title')}.textContent, status: ${$('#palette-status')}.textContent,
+      active: ${$('#palette-input')}.getAttribute("aria-activedescendant") })`);
+    check('a search that finds nothing says so in words: no rows, the words searched for, and what to try',
+      noneFacts.rows === 0 && noneFacts.listHidden && noneFacts.emptyShown && noneFacts.title === 'Nothing matches "zzzzqq".' &&
+      noneFacts.status === 'Nothing matches.' && noneFacts.active === null, noneFacts);
+    await page.enter();
+    check('Enter with nothing found does nothing: the box stays', !(await palHidden()));
+    await page.layout('the search box with nothing found');
+    await page.shot('palette-none');
+    await page.type('#palette-input', 'q'.repeat(200));
+    const longFacts = await page.eval(`({ length: ${$('#palette-input')}.value.length, title: ${$('#palette-empty-title')}.textContent })`);
+    check('a very long search is cut to 80 letters in the field, and the words shown for it stay short',
+      longFacts.length === 80 && longFacts.title.length <= 60 && longFacts.title.startsWith('Nothing matches "') && longFacts.title.endsWith('...".'), longFacts);
+    await page.layout('the search box with a very long search');
+    await palSet('');
+    check('clearing the field brings all the rows back, with the first one chosen', (await palRows()).length === 22 && (await palAt()) === 0);
+
+    // ---- the arrow keys, Page Up and Page Down, and the pointer
+    await page.key('ArrowDown', 'ArrowDown', 40);
+    check('Down moves to the next row, and the field tells a screen reader which one it is',
+      (await palAt()) === 1 && (await page.eval($('#palette-input') + '.getAttribute("aria-activedescendant")')) === 'palette-row-1');
+    await page.key('ArrowUp', 'ArrowUp', 38);
+    await page.key('ArrowUp', 'ArrowUp', 38);
+    check('Up from the first row comes round to the last, and that row is brought into view', (await palAt()) === 21 && await page.eval(
+      `(() => { const list = ${$('#palette-list')}.getBoundingClientRect(); const row = ${$('#palette-row-21')}.getBoundingClientRect();
+        return row.bottom <= list.bottom + 1 && row.top >= list.top - 1; })()`));
+    await page.key('ArrowDown', 'ArrowDown', 40);
+    check('and Down from the last comes round to the first', (await palAt()) === 0);
+    await page.key('PageDown', 'PageDown', 34);
+    check('Page Down goes eight rows on', (await palAt()) === 8);
+    await page.key('PageDown', 'PageDown', 34);
+    await page.key('PageDown', 'PageDown', 34);
+    await page.key('PageDown', 'PageDown', 34);
+    check('and stops at the last row instead of coming round', (await palAt()) === 21);
+    await page.key('PageUp', 'PageUp', 33);
+    check('Page Up goes eight rows back', (await palAt()) === 13);
+    await page.key('Tab', 'Tab', 9);
+    check('Tab keeps the keyboard in the box: it has one thing to stand on', (await palActive()) === 'palette-input');
+    // The rows are 22 and the list shows about eight, so the row to point at is one that is in view now (Page Up left row 13 chosen).
+    const inView = await page.eval(`(() => { const list = ${$('#palette-list')}.getBoundingClientRect();
+      return [...document.querySelectorAll(".palette-row")].map((row, index) => ({ index, box: row.getBoundingClientRect() }))
+        .filter((r) => r.box.top >= list.top && r.box.bottom <= list.bottom).map((r) => r.index); })()`);
+    const pointAt = inView.filter((index) => index !== 13).pop();
+    const rowSpot = await palCenter('#palette-row-' + pointAt);
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: rowSpot.x, y: rowSpot.y });
+    check('the pointer chooses the row it moves over', inView.length >= 4 && pointAt !== undefined &&
+      await palWait('document.querySelector("#palette-row-' + pointAt + '").getAttribute("aria-selected") === "true"', 3000) && (await palAt()) === pointAt, { inView, pointAt });
+    // Turning the wheel up takes the list back to its top, where New bot is the second row.
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: rowSpot.x, y: rowSpot.y, deltaX: 0, deltaY: -4000 });
+    await palWait(`${$('#palette-list')}.scrollTop === 0`, 3000);
+    const botRowSpot = await palCenter('#palette-row-1');
+    await page.mouse(botRowSpot.x, botRowSpot.y);
+    const editorUp = await palWait('!' + $('#bot-editor') + '.hidden && ' + $('#palette') + '.hidden', 6000);
+    check('a click on a row does what it says: New bot opens the bot editor, and the box has closed', editorUp);
+    check('Ctrl+K does nothing while another dialog is open: the bot editor is on top', await (async () => {
+      await palK(2);
+      await sleep(300);
+      return await palHidden();
+    })());
+    await page.escape();
+    await palWait($('#bot-editor') + '.hidden', 4000);
+
+    // ---- ways in and ways out
+    await page.eval($('#input') + '.focus()');
+    await page.type('#input', 'a draft that stays');
+    await palOpen();
+    await page.escape();
+    const afterEsc = await page.eval(`({ hidden: ${$('#palette')}.hidden, inert: ${$('#app')}.inert, focus: document.activeElement.id, draft: ${$('#input')}.value })`);
+    check('Escape closes the box, the page takes keys again, and the words being typed are still there with the cursor in them',
+      afterEsc.hidden && afterEsc.inert === false && afterEsc.focus === 'input' && afterEsc.draft === 'a draft that stays', afterEsc);
+    await page.eval('(() => { const e = document.querySelector("#input"); e.value = ""; e.dispatchEvent(new Event("input", {bubbles: true})); })()');
+    await palOpen();
+    await palK(2);
+    check('Ctrl+K again closes it', await palWait($('#palette') + '.hidden', 3000));
+    await palOpen();
+    await page.mouse(6, 6);
+    check('a click on the dim part behind the box closes it', await palWait($('#palette') + '.hidden', 3000));
+    await palK(4);
+    check('Command+K (a Mac) opens it as well', await palWait('!' + $('#palette') + '.hidden', 3000));
+    await page.escape();
+    await palWait($('#palette') + '.hidden', 3000);
+    await palK(2 | 8);
+    await palK(2 | 1);
+    await sleep(300);
+    check('Ctrl+Shift+K and Ctrl+Alt+K are other programs\' keys and leave the box shut', await palHidden());
+    const railButton = await palCenter('#btn-palette');
+    await page.mouse(railButton.x, railButton.y);
+    check('the search button in the rail opens it', await palWait('!' + $('#palette') + '.hidden', 3000));
+    await page.escape();
+    await palWait($('#palette') + '.hidden', 3000);
+    check('and Escape gives the keyboard back to the button', (await palActive()) === 'btn-palette', await palActive());
+    await page.click('#btn-settings');
+    await page.waitFor('!' + $('#settings') + '.hidden');
+    await palK(2);
+    await sleep(300);
+    check('Ctrl+K does nothing while Settings is open', await palHidden());
+    await page.escape();
+    await palWait($('#settings') + '.hidden', 4000);
+
+    // ---- a chat is open: Copy this chat, Edit my last message, Regenerate
+    await palClean();
+    await ask(page, 'Hello there');
+    const hello = (await get('/api/chats')).chats[0];
+    const helloChat = await get('/api/chats/' + hello.id);
+    check('a message and its answer are saved: the stand-in said "You said: Hello there."', helloChat.messages.length === 2 &&
+      helloChat.messages[0].role === 'user' && helloChat.messages[1].text.trim() === 'You said: Hello there.', helloChat.messages.map((m) => m.text));
+    await palOpen();
+    const chatRows = await palRows();
+    check('with a chat that has an answer the box offers Copy this chat, Edit my last message and Regenerate the last reply, in that order',
+      JSON.stringify(chatRows.slice(0, 7).map((r) => r.id)) === JSON.stringify(['new-chat', 'copy-chat', 'edit-last', 'regenerate', 'new-bot', 'new-team', 'shortcuts']) &&
+      chatRows[1].label === 'Copy this chat' && chatRows[2].label === 'Edit my last message' && chatRows[3].label === 'Regenerate the last reply', chatRows.slice(0, 7).map((r) => r.id));
+    await palSet('copy');
+    const copyRows = await palRows();
+    check('"copy" finds Copy this chat first', copyRows.length >= 1 && copyRows[0].id === 'copy-chat', copyRows.slice(0, 3));
+    await palClearToasts();
+    await page.enter();
+    await palWait('window.__copied', 3000);
+    const copied = await page.eval('window.__copied || ""');
+    const wantCopy = helloChat.title + '\n\nYou:\nHello there\n\nLightning:\nYou said: Hello there.\n';
+    check('Copy this chat puts the whole chat on the clipboard as plain words: the name, then who said what', copied === wantCopy, copied);
+    check('and says so', (await palToasts()).includes('Chat copied.'), await palToasts());
+    await page.layout('after Copy this chat');
+
+    // Edit my last message, from the box: the message opens in place with the cursor at the end of its words
+    await palOpen();
+    await palSet('edit my');
+    const editRows = await palRows();
+    check('"edit my" finds Edit my last message first', editRows.length >= 1 && editRows[0].id === 'edit-last', editRows.slice(0, 3));
+    await page.enter();
+    const editing = await palWait(count('#thread .edit-box') + ' === 1', 4000);
+    const editFacts = await page.eval(`(() => { const e = document.querySelector("#thread .edit-input"); return e ? { value: e.value, focus: document.activeElement === e,
+      at: e.selectionStart, end: e.selectionEnd, note: document.querySelector("#thread .edit-note").textContent,
+      bubbles: document.querySelectorAll("#thread .msg.user .bubble").length, label: e.getAttribute("aria-label") } : null; })()`);
+    check('the last message opens in place: its words in a box with the cursor at the end, the note says the answer will be written again, and the bubble gives way',
+      editing && editFacts && editFacts.value === 'Hello there' && editFacts.focus && editFacts.at === 11 && editFacts.end === 11 &&
+      editFacts.note === 'The answer will be written again.' && editFacts.bubbles === 0 && editFacts.label === 'Your message, open to change', editFacts);
+    await page.layout('the edit box');
+    await palClearToasts();
+    await sleep(400);
+    await page.shot('edit-open');
+
+    // Nothing else sends while an edit is open: the words in the box would be left behind
+    const callsAtEdit = await palCalls();
+    await palClearToasts();
+    await page.type('#input', 'sneaking in');
+    await page.enter();
+    await sleep(300);
+    check('the message box does not send while an edit is open: the person is told, and the words stay in the box',
+      (await palToasts()).includes('Send or cancel the edit of your last message first.') && (await page.eval($('#input') + '.value')) === 'sneaking in' &&
+      (await palCalls()) === callsAtEdit, await palToasts());
+    await page.eval('(() => { const e = document.querySelector("#input"); e.value = ""; e.dispatchEvent(new Event("input", {bubbles: true})); })()');
+    await palClearToasts();
+    await page.eval('[...document.querySelectorAll("#thread .msg-foot .act")].find((b) => b.textContent === "Regenerate").click()');
+    await sleep(300);
+    check('Regenerate does not run while an edit is open either', (await palToasts()).includes('Send or cancel the edit of your last message first.') &&
+      (await palCalls()) === callsAtEdit, await palToasts());
+    await palSetEdit('   ');
+    await palClearToasts();
+    await page.click(palSaveEdit);
+    await sleep(300);
+    const emptyEdit = await palThread();
+    check('Send again with no words, only spaces, is refused, the edit stays open and no request goes out',
+      (await palToasts()).includes('Type a message first, or press Cancel.') && emptyEdit.boxes === 1 && (await palCalls()) === callsAtEdit, await palToasts());
+
+    // Escape closes only the editor, and the message is as it was: a panel that is open beside it stays open
+    await page.click('#btn-todo');
+    await page.waitFor($('#btn-todo') + '.getAttribute("aria-expanded") === "true"');
+    await sleep(300); // the panel gives its own box the keyboard a moment after it opens; the editor takes it back below
+    const todoOpened = await page.eval(`({ focus: document.activeElement.id, body: document.body.scrollLeft, root: document.documentElement.scrollLeft,
+      appLeft: Math.round(${$('#app')}.getBoundingClientRect().left), railLeft: Math.round(${$('#rail')}.getBoundingClientRect().left) })`);
+    check('opening the to-do list when it has nothing in it puts the cursor in its box and does not slide the page sideways',
+      todoOpened.focus === 'todo-input' && todoOpened.body === 0 && todoOpened.root === 0 && todoOpened.appLeft === 0 && todoOpened.railLeft >= 0, todoOpened);
+    await palSetEdit('words that are given up');
+    await page.escape();
+    const cancelled = await palThread();
+    const palPanelStayed = await page.eval($('#btn-todo') + '.getAttribute("aria-expanded") === "true"');
+    check('Escape in the box gives up the edit and nothing more: the message is back as it was, with its Edit button, the to-do panel beside it stays open, and nothing was sent',
+      cancelled.boxes === 0 && cancelled.users.join('|') === 'Hello there' && cancelled.editBtns === 1 && cancelled.tags.length === 0 &&
+      (await palCalls()) === callsAtEdit && (await palActive()) === 'act edit-btn' && palPanelStayed, { cancelled, palPanelStayed });
+    await page.click('#btn-todo');
+    await page.waitFor($('#btn-todo') + '.getAttribute("aria-expanded") === "false"');
+    await page.click('#thread .edit-btn');
+    await page.waitFor(count('#thread .edit-box') + ' === 1');
+    await palSetEdit('Hello again');
+    await page.shot('edit-typed');
+    await page.click(palSaveEdit);
+    await settle(page);
+    const edited = await palThread();
+    const afterEditCall = (await calls()).pop();
+    const editedChat = await get('/api/chats/' + hello.id);
+    check('Send again gives a new answer to the new words: one message of the person, one answer, the old answer gone',
+      edited.users.join('|') === 'Hello again' && edited.replies.join('|') === 'You said: Hello again.' && edited.boxes === 0, edited);
+    check('the message is marked Edited, and still has its Edit button', edited.tags.join('|') === 'Edited' && edited.editBtns === 1, edited);
+    check('the model was asked once more, with the new words and nothing of the old answer',
+      (await palCalls()) === callsAtEdit + 1 && afterEditCall.text === 'Hello again' && afterEditCall.roles.join() === 'user', afterEditCall);
+    check('the saved chat holds it: the new words marked edited, the new answer, and the name follows the first words',
+      editedChat.messages.length === 2 && editedChat.messages[0].text === 'Hello again' && editedChat.messages[0].edited === true &&
+      editedChat.messages[1].text.trim() === 'You said: Hello again.' && editedChat.title === 'Hello again', editedChat);
+    await page.layout('an edited message');
+    await palClearToasts();
+    await sleep(400);
+    await page.shot('edit-done');
+
+    // The words typed in the editor are kept while another chat is open, and come back with the chat
+    await page.click('#thread .edit-btn');
+    await page.waitFor(count('#thread .edit-box') + ' === 1');
+    await palSetEdit('half typed words');
+    await palOpen();
+    await palSet('dinner');
+    await page.enter();
+    const dinnerOpen = await palWait(textOf('#chat-title') + ' === "Dinner ideas"', 8000);
+    check('another chat opened from the box has no editor', dinnerOpen && (await palThread()).boxes === 0);
+    await palOpen();
+    await palSet('hello again');
+    await page.enter();
+    const backAgain = await palWait(textOf('#chat-title') + ' === "Hello again" && ' + count('#thread .edit-box') + ' === 1', 8000);
+    check('the words typed in an editor are not lost by a visit to another chat: the editor is open again with them',
+      backAgain && (await page.eval($('#thread .edit-input') + '.value')) === 'half typed words', await palThread());
+    await page.click(palCancelEdit);
+    check('Cancel closes the editor and the message is as it was', (await palThread()).boxes === 0 && (await palThread()).users.join('|') === 'Hello again');
+
+    // A save the engine refuses changes nothing: the editor comes back with the words that were typed
+    await page.click('#thread .edit-btn');
+    await page.waitFor(count('#thread .edit-box') + ' === 1');
+    await palSetEdit('words the engine will refuse');
+    const palCallsAtRefusal = await palCalls();
+    await page.eval(`(() => { window.__realFetch = window.fetch; window.fetch = (url, options) => /\\/messages$/.test(String(url)) && options && options.method === 'POST'
+      ? Promise.resolve(new Response(JSON.stringify({ error: 'Claude is still answering this chat.', code: 'busy' }), { status: 409, headers: { 'Content-Type': 'application/json' } }))
+      : window.__realFetch(url, options); })()`);
+    await palClearToasts();
+    await page.click(palSaveEdit);
+    await palWait('[...document.querySelectorAll("#toast .toast-text")].some((t) => t.textContent === "Claude is still answering this chat.")', 6000);
+    await palWait('!!document.querySelector("#thread .edit-input") && [...document.querySelectorAll("#thread .msg.assistant .md")].some((b) => b.textContent.includes("You said: Hello again."))', 8000);
+    const palRefused = await palThread();
+    const palRefusedWords = await page.eval('(() => { const e = document.querySelector("#thread .edit-input"); return e ? e.value : null; })()');
+    const palRefusedToasts = await palToasts();
+    check('a save the engine refuses changes nothing: the editor is open again with the words that were typed, the answer that was there is back, and the person is told why',
+      palRefused.boxes === 1 && palRefusedWords === 'words the engine will refuse' && palRefused.replies.join('|') === 'You said: Hello again.' &&
+      palRefusedToasts.includes('Claude is still answering this chat.') && (await palCalls()) === palCallsAtRefusal, { palRefused, palRefusedWords, palRefusedToasts });
+    await page.eval('window.fetch = window.__realFetch');
+    await page.click(palCancelEdit);
+    await palClearToasts();
+
+    // Edit with the same words is only another answer: no Edited mark
+    await palClean();
+    await ask(page, 'Same words twice');
+    const callsBeforeSame = await palCalls();
+    await page.click('#thread .edit-btn');
+    await page.waitFor(count('#thread .edit-box') + ' === 1');
+    await page.click(palSaveEdit);
+    await settle(page);
+    const same = await palThread();
+    const sameChat = await get('/api/chats/' + (await get('/api/chats')).chats[0].id);
+    check('Send again with the same words is only another answer: one more request, the words as they were, and no Edited mark',
+      (await palCalls()) === callsBeforeSame + 1 && same.users.join('|') === 'Same words twice' && same.tags.length === 0 &&
+      sameChat.messages.length === 2 && !('edited' in sameChat.messages[0]), { same, saved: sameChat.messages[0] });
+
+    // While the new answer is being written, the thread already shows what it will be: the words as they are now, and none of the old answer
+    await palClean();
+    await rearm();
+    await page.type('#input', '[hold] words held');
+    await page.enter();
+    await page.waitFor($('#btn-send') + '.classList.contains("stop")', 8000).catch(() => {});
+    await release();
+    await settle(page);
+    await rearm();
+    await page.click('#thread .edit-btn');
+    await page.waitFor(count('#thread .edit-box') + ' === 1');
+    await page.click(palSaveEdit);
+    await page.waitFor($('#btn-send') + '.classList.contains("stop")', 8000).catch(() => {});
+    const palHeldSame = await palThread();
+    check('while the answer to the same words is being written, the thread shows the message as it was, with no Edited mark and none of the old answer, and nothing to edit',
+      palHeldSame.users.join('|') === '[hold] words held' && palHeldSame.tags.length === 0 && palHeldSame.replies.every((r) => !r.includes('You said')) &&
+      palHeldSame.editBtns === 0 && palHeldSame.boxes === 0, palHeldSame);
+    await release();
+    await settle(page);
+    await rearm();
+    await page.click('#thread .edit-btn');
+    await page.waitFor(count('#thread .edit-box') + ' === 1');
+    await palSetEdit('[hold] other words held');
+    await page.click(palSaveEdit);
+    await page.waitFor($('#btn-send') + '.classList.contains("stop")', 8000).catch(() => {});
+    const palHeldNew = await palThread();
+    check('while the answer to new words is being written, the thread shows the new words marked Edited, and none of the old answer',
+      palHeldNew.users.join('|') === '[hold] other words held' && palHeldNew.tags.join('|') === 'Edited' && palHeldNew.replies.every((r) => !r.includes('You said')) &&
+      palHeldNew.editBtns === 0, palHeldNew);
+    await release();
+    await settle(page);
+    const palHeldDone = await palThread();
+    check('and when it is written the thread has the one answer to the new words, and the Edit button is back',
+      palHeldDone.users.join('|') === '[hold] other words held' && palHeldDone.replies.length === 1 && palHeldDone.replies[0].includes('other words held') &&
+      palHeldDone.editBtns === 1, palHeldDone);
+
+    // While a reply is being written there is nothing to edit, and the box offers Stop
+    await rearm();
+    await page.type('#input', '[hold] wait for me');
+    await page.enter();
+    await page.waitFor($('#btn-send') + '.classList.contains("stop")', 5000).catch(() => {});
+    await palOpen();
+    const busyRows = await palRows();
+    const busyIds = busyRows.map((r) => r.id);
+    check('while a reply is being written the box offers Stop the reply first, and neither Edit nor Regenerate',
+      busyIds[0] === 'stop' && busyRows[0].label === 'Stop the reply' && busyRows[0].hint === 'Lightning is answering' && !busyIds.includes('edit-last') && !busyIds.includes('regenerate') &&
+      (await page.eval(count('#thread .edit-btn'))) === 0, busyIds.slice(0, 5));
+    await page.shot('palette-busy');
+    // The box that is open when the reply ends lists what can be done now
+    await release();
+    const palEndedUp = await palWait('[...document.querySelectorAll("#palette-list .palette-row")].some((r) => r.dataset.id === "regenerate")', 15000);
+    const palEndedIds = (await palRows()).map((r) => r.id);
+    check('when the reply ends with the box open, the box lists what can be done now: Stop the reply is gone, and Edit, Regenerate and Copy are there',
+      palEndedUp && !palEndedIds.includes('stop') && palEndedIds.includes('edit-last') && palEndedIds.includes('regenerate') && palEndedIds.includes('copy-chat'), palEndedIds.slice(0, 6));
+    await page.escape();
+    await palWait($('#palette') + '.hidden', 3000);
+    // Choosing Stop on a reply that is still being written
+    await rearm();
+    await page.type('#input', '[hold] stop this one');
+    await page.enter();
+    await page.waitFor($('#btn-send') + '.classList.contains("stop")', 5000).catch(() => {});
+    await palOpen();
+    await palSet('stop');
+    await page.enter();
+    const stoppedByBox = await palWait('!' + $('#btn-send') + '.classList.contains("stop")', 10000);
+    await release();
+    const stoppedTag = await palWait(count('#thread .tag.stopped') + ' === 1', 8000);
+    check('choosing it stops the reply: the Send button is back and the reply says Stopped', stoppedByBox && stoppedTag, await page.eval(textOf('#thread')));
+
+    // ---- Keyboard shortcuts: the list of keys, with a way back
+    await palOpen();
+    await palSet('keys');
+    await page.enter();
+    const keysFacts = await page.eval(`({ box: !${$('#palette')}.hidden, keysShown: !${$('#palette-keys')}.hidden, findShown: !${$('#palette-find')}.hidden,
+      focus: document.activeElement.id, items: [...document.querySelectorAll("#palette-keylist li")].map((li) => ({
+        what: li.querySelector(".what").textContent, keys: [...li.querySelectorAll("kbd")].map((k) => k.textContent), joins: [...li.querySelectorAll(".join")].map((j) => j.textContent) })) })`);
+    check('Keyboard shortcuts keeps the box open on the list of keys, with the cursor on Back',
+      keysFacts.box && keysFacts.keysShown && !keysFacts.findShown && keysFacts.focus === 'palette-back' && keysFacts.items.length === 6, keysFacts);
+    check('the list says what each key does: Ctrl+K, Enter, Shift+Enter, "/", the arrow keys (either one) and Esc',
+      keysFacts.items[0].what === 'Open the search box' && keysFacts.items[0].keys.join() === 'Ctrl,K' && keysFacts.items[0].joins.join() === '+' &&
+      keysFacts.items[2].keys.join() === 'Shift,Enter' && keysFacts.items[3].keys.join() === '/' &&
+      keysFacts.items[4].keys.join() === '↑,↓' && keysFacts.items[4].joins.join() === 'or' && keysFacts.items[5].keys.join() === 'Esc', keysFacts.items);
+    await page.key('Tab', 'Tab', 9);
+    check('Tab stays on Back', (await palActive()) === 'palette-back');
+    await page.layout('the list of keys');
+    await page.shot('palette-keys');
+    await page.click('#palette-back');
+    check('Back returns to the rows with the cursor in the field, and the field is empty again',
+      await page.eval(`!${$('#palette-find')}.hidden && ${$('#palette-keys')}.hidden && document.activeElement.id === "palette-input" && ${$('#palette-input')}.value === ""`) &&
+      (await palRows()).length > 10);
+    await palSet('keys');
+    await page.enter();
+    await page.escape();
+    check('Escape on the list of keys closes the box', await palWait($('#palette') + '.hidden', 3000));
+    await page.click('#btn-palette');
+    await page.waitFor('!' + $('#palette') + '.hidden');
+    check('the box opens on the rows again, not on the keys', await page.eval(`!${$('#palette-find')}.hidden && ${$('#palette-keys')}.hidden`));
+    await page.escape();
+
+    // ---- a chat made behind the page shows up in the box that is open, and the row that was chosen stays chosen
+    await palClean();
+    await palOpen();
+    const palBeforeRoutine = await palRows();
+    const palKeepId = palBeforeRoutine.filter((r) => r.kind === 'Chat')[1].id;
+    const palKeepAt = palBeforeRoutine.findIndex((r) => r.id === palKeepId);
+    for (let i = 0; i < palKeepAt; i += 1) await page.key('ArrowDown', 'ArrowDown', 40);
+    await sleep(800); // the page has read the notices once, so a new one is told as new
+    await post('/api/routines', { name: 'Stretch break', prompt: 'Remind me to stand up and stretch.', botId: palLightning.id,
+      schedule: { kind: 'interval', minutes: 60 } });
+    const palStretch = (await get('/api/routines')).routines.find((r) => r.name === 'Stretch break');
+    await post('/api/routines/' + palStretch.id + '/run', {});
+    const palStretchShown = await palWait('[...document.querySelectorAll("#palette-list .palette-row")].some((r) => r.querySelector(".palette-label").textContent === "Stretch break")', 25000);
+    const palAfterRoutine = await palRows();
+    check('a chat made behind the page by a routine that ran shows up in the box that is open, and the row that was chosen is still the one chosen',
+      palStretchShown && palAfterRoutine.some((r) => r.selected) && palAfterRoutine.find((r) => r.selected).id === palKeepId && palAfterRoutine.findIndex((r) => r.selected) === palKeepAt + 1,
+      { palKeepId, palKeepAt, labels: palAfterRoutine.slice(0, 8).map((r) => r.label + (r.selected ? ' (chosen)' : '')) });
+    await page.escape();
+    await palWait($('#palette') + '.hidden', 3000);
+    const palStretchChat = (await get('/api/routines')).routines.find((r) => r.id === palStretch.id).chatId;
+    await post('/api/routines/' + palStretch.id + '/delete', {});
+    if (palStretchChat) await post('/api/chats/' + palStretchChat + '/delete', {});
+    await palClearToasts();
+
+    // ---- many chats and a very long name
+    const manyIds = [];
+    for (let i = 1; i <= 60; i += 1) {
+      const made = await post('/api/chats', { botId: palLightning.id });
+      await post('/api/chats/' + made.id + '/update', { title: 'Practice chat ' + String(i).padStart(2, '0') });
+      manyIds.push(made.id);
+    }
+    const longName = 'A very long name for a chat that keeps going on and on about everything that was said in it today and then some more';
+    const longMade = await post('/api/chats', { botId: palLightning.id });
+    await post('/api/chats/' + longMade.id + '/update', { title: longName });
+    await reload(page);
+    await page.waitFor(count('#bot-list .bot-btn') + ' === 3');
+    await palClipboard();
+    await palClean();
+    await palOpen();
+    const manyEmpty = await palRows();
+    const chatTotal = (await get('/api/chats')).chats.length;
+    check('with more than 70 chats the empty box still lists only the six newest, the newest first: the long name',
+      chatTotal > 70 && manyEmpty.filter((r) => r.kind === 'Chat').length === 6 && manyEmpty.find((r) => r.kind === 'Chat').id === 'chat:' + longMade.id, manyEmpty.filter((r) => r.kind === 'Chat').map((r) => r.label));
+    const longRow = await page.eval(`(() => { const row = document.querySelector('.palette-row[data-id="chat:${longMade.id}"]');
+      const label = row.querySelector(".palette-label"); const card = document.querySelector("#palette .modal-card").getBoundingClientRect(); const box = row.getBoundingClientRect();
+      return { cut: label.scrollWidth > label.clientWidth, style: getComputedStyle(label).textOverflow, inside: box.left >= card.left - 1 && box.right <= card.right + 1,
+        text: label.textContent }; })()`);
+    check('a very long chat name is cut with an ellipsis and stays inside the box', longRow.cut && longRow.style === 'ellipsis' && longRow.inside && longRow.text === longName, longRow);
+    await page.layout('the search box with a very long chat name');
+    await page.type('#palette-input', 'practice');
+    const practiceRows = await palRows();
+    const practiceStatus = await page.eval(textOf('#palette-status'));
+    // 60 numbered chats and the older "Soccer practice schedule" say practice: 61 in all, and the box shows 50.
+    const practiceAll = (await get('/api/chats')).chats.filter((c) => c.title.toLowerCase().includes('practice')).length;
+    check('a search that finds more than the box can show says how many: 50 of 61, and to type more letters',
+      practiceAll === 61 && practiceRows.length === 50 && practiceRows.every((r) => r.kind === 'Chat' && r.label.toLowerCase().includes('practice')) &&
+      practiceStatus === 'Showing 50 of 61. Type more letters to narrow them.', { count: practiceRows.length, status: practiceStatus, practiceAll });
+    await page.key('ArrowUp', 'ArrowUp', 38);
+    check('Up from the first of 50 rows comes round to the last, and the list scrolls to it', (await palAt()) === 49 && await page.eval(
+      `(() => { const list = ${$('#palette-list')}.getBoundingClientRect(); const row = ${$('#palette-row-49')}.getBoundingClientRect();
+        return ${$('#palette-list')}.scrollHeight > ${$('#palette-list')}.clientHeight && row.bottom <= list.bottom + 1 && row.top >= list.top - 1; })()`));
+    await page.layout('the search box with fifty rows');
+    await page.shot('palette-many');
+    await palSet('practice chat 07');
+    const exactRows = await palRows();
+    check('a more exact search puts the one chat first: "practice chat 07"', exactRows.length >= 1 && exactRows[0].label === 'Practice chat 07' && exactRows[0].id === 'chat:' + manyIds[6], exactRows.slice(0, 3));
+    await page.escape();
+    await palWait($('#palette') + '.hidden', 3000);
+
+    // ---- a small window
+    await page.size(700, 700);
+    await sleep(300);
+    await palOpen();
+    const narrowBox = await page.eval(`(() => { const card = document.querySelector("#palette .modal-card").getBoundingClientRect();
+      return { left: Math.round(card.left), right: Math.round(card.right), width: innerWidth, top: Math.round(card.top), bottom: Math.round(card.bottom), height: innerHeight }; })()`);
+    check('in a small window the box fits inside it, on both sides and top and bottom',
+      narrowBox.left >= 0 && narrowBox.right <= narrowBox.width && narrowBox.top >= 0 && narrowBox.bottom <= narrowBox.height, narrowBox);
+    await page.layout('the search box in a small window');
+    await page.shot('palette-narrow');
+    await page.escape();
+    await palWait($('#palette') + '.hidden', 3000);
+    await page.size(1280, 820);
+    await sleep(300);
+
+    // ---- an edited message is still marked after the page is loaded again
+    await palOpen();
+    await palSet('hello again');
+    await page.enter();
+    await palWait(textOf('#chat-title') + ' === "Hello again"', 8000);
+    await reload(page);
+    await page.waitFor(count('#bot-list .bot-btn') + ' === 3');
+    await palOpen();
+    await palSet('hello again');
+    await page.enter();
+    const afterReload = await palWait(textOf('#chat-title') + ' === "Hello again" && ' + count('#thread .user-foot .tag') + ' === 1', 8000);
+    check('after the page is loaded again the edited message still says Edited', afterReload && (await palThread()).tags.join('|') === 'Edited', await palThread());
+    check('no errors in the page during the search box steps', page.errors.length === 0, page.errors);
   } finally {
     await stop(app);
     for (const server of [claude, ollama, older, newer, good, web]) if (server) server.proc.kill();

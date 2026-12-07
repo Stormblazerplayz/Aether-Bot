@@ -80,6 +80,7 @@
   const JB = window.AetherJobs; // how a to-do list stands, and tasks waiting on you, web/jobs.js
   const ME = window.AetherMemory;// the rules and the sentences for a bot's notes, as the engine has them, web/memory.js
   const AP = window.AetherPrefs; // the page's choices that outlast a restart: kept in the engine, web/prefs.js
+  const PAL = window.AetherPalette; // the search box (Ctrl+K): what its rows are and how they are found, web/palette.js
   const WORK_KEY = 'aether.work.v1'; // the slider's position: 0 is Off, 1 to 480 minutes, 481 Continuous
   const RESEARCH_KEY = 'aether.research.v1'; // the Think and Search switches, as {"think":false,"search":false}
   const VOICE_KEY = 'aether.voice.v1'; // the Voice settings, as {"voice":"","rate":1,"auto":false}
@@ -177,6 +178,7 @@
     projectFilesOn: true, // whether Settings let bots use files (without them the teammates write nothing)
     projectFilesTimer: 0, // a reload of the files that waits for a burst of task events to end
     projectView: null, // the file being read in the drawer: {chatId, path, text, size, error, loading}; null for the lists
+    editLast: null, // the last message of the person, open to change: {id, text}; null when none is. text is what was typed so far
   };
 
   const $ = (sel) => document.querySelector(sel);
@@ -446,7 +448,8 @@
     if (force || nearBottom()) thread.scrollTop = thread.scrollHeight;
   }
 
-  function copyText(text, button) {
+  // button: it says "Copied" for a moment. said: a notice instead, for a copy that has no button (the search box's).
+  function copyText(text, button, said) {
     if (!navigator.clipboard) {
       toast('Copy is not available here.');
       return;
@@ -457,6 +460,7 @@
         button.textContent = 'Copied';
         setTimeout(() => { button.textContent = before; }, 1200);
       }
+      if (said) toast(said);
     }, () => toast('Copy failed.'));
   }
 
@@ -481,6 +485,304 @@
       cancel.onclick = () => finish(false);
       modal.onclick = (event) => { if (event.target === modal) finish(false); };
     });
+  }
+
+  // ---- the search box (Ctrl+K): the chats, bots, teams, commands and Settings pages in one list that is found by typing.
+  // What a row is, and how rows are found, is in web/palette.js, which has tests of its own. This part draws the box and
+  // does what a row says.
+  const palette = {
+    open: false, // the box is up
+    keys: false, // it shows the keys that work, instead of the rows
+    query: '', // what is typed
+    parts: null, // what can be listed: { commands, bots, teams, chats }, as web/palette.js makes them
+    rows: [], // what is listed now
+    total: 0, // how many rows matched in all
+    at: -1, // the row that Enter opens
+    back: null, // what had the keyboard before the box opened: it gets it back
+  };
+
+  // A small drawing for each row that is not a bot, a team or a chat. They all sit in one 24 by 24 box.
+  const PALETTE_ICONS = {
+    stop: '<rect x="7" y="7" width="10" height="10" rx="2"/>',
+    'new-chat': '<path d="M12 5v14M5 12h14"/>',
+    'copy-chat': '<rect x="9" y="9" width="10" height="10" rx="2"/><path d="M5 15V6.5A1.5 1.5 0 0 1 6.5 5H15"/>',
+    'edit-last': '<path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M14 7l3 3"/>',
+    regenerate: '<path d="M18 12a6 6 0 1 1-1.8-4.3"/><path d="M18 4v4.2h-4.2"/>',
+    'new-bot': '<rect x="4" y="8" width="16" height="11" rx="3.5"/><path d="M12 8V4.5M9 13h.01M15 13h.01"/>',
+    'new-team': '<circle cx="9" cy="9" r="3"/><circle cx="17" cy="10" r="2.4"/><path d="M3.5 19c.6-3 2.8-4.6 5.5-4.6s4.9 1.6 5.5 4.6M16 14.6c2.3.1 4.2 1.4 4.8 4.4"/>',
+    shortcuts: '<rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10"/>',
+    settings: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+  };
+
+  // What each command does, by the id web/palette.js gave it. The box has closed and the keyboard is back where it was
+  // when one of these runs, so whatever it opens can take the focus. Each one checks again that it can be done: the page
+  // may have moved on while the box was up.
+  const PALETTE_ACTIONS = {
+    'stop': () => { if (state.busy) stopReply(); },
+    'new-chat': () => startNewChat(),
+    'copy-chat': () => copyChat(),
+    'edit-last': () => beginEdit(),
+    'regenerate': () => regenerate(),
+    'new-bot': () => openBotEditor(null),
+    'new-team': () => openTeamEditor(null),
+    'shortcuts': () => openPalette(true),
+  };
+
+  // The chat on screen as plain text, with the names of the person and the bots that said each part.
+  function chatWords() {
+    if (!state.chat) return '';
+    return PAL.chatText(state.chat, {
+      you: 'You',
+      bot: currentBot().name,
+      byId: (id) => { const bot = botOf(id); return bot ? bot.name : ''; },
+    });
+  }
+
+  function copyChat() {
+    if (!state.chat) {
+      toast('There is no chat to copy yet.');
+      return;
+    }
+    const text = chatWords();
+    if (!text) {
+      toast('This chat has no words to copy yet.');
+      return;
+    }
+    copyText(text, null, 'Chat copied.');
+  }
+
+  // What the commands need to know about the page: who is on it, and what can be done to the chat now.
+  function paletteContext() {
+    const messages = state.chat && Array.isArray(state.chat.messages) ? state.chat.messages : [];
+    const team = currentTeam();
+    return {
+      who: shortText(team ? team.name : currentBot().name, 28),
+      busy: state.busy,
+      canCopy: chatWords() !== '',
+      canEdit: PAL.editable(messages, state.busy) >= 0,
+      canRegenerate: PAL.canRegenerate(messages, state.busy),
+    };
+  }
+
+  // Every row that can be listed. Each carries `look`: the bot whose face is drawn in front of it.
+  function paletteParts() {
+    const now = Date.now();
+    const bots = PAL.botItems(state.bots, (bot) => (bot.model ? shortModel(bot.model) : ''));
+    for (const item of bots) item.look = botById(item.id.slice(4));
+    const teams = PAL.teamItems(state.teams, (team) => {
+      const count = Array.isArray(team.bots) ? team.bots.length : 0;
+      return count + (count === 1 ? ' bot' : ' bots');
+    });
+    for (const item of teams) {
+      const team = teamById(item.id.slice(5));
+      item.look = botById(team && team.bots ? team.bots[0] : '');
+    }
+    const owners = new Map(state.chats.map((chat) => [chat.id, chat]));
+    const chats = PAL.chatItems(state.chats, (chat) => {
+      const team = chat.team ? teamById(chat.team) : null;
+      return team ? team.name : botById(chatBotId(chat)).name;
+    }, now);
+    for (const item of chats) item.look = botById(chatBotId(owners.get(item.id.slice(5)) || {}));
+    return { commands: PAL.commands(paletteContext()), bots, teams, chats };
+  }
+
+  function paletteIcon(item) {
+    const icon = el('span', 'palette-icon');
+    icon.setAttribute('aria-hidden', 'true');
+    if (item.look) {
+      icon.appendChild(avatar(item.look));
+    } else {
+      const key = item.kind === 'settings' ? 'settings' : item.id;
+      icon.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + (PALETTE_ICONS[key] || '') + '</svg>';
+    }
+    return icon;
+  }
+
+  function paletteRow(row, index) {
+    const item = row.item;
+    const node = el('li', 'palette-row');
+    node.id = 'palette-row-' + index;
+    node.setAttribute('role', 'option');
+    node.setAttribute('aria-selected', 'false');
+    node.dataset.id = item.id;
+    const label = el('span', 'palette-label');
+    for (const part of PAL.segments(item.label, row.marks)) {
+      label.appendChild(part.hit ? el('mark', '', part.text) : document.createTextNode(part.text));
+    }
+    const main = el('span', 'palette-main');
+    main.appendChild(label);
+    const hint = row.via ? 'Found by "' + row.via + '"' : item.hint;
+    if (hint) main.appendChild(el('span', 'palette-hint', hint));
+    node.append(paletteIcon(item), main, el('span', 'palette-kind', PAL.KINDS[item.kind] || ''));
+    return node;
+  }
+
+  // The row chosen is marked, and the box tells a screen reader which one it is. scroll: bring it into view.
+  function paintPaletteAt(scroll) {
+    const input = $('#palette-input');
+    palette.rows.forEach((row, index) => {
+      const node = $('#palette-row-' + index);
+      if (node) node.setAttribute('aria-selected', index === palette.at ? 'true' : 'false');
+    });
+    if (palette.at >= 0 && palette.at < palette.rows.length) {
+      input.setAttribute('aria-activedescendant', 'palette-row-' + palette.at);
+      const node = $('#palette-row-' + palette.at);
+      if (scroll && node) node.scrollIntoView({ block: 'nearest' });
+    } else {
+      input.removeAttribute('aria-activedescendant');
+    }
+  }
+
+  // The rows for what is typed. keep: the id of the row to stay on when it is still there (a refresh); without it the
+  // first row is chosen, as a new search starts at the top.
+  function paintPalette(keep) {
+    const typed = PAL.fold(palette.query).text !== '';
+    const found = PAL.view(palette.parts, palette.query, PAL.MAX_SHOWN);
+    palette.rows = found.rows;
+    palette.total = found.total;
+    const kept = keep ? found.rows.findIndex((row) => row.item.id === keep) : -1;
+    palette.at = kept >= 0 ? kept : found.rows.length ? 0 : -1;
+    const list = $('#palette-list');
+    list.textContent = '';
+    found.rows.forEach((row, index) => list.appendChild(paletteRow(row, index)));
+    list.hidden = found.rows.length === 0;
+    $('#palette-empty').hidden = found.rows.length > 0;
+    $('#palette-empty-title').textContent = typed ? 'Nothing matches "' + shortText(palette.query, 40) + '".' : 'Nothing to show yet.';
+    $('#palette-status').textContent = PAL.status(found.rows.length, found.total, typed);
+    paintPaletteAt(kept >= 0);
+  }
+
+  // The keys that work on the page, from the list in web/palette.js.
+  function paintPaletteKeys() {
+    const list = $('#palette-keylist');
+    list.textContent = '';
+    for (const entry of PAL.SHORTCUTS) {
+      const item = el('li');
+      item.appendChild(el('span', 'what', entry.what));
+      const keys = el('span', 'keys');
+      entry.keys.forEach((key, index) => {
+        if (index > 0) keys.appendChild(el('span', 'join', entry.either ? 'or' : '+'));
+        keys.appendChild(el('kbd', '', key));
+      });
+      item.appendChild(keys);
+      list.appendChild(item);
+    }
+  }
+
+  // on: the list of keys; off: the rows.
+  function showPaletteKeys(on) {
+    palette.keys = on;
+    $('#palette-find').hidden = on;
+    $('#palette-keys').hidden = !on;
+    if (on) {
+      paintPaletteKeys();
+      $('#palette-input').removeAttribute('aria-activedescendant');
+      $('#palette-back').focus();
+    } else {
+      paintPalette('');
+      $('#palette-input').focus();
+    }
+  }
+
+  // keys: open on the list of keys. Nothing opens it while another dialog is up.
+  function openPalette(keys) {
+    if (palette.open || anyModalOpen()) return;
+    hideTip();
+    const had = document.activeElement;
+    palette.back = had && had !== document.body ? had : null;
+    palette.open = true;
+    palette.query = '';
+    palette.parts = paletteParts();
+    $('#palette-input').value = '';
+    $('#palette').hidden = false;
+    $('#app').inert = true; // the page behind does not take the keys while the box is up
+    showPaletteKeys(keys === true);
+  }
+
+  function closePalette() {
+    if (!palette.open) return;
+    palette.open = false;
+    palette.parts = null;
+    palette.rows = [];
+    $('#palette').hidden = true;
+    $('#app').inert = false;
+    const back = palette.back;
+    palette.back = null;
+    if (back && back.isConnected && typeof back.focus === 'function') back.focus();
+    if (document.activeElement === document.body || !document.activeElement) $('#input').focus();
+  }
+
+  // The chats, bots and teams may change while the box is up (a reply ends, the list of chats arrives): the rows are
+  // made again, and the row chosen stays chosen when it is still there.
+  function refreshPalette() {
+    if (!palette.open) return;
+    palette.parts = paletteParts();
+    if (palette.keys) return;
+    const row = palette.rows[palette.at];
+    paintPalette(row ? row.item.id : '');
+  }
+
+  // Closes the box and does what the row says.
+  function runPaletteRow(id) {
+    closePalette();
+    if (Object.prototype.hasOwnProperty.call(PALETTE_ACTIONS, id)) {
+      PALETTE_ACTIONS[id]();
+      return;
+    }
+    const tab = PAL.tabOf(id);
+    if (tab) openSettings('', tab);
+    else if (id.startsWith('bot:')) selectBot(id.slice(4));
+    else if (id.startsWith('team:')) selectTeam(id.slice(5));
+    else if (id.startsWith('chat:')) openChat(id.slice(5));
+  }
+
+  function onPaletteShortcut(event) {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.isComposing || event.repeat) return;
+    if (String(event.key).toLowerCase() !== 'k') return;
+    if (palette.open) {
+      event.preventDefault();
+      closePalette();
+    } else if (!anyModalOpen()) {
+      event.preventDefault();
+      openPalette(false);
+    }
+  }
+
+  function onPaletteKey(event) {
+    if (!palette.open) return;
+    if (event.key === 'Tab') { // the box has one thing to stand on, so the keyboard stays in it
+      event.preventDefault();
+      (palette.keys ? $('#palette-back') : $('#palette-input')).focus();
+      return;
+    }
+    if (palette.keys || event.isComposing) return;
+    const count = palette.rows.length;
+    const moves = { ArrowDown: () => PAL.move(palette.at, 1, count), ArrowUp: () => PAL.move(palette.at, -1, count),
+      PageDown: () => PAL.jump(palette.at, PAL.PAGE_ROWS, count), PageUp: () => PAL.jump(palette.at, -PAL.PAGE_ROWS, count) };
+    if (Object.prototype.hasOwnProperty.call(moves, event.key)) {
+      event.preventDefault();
+      palette.at = moves[event.key]();
+      paintPaletteAt(true);
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      const row = palette.rows[palette.at];
+      if (row) runPaletteRow(row.item.id);
+    }
+  }
+
+  // The pointer chooses the row it moves over (not the one it merely rests on while the keys scroll the list), and a click opens it.
+  function onPaletteHover(event) {
+    const node = event.target.closest && event.target.closest('.palette-row');
+    const index = node ? Number(node.id.slice('palette-row-'.length)) : -1;
+    if (index >= 0 && index !== palette.at) {
+      palette.at = index;
+      paintPaletteAt(false);
+    }
+  }
+
+  function onPaletteClick(event) {
+    const node = event.target.closest && event.target.closest('.palette-row');
+    if (node && node.dataset.id) runPaletteRow(node.dataset.id);
   }
 
   // ---- the rail: one round button per bot, and the list of that bot's chats
@@ -596,6 +898,7 @@
     chatsShown = mine;
     state.chats = data.chats;
     renderChats();
+    refreshPalette(); // the search box lists chats too
   }
 
   // The chat list says it is loading, and if the chats do not load it says so, with a button to try again.
@@ -1134,7 +1437,8 @@
   }
 
   // isLast: the newest reply (it can be regenerated). isEnd: nothing comes after it, so its buttons are still on offer.
-  function messageNode(message, isLast, bot, isEnd) {
+  // canEdit: this is the last message of the person and it can be changed now.
+  function messageNode(message, isLast, bot, isEnd, canEdit) {
     if (message.hidden) return runChipNode(message);
     if (message.role === 'user') {
       const wrap = el('div', 'msg user');
@@ -1148,7 +1452,13 @@
         }
         wrap.appendChild(row);
       }
+      if (canEdit && editOpenFor(message)) {
+        wrap.appendChild(editBox(message));
+        return wrap;
+      }
       if (message.text) wrap.appendChild(el('div', 'bubble', message.text));
+      const foot = userFoot(message, canEdit);
+      if (foot) wrap.appendChild(foot);
       return wrap;
     }
     if (message.from) return teammateNode(message); // a teammate's answer, saved with the id of the teammate
@@ -1190,12 +1500,15 @@
     return wrap;
   }
 
-  // keepPosition: a refresh of the open chat must not throw the reader back to the bottom.
-  function renderThread(keepPosition) {
+  // keepPosition: a refresh of the open chat must not throw the reader back to the bottom. answering: a reply is about to
+  // be written, so nothing of the person's can be edited (the busy flag is only set a moment later).
+  function renderThread(keepPosition, answering) {
     const thread = $('#thread');
     const wasNear = thread.hidden || nearBottom();
     const top = thread.scrollTop;
     const opened = new Set(Array.from(thread.querySelectorAll('details.thought[open]')).map((n) => n.dataset.id));
+    const typing = editInput(); // the words being changed keep the keyboard, and the place in them, through a redraw
+    const caret = typing && document.activeElement === typing ? [typing.selectionStart, typing.selectionEnd] : null;
     const all = state.chat && Array.isArray(state.chat.messages) ? state.chat.messages : [];
     const messages = all.filter(isShown);
     const empty = messages.length === 0;
@@ -1207,14 +1520,25 @@
     const inner = el('div', 'thread-inner');
     let lastAssistant = -1;
     messages.forEach((m, index) => { if (m.role === 'assistant') lastAssistant = index; });
+    const at = answering ? -1 : PAL.editable(all, state.busy);
+    const editId = at >= 0 ? all[at].id : '';
+    // An edit that cannot go on (its message is gone or is not the last one now) ends. While a reply is written the
+    // words wait, so a refused save gives them back.
+    if (state.editLast && state.chat && state.editLast.chatId === state.chat.id && !state.busy && !answering &&
+        state.editLast.id !== editId) state.editLast = null;
     messages.forEach((m, index) => inner.appendChild(
-      messageNode(m, index === lastAssistant, bot, index === messages.length - 1)));
+      messageNode(m, index === lastAssistant, bot, index === messages.length - 1, editId !== '' && m.id === editId)));
     for (const box of inner.querySelectorAll('details.thought')) {
       if (box.dataset.id && opened.has(box.dataset.id)) box.open = true;
     }
     thread.appendChild(inner);
     if (keepPosition && !wasNear) thread.scrollTop = top;
     else keepScrolled(true);
+    const again = editInput();
+    if (again) {
+      settleEdit(again, !!caret);
+      if (caret) again.setSelectionRange(caret[0], caret[1]);
+    }
   }
 
   // ---- opening, creating and deleting
@@ -1471,7 +1795,7 @@
 
   // justSent: the message the reader just typed slides in; a regenerate does not move it.
   function startTurnUI(justSent) {
-    renderThread(false);
+    renderThread(false, true);
     const inner = document.querySelector('#thread .thread-inner') || el('div', 'thread-inner');
     if (!inner.parentNode) $('#thread').appendChild(inner);
     const last = inner.lastElementChild;
@@ -1907,6 +2231,7 @@
     renderTodos();
     renderNotch();
     renderRun();
+    refreshPalette(); // Stop the reply is a row only while a reply is written
   }
 
   // What the notch says once a reply is over. These flashes belong to that reply: the next one starts afresh.
@@ -2120,6 +2445,7 @@
 
   async function send() {
     if (state.busy || sending) return;
+    if (refuseWhileEditing()) return;
     if (opening) {
       toast('A chat is still opening. Try again in a moment.'); // the page is about to change under the words
       return;
@@ -2195,6 +2521,7 @@
   // with the words and pictures waiting in it, and gets the keyboard back.
   async function sendNext(text) {
     if (state.busy || !state.chat || !text) return;
+    if (refuseWhileEditing()) return;
     if (keyMissing()) return;
     $('#input').focus();
     stopReading();
@@ -2207,8 +2534,137 @@
     });
   }
 
+  // ---- edit and send again: the last message of the person opens in its place, to change its words. Saving takes the
+  // answers to it back and asks for new ones (the engine's `edit`, which is Regenerate with new words). What is typed in
+  // the editor is kept in state.editLast, so a redraw of the thread, a refused save or a visit to another chat never
+  // loses it; the box below does not send while an edit is open, so the words in it are not left behind either.
+  const editOpenFor = (message) => !!state.editLast && !!state.chat && state.editLast.chatId === state.chat.id &&
+    state.editLast.id === message.id;
+
+  const editInput = () => document.querySelector('#thread .edit-input');
+
+  function refuseWhileEditing() {
+    if (!state.editLast || !state.chat || state.editLast.chatId !== state.chat.id) return false;
+    toast('Send or cancel the edit of your last message first.');
+    return true;
+  }
+
+  // The editor grows with its words, up to the height the stylesheet allows.
+  function settleEdit(input, focus) {
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 260) + 'px';
+    if (focus) input.focus();
+  }
+
+  // Under the last message of the person: the Edit button (while it can be used), and a mark on a message that was changed.
+  function userFoot(message, canEdit) {
+    if (!message.edited && !canEdit) return null;
+    const foot = el('div', 'msg-foot user-foot');
+    if (message.edited) foot.appendChild(el('span', 'tag', 'Edited'));
+    if (canEdit) {
+      const edit = el('button', 'act edit-btn', 'Edit');
+      edit.type = 'button';
+      edit.title = 'Change this message and get a new answer';
+      edit.addEventListener('click', beginEdit);
+      foot.appendChild(edit);
+    }
+    return foot;
+  }
+
+  function editBox(message) {
+    const box = el('div', 'edit-box');
+    const input = el('textarea', 'edit-input');
+    input.value = state.editLast.text;
+    input.rows = 1;
+    input.setAttribute('aria-label', 'Your message, open to change');
+    input.addEventListener('input', () => {
+      if (state.editLast) state.editLast.text = input.value;
+      settleEdit(input, false);
+    });
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation(); // the key closes the editor, and nothing else behind it
+        cancelEdit();
+      } else if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        saveEdit();
+      }
+    });
+    const pictures = Array.isArray(message.attachments) && message.attachments.length > 0;
+    const row = el('div', 'edit-row');
+    row.appendChild(el('p', 'edit-note', pictures ? 'The answer will be written again. The pictures stay.' : 'The answer will be written again.'));
+    const cancel = el('button', 'btn ghost small', 'Cancel');
+    cancel.type = 'button';
+    cancel.addEventListener('click', cancelEdit);
+    const save = el('button', 'btn small', 'Send again');
+    save.type = 'button';
+    save.addEventListener('click', saveEdit);
+    row.append(cancel, save);
+    box.append(input, row);
+    return box;
+  }
+
+  function beginEdit() {
+    if (state.busy || !state.chat) return;
+    const messages = state.chat.messages;
+    const at = PAL.editable(messages, state.busy);
+    if (at < 0) {
+      toast('There is no message of yours to edit yet.');
+      return;
+    }
+    state.editLast = { chatId: state.chat.id, id: messages[at].id, text: messages[at].text || '' };
+    renderThread(true);
+    const input = editInput();
+    if (input) {
+      settleEdit(input, true);
+      input.setSelectionRange(input.value.length, input.value.length);
+      input.scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  function cancelEdit() {
+    if (!state.editLast) return;
+    state.editLast = null;
+    renderThread(true);
+    const button = document.querySelector('#thread .edit-btn');
+    if (button) button.focus();
+  }
+
+  async function saveEdit() {
+    const edit = state.editLast;
+    if (!edit || state.busy || !state.chat || state.chat.id !== edit.chatId) return;
+    const messages = state.chat.messages;
+    const at = PAL.editable(messages, false);
+    if (at < 0 || messages[at].id !== edit.id) {
+      state.editLast = null;
+      renderThread(true);
+      toast('That is not your last message any more.');
+      return;
+    }
+    const message = messages[at];
+    const text = edit.text.trim();
+    if (!text && !(Array.isArray(message.attachments) && message.attachments.length)) {
+      toast('Type a message first, or press Cancel.');
+      return;
+    }
+    if (keyMissing()) return;
+    stopReading();
+    state.editLast = null;
+    // The thread shows what it will be: the new words, and the answers gone (the engine takes them back too).
+    if (text !== message.text) message.edited = true;
+    message.text = text;
+    messages.length = at + 1;
+    const turn = startTurnUI(false);
+    // Nothing was changed if the engine refused: the thread comes back as it was, and the editor with the words typed.
+    const restore = () => { state.editLast = { chatId: turn.chatId, id: message.id, text: edit.text }; };
+    playSound('send');
+    await runTurn(turn, { body: Object.assign({ edit: true, text, work: workRequest() }, researchFields()), restore });
+  }
+
   async function regenerate() {
     if (state.busy || !state.chat) return;
+    if (refuseWhileEditing()) return;
     const messages = state.chat.messages;
     if (!messages.length || messages[messages.length - 1].role !== 'assistant') return;
     if (messages[messages.length - 1].from) return; // a teammate's answer is kept; only the lead's reply is redone
@@ -5815,7 +6271,9 @@
     $('.main').classList.toggle('todo-open', open); // on a wide window the chat steps aside for the drawer
     $('#btn-todo').classList.toggle('on', open);
     $('#btn-todo').setAttribute('aria-expanded', open ? 'true' : 'false');
-    if (open && !currentTodos().length) setTimeout(() => $('#todo-input').focus(), 80);
+    // The cursor goes to the box of an empty list. The drawer is still sliding in then, and a focus that scrolls would
+    // take the whole page with it, so it does not scroll.
+    if (open && !currentTodos().length) setTimeout(() => $('#todo-input').focus({ preventScroll: true }), 80);
   }
 
   function openTodo() {
@@ -6187,7 +6645,7 @@
   }
 
   const anyModalOpen = () => !$('#settings').hidden || !$('#bot-editor').hidden || !$('#team-editor').hidden ||
-    !$('#confirm').hidden || !$('#boot').hidden;
+    !$('#demo-viewer').hidden || !$('#palette').hidden || !$('#confirm').hidden || !$('#boot').hidden;
 
   function hasFiles(event) {
     return Array.from((event.dataTransfer && event.dataTransfer.types) || []).indexOf('Files') !== -1;
@@ -6222,6 +6680,24 @@
     $('#search').addEventListener('input', renderChats);
     $('#btn-sidebar').addEventListener('click', toggleSidebar);
     $('#btn-settings').addEventListener('click', () => openSettings());
+
+    // The search box: Ctrl+K from anywhere, or its button in the rail.
+    listen('#btn-palette', 'click', () => openPalette(false));
+    document.addEventListener('keydown', onPaletteShortcut);
+    const finder = $('#palette-input');
+    if (finder) {
+      finder.maxLength = PAL.MAX_QUERY; // the box reads no more letters than this, so it takes no more
+      finder.addEventListener('input', () => {
+        palette.query = finder.value;
+        paintPalette('');
+      });
+    }
+    listen('#palette', 'keydown', onPaletteKey);
+    listen('#palette', 'click', (event) => { if (event.target.id === 'palette') closePalette(); });
+    listen('#palette-list', 'mousemove', onPaletteHover);
+    listen('#palette-list', 'mousedown', (event) => event.preventDefault()); // a click on a row must not take the keyboard from the field
+    listen('#palette-list', 'click', onPaletteClick);
+    listen('#palette-back', 'click', () => showPaletteKeys(false));
 
     // Names of the bots and the teams, shown next to the rail. Both kinds of button carry the bot-btn class.
     const tipTarget = (event) => event.target.closest && event.target.closest('.bot-btn');
@@ -6481,7 +6957,9 @@
     document.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
       if (!$('#boot').hidden) return; // the start-up dialog has one way on: Try again
-      if (!$('#confirm').hidden) {
+      if (palette.open) {
+        closePalette();
+      } else if (!$('#confirm').hidden) {
         $('#confirm-cancel').click();
       } else if (!$('#bot-editor').hidden) {
         closeBotEditor();

@@ -57,6 +57,11 @@ on your own PC. One small `.exe`, written in C++, with a roster of bots you can 
 - **Chats.** Replies stream in, with Stop and Regenerate. A reply that failed has **Try again**, and an error
   about the key or about Local AI has a button that opens the right Settings tab. Search, rename and delete.
   Words you have typed but not sent are kept for each chat and for each bot's clean page, even after a restart.
+  **Edit** changes your last message and asks for a new answer to it, and **Copy this chat** puts a whole chat on
+  the clipboard as plain text. See [The command palette and edit](#the-command-palette-and-edit).
+- **Command palette.** Press **Ctrl+K** anywhere to search your chats, bots, teams, Settings pages and actions by
+  typing a few letters, and press Enter to go there. A list shows every shortcut key. See
+  [The command palette and edit](#the-command-palette-and-edit).
 - **Formatting.** Markdown, tables, and code blocks with a Copy button.
 - **Images.** Attach, paste or drop up to 4 per message for Claude (PNG, JPEG, GIF, WEBP; 5 MB each,
   8000 pixels a side at most).
@@ -719,6 +724,44 @@ message. Each one shows as a chip in the thread.
   **Settings > Sound** turns them off and sets the volume. It starts at 50%, and the choice is kept on
   this PC.
 
+## The command palette and edit
+
+Press **Ctrl+K** anywhere in the app (or the search button at the bottom of the bot rail, above the Settings gear) to open the
+search box. Press **Ctrl+K** again, or **Esc**, to close it.
+
+- With nothing typed it lists what fits where you are: **Stop the reply** (while one is being written), **New chat**,
+  **Copy this chat**, **Edit my last message**, **Regenerate the last reply**, **New bot**, **New team** and **Keyboard
+  shortcuts**, then your six newest chats, your bots, your teams and the Settings pages (Claude key, Local AI, Bot tools,
+  Console, Sound, Skills, Routines, Updates). A row appears only when it can work: there is nothing to copy in an empty chat.
+- Type a few letters to search. Capital letters and accents do not matter. A name that is what you typed comes first, then names
+  that start with it, then names with a word that starts with it, then names that have it inside, then names that have all your
+  words, and last names that have your letters in that order (`nbt` finds *New bot*). It searches the titles of **all** your
+  chats, not only the six newest. A row that was found by another word says so, such as *Found by "volume"* under
+  **Settings: Sound**. The letters that matched are marked, at most 50 rows are shown, and the box says how many there are.
+- **↑** and **↓** move along the rows (they go round at the ends), **PageUp** and **PageDown** go eight rows, **Enter** opens the
+  chosen row and a click does too. The page behind the box cannot be reached by the keyboard while it is open, and when it
+  closes, the key focus goes back to where it was.
+- **Keyboard shortcuts** shows the keys that work here, with **Back** to return to the rows. Every line of that list is a key the
+  page really answers: a test reads the page and fails when a listed key does nothing.
+
+![The Ctrl+K search box: New chat, New bot, New team and Keyboard shortcuts first, then the newest chats with the bot each belongs to](docs/palette.jpg)
+
+**Edit.** Under your last message (when no reply is being written) there is an **Edit** button, and the palette has the same
+action. It opens the message in a box with its own words. **Send again** (or Enter in the box) takes the answer back, as Regenerate
+does, puts the new words in the same message, marks it **Edited**, and asks for a new answer. **Cancel** (or Esc) closes the box
+and changes nothing. Only the last exchange changes; everything
+before it stays. The pictures the message had stay, and a message with a picture may lose its words. If the chat was named
+from those first words, the name follows them (a name you chose yourself stays). Sending the same words again is only
+another answer and does not mark the message. While the box is open, the message box, the next-step buttons and Regenerate
+say so and do nothing, and the words you typed in the box are kept until you send or cancel them, even when you visit another
+chat meanwhile or the send is refused.
+
+![Your last message open to change: its words in a box, Cancel and Send again under it, the old answer still below](docs/edit.jpg)
+
+**Copy this chat** puts the title and every message on the clipboard as plain text, the person's words and the bot's (a teammate's
+answer carries the teammate's name, a picture is written as `[Picture: name]`, a stopped reply ends with `[Stopped]`). The hello
+a new bot writes and the hidden rounds of a timed run are left out.
+
 ## The Console agent
 
 A bot can answer through an agent you made on the Claude Console, instead of its usual model. It is off
@@ -1033,10 +1076,10 @@ node tests/ui_probe.js
 
 The first builds Aether, then runs the C++ tests, the Node tests and the API tests. It also builds a second
 copy numbered 99.0.0 (`build-new\`), which the update tests install over a copy of the first one. To run
-only the Node tests, use this command (all twenty-one files):
+only the Node tests, use this command (all twenty-two files):
 
 ```powershell
-node --test tests/test_markdown.js tests/test_icons.js tests/test_page.js tests/test_work.js tests/test_sounds.js tests/test_orb.js tests/test_effects.js tests/test_teams.js tests/test_research.js tests/test_voice.js tests/test_companions.js tests/test_memory.js tests/test_agent.js tests/test_demos.js tests/test_share.js tests/test_skills.js tests/test_routines.js tests/test_prompts.js tests/test_jobs.js tests/test_prefs.js tests/test_design.js
+node --test tests/test_markdown.js tests/test_icons.js tests/test_page.js tests/test_work.js tests/test_sounds.js tests/test_orb.js tests/test_effects.js tests/test_teams.js tests/test_research.js tests/test_voice.js tests/test_companions.js tests/test_memory.js tests/test_agent.js tests/test_demos.js tests/test_share.js tests/test_skills.js tests/test_routines.js tests/test_prompts.js tests/test_jobs.js tests/test_prefs.js tests/test_palette.js tests/test_design.js
 ```
 
 The second command drives the real window off-screen against the stand-ins, checks every screen and state
@@ -1108,7 +1151,7 @@ the scales above keep their steps, and that each of those rules can catch a bad 
 | Folder | What is in it |
 |:--|:--|
 | `src/` | The app: window, local server, Claude and Ollama clients, to-do lists, next-step buttons, bot starter buttons and bot notes, the roles and their default instructions and the autonomy levels (`prompts`), the screen's saved choices (`prefs`), the work timer (`work`), bot tools (`tools`), notices and reminders (`notify`, `reminders`), the Console agent (`console`), teams (`team`), updater, storage |
-| `web/` | The screen: `index.html`, `styles.css` and `effects.css` (the look and the rail motions), `app.js` (the screen's logic), `teams.js` and `teams.css` (the team list and editor), `work.js` (the timer slider and ETA), `research.js` (the Think and Search switches and the checks on what they show), `voice.js` (what Read aloud says, how it is cut up, the saved voice settings), `companions.js` (the twelve companions, how a free name is chosen, how starter lines are checked), `memory.js` (the rules and the sentences for a bot's notes, and the bodies of the changes), `skills.js` (the rules for saved skills: names, steps, and the limits on a bot and a chat), `routines.js` (the rules for routines: names, prompts, times, the limit of 20, and the words for when each one runs next), `prompts.js` (the page's side of a bot's instructions: what the box holds, what is saved, the words above the box and the size count), `jobs.js` (how a to-do list stands, the words for tasks waiting on you, and what Save sends), `prefs.js` (the screen's side of its saved choices: what it keeps for itself, what it sends to Aether and when), `sounds.js` (the sounds), `orb.js` (the orb), `effects.js` (the rail motions), `icons.js` (the 15 bot faces) and `lib.js` (Markdown and helpers), built into the exe |
+| `web/` | The screen: `index.html`, `styles.css` and `effects.css` (the look and the rail motions), `app.js` (the screen's logic), `teams.js` and `teams.css` (the team list and editor), `work.js` (the timer slider and ETA), `research.js` (the Think and Search switches and the checks on what they show), `voice.js` (what Read aloud says, how it is cut up, the saved voice settings), `companions.js` (the twelve companions, how a free name is chosen, how starter lines are checked), `memory.js` (the rules and the sentences for a bot's notes, and the bodies of the changes), `skills.js` (the rules for saved skills: names, steps, and the limits on a bot and a chat), `routines.js` (the rules for routines: names, prompts, times, the limit of 20, and the words for when each one runs next), `prompts.js` (the page's side of a bot's instructions: what the box holds, what is saved, the words above the box and the size count), `jobs.js` (how a to-do list stands, the words for tasks waiting on you, and what Save sends), `prefs.js` (the screen's side of its saved choices: what it keeps for itself, what it sends to Aether and when), `palette.js` (what the Ctrl+K search matches and in what order, the shortcut list, what a copied chat looks like and which message can be edited), `sounds.js` (the sounds), `orb.js` (the orb), `effects.js` (the rail motions), `icons.js` (the 15 bot faces) and `lib.js` (Markdown and helpers), built into the exe |
 | `presets/` | Lightning's instructions, which a bot builds on when its **Build on Lightning** switch is on |
 | `res/`, `tools/` | The app icon (`aether.ico`, drawn by `tools/make_icon.py` from the numbers in `tools/logo_svg.py`) and Windows resources |
 | `third_party/` | Microsoft's WebView2 loader and its licence |

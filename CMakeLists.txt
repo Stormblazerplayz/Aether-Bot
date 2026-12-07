@@ -62,6 +62,7 @@ set(AETHER_EMBEDDED
   ${CMAKE_CURRENT_SOURCE_DIR}/web/prompts.js
   ${CMAKE_CURRENT_SOURCE_DIR}/web/jobs.js
   ${CMAKE_CURRENT_SOURCE_DIR}/web/prefs.js
+  ${CMAKE_CURRENT_SOURCE_DIR}/web/palette.js
   ${CMAKE_CURRENT_SOURCE_DIR}/presets/lightning.txt
   ${CMAKE_CURRENT_SOURCE_DIR}/third_party/WebView2Loader.dll
   ${CMAKE_CURRENT_SOURCE_DIR}/res/aether.ico

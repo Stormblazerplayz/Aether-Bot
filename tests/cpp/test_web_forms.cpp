@@ -657,6 +657,35 @@ void check_sending_a_form() {
     CHECK(contains(r.text, "\nYou sent form 1 as the page has it.\n") && shop.session.submits() == 2);
 }
 
+// A form that sends with GET replaces the query its address had, as a browser does: the old one is not kept in front of the
+// new one, and a form that sends no field goes to the address with no query at all.
+void check_form_replaces_the_query() {
+    FormSite site;
+    site.html("https://example.com/f",
+              "<title>Find</title>"
+              "<form action='/find?lang=en&page=2'><input name=q></form>"
+              "<form action='/pick?lang=en'><input type=checkbox name=c></form>"
+              "<form action='/plain'><input name=q></form>");
+    site.html("https://example.com/find?q=a+b", "<p>Found</p>");
+    site.html("https://example.com/pick", "<p>Picked</p>");
+    site.html("https://example.com/plain?q=x", "<p>Plain</p>");
+    WebSession session;
+    session.allow("https://example.com/f", true);
+    WebRead r = session.read("https://example.com/f", 0, 1, site.fn(), nullptr);
+    CHECK(r.ok && session.numbered_forms() == 3);
+    r = session.submit("1", "q: a b", 1, site.fn(), nullptr);
+    CHECK(r.ok);
+    same("the query the form had is gone", site.asked.back(), "https://example.com/find?q=a+b");
+    CHECK(r.address == "https://example.com/find?q=a+b" && !contains(r.address, "lang"));
+    r = session.submit("2", "", 1, site.fn(), nullptr);  // the tick box is off: nothing is sent
+    CHECK(r.ok);
+    same("no field, no query", site.asked.back(), "https://example.com/pick");
+    CHECK(r.address == "https://example.com/pick");
+    r = session.submit("3", "q: x", 1, site.fn(), nullptr);  // an address that had no query only gets the new one
+    CHECK(r.ok);
+    same("a new query", site.asked.back(), "https://example.com/plain?q=x");
+}
+
 // Stop reaches a form's own fetch: the flag the session was given goes on to the fetch of the page and of the form's answer, and a
 // form that is sent after Stop was pressed ends there, with the fetch's own words, and is kept as nothing that was read.
 void check_form_cancel() {
@@ -1216,6 +1245,7 @@ void test_web_forms() {
     check_form_listing();
     check_field_lines();
     check_sending_a_form();
+    check_form_replaces_the_query();
     check_form_cancel();
     check_how_a_value_is_written();
     check_what_may_not_be_written();

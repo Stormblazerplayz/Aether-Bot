@@ -16,7 +16,7 @@ const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // The files the page is made of. Each one is embedded in the app and listed in the build files.
 const WEB_FILES = [
   'index.html', 'styles.css', 'effects.css', 'teams.css', 'lib.js', 'icons.js',
-  'sounds.js', 'orb.js', 'work.js', 'effects.js', 'teams.js', 'research.js', 'voice.js', 'companions.js', 'memory.js', 'agent.js', 'demos.js', 'share.js', 'skills.js', 'routines.js', 'prompts.js', 'jobs.js', 'prefs.js', 'app.js',
+  'sounds.js', 'orb.js', 'work.js', 'effects.js', 'teams.js', 'research.js', 'voice.js', 'companions.js', 'memory.js', 'agent.js', 'demos.js', 'share.js', 'skills.js', 'routines.js', 'prompts.js', 'jobs.js', 'prefs.js', 'palette.js', 'app.js',
 ];
 
 // The markup contract. Each id appears once in web/index.html, and web/app.js reads it.
@@ -46,7 +46,7 @@ const TEAM_IDS = [
 const TEAM_LABEL_ONLY_IDS = ['team-group', 'team-group-title', 'team-mates-title'];
 
 // The scripts at the end of the body, in the order they must load.
-const SCRIPT_ORDER = ['lib', 'icons', 'sounds', 'orb', 'work', 'effects', 'teams', 'research', 'voice', 'companions', 'memory', 'agent', 'demos', 'share', 'skills', 'routines', 'prompts', 'jobs', 'prefs', 'app']
+const SCRIPT_ORDER = ['lib', 'icons', 'sounds', 'orb', 'work', 'effects', 'teams', 'research', 'voice', 'companions', 'memory', 'agent', 'demos', 'share', 'skills', 'routines', 'prompts', 'jobs', 'prefs', 'palette', 'app']
   .map((name) => `/static/${name}.js`);
 
 // Words no web file may contain. TODO and FIXME count only as whole words, so MAX_TODOS is allowed.
@@ -418,6 +418,86 @@ test('team ids: each appears exactly once in web/index.html, and web/app.js read
     .filter((id) => !TEAM_LABEL_ONLY_IDS.includes(id))
     .filter((id) => !new RegExp(`['"\`]#?${id}['"\`]`).test(js));
   assert.ok(unread.length === 0, `web/app.js does not read these team ids: ${unread.join(', ')}`);
+});
+
+// The search box (Ctrl+K). Each id appears once in web/index.html, and the script reads each one except the two that only
+// a label reads (aria-labelledby).
+const PALETTE_IDS = [
+  'btn-palette', 'palette', 'palette-title', 'palette-find', 'palette-input', 'palette-list', 'palette-empty',
+  'palette-empty-title', 'palette-status', 'palette-keys', 'palette-back', 'palette-keys-title', 'palette-keylist',
+];
+const PALETTE_LABEL_ONLY_IDS = ['palette-title', 'palette-keys-title'];
+
+test('search box ids: each appears exactly once in web/index.html, and web/app.js reads the ones it needs', () => {
+  const html = read('web/index.html');
+  const js = read('web/app.js');
+  const wrong = PALETTE_IDS
+    .map((id) => [id, (html.match(new RegExp(`\\sid=["']${id}["']`, 'g')) || []).length])
+    .filter(([, count]) => count !== 1)
+    .map(([id, count]) => `${id} (${count} times)`);
+  assert.ok(wrong.length === 0, `These search box ids must appear exactly once in web/index.html: ${wrong.join(', ')}`);
+  const unread = PALETTE_IDS
+    .filter((id) => !PALETTE_LABEL_ONLY_IDS.includes(id))
+    .filter((id) => !new RegExp(`['"\`]#?${id}['"\`]`).test(js));
+  assert.ok(unread.length === 0, `web/app.js does not read these search box ids: ${unread.join(', ')}`);
+  assert.ok(js.includes("'palette-row-'"), 'the script must give each row the id that aria-activedescendant names');
+  // The box is a dialog that starts hidden, and the field says what it does to a screen reader.
+  const tag = (id) => new RegExp(`<[a-z0-9]+\\b[^>]*\\sid="${id}"[^>]*>`).exec(html)[0];
+  assert.match(tag('palette'), /\bhidden\b/, 'the box must start hidden');
+  assert.match(tag('palette-input'), /role="combobox"/);
+  assert.match(tag('palette-input'), /aria-controls="palette-list"/);
+  assert.match(tag('palette-list'), /role="listbox"/);
+  assert.match(tag('palette-status'), /role="status"/);
+});
+
+// A row of the box does something. Every command web/palette.js can list is done by an entry of PALETTE_ACTIONS in the
+// script (or is a Settings page), and no entry is left over without a command.
+test('search box: every command that can be listed has an action in the script, and every action has a command', () => {
+  const P = require('../web/palette.js');
+  const js = read('web/app.js');
+  const block = /const PALETTE_ACTIONS = \{\n([\s\S]*?)\n  \};/.exec(js);
+  assert.ok(block, 'web/app.js must define PALETTE_ACTIONS');
+  const actions = [...block[1].matchAll(/^ {4}'([a-z-]+)': /gm)].map((x) => x[1]);
+  assert.ok(actions.length >= 8, `PALETTE_ACTIONS has ${actions.length} entries, expected at least 8`);
+  assert.equal(new Set(actions).size, actions.length, 'an action is named twice');
+  const ids = new Set();
+  for (const busy of [true, false]) {
+    for (const flag of [true, false]) {
+      for (const row of P.commands({ who: 'Ada', busy, canCopy: flag, canEdit: flag, canRegenerate: flag })) ids.add(row.id);
+    }
+  }
+  const plain = [...ids].filter((id) => !id.startsWith('settings:'));
+  assert.deepEqual(plain.sort(), actions.slice().sort(), 'the commands the box lists and the actions the script has must be the same');
+  for (const id of [...ids].filter((x) => x.startsWith('settings:'))) assert.ok(P.tabOf(id), `${id} must open a Settings tab`);
+  assert.ok(js.includes('PAL.tabOf('), 'the script must open the Settings tab of a settings row');
+  // The rows of bots, teams and chats are told apart by the same prefixes that web/palette.js puts on their ids.
+  const made = [P.botItems([{ id: 'a1', name: 'A' }])[0].id, P.teamItems([{ id: 'b2', name: 'B' }])[0].id,
+    P.chatItems([{ id: 'c3', title: 'C' }])[0].id];
+  assert.deepEqual(made, ['bot:a1', 'team:b2', 'chat:c3']);
+  for (const prefix of ['bot:', 'team:', 'chat:']) {
+    assert.ok(js.includes(`startsWith('${prefix}')`), `the script must read the ${prefix} rows`);
+  }
+});
+
+test('search box: the keys it lists are keys the page answers', () => {
+  const P = require('../web/palette.js');
+  const js = read('web/app.js');
+  const answered = {
+    K: /String\(event\.key\)\.toLowerCase\(\) !== 'k'/,
+    Enter: /event\.key === 'Enter'/,
+    Esc: /event\.key !== 'Escape'|event\.key === 'Escape'/,
+    '↑': /ArrowUp/,
+    '↓': /ArrowDown/,
+    '/': /slashKey|syncSlashMenu/,
+    Ctrl: /event\.ctrlKey \|\| event\.metaKey/,
+    Shift: /event\.shiftKey/,
+  };
+  for (const row of P.SHORTCUTS) {
+    for (const key of row.keys) {
+      assert.ok(answered[key], `no check is written for the key ${key}: add it to this test`);
+      assert.match(js, answered[key], `the page does not answer ${key}`);
+    }
+  }
 });
 
 test('companions and starters: the part for a new bot starts hidden, and the starters box names its hint and its problem line', () => {

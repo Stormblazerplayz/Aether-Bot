@@ -79,6 +79,9 @@
         <span class="txt sr">Update ready</span>
       </button>
       <div id="key-status" class="key-status" role="status"><span class="dot" aria-hidden="true"></span><span class="txt sr">Checking key</span></div>
+      <button id="btn-palette" class="icon-btn" type="button" aria-label="Search and commands" aria-haspopup="dialog" title="Search and commands (Ctrl+K)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
+      </button>
       <button id="btn-settings" class="icon-btn" type="button" aria-label="Settings" title="Settings">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
       </button>
@@ -729,6 +732,33 @@
     </div>
   </div>
 </div>
+<div id="palette" class="modal" hidden>
+  <div class="modal-card palette-card glass" role="dialog" aria-modal="true" aria-labelledby="palette-title">
+    <h2 id="palette-title" class="sr">Search and commands</h2>
+    <div id="palette-find" class="palette-pane">
+      <label class="search palette-search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
+        <input id="palette-input" type="text" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Search chats, bots and commands" aria-label="Search chats, bots and commands">
+      </label>
+      <ul id="palette-list" class="palette-list" role="listbox" aria-label="Results"></ul>
+      <div id="palette-empty" class="palette-empty" hidden>
+        <strong id="palette-empty-title"></strong>
+        <span>Try fewer letters, or the name of a chat, a bot, a team or a Settings page.</span>
+      </div>
+      <footer class="palette-foot">
+        <p id="palette-status" class="palette-status" role="status"></p>
+        <p class="palette-hints" aria-hidden="true"><kbd>↑</kbd><kbd>↓</kbd><span>move</span><kbd>Enter</kbd><span>open</span><kbd>Esc</kbd><span>close</span></p>
+      </footer>
+    </div>
+    <div id="palette-keys" class="palette-pane" hidden>
+      <header class="palette-keys-head">
+        <button id="palette-back" class="btn ghost small" type="button">Back</button>
+        <h3 id="palette-keys-title">Keyboard shortcuts</h3>
+      </header>
+      <ul id="palette-keylist" class="palette-keylist" aria-labelledby="palette-keys-title"></ul>
+    </div>
+  </div>
+</div>
 <div id="confirm" class="modal" hidden>
   <div class="modal-card small glass" role="alertdialog" aria-modal="true" aria-labelledby="confirm-text">
     <p id="confirm-text"></p>
@@ -771,6 +801,7 @@
 <script src="/static/prompts.js"></script>
 <script src="/static/jobs.js"></script>
 <script src="/static/prefs.js"></script>
+<script src="/static/palette.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

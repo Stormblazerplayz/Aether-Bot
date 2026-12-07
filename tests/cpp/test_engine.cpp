@@ -840,6 +840,224 @@ static void check_regenerate(Store& store) {
     CHECK(store.get_chat(chat).at("todos").size() == 0);
 }
 
+// The words and the pictures of the person's last message, as the request sends them to the model.
+static std::string last_words_of(const Turn& turn) {
+    const Json& messages = turn.request.at("messages");
+    std::string words;
+    if (messages.size() == 0) return words;
+    for (const Json& block : messages.items().back().at("content").items()) {
+        if (block.get_str("type") == "text") words += block.get_str("text");
+    }
+    return words;
+}
+
+static size_t pictures_of(const Turn& turn) {
+    const Json& messages = turn.request.at("messages");
+    size_t count = 0;
+    if (messages.size() == 0) return count;
+    for (const Json& block : messages.items().back().at("content").items()) {
+        if (block.get_str("type") == "image") ++count;
+    }
+    return count;
+}
+
+// Edit puts new words in the person's last message and answers it again. It takes the replies to the old words back as
+// Regenerate does (and the to-do list they made), keeps the pictures, and renames the chat when the old words had named
+// it. A refused edit changes nothing, not even the file.
+static void check_edit(Store& store) {
+    const std::string bot = make_bot(store);
+    ActiveStreams active;
+    int64_t clock = 1000;
+    Notifier notifier;
+    const TurnOptions options = options_for(clock, notifier);
+    const std::string picture = store.save_upload("abc", "png");
+
+    // A chat with an answer that made a to-do list
+    const std::string chat = make_chat(store, bot);
+    Script first;
+    first.replies = {"Here is the plan.\n<todos>\n- [ ] Draw the board\n</todos>\n"};
+    const Streamer first_stream = scripted(first);
+    const Turn turn = start_turn(store, active, kWithKey, kLocalReady, "", chat,
+                                 body_of("{\"text\": \"Plan the board\"}"), options);
+    run_collect(store, active, first_stream, turn, options);
+    CHECK(store.get_chat(chat).get_str("title") == "Plan the board");
+    CHECK(store.get_chat(chat).at("todos").size() == 1);
+    CHECK(messages_of(store, chat).size() == 2);
+
+    // Every refusal says why, and the saved chat is exactly as it was
+    const std::string saved = store.get_chat(chat).dump();
+    const auto refused = [&](const std::string& body, int status, const std::string& message) {
+        const Refusal got = refusal_of(store, active, kWithKey, kLocalReady, chat, body_of(body), options);
+        CHECK(got.status == status);
+        CHECK(got.message == message);
+        CHECK(store.get_chat(chat).dump() == saved);
+        CHECK(!active.contains(chat));
+    };
+    refused("{\"edit\": \"yes\", \"text\": \"x\"}", 400, "Edit must be true or false.");
+    refused("{\"edit\": 1, \"text\": \"x\"}", 400, "Edit must be true or false.");
+    refused("{\"edit\": true, \"regenerate\": true, \"text\": \"x\"}", 400,
+            "Edit and regenerate cannot be used together.");
+    refused("{\"edit\": true, \"text\": \"x\", \"attachments\": [{\"id\": \"" + picture + "\", \"name\": \"a.png\"}]}",
+            400, "An edit changes the words only. The pictures stay.");
+    refused("{\"edit\": true}", 400, "Type a message or attach an image.");
+    refused("{\"edit\": true, \"text\": \"   \"}", 400, "Type a message or attach an image.");
+    refused("{\"edit\": true, \"intro\": true}", 400, "An introduction takes no message.");
+    // The edit flag off is an ordinary message, and a message with the edit flag off needs words as ever
+    refused("{\"edit\": false}", 400, "Type a message or attach an image.");
+
+    // A good edit: the words are replaced, the answer and the list it made are gone, the model is sent the new words
+    const Turn again = start_turn(store, active, kWithKey, kLocalReady, "", chat,
+                                  body_of("{\"edit\": true, \"text\": \"  Plan the whole garden  \"}"), options);
+    CHECK(again.todos.empty());
+    CHECK(store.get_chat(chat).at("todos").size() == 0);
+    CHECK(again.request.at("messages").size() == 1);
+    CHECK(last_words_of(again) == "Plan the whole garden");
+    CHECK(again.request.dump().find("Plan the board") == std::string::npos);
+    CHECK(again.request.dump().find("Here is the plan") == std::string::npos);
+    std::vector<Json> now = messages_of(store, chat);
+    CHECK(now.size() == 1);
+    if (now.size() == 1) {
+        CHECK(now[0].get_str("role") == "user");
+        CHECK(now[0].get_str("text") == "Plan the whole garden");
+        CHECK(now[0].at("edited").boolean());
+    }
+    CHECK(store.get_chat(chat).get_str("title") == "Plan the whole garden");
+    Script second;
+    second.replies = {"A garden plan."};
+    const Streamer second_stream = scripted(second);
+    const std::vector<Json> events = run_collect(store, active, second_stream, again, options);
+    CHECK(of_kind(events, "done").size() == 1);
+    now = messages_of(store, chat);
+    CHECK(now.size() == 2);
+    if (now.size() == 2) {
+        CHECK(now[0].at("edited").boolean());
+        CHECK(now[1].get_str("role") == "assistant");
+        CHECK(now[1].get_str("text") == "A garden plan.");
+    }
+
+    // The same words again only ask for another answer: no "edited" mark, and the answer is taken back
+    const std::string same_chat = make_chat(store, bot);
+    Script plain;
+    plain.replies = {"Hi."};
+    const Streamer plain_stream = scripted(plain);
+    run_collect(store, active, plain_stream,
+                start_turn(store, active, kWithKey, kLocalReady, "", same_chat, body_of("{\"text\": \"Hello there\"}"), options),
+                options);
+    const Turn same = start_turn(store, active, kWithKey, kLocalReady, "", same_chat,
+                                 body_of("{\"edit\": true, \"text\": \"Hello there\"}"), options);
+    now = messages_of(store, same_chat);
+    CHECK(now.size() == 1);
+    if (now.size() == 1) CHECK(now[0].find("edited") == nullptr);
+    CHECK(last_words_of(same) == "Hello there");
+    run_collect(store, active, plain_stream, same, options);
+
+    // Only the last message is changed, and the name the first one gave the chat stays
+    const std::string long_chat = make_chat(store, bot);
+    for (const char* words : {"First question", "Second question"}) {
+        const Turn sent = start_turn(store, active, kWithKey, kLocalReady, "", long_chat,
+                                     body_of(std::string("{\"text\": \"") + words + "\"}"), options);
+        run_collect(store, active, plain_stream, sent, options);
+    }
+    CHECK(messages_of(store, long_chat).size() == 4);
+    const Turn later = start_turn(store, active, kWithKey, kLocalReady, "", long_chat,
+                                  body_of("{\"edit\": true, \"text\": \"A better second question\"}"), options);
+    now = messages_of(store, long_chat);
+    CHECK(now.size() == 3);
+    if (now.size() == 3) {
+        CHECK(now[0].get_str("text") == "First question" && now[0].find("edited") == nullptr);
+        CHECK(now[1].get_str("role") == "assistant");
+        CHECK(now[2].get_str("text") == "A better second question" && now[2].at("edited").boolean());
+    }
+    CHECK(store.get_chat(long_chat).get_str("title") == "First question");
+    CHECK(later.request.at("messages").size() == 3);
+    CHECK(last_words_of(later) == "A better second question");
+    run_collect(store, active, plain_stream, later, options);
+
+    // A name the person chose is theirs: the new words do not replace it
+    const std::string named_chat = make_chat(store, bot);
+    run_collect(store, active, plain_stream,
+                start_turn(store, active, kWithKey, kLocalReady, "", named_chat, body_of("{\"text\": \"Old words\"}"), options),
+                options);
+    store.mutate_chat(named_chat, [](Json& c) { c.set("title", "My own name"); });
+    start_only(store, active, kWithKey, kLocalReady, named_chat, body_of("{\"edit\": true, \"text\": \"New words\"}"),
+               options);
+    CHECK(store.get_chat(named_chat).get_str("title") == "My own name");
+    CHECK(messages_of(store, named_chat).size() == 1);
+
+    // A first message that gave no name (only marks) gives one now
+    const std::string marks_chat = make_chat(store, bot);
+    run_collect(store, active, plain_stream,
+                start_turn(store, active, kWithKey, kLocalReady, "", marks_chat, body_of("{\"text\": \"---\"}"), options),
+                options);
+    CHECK(store.get_chat(marks_chat).get_str("title") == kNewChatTitle);
+    start_only(store, active, kWithKey, kLocalReady, marks_chat, body_of("{\"edit\": true, \"text\": \"Real words\"}"),
+               options);
+    CHECK(store.get_chat(marks_chat).get_str("title") == "Real words");
+
+    // The pictures of the message stay: the words change, and the model still sees them
+    const std::string picture_chat = make_chat(store, bot);
+    const std::string with_picture =
+        "{\"text\": \"What is this?\", \"attachments\": [{\"id\": \"" + picture + "\", \"name\": \"cat.png\"}]}";
+    const Turn sent_picture =
+        start_turn(store, active, kWithKey, kLocalReady, "", picture_chat, body_of(with_picture), options);
+    CHECK(pictures_of(sent_picture) == 1);
+    run_collect(store, active, plain_stream, sent_picture, options);
+    const Turn picture_edit = start_turn(store, active, kWithKey, kLocalReady, "", picture_chat,
+                                         body_of("{\"edit\": true, \"text\": \"What animal is this?\"}"), options);
+    CHECK(pictures_of(picture_edit) == 1);
+    CHECK(last_words_of(picture_edit) == "What animal is this?");
+    now = messages_of(store, picture_chat);
+    CHECK(now.size() == 1);
+    if (now.size() == 1) {
+        CHECK(now[0].at("attachments").size() == 1);
+        CHECK(now[0].at("attachments").size() == 1 && now[0].at("attachments").items()[0].get_str("id") == picture);
+        CHECK(now[0].at("attachments").size() == 1 && now[0].at("attachments").items()[0].get_str("name") == "cat.png");
+    }
+    CHECK(store.get_chat(picture_chat).get_str("title") == "What animal is this?");
+    run_collect(store, active, plain_stream, picture_edit, options);
+    // A message with a picture may lose its words, and the chat is then named by the picture
+    const Turn no_words = start_turn(store, active, kWithKey, kLocalReady, "", picture_chat,
+                                     body_of("{\"edit\": true}"), options);
+    CHECK(last_words_of(no_words).empty());
+    CHECK(pictures_of(no_words) == 1);
+    now = messages_of(store, picture_chat);
+    CHECK(now.size() == 1);
+    if (now.size() == 1) CHECK(now[0].get_str("text").empty());
+    CHECK(store.get_chat(picture_chat).get_str("title") == "Image: cat.png");
+    run_collect(store, active, plain_stream, no_words, options);
+
+    // Nothing to edit: an empty chat, and a chat whose only message is the hidden hello of a bot
+    const std::string empty_chat = make_chat(store, bot);
+    const Refusal none =
+        refusal_of(store, active, kWithKey, kLocalReady, empty_chat, body_of("{\"edit\": true, \"text\": \"x\"}"), options);
+    CHECK(none.status == 400);
+    CHECK(none.message == "There is no message to edit.");
+    const std::string hello_chat = make_chat(store, bot);
+    run_collect(store, active, plain_stream,
+                start_turn(store, active, kWithKey, kLocalReady, "", hello_chat, body_of("{\"intro\": true}"), options),
+                options);
+    const std::string hello_saved = store.get_chat(hello_chat).dump();
+    const Refusal hello =
+        refusal_of(store, active, kWithKey, kLocalReady, hello_chat, body_of("{\"edit\": true, \"text\": \"x\"}"), options);
+    CHECK(hello.status == 400);
+    CHECK(hello.message == "There is no message to edit.");
+    CHECK(store.get_chat(hello_chat).dump() == hello_saved);
+    CHECK(messages_of(store, hello_chat).size() == 2);
+
+    // A reply still running is not cut short by an edit
+    const std::string busy_chat = make_chat(store, bot);
+    const Turn running = start_turn(store, active, kWithKey, kLocalReady, "", busy_chat,
+                                    body_of("{\"text\": \"One\"}"), options);
+    const Refusal busy =
+        refusal_of(store, active, kWithKey, kLocalReady, busy_chat, body_of("{\"edit\": true, \"text\": \"Two\"}"), options);
+    CHECK(busy.status == 409);
+    CHECK(busy.message == "Claude is still answering this chat.");
+    CHECK(active.contains(busy_chat));
+    CHECK(messages_of(store, busy_chat).size() == 1 && messages_of(store, busy_chat)[0].get_str("text") == "One");
+    run_collect(store, active, plain_stream, running, options);
+    CHECK(messages_of(store, busy_chat).size() == 2);
+}
+
 // Writes its words, then waits as a model does until the turn lets it go (Stop). It never finishes on its own, so the
 // turn always sees the Stop before the reply ends. The wait is bounded, so a broken test fails instead of hanging.
 static Streamer writes_then_waits(const std::string& words) {
@@ -1986,6 +2204,7 @@ void test_engine() {
         check_timed_runs(store);
         check_stop(store);
         check_regenerate(store);
+        check_edit(store);
         check_next_choice(store);
         check_think(store);
         check_search(store);

@@ -378,6 +378,7 @@ void App::handle(const HttpRequest& req, HttpResponse& res) {
                 else if (name == "prompts.js") res.send(200, kScript, assets_.prompts_js);
                 else if (name == "jobs.js") res.send(200, kScript, assets_.jobs_js);
                 else if (name == "prefs.js") res.send(200, kScript, assets_.prefs_js);
+                else if (name == "palette.js") res.send(200, kScript, assets_.palette_js);
                 else not_found(res);
             } else if (path.rfind("/api/", 0) == 0) {
                 if (!allowed(req, res, true)) return;

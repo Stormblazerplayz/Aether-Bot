@@ -60,6 +60,7 @@ struct Assets {
     std::string prompts_js;     // a bot's words in the editor: the size meter, the default, and what Save sends
     std::string jobs_js;        // a bot's job on the page: how the to-do list stands, and tasks waiting on the person
     std::string prefs_js;       // the page's side of its saved choices: kept here in the engine, so they outlast a restart
+    std::string palette_js;     // the Ctrl+K search box: what a search finds and in what order, copy a chat, edit a message
 };
 
 class App {

@@ -28,6 +28,7 @@ IDR_ROUTINESJS RCDATA "../web/routines.js"
 IDR_PROMPTSJS  RCDATA "../web/prompts.js"
 IDR_JOBSJS     RCDATA "../web/jobs.js"
 IDR_PREFSJS    RCDATA "../web/prefs.js"
+IDR_PALETTEJS  RCDATA "../web/palette.js"
 IDR_LIGHTNING  RCDATA "../presets/lightning.txt"
 IDR_LOADER     RCDATA "../third_party/WebView2Loader.dll"
 

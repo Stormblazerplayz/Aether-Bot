@@ -174,7 +174,8 @@ bool take_back(const Json& message) {
 
 // Regenerate takes back the replies at the end of the chat, and the hidden rounds between them, down to the message
 // they answered. The to-do list goes back to what it was before that run, unless the person has changed it since.
-void take_back_replies(Json& chat) {
+// `none` is what the person is told when the chat has no message of theirs to answer.
+void take_back_replies(Json& chat, const char* none) {
     std::optional<Json> before;  // the list before the earliest reply taken back
     std::optional<Json> after;   // the list after the latest reply taken back
     std::vector<std::string> tasks;  // the tasks whose answers are taken back (a team chat's)
@@ -193,13 +194,47 @@ void take_back_replies(Json& chat) {
     }
     const Json* messages = chat.find("messages");
     if (!messages || messages->items().empty() || messages->items().back().get_str("role") != "user") {
-        throw TurnError{400, "There is no message to answer again.", "bad_request"};
+        throw TurnError{400, none, "bad_request"};
     }
     if (before && after &&
         todos_to_json(todos_from_json(chat.at("todos"))).dump() == todos_to_json(todos_from_json(*after)).dump()) {
         chat.set("todos", todos_to_json(todos_from_json(*before)));
     }
     remove_tasks(chat, tasks);  // the files the teammates wrote stay in the folder
+}
+
+// The name a first message gives its chat: its first line, or the name of its picture when it has no words.
+std::string name_from(const std::string& text, const Json& attachments) {
+    if (!text.empty()) return title_from(text);
+    if (attachments.size() > 0) return "Image: " + attachments.items()[0].get_str("name");
+    return kNewChatTitle;
+}
+
+// Edit puts new words in the person's last message, after take_back_replies took the answers to it back. The pictures
+// the message has stay, and so does its place in the chat. The chat's name follows when the old words made it.
+void edit_last_message(Json& chat, const std::string& text) {
+    Json* list = chat.find("messages");
+    if (!list || list->items().empty()) throw TurnError{400, "There is no message to edit.", "bad_request"};
+    Json& last = list->items().back();
+    if (last.get_str("role") != "user" || last.at("hidden").boolean()) {
+        throw TurnError{400, "There is no message to edit.", "bad_request"};  // the hello of a new bot is not theirs
+    }
+    const Json attachments = last.at("attachments");
+    if (text.empty() && attachments.size() == 0) throw TurnError{400, "Type a message or attach an image.", "bad_request"};
+    bool first = true;  // no message of the person's comes before it
+    for (size_t i = 0; i + 1 < list->items().size(); ++i) {
+        const Json& earlier = list->items()[i];
+        if (earlier.get_str("role") == "user" && !earlier.at("hidden").boolean()) first = false;
+    }
+    const std::string before = last.get_str("text");
+    last.set("text", text);
+    if (text != before) last.set("edited", true);  // the same words again only ask for another answer
+    if (first) {
+        const std::string title = chat.get_str("title");
+        if (title == name_from(before, attachments) || title == kNewChatTitle) {
+            chat.set("title", name_from(text, attachments));
+        }
+    }
 }
 
 // What the person asked for, for the reminder each continuation message carries. Empty when there is none.
@@ -647,6 +682,11 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
     const std::string text = text_value ? trim(text_value->str()) : std::string();
     if (utf8_count(text) > config::kMaxTextChars) throw TurnError{413, "That message is too long.", "too_large"};
     const bool regenerate = body.at("regenerate").truthy();
+    // Edit puts new words in the last message of the person's and answers it again: it is Regenerate with other words.
+    const Json& want_edit = body.at("edit");
+    if (!want_edit.is_null() && !want_edit.is_bool()) throw TurnError{400, "Edit must be true or false.", "bad_request"};
+    const bool edit = want_edit.boolean();
+    if (edit && regenerate) throw TurnError{400, "Edit and regenerate cannot be used together.", "bad_request"};
     const bool intro = body.at("intro").boolean();
     // Think and Search are switches on the page. They are checked as they are written; a model on this PC and a Console
     // agent ignore them, as they have no such options.
@@ -683,10 +723,14 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
             attachments.push(std::move(att));
         }
     }
-    if (intro && (regenerate || !text.empty() || attachments.size() > 0)) {
+    if (intro && (regenerate || edit || !text.empty() || attachments.size() > 0)) {
         throw TurnError{400, "An introduction takes no message.", "bad_request"};
     }
-    if (!intro && !regenerate && text.empty() && attachments.size() == 0) {
+    if (edit && attachments.size() > 0) {
+        throw TurnError{400, "An edit changes the words only. The pictures stay.", "bad_request"};
+    }
+    // An edit with no words is checked against the message it changes: a message with pictures may lose its words.
+    if (!intro && !regenerate && !edit && text.empty() && attachments.size() == 0) {
         throw TurnError{400, "Type a message or attach an image.", "bad_request"};
     }
 
@@ -778,8 +822,9 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
     const Json chat = store.mutate_chat(chat_id, [&](Json& c) {
         // A task left "working" by an earlier reply that ended without saving (the app closed) is over now.
         settle_tasks(c);
-        if (regenerate) {
-            take_back_replies(c);
+        if (regenerate || edit) {
+            take_back_replies(c, edit ? "There is no message to edit." : "There is no message to answer again.");
+            if (edit) edit_last_message(c, text);
             return;
         }
         if (intro && c.find("messages")->size() > 0) {
@@ -797,11 +842,7 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
             message.set("label", "Introduction");
         }
         c.find("messages")->push(std::move(message));
-        if (!intro && c.get_str("title") == kNewChatTitle) {
-            const std::string title =
-                !text.empty() ? title_from(text) : "Image: " + attachments.items()[0].get_str("name");
-            c.set("title", title);
-        }
+        if (!intro && c.get_str("title") == kNewChatTitle) c.set("title", name_from(text, attachments));
     });
 
     const TodoList todos = todos_from_json(chat.at("todos"));

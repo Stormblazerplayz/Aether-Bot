@@ -1240,6 +1240,9 @@ class ReplyTests(ServerCase):
             ({"text": "a", "attachments": "nope"}, 400, "bad_request"),
             ({"text": "a", "attachments": [{"id": "0" * 32}]}, 400, "bad_attachment"),
             ({"regenerate": True}, 400, "bad_request"),
+            ({"edit": True, "text": "x"}, 400, "bad_request"),
+            ({"edit": "yes", "text": "x"}, 400, "bad_request"),
+            ({"edit": True, "regenerate": True, "text": "x"}, 400, "bad_request"),
         ]:
             got, body = app.stream(chat, payload)
             self.assertEqual((got, body["code"]), (status, code), str(payload)[:60])
@@ -1333,6 +1336,149 @@ class ReplyTests(ServerCase):
         self.assertEqual([m["role"] for m in messages], ["user", "assistant"])
         self.assertEqual(messages[1]["id"], second[0]["assistantId"])
         self.assertEqual(fake.calls[before]["roles"], ["user"])
+
+    def test_edit_changes_the_last_message_and_answers_it_again(self):
+        app = self.app
+        chat = app.new_chat()
+        first = app.ask(chat, "old words here")
+        self.assertEqual(app.chat(chat)["title"], "old words here")
+        message_id = app.chat(chat)["messages"][0]["id"]
+        before = len(fake.calls)
+        second = app.ask(chat, "  new words there  ", edit=True)
+        self.assertEqual(second[-1]["t"], "done")
+        self.assertNotEqual(first[0]["assistantId"], second[0]["assistantId"])
+        saved = app.chat(chat)
+        self.assertEqual([m["role"] for m in saved["messages"]], ["user", "assistant"])
+        self.assertEqual(saved["messages"][0]["text"], "new words there")
+        self.assertEqual(saved["messages"][0]["id"], message_id)
+        self.assertIs(saved["messages"][0]["edited"], True)
+        self.assertEqual(saved["messages"][1]["id"], second[0]["assistantId"])
+        self.assertEqual(saved["messages"][1]["text"], "You said: new words there.")
+        self.assertEqual(saved["title"], "new words there")
+        self.assertEqual(len(fake.calls), before + 1)
+        call = fake.calls[before]
+        self.assertEqual(call["roles"], ["user"])
+        self.assertIn("new words there", call["textsAll"])
+        self.assertNotIn("old words here", call["textsAll"])
+
+    def test_edit_with_the_same_words_is_only_another_answer(self):
+        app = self.app
+        chat = app.new_chat()
+        app.ask(chat, "same words")
+        again = app.ask(chat, "same words", edit=True)
+        self.assertEqual(again[-1]["t"], "done")
+        saved = app.chat(chat)
+        self.assertEqual([m["role"] for m in saved["messages"]], ["user", "assistant"])
+        self.assertNotIn("edited", saved["messages"][0])
+        # Once the words changed the message stays marked, even when the same words are sent again.
+        app.ask(chat, "other words", edit=True)
+        app.ask(chat, "other words", edit=True)
+        saved = app.chat(chat)
+        self.assertEqual(saved["messages"][0]["text"], "other words")
+        self.assertIs(saved["messages"][0]["edited"], True)
+        self.assertEqual(len(saved["messages"]), 2)
+
+    def test_edit_changes_only_the_last_exchange(self):
+        app = self.app
+        chat = app.new_chat()
+        app.ask(chat, "first question")
+        app.ask(chat, "second question")
+        before = len(fake.calls)
+        app.ask(chat, "a better second question", edit=True)
+        saved = app.chat(chat)
+        self.assertEqual(
+            [(m["role"], m["text"]) for m in saved["messages"]],
+            [("user", "first question"), ("assistant", "You said: first question."),
+             ("user", "a better second question"), ("assistant", "You said: a better second question.")])
+        self.assertNotIn("edited", saved["messages"][0])
+        self.assertIs(saved["messages"][2]["edited"], True)
+        self.assertEqual(saved["title"], "first question")  # only the first message names the chat
+        call = fake.calls[before]
+        self.assertEqual(call["roles"], ["user", "assistant", "user"])
+        self.assertIn("You said: first question.", call["textsAll"])
+        self.assertNotIn("You said: second question.", call["textsAll"])
+
+    def test_edit_leaves_a_name_the_person_chose(self):
+        app = self.app
+        chat = app.new_chat()
+        app.ask(chat, "old words here")
+        self.assertEqual(app.post("/api/chats/%s/update" % chat, {"title": "My own name"})[0], 200)
+        app.ask(chat, "new words there", edit=True)
+        self.assertEqual(app.chat(chat)["title"], "My own name")
+
+    def test_edit_keeps_the_pictures_and_may_drop_the_words(self):
+        app = self.app
+        chat = app.new_chat()
+        up = app.upload(PNG)[1]
+        pictures = [{"id": up["id"], "name": "shot.png", "mediaType": "image/png"}]
+        app.ask(chat, "look at this", attachments=[{"id": up["id"], "name": "shot.png"}])
+        before = len(fake.calls)
+        app.ask(chat, "look closer", edit=True)
+        call = fake.calls[before]
+        self.assertEqual((call["images"], call["imageTypes"]), (1, ["image/png"]))
+        saved = app.chat(chat)
+        self.assertEqual(saved["messages"][0]["text"], "look closer")
+        self.assertEqual(saved["messages"][0]["attachments"], pictures)
+        self.assertEqual(saved["title"], "look closer")
+        # A message with a picture may lose its words: the name of the chat goes back to the picture's.
+        before = len(fake.calls)
+        app.ask(chat, "", edit=True)
+        self.assertEqual(fake.calls[before]["images"], 1)
+        saved = app.chat(chat)
+        self.assertEqual(saved["messages"][0]["text"], "")
+        self.assertEqual(saved["messages"][0]["attachments"], pictures)
+        self.assertEqual(saved["title"], "Image: shot.png")
+        self.assertEqual(app.request("GET", "/api/uploads/" + up["id"])[0], 200)
+
+    def test_edit_refusals_change_nothing(self):
+        app = self.app
+        chat = app.new_chat()
+        up = app.upload(PNG)[1]
+        app.ask(chat, "keep these words")
+        before = app.chat(chat)
+        for payload, status, code, why in [
+            ({"text": "x", "edit": "yes"}, 400, "bad_request", "Edit must be true or false."),
+            ({"text": "x", "edit": 1}, 400, "bad_request", "Edit must be true or false."),
+            ({"text": "x", "edit": True, "regenerate": True}, 400, "bad_request",
+             "Edit and regenerate cannot be used together."),
+            ({"text": "x", "edit": True, "attachments": [{"id": up["id"], "name": "shot.png"}]}, 400, "bad_request",
+             "An edit changes the words only. The pictures stay."),
+            ({"text": "", "edit": True}, 400, "bad_request", "Type a message or attach an image."),
+            ({"text": "   ", "edit": True}, 400, "bad_request", "Type a message or attach an image."),
+            ({"text": "x" * 60001, "edit": True}, 413, "too_large", "That message is too long."),
+            ({"edit": True, "intro": True}, 400, "bad_request", "An introduction takes no message."),
+        ]:
+            got, body = app.stream(chat, payload)
+            self.assertEqual((got, body["code"], body["error"]), (status, code, why), str(payload)[:60])
+        self.assertEqual(app.chat(chat), before)
+        # A chat with no message of the person's has nothing to edit.
+        empty = app.new_chat()
+        got, body = app.stream(empty, {"text": "x", "edit": True})
+        self.assertEqual((got, body["code"], body["error"]), (400, "bad_request", "There is no message to edit."))
+        self.assertEqual(app.chat(empty)["messages"], [])
+        # A refused edit leaves the chat free: the next message goes through.
+        self.assertEqual(app.ask(chat, "still usable")[-1]["t"], "done")
+        self.assertEqual(app.ask(empty, "me too")[-1]["t"], "done")
+
+    def test_edit_waits_for_a_busy_chat(self):
+        app = self.app
+        chat = app.new_chat()
+        app.ask(chat, "before the long one")
+        fake.rearm()
+        conn, res = app.open_stream(chat, {"text": "[hold] busy"})
+        self.assertEqual(json.loads(res.readline())["t"], "start")
+        before = app.chat(chat)["messages"]
+        status, body = app.stream(chat, {"text": "changed my mind", "edit": True})
+        self.assertEqual((status, body["code"]), (409, "busy"))
+        self.assertEqual(app.chat(chat)["messages"][:len(before)], before)
+        fake.release()
+        res.read()
+        conn.close()
+        # The chat is free again, and the edit then changes the last message, which is the one that was held.
+        self.assertEqual(app.ask(chat, "changed my mind", edit=True)[-1]["t"], "done")
+        saved = app.chat(chat)
+        self.assertEqual([m["text"] for m in saved["messages"] if m["role"] == "user"],
+                         ["before the long one", "changed my mind"])
 
     def test_errors_are_explained_and_saved(self):
         app = self.app
@@ -3750,7 +3896,7 @@ class AssetTests(ServerCase):
 
     def test_each_script_and_style_is_served_with_its_type(self):
         for name in ["app.js", "lib.js", "icons.js", "sounds.js", "orb.js", "work.js", "effects.js", "teams.js",
-                     "research.js", "voice.js", "companions.js", "memory.js", "agent.js", "demos.js", "share.js", "skills.js", "routines.js", "prompts.js", "jobs.js", "prefs.js"]:
+                     "research.js", "voice.js", "companions.js", "memory.js", "agent.js", "demos.js", "share.js", "skills.js", "routines.js", "prompts.js", "jobs.js", "prefs.js", "palette.js"]:
             status, headers, data = self.app.request("GET", "/static/" + name, token=False)
             self.assertEqual((status, headers["content-type"]), (200, SCRIPT_TYPE), name)
             self.assertEqual(data, (ROOT / "web" / name).read_bytes(), name + " matches web/")
@@ -3766,7 +3912,7 @@ class AssetTests(ServerCase):
         self.assertEqual(re.findall(r'<link rel="stylesheet" href="/static/([\w.]+)">', page)[:3],
                          ["styles.css", "effects.css", "teams.css"])
         self.assertEqual(re.findall(r'<script src="/static/([\w.]+)"></script>', page),
-                         ["lib.js", "icons.js", "sounds.js", "orb.js", "work.js", "effects.js", "teams.js", "research.js", "voice.js", "companions.js", "memory.js", "agent.js", "demos.js", "share.js", "skills.js", "routines.js", "prompts.js", "jobs.js", "prefs.js", "app.js"])
+                         ["lib.js", "icons.js", "sounds.js", "orb.js", "work.js", "effects.js", "teams.js", "research.js", "voice.js", "companions.js", "memory.js", "agent.js", "demos.js", "share.js", "skills.js", "routines.js", "prompts.js", "jobs.js", "prefs.js", "palette.js", "app.js"])
         self.assertLess(page.index("effects.css"), page.index("</head>"))
 
 

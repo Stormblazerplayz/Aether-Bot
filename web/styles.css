@@ -133,6 +133,9 @@ body {
   font: var(--fs-body)/1.55 "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
   background: linear-gradient(160deg, var(--bg), var(--bg2));
   overflow: hidden;
+  /* Nothing scrolls the page: "clip" (a window without it keeps "hidden", above) cannot be moved even by a focus or a
+     scroll-into-view, and the drawers that wait off to the right would otherwise give it room to be moved into. */
+  overflow: clip;
 }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
@@ -1284,6 +1287,63 @@ textarea#input::placeholder { white-space: nowrap; overflow: hidden; text-overfl
 .fit.no { color: var(--danger); border-color: var(--danger-line); background: var(--danger-fill); }
 .fit.plain { color: var(--ink2); border-color: var(--line); }
 .local-extra { margin-top: var(--sp-12); padding-top: var(--sp-4); border-top: 1px solid var(--line); }
+
+/* the search box that Ctrl+K opens: one field, a list of rows to open or do, and the keys it answers to */
+#palette.modal { align-items: start; padding-top: max(var(--sp-20), 10vh); }
+.palette-card { display: flex; flex-direction: column; width: min(640px, 100%); max-height: calc(100vh - max(var(--sp-20), 10vh) - var(--sp-20)); padding: var(--sp-12); overflow: hidden; }
+.palette-card > :last-child:not(.modal-foot) { margin-bottom: 0; }
+.palette-pane { display: flex; flex-direction: column; gap: var(--sp-8); min-height: 0; }
+.palette-search { flex-shrink: 0; }
+.palette-list { list-style: none; margin: 0; padding: var(--sp-2); min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-2); }
+.palette-row {
+  display: flex; align-items: center; gap: var(--sp-12); padding: var(--sp-8) var(--sp-12) var(--sp-8) var(--sp-8); border-radius: var(--r-lg);
+  border: 1px solid transparent; color: var(--ink2); cursor: pointer; scroll-margin: var(--sp-4);
+}
+.palette-row[aria-selected="true"] { color: var(--ink); background: linear-gradient(135deg, var(--tint), var(--tint2)); border-color: var(--edge); }
+.palette-icon { flex: 0 0 34px; width: 34px; height: 34px; display: grid; place-items: center; border-radius: var(--r-md); background: var(--surface-2); color: var(--ink2); }
+.palette-icon svg { width: 18px; height: 18px; }
+.palette-icon .avatar { width: 34px; height: 34px; border-radius: var(--r-md); }
+.palette-row[aria-selected="true"] .palette-icon { color: var(--ink-on-accent); background: var(--grad); box-shadow: 0 4px 12px var(--glow); }
+.palette-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.palette-label { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--fs-body); line-height: 1.35; }
+.palette-label mark { background: transparent; color: var(--a1); font-weight: 700; }
+.palette-hint { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--fs-caption); line-height: 1.35; color: var(--muted); }
+.palette-kind { flex: 0 0 auto; padding: var(--sp-2) var(--sp-8); font-size: var(--fs-micro); border: 1px solid var(--line); border-radius: var(--r-pill); color: var(--muted); }
+.palette-empty { display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-24) var(--sp-16); text-align: center; color: var(--muted); font-size: var(--fs-small); }
+.palette-empty strong { color: var(--ink); font-size: var(--fs-body); overflow-wrap: anywhere; }
+.palette-foot { flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-12); padding: var(--sp-8) var(--sp-8) var(--sp-4); border-top: 1px solid var(--line); font-size: var(--fs-caption); color: var(--muted); }
+.palette-status { margin: 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.palette-hints { margin: 0; display: inline-flex; align-items: center; gap: var(--sp-4); flex-shrink: 0; }
+.palette-hints span { margin-right: var(--sp-8); }
+.palette-hints span:last-child { margin-right: 0; }
+kbd {
+  display: inline-block; min-width: 22px; padding: var(--sp-2) var(--sp-6); text-align: center; font: inherit; font-size: var(--fs-caption); color: var(--ink2);
+  background: var(--surface-1); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: var(--r-sm);
+}
+.palette-keys-head { display: flex; align-items: center; gap: var(--sp-12); padding: var(--sp-4) var(--sp-4) var(--sp-8); }
+.palette-keys-head h3 { margin: 0; font-size: var(--fs-lead); }
+.palette-keylist { list-style: none; margin: 0; padding: 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
+.palette-keylist li { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-16); padding: var(--sp-10) var(--sp-12); border-top: 1px solid var(--line); }
+.palette-keylist .what { flex: 1; min-width: 0; color: var(--ink2); overflow-wrap: anywhere; }
+.palette-keylist .keys { display: inline-flex; align-items: center; gap: var(--sp-4); flex-shrink: 0; }
+.palette-keylist .join { color: var(--muted); font-size: var(--fs-caption); }
+@media (max-width: 520px) {
+  #palette.modal { padding-left: var(--sp-10); padding-right: var(--sp-10); }
+  .palette-hints { display: none; }
+  .palette-kind { display: none; }
+  .palette-keylist li { flex-direction: column; align-items: flex-start; gap: var(--sp-6); }
+}
+
+/* the last message of the person: an Edit button under it, and the words open to change in its place */
+.user-foot { justify-content: flex-end; }
+.msg.user .edit-box { display: flex; flex-direction: column; gap: var(--sp-8); width: min(560px, 100%); }
+.edit-input {
+  width: 100%; min-height: 52px; max-height: 260px; resize: none; padding: var(--sp-12) var(--sp-16); font-size: var(--fs-body); line-height: 1.45; color: var(--ink);
+  background: var(--surface-2); border: 1px solid var(--edge); border-radius: var(--r-2xl); outline: none; overflow-wrap: anywhere;
+}
+.edit-input:focus-visible { box-shadow: var(--focus-ring); }
+.edit-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-8); }
+.edit-note { margin: 0; flex: 1; min-width: 0; font-size: var(--fs-caption); color: var(--muted); }
 
 /* narrow windows: the chat list becomes a sheet next to the rail */
 @media (max-width: 1100px) {
