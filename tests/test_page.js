@@ -21,7 +21,7 @@ const WEB_FILES = [
 
 // The markup contract. Each id appears once in web/index.html, and web/app.js reads it.
 const CONTRACT_IDS = [
-  'toolsSettings', 'toolsOn', 'toolsFiles', 'toolsTests', 'toolsNotify', 'toolsTestCommand',
+  'toolsSettings', 'toolsOn', 'toolsFiles', 'toolsHistory', 'toolsTests', 'toolsNotify', 'toolsTestCommand',
   'toolsTestSeconds', 'toolsSave', 'toolsStatus', 'soundSettings', 'soundOn', 'soundVolume',
   'soundVolumeLabel', 'consoleSettings', 'botConsoleOn', 'botConsoleFind', 'botConsoleAgent',
   'botConsoleEnv', 'botConsoleStatus', 'botConsoleNote', 'chatOrb', 'btnThink', 'btnSearch', 'modeNote',
@@ -498,6 +498,33 @@ test('search box: the keys it lists are keys the page answers', () => {
       assert.match(js, answered[key], `the page does not answer ${key}`);
     }
   }
+  // The list the box paints is the one made for the page as it is now (the "/" menu opens only when a skill is saved),
+  // not the whole list.
+  assert.ok(js.includes('PAL.shortcutsFor({ skills: state.skills.length })'), 'the box must list shortcutsFor the skills the page has');
+  assert.ok(!js.includes('PAL.SHORTCUTS'), 'the box must not paint the whole list of keys');
+});
+
+// A key held down repeats. Enter held down must not choose a row in the search box, and must click a button once.
+test('held Enter: a row of the search box opens only for a press of its own, and a button or link is used once however long Enter is held', () => {
+  const js = read('web/app.js');
+  const body = (name) => {
+    const start = js.indexOf(`function ${name}(`);
+    assert.ok(start >= 0, `web/app.js has no function ${name}`);
+    return js.slice(start, js.indexOf('\n  }\n', start));
+  };
+  const key = body('onPaletteKey');
+  const enterAt = key.indexOf("event.key === 'Enter'");
+  const repeatAt = key.indexOf('if (event.repeat) return;');
+  assert.ok(enterAt > 0 && repeatAt > enterAt, 'the Enter branch of the search box must ignore the repeats of the key');
+  assert.ok(repeatAt < key.indexOf('runPaletteRow('), 'the repeat check must come before a row is run');
+  assert.ok(key.indexOf('event.preventDefault()', enterAt) < repeatAt, 'a repeat must be kept from doing what Enter does in the field');
+  const held = body('onButtonHeld');
+  assert.match(held, /event\.key !== 'Enter' \|\| !event\.repeat/, 'only the repeats of Enter are held back');
+  assert.match(held, /closest\('button, a\[href\]'\)/, 'buttons and links are the targets');
+  assert.match(held, /event\.preventDefault\(\);/);
+  assert.match(held, /event\.stopPropagation\(\);/);
+  assert.ok(js.includes("document.addEventListener('keydown', onButtonHeld, true);"),
+    'the guard must listen on the document in the capture phase, so it runs before any button does');
 });
 
 test('companions and starters: the part for a new bot starts hidden, and the starters box names its hint and its problem line', () => {

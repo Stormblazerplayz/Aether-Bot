@@ -1759,6 +1759,7 @@ static const Group kGroups[] = {
     {"prefs", test_prefs},
     {"web", test_web},
     {"web_forms", test_web_forms},
+    {"history", test_history},
 };
 
 // aether_tests.exe runs every group. Names after it (as in "aether_tests.exe tools web_forms") run only those groups,

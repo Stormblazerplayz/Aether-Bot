@@ -89,9 +89,10 @@ class App:
         status, _, data = self.request(method, path, obj)
         return status, json.loads(data.decode("utf-8"))
 
-    def send(self, chat_id, text):
-        """Sends a message to a chat. Returns (status, reply events) when the reply streams, else (status, answer)."""
-        status, headers, data = self.request("POST", "/api/chats/%s/messages" % chat_id, {"text": text})
+    def send(self, chat_id, text, **extra):
+        """Sends a message to a chat (extra: edit=True, regenerate=True and the like). Returns (status, reply events) when
+        the reply streams, else (status, answer)."""
+        status, headers, data = self.request("POST", "/api/chats/%s/messages" % chat_id, dict({"text": text}, **extra))
         if headers.get("content-type", "").startswith("application/x-ndjson"):
             return status, [json.loads(line) for line in data.decode("utf-8").splitlines() if line.strip()]
         return status, json.loads(data.decode("utf-8"))
@@ -193,6 +194,37 @@ class ConsoleTests(unittest.TestCase):
         self.assertEqual([c["texts"] for c in posted], [["first"], ["second"]])
         self.assertEqual(len({c["session"] for c in posted}), 1)
         self.assertEqual({c["keyLen"] for c in calls}, {len(KEY)})  # the saved key, and only it, is sent
+
+    def test_an_edit_or_regenerate_starts_a_new_session_that_is_told_the_kept_messages(self):
+        # Both take replies back, and the session still remembers them, so the next turn makes a new session and
+        # catches it up on the messages that are kept. A plain message after that goes on in the session it has.
+        app = self.app
+        chat = new_chat(app, self.bot)
+        self.assertEqual(text_of(app.send(chat, "one")[1]), "You said: one.")
+        self.assertEqual(text_of(app.send(chat, "two")[1]), "You said: two.")
+
+        def turn(text, **extra):
+            """One turn: the reply text, the sessions it made, and the message it posted to the agent."""
+            made, mark = fake.sessions_made, fake.console_mark()
+            status, events = app.send(chat, text, **extra)
+            self.assertEqual((status, events[-1]["t"]), (200, "done"), events)
+            posted = [c for c in fake.console_since(mark) if c["method"] == "POST" and c["path"].endswith("/events")]
+            self.assertEqual(len(posted), 1)
+            return text_of(events), fake.sessions_made - made, posted[0]
+
+        reply, made, post = turn("two, better", edit=True)
+        self.assertEqual((reply, made, post["texts"]), ("You said: two, better.", 1, ["two, better"]))
+        self.assertEqual(len(post["earlier"]), 1)
+        self.assertIn("Person: one\nYou: You said: one.\n", post["earlier"][0])
+        self.assertNotIn("two", post["earlier"][0])  # the words the edit replaced, and their reply, are not told
+        self.assertEqual(len(post["briefings"]), 1)  # the new session is briefed again
+        reply, made, post = turn("", regenerate=True)
+        self.assertEqual((reply, made, post["texts"]), ("You said: two, better.", 1, ["two, better"]))
+        self.assertEqual(len(post["earlier"]), 1)
+        self.assertIn("Person: one\nYou: You said: one.\n", post["earlier"][0])
+        self.assertNotIn("better", post["earlier"][0])
+        reply, made, post = turn("three")  # a plain message goes on in the session the regenerate made
+        self.assertEqual((reply, made, post["earlier"], post["briefings"]), ("You said: three.", 0, [], []))
 
 
 PNG = base64.b64decode(

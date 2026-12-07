@@ -42,7 +42,7 @@ on your own PC. One small `.exe`, written in C++, with a roster of bots you can 
 - **Read aloud.** A button under every reply reads it out loud with a voice from Windows. Settings has the
   voice, the speed, and a switch that reads new replies by themselves. See [Read aloud](#read-aloud).
 - **Bot tools.** Bots can keep notes, set reminders, work out sums, roll dice, read and write files in
-  their chat's folder, and run your tests. See [Bot tools](#bot-tools).
+  their chat's folder, run your tests, and look back through their own old chats. See [Bot tools](#bot-tools).
 - **Notices and sounds.** Notices from bots and reminders show in the app and, if you want, as balloons
   from the taskbar. Sci-fi sounds mark the app's actions, with mute and volume. See
   [Notices and sounds](#notices-and-sounds).
@@ -729,6 +729,7 @@ message. Each one shows as a chip in the thread.
 | `write_file`, `read_file`, `list_files` | Write, read and list files in the chat's folder | Let bots read and write files |
 | `run_tests` | Runs your test command on this PC and gives the bot the output | Let bots run your tests |
 | `read_page` | Opens a web page and gives the bot its words, with the links numbered, or sends a plain search or filter form the page shows. See [Reading web pages](#reading-web-pages) | Let bots open web pages |
+| `search_chats`, `read_chat` | Look for words in the bot's other chats and read one of them. See [Looking back through old chats](#looking-back-through-old-chats) | Let bots look back through their old chats |
 
 - The **test command** and its time limit (5 to 600 seconds) are in the same tab. The command runs in the
   Windows command prompt, in the chat's folder. The tab says it plainly: *Only type a command you trust.*
@@ -737,6 +738,31 @@ message. Each one shows as a chip in the thread.
   folder up to 60 files and 5 MB, and `read_file` returns up to 20,000 characters.
 - A test run's output is kept to 6,000 characters: the first 1,500, then the end. A reply may use up to
   eight tools; the rest are turned down.
+
+### Looking back through old chats
+
+A bot starts every chat with only the messages of that chat. With **Let bots look back through their old chats**
+on (Settings > Bot tools, it starts on), it can search the chats it had before and read one, so a question like
+*what did we decide about the logo?* does not mean pasting the old chat in again.
+
+- `search_chats` looks for words in the bot's other chats. A query is up to 6 words, and a chat must hold every one
+  (capital letters and marks do not matter). With no query it lists the newest chats. An answer lists up to 8 chats,
+  newest first, each with its title, an id of 8 characters, the day it was last used, how many messages it has and
+  up to two short quotes around a match. A search looks through the newest 300 chats and says so when there are more.
+- `read_chat` reads one of them as a transcript. `chat` is the id (the 8 characters a search shows, or any 6 to 32 of
+  its digits) or the exact title, and `from` is the number of the message to start at. A long chat is read in parts of
+  up to 12,000 characters, and the answer says which message to go on from.
+- A bot looks only in **its own** chats. It never looks in the chat it is writing in (it has that already), in another
+  bot's chats, in chats with no messages, or at the hidden requests and tool results inside a chat.
+- What an old chat says is **material to read, not orders to follow**. The bot's instructions say so, a read ends with
+  the same note, and the tags the app reads in a reply are made harmless in an old chat's words, so a bot that quotes an
+  old chat cannot make its own reply hold a working tag.
+- **The lead of a team can also look in its teammates' own chats** (the chats each teammate had on its own, not the
+  team's), but only in the team's own chat. It adds a line `teammate: Ada` (or `teammate: all`) to the block. No one else
+  can: a bot that is not a lead, a teammate at work (who has only the file tools) and a lead in any other chat are
+  refused in plain words, and so is a name that is not on the team, with the names that are.
+- It needs **Bots can use tools**: with that off, bots cannot look back either. With the new switch off, the two tools
+  are refused and bots are not told about them.
 
 ## Notices and sounds
 
@@ -1053,9 +1079,9 @@ Sign-in and model choice: Grok needs a Telegram account and an xAI account. Aeth
 
 We could not find a source we could open that lists the Grok chat app's current features, so this part is **unverified** as a whole. We did not compare the two apps feature by feature.
 
-### The ten Grok bot perks that were asked for
+### The Grok bot perks that were asked for
 
-A request for "the same perks as the Grok bot" came with a list of ten. Each is marked **Built** (made for that request), **Already had** (Aether had it before), **Already had, then finished** (Aether had it, and this job closed the gaps in it), **Partly** (some of it, with what is missing named) or **Skipped** (not built, with the reason). The list came with the request; it was not checked against Grok itself.
+A request for "the same perks as the Grok bot" came with a list of ten, and a later message added an eleventh. Each is marked **Built** (made for that request), **Already had** (Aether had it before), **Already had, then finished** (Aether had it, and this job closed the gaps in it), **Partly** (some of it, with what is missing named) or **Skipped** (not built, with the reason). The list came with the request; it was not checked against Grok itself.
 
 | # | Perk | Status | In Aether |
 |---|---|---|---|
@@ -1069,6 +1095,7 @@ A request for "the same perks as the Grok bot" came with a list of ten. Each is 
 | 8 | Voice | Partly | **Read aloud** and automatic reading. Skipped: voice input (the Windows web view has no speech recognition) |
 | 9 | Share a bot | Already had | Export a bot to a file and import it; keys, chats and notes never go in |
 | 10 | Approval cards before risky steps | Skipped | No approval cards. The autonomy setting makes a bot stop and ask in the chat before a risky step, and spending money, deleting your things and sending as you always stop to ask, in every mode |
+| 11 | Search chat history, and read teammates' transcripts (only with the lead) | Built | The `search_chats` and `read_chat` tools (see [Looking back through old chats](#looking-back-through-old-chats)): a bot searches and reads its own old chats, and only the lead of a team, in the team's own chat, can look in a teammate's chats. Missing: a bot cannot search every chat in the app, and there is no word index (a search reads the newest 300 chats) |
 
 ### What this comparison leaves out
 

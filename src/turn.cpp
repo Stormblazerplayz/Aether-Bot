@@ -798,7 +798,9 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
         console_agent.agent_id = choice.agent_id;
         console_agent.environment_id = choice.environment_id;
         const std::string made_for = first_look.get_str("consoleFor");
-        if (made_for.empty() || made_for == choice.agent_id + "|" + choice.environment_id) {
+        // An edit or Regenerate takes replies back, and the session still remembers them: it starts a new one, which is
+        // told the messages that are kept.
+        if ((made_for.empty() || made_for == choice.agent_id + "|" + choice.environment_id) && !regenerate && !edit) {
             console_agent.session_id = first_look.get_str("consoleSession");
         }
     }
@@ -917,6 +919,9 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
     const bool teammate_files = team && options.tools.enabled && options.tools.files;
     if (team) add_part(system_text, team_block(team_name, listed, teammate_files));
     if (teammate_files) add_part(system_text, lead_project_block());
+    if (team && options.tools.enabled && options.tools.history && !teammates.empty()) {
+        add_part(system_text, lead_history_block());
+    }
     add_part(system_text, todo_instructions(todos));
 
     Json request = Json::object();
@@ -1013,10 +1018,14 @@ void run_turn(Store& store, ActiveStreams& active, const Streamer& stream, const
     ctx.store = &store;
     ctx.bot_id = turn.bot_id;
     ctx.bot_name = turn.bot_name;
+    ctx.chat_id = turn.chat_id;
     ctx.cancel = turn.cancel.get();
     ctx.now_ms = options.now_ms;
     ctx.rng = options.rng;
-    for (const Teammate& mate : turn.teammates) ctx.teammate_names.push_back(mate.name);
+    for (const Teammate& mate : turn.teammates) {
+        ctx.teammate_names.push_back(mate.name);
+        ctx.teammate_ids.push_back(mate.id);
+    }
     // read_page: the pages this reply reads and the addresses it may open. It starts from the chat (what the person
     // wrote, what searches found, what earlier replies showed) and each pass adds its own search sources below. The
     // addresses a read shows are saved on the message that carries its result, so a later reply may open them too.

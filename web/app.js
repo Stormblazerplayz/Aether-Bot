@@ -655,11 +655,11 @@
     paintPaletteAt(kept >= 0);
   }
 
-  // The keys that work on the page, from the list in web/palette.js.
+  // The keys that work on the page now, from the list in web/palette.js (the "/" menu opens only when there are skills).
   function paintPaletteKeys() {
     const list = $('#palette-keylist');
     list.textContent = '';
-    for (const entry of PAL.SHORTCUTS) {
+    for (const entry of PAL.shortcutsFor({ skills: state.skills.length })) {
       const item = el('li');
       item.appendChild(el('span', 'what', entry.what));
       const keys = el('span', 'keys');
@@ -755,6 +755,18 @@
     event.stopPropagation();
   }
 
+  // Enter held down on a button or a link acts once: the key's repeats would click it again and again. That matters most
+  // where the first press changes what is under the keyboard: Cancel in an editor hands the keyboard back to the button that
+  // opened the editor (a repeat would open it again), and Send turns into Stop (a repeat would stop the reply it just began).
+  // A new press is the person's own and always acts. Other keys, and Enter in a field, are not touched.
+  function onButtonHeld(event) {
+    if (event.key !== 'Enter' || !event.repeat) return;
+    const on = event.target;
+    if (!on || typeof on.closest !== 'function' || !on.closest('button, a[href]')) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
   // A double click on a row opens it with the first click, and the second one lands on the page behind the box. Clicks
   // that follow within a moment, at the same place, are not the person's to give there: they are swallowed.
   function onRowClickAfter(event) {
@@ -797,6 +809,10 @@
       paintPaletteAt(true);
     } else if (event.key === 'Enter') {
       event.preventDefault();
+      // A key held down chooses nothing: only a press of its own opens a row. The press that opened the box (Enter on its
+      // button) may still be down, and its repeats land in the field by now; without this the first row would be opened,
+      // and while a reply is being written that row is Stop.
+      if (event.repeat) return;
       const row = palette.rows[palette.at];
       if (!row) return;
       heldEnter = true; // the key may be held: its repeats must not reach what the row opens
@@ -3305,6 +3321,7 @@
       on: $('#toolsOn'),
       files: $('#toolsFiles'),
       web: $('#toolsWeb'),
+      history: $('#toolsHistory'),
       tests: $('#toolsTests'),
       notify: $('#toolsNotify'),
       command: $('#toolsTestCommand'),
@@ -3314,13 +3331,14 @@
     return Object.keys(fields).every((key) => fields[key]) ? fields : null;
   }
 
-  // The switches decide what can change. The files, web and tests switches need tools on. The command and the time
-  // limit need tests on too. The notices switch stays on.
+  // The switches decide what can change. The files, web, history and tests switches need tools on. The command and the
+  // time limit need tests on too. The notices switch stays on.
   function syncToolsForm() {
     const f = toolsFields();
     if (!f) return;
     f.files.disabled = !f.on.checked;
     f.web.disabled = !f.on.checked;
+    f.history.disabled = !f.on.checked;
     f.tests.disabled = !f.on.checked;
     f.command.disabled = !f.on.checked || !f.tests.checked;
     f.seconds.disabled = !f.on.checked || !f.tests.checked;
@@ -3333,6 +3351,7 @@
     f.on.checked = data.enabled === true;
     f.files.checked = data.files === true;
     f.web.checked = data.web === true;
+    f.history.checked = data.history === true;
     f.tests.checked = data.tests === true;
     f.notify.checked = data.notifications === true;
     f.command.value = typeof data.testCommand === 'string' ? data.testCommand : '';
@@ -3360,7 +3379,7 @@
     setNote('#toolsStatus', '');
   }
 
-  // Saves all seven tool settings. The time limit is checked here first, so the server gets only whole numbers in range.
+  // Saves all eight tool settings. The time limit is checked here first, so the server gets only whole numbers in range.
   async function saveTools() {
     const f = toolsFields();
     if (!f) return;
@@ -3383,6 +3402,7 @@
         testSeconds: seconds,
         notifications: f.notify.checked,
         web: f.web.checked,
+        history: f.history.checked,
       });
       if (sentAt === toolsEdits) {
         toolsDirty = false;
@@ -6778,6 +6798,7 @@
     listen('#btn-palette', 'click', () => openPalette(false));
     document.addEventListener('keydown', onPaletteShortcut);
     for (const type of ['keydown', 'keyup']) document.addEventListener(type, onEnterHeld, true);
+    document.addEventListener('keydown', onButtonHeld, true); // Enter held on a button clicks it once, wherever the button is
     for (const type of ['click', 'dblclick']) document.addEventListener(type, onRowClickAfter, true);
     const finder = $('#palette-input');
     if (finder) {

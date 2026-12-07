@@ -65,6 +65,10 @@ Markers in the last user message choose the behaviour:
   [tool-files]  writes notes.txt on pass 1, reads it back on pass 2
   [tool-tests]  runs the test command on pass 1
   [tool-note]   saves a note on pass 1
+  [tool-history] looks through the bot's other chats for "zebra" on pass 1, reads the chat the search found on
+                pass 2 (the id comes from the search answer), and answers from it on pass 3. When the search is
+                refused or finds nothing the answer says so instead
+  [tool-history-mate] asks to look in Ada's chats (a teammate: line) on pass 1, which only a team's lead may do
   [tool-off]    a reminder block on pass 1, which must not run when tools are off
   [web-...]     the bot reads pages of the stand-in site in tests/fake_web.py (read_page). The first message holds the
                 address of that site (http://127.0.0.1:port), and each marker is a short script over it:
@@ -121,6 +125,8 @@ Teams that review (the lead sends answers back; a task with [team-draft] gets a 
   [team-redobad] send-backs that are refused: an unknown task, another teammate's task, then a good one
   [team-redofail] a send-back that fails (it leaves the task as it was), and the next one that works
   [team-holdtwo] Ada and Cy both held at the model until release() (for Stop with two teammates at work)
+  [team-history] the lead looks in Ada's old chats for "zebra" (and tries a teammate that is not on the team, which is
+                refused), reads the chat the search found (its id comes from the search answer) and answers from it
 
 Lightning's console agent uses the Managed Agents routes on the same address: GET /v1/agents and /v1/environments,
 POST /v1/sessions, POST /v1/sessions/{id}/events and GET /v1/sessions/{id}/events/stream. A turn streams the way the
@@ -311,7 +317,7 @@ def _text_of(message):
 # The markers a scripted chat starts with: timed runs (work-2 is done on pass 2), the bot tools, and pages of the
 # stand-in site (tests/fake_web.py).
 SCRIPTED = re.compile(
-    r"\[(work-\d+|work-idle|work-tool|tool-(?:notify|remind|files|tests|note|off)"
+    r"\[(work-\d+|work-idle|work-tool|tool-(?:notify|remind|files|tests|note|history-mate|history|off)"
     r"|web-(?:read|follow|table|secret|leak|another|redirect|pdf|loop|away|packed|big|hold|later|two|kinds|found"
     r"|form-refused|form))\]")
 SITE = re.compile(r"http://127\.0\.0\.1:\d+")
@@ -467,6 +473,23 @@ def stream_search(event, index, query, pages):
     return index + 2
 
 
+HISTORY_ID = re.compile(r"\bid ([0-9a-f]{8})\b")
+
+
+def history_reply(p, messages):
+    """[tool-history] on pass p: search the bot's other chats, read the chat the search found, then answer from it. The id
+    of that chat is read from the newest tool results, the way a bot reads a link number."""
+    if p == 1:
+        return "Looking through my old chats.\n<tool>\nsearch_chats\nquery: zebra\n</tool>"
+    results = _text_of(messages[-1])
+    if p == 2:
+        found = HISTORY_ID.search(results)
+        if not found:
+            return "I could not find an old chat about that."
+        return "Reading the chat the search found.\n<tool>\nread_chat\nchat: %s\n</tool>" % found.group(1)
+    return "The old chat holds ZEBRA-MARKER-9." if "ZEBRA-MARKER-9" in results else "I could not read that chat."
+
+
 def scripted_reply(messages):
     """The reply for a chat whose first message has a work or tool marker, or None.
 
@@ -509,6 +532,12 @@ def scripted_reply(messages):
         return "Running the tests.\n<tool>\nrun_tests\n</tool>" if p == 1 else "The tests have run."
     if kind == "tool-note":
         return "Saving a note.\n<tool>\nnote\nKeep the answers short.\n</tool>" if p == 1 else "Noted."
+    if kind == "tool-history":
+        return history_reply(p, messages)
+    if kind == "tool-history-mate":
+        if p == 1:
+            return "Looking in a teammate's chats.\n<tool>\nsearch_chats\nteammate: Ada\nquery: zebra\n</tool>"
+        return "I may not look there."
     # tool-off: with tools off this block must not run, so the reply ends after pass 1
     if p == 1:
         return "Setting a reminder.\n<tool>\nremind\nminutes: 1\n---\nThis must not be set.\n</tool>"
@@ -523,7 +552,7 @@ TEAM_ANSWER = "The sum is 42, checked twice."
 TEAM_FINAL = "The team is done. Ada's part is in."
 TEAM_CUT = "0123456789" * 500  # 5000 characters: the app keeps the first 4000 and adds " [cut]"
 TEAM_LEAD = re.compile(r"\[team-(ada|cy|lena|four|six|cut|edge|over|zed|site|two|pair|loop|bad|quiet|hold|fail|limit"
-                       r"|par|review|rounds|redobad|redofail|holdtwo)\]")
+                       r"|par|review|rounds|redobad|redofail|holdtwo|history)\]")
 # A task handed to a teammate reads "<Lead> hands you this task:" and then the task. A task sent back reads
 # "<Lead> sends your answer back (round 2 of 3)." and then the earlier answer and the fixes. A teammate with the file
 # tools is asked again after each of its tool blocks, so its request can hold several messages.
@@ -677,6 +706,21 @@ def _team_lead(kind, p):
     return "Working on it.\n" + "\n".join(_hand_off(to, task) for to, task in passes[p - 1])
 
 
+def _team_history(p, messages):
+    """The lead's reply for pass p of [team-history]: look in Ada's old chats, and in the chats of a teammate that is not on
+    the team, read the chat the first search found, then answer from it."""
+    if p == 1:
+        return ("Looking in Ada's old chats.\n<tool>\nsearch_chats\nteammate: Ada\nquery: zebra\n</tool>\n"
+                "<tool>\nsearch_chats\nteammate: Zed\nquery: zebra\n</tool>")
+    results = _text_of(messages[-1])
+    if p == 2:
+        found = HISTORY_ID.search(results)
+        if not found:
+            return "I could not find an old chat of Ada's."
+        return "Reading it.\n<tool>\nread_chat\nteammate: Ada\nchat: %s\n</tool>" % found.group(1)
+    return "The team is done. Ada's old chat holds ZEBRA-MARKER-9." if "ZEBRA-MARKER-9" in results else "I could not read it."
+
+
 def team_reply(messages):
     """The reply for a team request as (text, piece size), or None.
 
@@ -703,6 +747,8 @@ def team_reply(messages):
     if not found:
         return None
     p = 1 + sum(1 for m in messages if m.get("role") == "assistant")
+    if found.group(1) == "history":
+        return _team_history(p, messages), 40
     return _team_lead(found.group(1), p), 40
 
 

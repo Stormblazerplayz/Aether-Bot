@@ -31,12 +31,16 @@
 
   // The keys that work on the page, for the list the box can show. Every line is a key the page really answers.
   // either: the keys are two ways to do the same thing (the others are pressed together).
+  // needs: the line is true only while the page has this ('skills': at least one saved skill, since the "/" menu opens for
+  //   nothing else). without: the words for a line that stays when what it needs is missing, in fewer words.
+  // shortcutsFor makes the list for the page as it is now.
   const SHORTCUTS = [
     { keys: ['Ctrl', 'K'], what: 'Open the search box' },
     { keys: ['Enter'], what: 'Send your message, or open the row chosen in the search box' },
     { keys: ['Shift', 'Enter'], what: 'Start a new line in your message' },
-    { keys: ['/'], what: 'At the start of a message: pick skills for this chat' },
-    { keys: ['↑', '↓'], either: true, what: 'Move along the rows of the search box or the skills menu' },
+    { keys: ['/'], needs: 'skills', what: 'At the start of a message: pick skills for this chat' },
+    { keys: ['↑', '↓'], either: true, needs: 'skills', what: 'Move along the rows of the search box or the skills menu',
+      without: 'Move along the rows of the search box' },
     { keys: ['Esc'], what: 'Close the box, panel or menu that is on top' },
   ];
 
@@ -423,6 +427,24 @@
     return !!last && typeof last === 'object' && last.role === 'assistant' && !last.from;
   }
 
+  // The lines of SHORTCUTS that are true on this page now, as { keys, what } (and either: true when the keys are alternatives),
+  // in the order of the list. info.skills is how many skills are saved: with none, the "/" line is left out and the arrow keys
+  // line does not speak of the skills menu. Anything but a number above zero (a missing info, a word) counts as none. The
+  // lines are copies, so a caller that changes one does not change the list.
+  function shortcutsFor(info) {
+    const have = { skills: !!info && typeof info === 'object' && Number.isFinite(info.skills) && info.skills > 0 };
+    const lines = [];
+    for (const line of SHORTCUTS) {
+      const there = !line.needs || have[line.needs] === true;
+      const what = there ? line.what : line.without;
+      if (!what) continue; // missing what it needs, and no shorter words for it: the line is not listed
+      const entry = { keys: line.keys.slice(), what };
+      if (line.either) entry.either = true;
+      lines.push(entry);
+    }
+    return lines;
+  }
+
   // Whether a key press is the K of Ctrl+K: the letter itself, or the key that has K on a US keyboard when the layout puts
   // no Latin letter on it (Russian, Greek, Hebrew, Arabic...), so the shortcut works on those keyboards too. A layout that
   // puts another Latin letter there keeps its own letter (Dvorak has T on that key; its K is somewhere else).
@@ -435,6 +457,6 @@
   return {
     MAX_SHOWN, MAX_QUERY, RECENT_CHATS, PAGE_ROWS, KINDS, TABS, SHORTCUTS,
     fold, rank, view, status, segments, move, jump, ago, commands, tabOf, botItems, teamItems, chatItems, chatText, editable,
-    canRegenerate, isKKey,
+    canRegenerate, shortcutsFor, isKKey,
   };
 });

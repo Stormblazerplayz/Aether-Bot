@@ -31,7 +31,7 @@ if(MSVC)
 endif()
 
 add_library(aether_core STATIC
-  src/app.cpp src/command.cpp src/console.cpp src/fallback.cpp src/http.cpp src/json.cpp src/local_ai.cpp src/messages.cpp
+  src/app.cpp src/command.cpp src/console.cpp src/fallback.cpp src/history.cpp src/http.cpp src/json.cpp src/local_ai.cpp src/messages.cpp
   src/notify.cpp src/prefs.cpp src/proactive.cpp src/prompts.cpp src/reminders.cpp src/routines.cpp src/settings.cpp src/sha256.cpp src/skills.cpp src/store.cpp src/team.cpp
   src/todos.cpp src/tools.cpp src/turn.cpp src/updater.cpp src/upstream.cpp src/util.cpp src/vault.cpp src/web.cpp src/web_text.cpp src/work.cpp)
 target_include_directories(aether_core PUBLIC src ${AETHER_GENERATED_DIR})
@@ -78,5 +78,6 @@ add_executable(aether_tests
   tests/cpp/test_main.cpp tests/cpp/test_work.cpp tests/cpp/test_settings.cpp tests/cpp/test_notify.cpp
   tests/cpp/test_reminders.cpp tests/cpp/test_tools.cpp tests/cpp/test_command.cpp tests/cpp/test_console.cpp
   tests/cpp/test_engine.cpp tests/cpp/test_team.cpp tests/cpp/test_skills.cpp tests/cpp/test_routines.cpp tests/cpp/test_prompts.cpp
-  tests/cpp/test_fallback.cpp tests/cpp/test_prefs.cpp tests/cpp/test_web.cpp tests/cpp/test_web_forms.cpp)
+  tests/cpp/test_fallback.cpp tests/cpp/test_prefs.cpp tests/cpp/test_web.cpp tests/cpp/test_web_forms.cpp
+  tests/cpp/test_history.cpp)
 target_link_libraries(aether_tests PRIVATE aether_core)

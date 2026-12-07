@@ -169,7 +169,10 @@ class Page {
       }
       await sleep(60);
     }
-    throw new Error('waited too long for ' + expression + (lastError ? ' (the last try said: ' + lastError.slice(0, 200) + ')' : ''));
+    // When the engine is on this machine, say what the page was still waiting for and how the engine's sockets stood, so a
+    // wait that runs out because of a slow or stuck load is not a failure with nothing to read.
+    throw new Error('waited too long for ' + expression + (lastError ? ' (the last try said: ' + lastError.slice(0, 200) + ')' : '') +
+      (this.enginePort ? stuckLoad(this) : ''));
   }
 
   click(selector) {
@@ -4443,6 +4446,14 @@ async function main() {
       '(document.querySelector("label[for=toolsWeb]") || {textContent: ""}).textContent.includes("Let bots open web pages")'),
       await page.eval(textOf('#toolsWebNote')));
     check('the web switch is saved as it stands, and the engine holds it', (await get('/api/tools')).web === true);
+    // Likewise for the history switch: the engine's own default is on
+    check('the history switch is on until it is turned off, and says who can read which chats', await page.eval(
+      $('#toolsHistory') + '.checked && !' + $('#toolsHistory') + '.disabled && ' + textOf('#toolsHistoryNote') + '.trim()' +
+      ' === "A bot can search its own other chats and read one, never the chat it is writing in. Only the lead of a team can also look in a teammate\'s chats, and only in the team\'s own chat." && ' +
+      $('#toolsHistory') + '.getAttribute("aria-describedby") === "toolsHistoryNote" && ' +
+      '(document.querySelector("label[for=toolsHistory]") || {textContent: ""}).textContent.includes("Let bots look back through their old chats")'),
+      await page.eval(textOf('#toolsHistoryNote')));
+    check('the history switch is saved as it stands, and the engine holds it', (await get('/api/tools')).history === true);
     await page.click('#toolsOn');
     check('with tools off, files, tests, command and time limit are off, notices stay on', await page.eval(
       $('#toolsFiles') + '.disabled && ' + $('#toolsTests') + '.disabled && ' +
@@ -4450,6 +4461,8 @@ async function main() {
       $('#toolsNotify') + '.disabled'));
     check('with tools off, the web switch is off too, and it keeps its tick', await page.eval(
       $('#toolsWeb') + '.disabled && ' + $('#toolsWeb') + '.checked'));
+    check('with tools off, the history switch is off too, and it keeps its tick', await page.eval(
+      $('#toolsHistory') + '.disabled && ' + $('#toolsHistory') + '.checked'));
     await page.layout('settings, tools off');
     await page.eval($('#toolsSettings') + '.scrollIntoView({block: "start"})');
     await page.shot('settings-tools-off');
@@ -4497,6 +4510,28 @@ async function main() {
     await page.click('#toolsSave');
     await page.waitFor(textOf('#toolsStatus') + ' === "Saved."');
     check('turned on again, the engine holds it as on', (await get('/api/tools')).web === true);
+
+    // The history switch on its own, the same way: off and saved, the engine holds it and nothing else changed, a page
+    // loaded again shows it off (and the web switch on), and on again puts it back
+    await page.click('#toolsHistory');
+    await page.click('#toolsSave');
+    await page.waitFor(textOf('#toolsStatus') + ' === "Saved."');
+    const historyOff = await get('/api/tools');
+    check('the engine holds the history switch as off, and the other settings as they were', historyOff.history === false &&
+      historyOff.web === true && historyOff.enabled === true && historyOff.files === true && historyOff.tests === true &&
+      historyOff.testCommand === 'npm test' && historyOff.testSeconds === 90 && historyOff.notifications === false, historyOff);
+    await reload(page);
+    await page.click('#btn-settings');
+    await page.click('#tab-tools');
+    await page.waitFor('!' + $('#toolsSettings') + '.hidden');
+    await page.waitFor($('#toolsTestCommand') + '.value === "npm test"');
+    check('a page loaded again shows the history switch off, the web switch on and the others as saved', await page.eval(
+      '!' + $('#toolsHistory') + '.checked && !' + $('#toolsHistory') + '.disabled && ' + $('#toolsWeb') + '.checked && ' +
+      $('#toolsOn') + '.checked && ' + $('#toolsFiles') + '.checked && ' + $('#toolsTests') + '.checked'));
+    await page.click('#toolsHistory');
+    await page.click('#toolsSave');
+    await page.waitFor(textOf('#toolsStatus') + ' === "Saved."');
+    check('turned on again, the engine holds the history switch as on', (await get('/api/tools')).history === true);
 
     // ---- All bots answer through the Console agent (Settings, Console): the switch, what is saved, and what the page shows
     await page.click('#btn-settings');
@@ -6679,11 +6714,13 @@ async function main() {
       focus: document.activeElement.id, items: [...document.querySelectorAll("#palette-keylist li")].map((li) => ({
         what: li.querySelector(".what").textContent, keys: [...li.querySelectorAll("kbd")].map((k) => k.textContent), joins: [...li.querySelectorAll(".join")].map((j) => j.textContent) })) })`);
     check('Keyboard shortcuts keeps the box open on the list of keys, with the cursor on Back',
-      keysFacts.box && keysFacts.keysShown && !keysFacts.findShown && keysFacts.focus === 'palette-back' && keysFacts.items.length === 6, keysFacts);
-    check('the list says what each key does: Ctrl+K, Enter, Shift+Enter, "/", the arrow keys (either one) and Esc',
+      keysFacts.box && keysFacts.keysShown && !keysFacts.findShown && keysFacts.focus === 'palette-back' && keysFacts.items.length === 5, keysFacts);
+    // No skill is saved at this point, so the "/" menu would not open: the list does not offer it
+    check('with no skill saved the list says what each key does: Ctrl+K, Enter, Shift+Enter, the arrow keys (either one, for the search box only) and Esc, and has no "/" line',
       keysFacts.items[0].what === 'Open the search box' && keysFacts.items[0].keys.join() === 'Ctrl,K' && keysFacts.items[0].joins.join() === '+' &&
-      keysFacts.items[2].keys.join() === 'Shift,Enter' && keysFacts.items[3].keys.join() === '/' &&
-      keysFacts.items[4].keys.join() === '↑,↓' && keysFacts.items[4].joins.join() === 'or' && keysFacts.items[5].keys.join() === 'Esc', keysFacts.items);
+      keysFacts.items[2].keys.join() === 'Shift,Enter' && keysFacts.items.every((item) => item.keys.join() !== '/') &&
+      keysFacts.items[3].keys.join() === '↑,↓' && keysFacts.items[3].joins.join() === 'or' && keysFacts.items[3].what === 'Move along the rows of the search box' &&
+      keysFacts.items[4].keys.join() === 'Esc', keysFacts.items);
     await page.key('Tab', 'Tab', 9);
     check('Tab stays on Back', (await palActive()) === 'palette-back');
     await page.layout('the list of keys');
@@ -6700,6 +6737,31 @@ async function main() {
     await page.waitFor('!' + $('#palette') + '.hidden');
     check('the box opens on the rows again, not on the keys', await page.eval(`!${$('#palette-find')}.hidden && ${$('#palette-keys')}.hidden`));
     await page.escape();
+    await palWait($('#palette') + '.hidden', 3000);
+
+    // With a skill saved, the "/" menu opens, so the list has its line and the arrow keys line speaks of the skills menu too
+    await post('/api/skills', { name: 'Keys list skill', text: 'Say yes.' });
+    await reload(page);
+    await palOpen();
+    await palSet('keys');
+    await page.enter();
+    const keysWithSkill = await page.eval(`({ keysShown: !${$('#palette-keys')}.hidden, items: [...document.querySelectorAll("#palette-keylist li")].map((li) => ({
+      what: li.querySelector(".what").textContent, keys: [...li.querySelectorAll("kbd")].map((k) => k.textContent), joins: [...li.querySelectorAll(".join")].map((j) => j.textContent) })) })`);
+    check('with a skill saved the list has all six lines: Ctrl+K, Enter, Shift+Enter, "/" (to pick skills), the arrow keys (the search box or the skills menu) and Esc',
+      keysWithSkill.keysShown && keysWithSkill.items.length === 6 && keysWithSkill.items.map((item) => item.keys.join('+')).join() === 'Ctrl+K,Enter,Shift+Enter,/,↑+↓,Esc' &&
+      keysWithSkill.items[3].what === 'At the start of a message: pick skills for this chat' &&
+      keysWithSkill.items[4].what === 'Move along the rows of the search box or the skills menu' && keysWithSkill.items[4].joins.join() === 'or', keysWithSkill);
+    await page.escape();
+    await palWait($('#palette') + '.hidden', 3000);
+    for (const skill of (await get('/api/state')).skills) await post('/api/skills/' + skill.id + '/delete', {});
+    await reload(page);
+    await palOpen();
+    await palSet('keys');
+    await page.enter();
+    const keysSkillGone = await page.eval('[...document.querySelectorAll("#palette-keylist li")].map((li) => [...li.querySelectorAll("kbd")].map((k) => k.textContent).join("+")).join()');
+    check('and once the skill is deleted the "/" line goes again: five lines, with the arrow keys line for the search box only', keysSkillGone === 'Ctrl+K,Enter,Shift+Enter,↑+↓,Esc', keysSkillGone);
+    await page.escape();
+    await palWait($('#palette') + '.hidden', 3000);
 
     // ---- a chat made behind the page shows up in the box that is open, and the row that was chosen stays chosen
     await palClean();
@@ -7039,6 +7101,102 @@ async function main() {
     check('a new press of Enter is the person\'s own even when the key-up of the one before never came: the box opens again', palFresh, palFresh);
     await page.escape();
     await palWait($('#palette') + '.hidden', 3000);
+
+    // ---- Enter held down on a button or a link is one press: the repeats must not click again, nor click what the first press
+    // put under the keyboard
+    const palKeyUp = () => page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    const palHold = async (repeats) => {
+      for (let i = 0; i < repeats; i += 1) await palEnter(true);
+      await palKeyUp();
+      await sleep(300);
+    };
+    // Cancel in the editor gives the keyboard to the Edit button: a repeat would open the editor again
+    await page.click('#thread .edit-btn');
+    await page.waitFor(count('#thread .edit-box') + ' === 1');
+    await page.eval($(palCancelEdit) + '.focus()');
+    await palEnter(false);
+    await palWait(count('#thread .edit-box') + ' === 0', 3000);
+    await palHold(4);
+    const palHeldCancel = await page.eval(`({ boxes: document.querySelectorAll("#thread .edit-box").length, focus: document.activeElement.className })`);
+    check('Enter held down on Cancel in the editor closes it once: the repeats do not click the Edit button that has the keyboard, and the editor stays closed',
+      palHeldCancel.boxes === 0 && /\bedit-btn\b/.test(palHeldCancel.focus), palHeldCancel);
+    await page.enter();
+    check('and a new press of Enter on that button is the person\'s own: it opens the editor', await palWait(count('#thread .edit-box') + ' === 1', 3000));
+    await page.eval($(palCancelEdit) + '.focus()');
+    await page.enter();
+    await palWait(count('#thread .edit-box') + ' === 0', 3000);
+
+    // The button in the rail opens the box and the keyboard moves into its field: a repeat must not choose the first row
+    await page.eval($('#btn-palette') + '.focus()');
+    await palEnter(false);
+    await palWait('!' + $('#palette') + '.hidden', 3000);
+    const palRowsAtRail = (await palRows()).length;
+    const palTitleAtRail = await page.eval(textOf('#chat-title'));
+    await palHold(4);
+    const palHeldRail = await page.eval(`({ hidden: ${$('#palette')}.hidden, focus: document.activeElement.id, title: ${$('#chat-title')}.textContent, at: ${$('#palette-input')}.getAttribute("aria-activedescendant"),
+      rows: document.querySelectorAll("#palette-list .palette-row").length, first: (${$('#palette-row-0')} || {}).dataset ? ${$('#palette-row-0')}.dataset.id : '' })`);
+    check('Enter held down on the search button opens the box and nothing more: the repeats choose no row, so the box stays open on its first row, the chat is the same one',
+      !palHeldRail.hidden && palHeldRail.focus === 'palette-input' && palHeldRail.title === palTitleAtRail && palHeldRail.at === 'palette-row-0' &&
+      palHeldRail.rows === palRowsAtRail && palHeldRail.first === 'new-chat', { palHeldRail, palRowsAtRail });
+    await page.enter();
+    check('and a new press of Enter in the box is the person\'s own: it opens the first row (New chat)', await palWait($('#palette') + '.hidden && ' + $('#empty') + '.hidden === false', 6000));
+    await palClean();
+
+    // While a reply is being written the first row is Stop: a repeat that chose it would stop the reply
+    await rearm();
+    await page.type('#input', '[hold] held button');
+    await page.enter();
+    await page.waitFor($('#btn-send') + '.classList.contains("stop")', 5000);
+    await page.eval($('#btn-palette') + '.focus()');
+    await palEnter(false);
+    await palWait('!' + $('#palette') + '.hidden', 3000);
+    await palHold(4);
+    const palHeldBusy = await page.eval(`({ hidden: ${$('#palette')}.hidden, busy: ${$('#btn-send')}.classList.contains("stop"), first: ${$('#palette-row-0')}.dataset.id,
+      stopped: document.querySelectorAll("#thread .tag.stopped").length })`);
+    check('Enter held down on the search button while a reply is being written does not choose Stop the reply: the reply goes on, the box is open on its first row (Stop)',
+      !palHeldBusy.hidden && palHeldBusy.busy && palHeldBusy.first === 'stop' && palHeldBusy.stopped === 0, palHeldBusy);
+    await page.escape();
+    await palWait($('#palette') + '.hidden', 3000);
+    await release();
+    await settle(page);
+    check('and the reply ends on its own, not Stopped', (await page.eval(count('#thread .tag.stopped'))) === 0 && (await page.eval(count('#thread .msg.assistant'))) === 1);
+
+    // Back on the list of keys hands the keyboard to the field: a repeat must not choose a row there either
+    await palOpen();
+    await palSet('keys');
+    await page.enter();
+    await palWait('!' + $('#palette-keys') + '.hidden', 3000);
+    await page.eval($('#palette-back') + '.focus()');
+    await palEnter(false);
+    await palWait($('#palette-keys') + '.hidden', 3000);
+    await palHold(4);
+    const palHeldBack = await page.eval(`({ hidden: ${$('#palette')}.hidden, rowsShown: !${$('#palette-find')}.hidden, keysHidden: ${$('#palette-keys')}.hidden,
+      focus: document.activeElement.id, at: ${$('#palette-input')}.getAttribute("aria-activedescendant") })`);
+    check('Enter held down on Back returns to the rows once and chooses none of them: the box stays open with the cursor in the field',
+      !palHeldBack.hidden && palHeldBack.rowsShown && palHeldBack.keysHidden && palHeldBack.focus === 'palette-input' && palHeldBack.at === 'palette-row-0', palHeldBack);
+    await page.escape();
+    await palWait($('#palette') + '.hidden', 3000);
+
+    // Send turns into Stop under the same keyboard: a repeat would stop the reply it has just begun
+    await palClean();
+    await rearm();
+    await page.type('#input', '[hold] sent by a held key');
+    await page.eval($('#btn-send') + '.focus()');
+    const palCallsAtSend = await palCalls();
+    await palEnter(false);
+    await page.waitFor($('#btn-send') + '.classList.contains("stop")', 5000);
+    await palHold(4);
+    for (let wait = 0; wait < 50 && (await palCalls()) - palCallsAtSend < 1; wait += 1) await sleep(100); // the request is on its way through the engine
+    await sleep(300); // a second request would be here by now
+    const palSendCalls = (await palCalls()) - palCallsAtSend;
+    const palHeldSend = await page.eval(`({ busy: ${$('#btn-send')}.classList.contains("stop"), stopped: document.querySelectorAll("#thread .tag.stopped").length,
+      users: document.querySelectorAll("#thread .msg.user").length })`);
+    check('Enter held down on Send sends once and does not stop the reply it began: the repeats do not click the button that has turned into Stop',
+      palHeldSend.busy && palHeldSend.stopped === 0 && palHeldSend.users === 1 && palSendCalls === 1, { palHeldSend, palSendCalls });
+    await release();
+    await settle(page);
+    check('and that reply ends on its own', (await page.eval(count('#thread .tag.stopped'))) === 0 && (await page.eval(count('#thread .msg.assistant'))) === 1);
+    check('no errors in the held key steps', page.errors.length === 0, page.errors);
 
     // A double click on a row opens it with the first click. The second click is not for the page behind the box
     await palOpen();

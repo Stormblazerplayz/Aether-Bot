@@ -137,6 +137,7 @@ struct ToolContext {
     Store* store = nullptr;
     std::string bot_id;
     std::string bot_name;
+    std::string chat_id;              // the chat being answered: search_chats and read_chat never look in it
     const std::atomic<bool>* cancel = nullptr;      // Stop was pressed: end a test run at once
     std::function<int64_t()> now_ms;                // epoch milliseconds (the system clock when empty)
     std::function<uint32_t(uint32_t)> rng;          // a number from 0 to n-1 (random when empty)
@@ -145,6 +146,7 @@ struct ToolContext {
     // team order. The two counts are the hand-offs this message and this reply may still make.
     HandoffFn handoff;
     std::vector<std::string> teammate_names;
+    std::vector<std::string> teammate_ids;  // their bot ids, in the same order (empty outside a team chat)
     int handoffs_pass_left = kHandoffsPerPass;
     int handoffs_reply_left = kHandoffsPerTurn;
     std::vector<HandoffEntry> handoff_log;  // this reply's hand-offs that reached a teammate, in numbered order

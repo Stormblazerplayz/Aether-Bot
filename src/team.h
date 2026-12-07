@@ -184,6 +184,10 @@ bool settle_tasks(Json& chat);
 // teammates may use files.
 std::string lead_project_block();
 
+// The part of the lead's system prompt about looking in a teammate's old chats (search_chats and read_chat with a
+// teammate: line). Only for the lead, in the team's own chat, when Settings lets bots look back through old chats.
+std::string lead_history_block();
+
 // The part of a teammate's system prompt about the project: the person's request, how to work in the folder, the tasks
 // done so far (the latest kDigestTasks), and the files there now (the first kDigestFiles).
 std::string teammate_project_block(std::string_view lead_name, std::string_view goal,

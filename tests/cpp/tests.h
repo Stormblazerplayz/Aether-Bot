@@ -17,3 +17,4 @@ void test_fallback();
 void test_prefs();
 void test_web();
 void test_web_forms();
+void test_history();

@@ -37,12 +37,14 @@ void test_settings() {
     ToolSettings defaults;
     CHECK(defaults.enabled && defaults.files && defaults.notifications);
     CHECK(defaults.web);  // bots may open web pages unless the person turns it off
+    CHECK(defaults.history);  // and look back through their old chats
     CHECK(!defaults.tests && defaults.test_command.empty());
     CHECK(defaults.test_seconds == 60);
     Json shown = tool_settings_json(defaults);
-    CHECK(shown.keys().size() == 7);
+    CHECK(shown.keys().size() == 8);
     CHECK(shown.at("enabled").boolean() && shown.at("files").boolean() && shown.at("notifications").boolean());
     CHECK(shown.at("web").is_bool() && shown.at("web").boolean());
+    CHECK(shown.at("history").is_bool() && shown.at("history").boolean());
     CHECK(!shown.at("tests").boolean() && shown.get_str("testCommand").empty());
     CHECK(shown.at("testSeconds").integer() == 60);
     CHECK(tool_settings_from_json(Json()).test_seconds == 60);  // not an object: the defaults
@@ -54,10 +56,12 @@ void test_settings() {
     wrong.set("tests", "yes");
     wrong.set("notifications", Json());
     wrong.set("web", 0);
+    wrong.set("history", "yes");
     wrong.set("testSeconds", "30");
     const ToolSettings fallback = tool_settings_from_json(wrong);
     CHECK(fallback.enabled && fallback.files && fallback.notifications);
     CHECK(fallback.web);  // not a true or a false: the default, on
+    CHECK(fallback.history);
     CHECK(!fallback.tests && fallback.test_seconds == 60);
     CHECK(saved_with("testSeconds", Json(1)).test_seconds == 5);
     CHECK(saved_with("testSeconds", Json(9999)).test_seconds == 600);
@@ -66,6 +70,9 @@ void test_settings() {
     CHECK(saved_with("testCommand", Json(5)).test_command.empty());
     CHECK(!saved_with("web", Json(false)).web);  // a saved "off" is read back as off, not forgotten
     CHECK(saved_with("web", Json(true)).web);
+    CHECK(!saved_with("history", Json(false)).history);  // saved "off" stays off
+    CHECK(saved_with("history", Json(true)).history);
+    CHECK(saved_with("history", Json(false)).web);  // and does not touch the other switches
     CHECK(!saved_with("tests", Json(true)).tests);  // no command, so no tests
     Json armed_saved = Json::object();
     armed_saved.set("tests", true);
@@ -94,6 +101,15 @@ void test_settings() {
     CHECK(!apply_tool_settings(patch_of("web", Json("off")), web_now, problem) && web_now.web);
     CHECK(problem.find("\"web\"") != std::string::npos);
     CHECK(!apply_tool_settings(patch_of("web", Json(0)), web_now, problem) && web_now.web);
+
+    // The history switch: a true or a false, nothing else.
+    ToolSettings history_now;
+    CHECK(apply_tool_settings(patch_of("history", Json(false)), history_now, problem) && !history_now.history);
+    CHECK(history_now.enabled && history_now.files && history_now.web);  // the other switches stay as they were
+    CHECK(apply_tool_settings(patch_of("history", Json(true)), history_now, problem) && history_now.history);
+    CHECK(!apply_tool_settings(patch_of("history", Json("off")), history_now, problem) && history_now.history);
+    CHECK(problem.find("\"history\"") != std::string::npos);
+    CHECK(!apply_tool_settings(patch_of("history", Json(0)), history_now, problem) && history_now.history);
 
     // The time limit: a whole number of seconds from 5 to 600.
     ToolSettings timing;
@@ -163,6 +179,18 @@ void test_settings() {
         CHECK(again.update_tools(patch_of("web", Json(true)), result, problem) && result.web);
         Settings third(dir / "web-settings.json");
         CHECK(third.tools().web);
+    }
+    {
+        // The history switch is saved, read back after a restart, and can be switched on again.
+        Settings settings(dir / "history-settings.json");
+        ToolSettings result;
+        CHECK(settings.update_tools(patch_of("history", Json(false)), result, problem));
+        CHECK(!result.history && result.enabled && result.files && result.web);
+        Settings again(dir / "history-settings.json");
+        CHECK(!again.tools().history && again.tools().web);
+        CHECK(again.update_tools(patch_of("history", Json(true)), result, problem) && result.history);
+        Settings third(dir / "history-settings.json");
+        CHECK(third.tools().history);
     }
     {
         // Other keys in the file are kept when the tools change.

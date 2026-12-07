@@ -482,6 +482,54 @@ test('SHORTCUTS: the keys the box lists', () => {
     if (line.either) assert.equal(line.keys.length, 2, 'only two keys can be alternatives');
   }
   assert.equal(new Set(P.SHORTCUTS.map((l) => l.keys.join('+'))).size, P.SHORTCUTS.length, 'a key is listed once');
+  // A line that needs something names a need the page can tell (only the skills so far); the words for the line without it
+  // are only given for a line that needs something, and are real words.
+  for (const line of P.SHORTCUTS) {
+    if ('needs' in line) assert.equal(line.needs, 'skills', line.what);
+    if ('without' in line) {
+      assert.ok('needs' in line, 'words for a missing need on a line that needs nothing: ' + line.what);
+      assert.ok(typeof line.without === 'string' && line.without.length > 5 && line.without !== line.what, line.what);
+    }
+  }
+  assert.deepEqual(P.SHORTCUTS.filter((l) => l.needs).map((l) => l.keys.join('+')), ['/', '↑+↓'], 'the lines that wait for a skill');
+});
+
+test('shortcutsFor: the "/" line is listed only when a skill is saved, and the arrow keys line stops speaking of the skills menu', () => {
+  const keysOf = (lines) => lines.map((l) => l.keys.join('+'));
+  const withSkills = P.shortcutsFor({ skills: 2 });
+  assert.deepEqual(keysOf(withSkills), ['Ctrl+K', 'Enter', 'Shift+Enter', '/', '↑+↓', 'Esc']);
+  assert.equal(withSkills[3].what, 'At the start of a message: pick skills for this chat');
+  assert.equal(withSkills[4].what, 'Move along the rows of the search box or the skills menu');
+  assert.equal(withSkills[4].either, true);
+  // one skill is enough, and a skill count that is a long list is no different
+  assert.deepEqual(P.shortcutsFor({ skills: 1 }), withSkills);
+  assert.deepEqual(P.shortcutsFor({ skills: 30 }), withSkills);
+
+  const none = P.shortcutsFor({ skills: 0 });
+  assert.deepEqual(keysOf(none), ['Ctrl+K', 'Enter', 'Shift+Enter', '↑+↓', 'Esc']);
+  assert.equal(none[3].what, 'Move along the rows of the search box');
+  assert.equal(none[3].either, true, 'the arrow keys are still two ways to do one thing');
+  // Nothing else changes: the other four lines are the very ones in the list, with the same words
+  for (const line of none.filter((l) => l.keys.join('+') !== '↑+↓')) {
+    const same = P.SHORTCUTS.find((s) => s.keys.join('+') === line.keys.join('+'));
+    assert.equal(line.what, same.what);
+    assert.deepEqual(line.keys, same.keys);
+  }
+  // What the page can pass that does not mean "there are skills" lists none
+  for (const odd of [undefined, null, {}, 'skills', 3, { skills: 0 }, { skills: -1 }, { skills: NaN }, { skills: Infinity },
+    { skills: '2' }, { skills: true }, { skills: [1, 2] }, { skill: 5 }]) {
+    assert.deepEqual(P.shortcutsFor(odd), none, JSON.stringify(odd));
+  }
+  // The lines are copies: changing one changes neither the list nor the next answer
+  withSkills[0].keys.push('X');
+  withSkills[0].what = 'changed';
+  assert.deepEqual(P.SHORTCUTS[0], { keys: ['Ctrl', 'K'], what: 'Open the search box' });
+  assert.deepEqual(P.shortcutsFor({ skills: 2 })[0], { keys: ['Ctrl', 'K'], what: 'Open the search box' });
+  // The lines have the shape the page paints: keys, what, and either only when it is true
+  for (const line of P.shortcutsFor({ skills: 2 })) {
+    assert.deepEqual(Object.keys(line).filter((k) => !['keys', 'what', 'either'].includes(k)), [], line.what);
+    if ('either' in line) assert.equal(line.either, true);
+  }
 });
 
 // ---- bots, teams and chats as rows

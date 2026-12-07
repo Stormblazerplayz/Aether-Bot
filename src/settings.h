@@ -24,9 +24,10 @@ struct ToolSettings {
     int test_seconds = 60;      // a run longer than this is stopped
     bool notifications = true;  // desktop notifications (the app's own toast always shows)
     bool web = true;            // ... and open web pages (read_page): only addresses the bot was really shown (see web.h)
+    bool history = true;        // ... and look back through its old chats (search_chats, read_chat; see history.h)
 };
 
-// For the page: {enabled, files, tests, testCommand, testSeconds, notifications, web}.
+// For the page: {enabled, files, tests, testCommand, testSeconds, notifications, web, history}.
 Json tool_settings_json(const ToolSettings& settings);
 
 // Saved settings, tidied: wrong types fall back to the defaults, the command is cleaned, the time is kept in
