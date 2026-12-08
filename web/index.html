@@ -6,21 +6,99 @@
 <meta name="aether-token" content="__TOKEN__">
 <title>Aether</title>
 <link rel="stylesheet" href="/static/styles.css">
+<link rel="stylesheet" href="/static/effects.css">
+<link rel="stylesheet" href="/static/teams.css">
 </head>
-<body>
-<div class="bg" aria-hidden="true"><span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span></div>
+<body class="theme-aqua">
+<div class="bg" aria-hidden="true"><span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span><span class="grain"></span></div>
 
 <div id="app" class="app">
-  <aside id="sidebar" class="sidebar glass" aria-label="Bots and chats">
-    <div class="brand"><span class="orb" aria-hidden="true"></span><span class="brand-name">Aether</span></div>
-    <div class="side-head">
-      <span class="side-title">Bots</span>
-      <button id="new-bot" class="mini-btn" type="button" aria-label="New bot" title="New bot">
+  <nav id="rail" class="rail glass edge" aria-label="Bots">
+    <div class="rail-logo" title="Aether">
+      <svg class="logo-mark" viewBox="0 0 1024 1024" aria-hidden="true">
+        <defs>
+          <linearGradient id="lm-tile" gradientUnits="userSpaceOnUse" x1="170" y1="80" x2="870" y2="990"><stop offset="0" stop-color="#46d6d6"/><stop offset="0.5" stop-color="#5280ff"/><stop offset="1" stop-color="#8454f4"/></linearGradient>
+          <linearGradient id="lm-front" gradientUnits="userSpaceOnUse" x1="300" y1="200" x2="720" y2="780"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#dee5ff"/></linearGradient>
+          <radialGradient id="lm-light" gradientUnits="userSpaceOnUse" cx="230" cy="130" r="720"><stop offset="0" stop-color="#fff" stop-opacity="0.22"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+          <clipPath id="lm-clip"><rect x="54" y="54" width="916" height="916" rx="230"/></clipPath>
+          <filter id="lm-soft" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024"><feGaussianBlur stdDeviation="24"/></filter>
+          <filter id="lm-bevel" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024" color-interpolation-filters="sRGB">
+            <feOffset in="SourceAlpha" dx="12" dy="13" result="in"/>
+            <feComposite in="SourceAlpha" in2="in" operator="out" result="lit"/>
+            <feFlood flood-color="#ffffff" flood-opacity="0.95"/><feComposite in2="lit" operator="in" result="litc"/>
+            <feOffset in="SourceAlpha" dx="-11" dy="-12" result="in2"/>
+            <feComposite in="SourceAlpha" in2="in2" operator="out" result="dark"/>
+            <feFlood flood-color="#5864e2" flood-opacity="0.5"/><feComposite in2="dark" operator="in" result="darkc"/>
+            <feGaussianBlur in="SourceAlpha" stdDeviation="22" result="blur"/>
+            <feComposite in="SourceAlpha" in2="blur" operator="out" result="edge"/>
+            <feFlood flood-color="#5864e2" flood-opacity="0.34"/><feComposite in2="edge" operator="in" result="edgec"/>
+            <feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="edgec"/><feMergeNode in="darkc"/><feMergeNode in="litc"/></feMerge>
+          </filter>
+          <path id="lm-a" d="M256 737 L482 217 L708 737 M325.5 577 L638.5 577"/>
+        </defs>
+        <rect x="54" y="54" width="916" height="916" rx="230" fill="url(#lm-tile)"/>
+        <rect x="54" y="54" width="916" height="916" rx="230" fill="url(#lm-light)"/>
+        <g clip-path="url(#lm-clip)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+          <use href="#lm-a" transform="translate(75 99)" stroke="#0e0a46" stroke-opacity="0.42" stroke-width="122" filter="url(#lm-soft)"/>
+          <use href="#lm-a" transform="translate(60 70)" stroke="#2c2e94" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(56.7 66.1)" stroke="#303399" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(53.3 62.2)" stroke="#34379e" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(50 58.3)" stroke="#383ca3" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(46.7 54.4)" stroke="#3c41a8" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(43.3 50.6)" stroke="#4045ad" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(40 46.7)" stroke="#444ab2" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(36.7 42.8)" stroke="#484fb7" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(33.3 38.9)" stroke="#4c53bc" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(30 35)" stroke="#5058c1" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(26.7 31.1)" stroke="#545dc6" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(23.3 27.2)" stroke="#5861cb" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(20 23.3)" stroke="#5c66d0" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(16.7 19.4)" stroke="#606bd5" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(13.3 15.6)" stroke="#646fda" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(10 11.7)" stroke="#6874df" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(6.7 7.8)" stroke="#6c79e4" stroke-width="122"/>
+          <use href="#lm-a" transform="translate(3.3 3.9)" stroke="#707de9" stroke-width="122"/>
+          <g filter="url(#lm-bevel)"><use href="#lm-a" stroke="url(#lm-front)" stroke-width="122"/></g>
+        </g>
+      </svg>
+    </div>
+    <div id="bot-list" class="rail-bots"></div>
+    <button id="new-bot" class="rail-add" type="button" aria-label="New bot" title="New bot">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+    <div id="team-group" class="team-group" role="group" aria-labelledby="team-group-title">
+      <span id="team-group-title" class="team-group-title">Teams</span>
+      <div id="team-list" class="team-list"></div>
+      <button id="new-team" class="rail-add team-add" type="button" aria-label="New team" title="New team">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-        <span>New bot</span>
       </button>
     </div>
-    <nav id="bot-list" class="bot-list" aria-label="Bots"></nav>
+    <div class="rail-foot">
+      <button id="update-pill" class="rail-update" type="button" hidden aria-label="Update ready">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V6M6.5 11.5 12 6l5.5 5.5"/></svg>
+        <span class="txt sr">Update ready</span>
+      </button>
+      <div id="key-status" class="key-status" role="status"><span class="dot" aria-hidden="true"></span><span class="txt sr">Checking key</span></div>
+      <button id="btn-palette" class="icon-btn" type="button" aria-label="Search and commands" aria-haspopup="dialog" title="Search and commands (Ctrl+K)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
+      </button>
+      <button id="btn-settings" class="icon-btn" type="button" aria-label="Settings" title="Settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      </button>
+    </div>
+  </nav>
+
+  <aside id="sidebar" class="panel glass edge" aria-label="Chats">
+    <header class="panel-head">
+      <span id="panel-avatar" class="panel-avatar"></span>
+      <div class="panel-text">
+        <h2 id="panel-name">Lightning</h2>
+        <span id="panel-sub" class="panel-sub"></span>
+      </div>
+      <button id="panel-edit" class="icon-btn" type="button" aria-label="Edit this bot" title="Edit this bot">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17v3zM14 7.5l3 3"/></svg>
+      </button>
+    </header>
     <button id="new-chat" class="btn-new" type="button">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
       <span>New chat</span>
@@ -30,25 +108,52 @@
       <input id="search" type="search" placeholder="Search chats" autocomplete="off" aria-label="Search chats">
     </label>
     <nav id="chat-list" class="chat-list" aria-label="Chat history"></nav>
-    <div class="side-foot">
-      <div id="key-status" class="key-status" role="status"><span class="dot" aria-hidden="true"></span><span class="txt">Checking key</span></div>
-      <button id="btn-settings" class="icon-btn" type="button" aria-label="Settings" title="Settings">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
-      </button>
-    </div>
   </aside>
 
   <main class="main">
-    <header class="topbar glass">
-      <button id="btn-sidebar" class="icon-btn" type="button" aria-label="Show or hide the side list" title="Show or hide the side list">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
-      </button>
-      <button id="head-bot" class="head-bot" type="button" aria-label="Edit this bot" title="Edit this bot"></button>
-      <div class="head-text">
-        <h1 id="chat-title" class="chat-title" title="Double-click to rename">Aether</h1>
-        <span id="head-sub" class="head-sub"></span>
+    <header class="topbar glass edge">
+      <div class="top-left">
+        <button id="btn-sidebar" class="icon-btn" type="button" aria-label="Show or hide the chat list" title="Show or hide the chat list">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h16"/></svg>
+        </button>
+        <button id="head-bot" class="head-bot" type="button" aria-label="Edit this bot" title="Edit this bot"></button>
+        <div class="head-text">
+          <h1 id="chat-title" class="chat-title" title="Double-click to rename">Aether</h1>
+          <span id="head-sub" class="head-sub"></span>
+        </div>
+        <span id="chatOrb" class="chat-orb" aria-hidden="true"></span>
       </div>
-      <div class="top-controls">
+
+      <div class="notch-slot">
+        <div id="notch" class="notch" data-mode="idle" data-open="false">
+          <button id="notch-bar" class="notch-bar" type="button" aria-expanded="false" aria-controls="notch-body">
+            <span id="notch-icon" class="notch-icon" aria-hidden="true"></span>
+            <span id="notch-text" class="notch-text">Ready</span>
+            <span id="notch-meta" class="notch-meta"></span>
+          </button>
+          <div id="notch-body" class="notch-body" role="region" aria-label="Status details">
+            <div class="notch-inner">
+              <p id="notch-detail" class="notch-detail"></p>
+              <div id="notch-bar-wrap" class="notch-meter" hidden><span id="notch-meter"></span></div>
+              <ul id="notch-todos" class="notch-todos"></ul>
+              <div class="notch-actions">
+                <button id="notch-action" class="notch-btn" type="button" hidden></button>
+                <button id="notch-second" class="notch-btn ghost" type="button" hidden></button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="top-right">
+        <button id="btn-todo" class="icon-btn todo-btn" type="button" aria-label="To-do list" title="To-do list" aria-expanded="false" aria-controls="todo-panel">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6l1.2 1.2L7 5.2M4 12l1.2 1.2L7 11.2M4 18l1.2 1.2L7 17.2"/></svg>
+          <span id="todo-badge" class="badge" hidden>0</span>
+        </button>
+        <button id="btn-project" class="icon-btn todo-btn project-btn" type="button" aria-label="Project" title="Project" aria-expanded="false" aria-controls="project-panel" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          <span id="project-badge" class="badge" hidden>0</span>
+        </button>
         <label class="pick-wrap"><span class="sr">Model</span><select id="model-select" class="pick"></select></label>
       </div>
     </header>
@@ -60,12 +165,21 @@
         <p id="hero-sub">Chat with Claude using your own API key.</p>
       </div>
       <div id="suggest" class="suggest"></div>
+      <section id="demo-gallery" class="demo-gallery" aria-labelledby="demo-gallery-title">
+        <h3 id="demo-gallery-title">See examples</h3>
+        <p class="muted small">Fixed example chats. Nothing is sent to Claude and nothing is saved.</p>
+        <div id="demo-cards" class="demo-cards"></div>
+      </section>
     </section>
 
     <section id="thread" class="thread" aria-live="polite" hidden></section>
 
     <footer class="composer-wrap">
-      <div id="composer" class="composer glass">
+      <div id="composer" class="composer glass edge">
+        <div id="intro-note" class="intro-note" role="status" hidden>
+          <span>Add your Claude key and this bot introduces itself here. Nothing is lost while you wait.</span>
+          <button id="intro-key" class="act" type="button">Add my key</button>
+        </div>
         <div id="chips" class="chips" hidden></div>
         <div class="row">
           <button id="btn-attach" class="icon-btn" type="button" aria-label="Attach images" title="Attach images">
@@ -78,23 +192,133 @@
             <svg class="i-stop" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
           </button>
         </div>
+        <div class="mode-row" role="group" aria-label="Answer with">
+          <button id="btnThink" class="mode-pill" type="button" aria-pressed="false" title="Show a summary of the bot's thinking above its answer">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg>
+            <span>Think</span>
+          </button>
+          <button id="btnSearch" class="mode-pill" type="button" aria-pressed="false" title="Let the bot search the web, and show the pages it used">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/></svg>
+            <span>Search</span>
+          </button>
+          <button id="btnSkills" class="mode-pill" type="button" aria-expanded="false" aria-controls="skill-pop" title="Turn library skills on for this chat (up to 3)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11l3 3v13H5zM9 11h6M9 15h6M9 8h2"/></svg>
+            <span>Skills</span>
+            <span id="chat-skill-count" class="pill-count" hidden></span>
+          </button>
+          <span id="modeNote" class="mode-note" role="status"></span>
+        </div>
+        <div id="skill-pop" class="skill-pop" role="group" aria-label="Skills for this chat" hidden>
+          <p id="skill-pop-hint" class="muted small"></p>
+          <ul id="skill-pop-list" class="skill-check-list"></ul>
+          <p id="skill-pop-problem" class="note err" role="alert" hidden></p>
+        </div>
+        <div class="work-row">
+          <label class="work-label" for="workSlider">Work time</label>
+          <input id="workSlider" class="work-slider" type="range" min="0" max="481" step="1" value="0" aria-valuetext="Off">
+          <output id="workLabel" class="work-value" for="workSlider">Off</output>
+        </div>
+        <div id="etaStrip" class="eta-strip" role="group" aria-label="Work progress" hidden>
+          <span id="etaClock" class="eta-clock"></span>
+          <span id="etaPass" class="eta-pass"></span>
+          <span id="etaPercent" class="eta-percent"></span>
+          <span id="etaTime" class="eta-time"></span>
+        </div>
         <div class="hint">
           <span>Enter sends, Shift+Enter starts a new line</span>
         </div>
       </div>
     </footer>
+
+    <aside id="todo-panel" class="todo-panel glass" aria-label="To-do list" aria-hidden="true">
+      <header class="todo-head">
+        <div>
+          <h2>To-do</h2>
+          <span id="todo-count" class="muted small">No tasks yet</span>
+        </div>
+        <button id="todo-close" class="icon-btn" type="button" aria-label="Close the to-do list">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </header>
+      <div class="todo-progress" aria-hidden="true"><span id="todo-bar"></span></div>
+      <ul id="todo-list" class="todo-list"></ul>
+      <p id="todo-empty" class="todo-empty">Nothing here yet. Ask the bot to plan something, or add your own task below.</p>
+      <p id="todo-lock" class="todo-lock" hidden>The bot is writing. You can edit the list when it is done.</p>
+      <form id="todo-form" class="todo-form" autocomplete="off">
+        <input id="todo-input" type="text" maxlength="160" placeholder="Add a task" aria-label="New task">
+        <button id="todo-add" class="btn" type="submit">Add</button>
+      </form>
+      <footer class="todo-foot">
+        <button id="todo-clear-done" class="act" type="button">Clear done</button>
+        <button id="todo-clear-all" class="act" type="button">Clear all</button>
+      </footer>
+    </aside>
+
+    <aside id="project-panel" class="todo-panel project-panel glass" aria-label="Project" aria-hidden="true" inert>
+      <header class="todo-head">
+        <div>
+          <h2>Project</h2>
+          <span id="project-count" class="muted small">Nothing here yet</span>
+        </div>
+        <button id="project-close" class="icon-btn" type="button" aria-label="Close the project">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </header>
+      <p id="project-off" class="project-off" hidden>
+        <span>Files are off, so the teammates answer in words and write nothing here.</span>
+        <button id="project-settings" class="act" type="button">Open settings</button>
+      </p>
+      <div id="project-main" class="project-main">
+        <section class="project-part" aria-labelledby="project-files-title">
+          <h3 id="project-files-title">Files</h3>
+          <ul id="project-files" class="project-files"></ul>
+          <p id="project-files-empty" class="todo-empty">No files yet. What the teammates write shows up here.</p>
+        </section>
+        <section class="project-part" aria-labelledby="project-tasks-title">
+          <h3 id="project-tasks-title">Tasks</h3>
+          <ul id="project-tasks" class="project-tasks"></ul>
+          <p id="project-tasks-empty" class="todo-empty">No tasks yet. Ask the lead to build something, and it hands the parts to its teammates.</p>
+        </section>
+      </div>
+      <section id="project-view" class="project-view" aria-label="File" hidden>
+        <header class="project-view-head">
+          <button id="project-back" class="act" type="button">Back</button>
+          <strong id="project-view-name" class="project-view-name"></strong>
+        </header>
+        <pre id="project-view-text" class="project-view-text" tabindex="0" hidden></pre>
+        <p id="project-view-note" class="project-view-note" hidden></p>
+        <footer class="project-view-foot">
+          <span id="project-view-size" class="muted small"></span>
+          <button id="project-copy" class="act" type="button">Copy</button>
+          <button id="project-download" class="act" type="button">Download</button>
+        </footer>
+      </section>
+    </aside>
   </main>
 </div>
 
+<div id="tip" class="tip" role="tooltip" hidden></div>
+
 <div id="settings" class="modal" hidden>
-  <div class="modal-card glass" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+  <div class="modal-card wide glass" role="dialog" aria-modal="true" aria-labelledby="settings-title">
     <header class="modal-head">
       <h2 id="settings-title">Settings</h2>
       <button class="icon-btn" type="button" data-close aria-label="Close settings">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
       </button>
     </header>
-    <section class="modal-sec">
+    <div class="tabs" role="tablist" aria-label="Settings sections">
+      <button id="tab-claude" class="tab on" type="button" role="tab" aria-selected="true" aria-controls="pane-claude" data-tab="claude">Claude key</button>
+      <button id="tab-local" class="tab" type="button" role="tab" aria-selected="false" aria-controls="pane-local" data-tab="local">Local AI</button>
+      <button id="tab-tools" class="tab" type="button" role="tab" aria-selected="false" aria-controls="toolsSettings" data-tab="tools">Bot tools</button>
+      <button id="tab-console" class="tab" type="button" role="tab" aria-selected="false" aria-controls="consolePane" data-tab="console">Console</button>
+      <button id="tab-sound" class="tab" type="button" role="tab" aria-selected="false" aria-controls="soundSettings" data-tab="sound">Sound</button>
+      <button id="tab-skills" class="tab" type="button" role="tab" aria-selected="false" aria-controls="skillsSettings" data-tab="skills">Skills</button>
+      <button id="tab-routines" class="tab" type="button" role="tab" aria-selected="false" aria-controls="routinesSettings" data-tab="routines">Routines</button>
+      <button id="tab-updates" class="tab" type="button" role="tab" aria-selected="false" aria-controls="pane-updates" data-tab="updates">Updates<span id="tab-dot" class="tab-dot" hidden></span></button>
+    </div>
+
+    <section id="pane-claude" class="pane" role="tabpanel" aria-labelledby="tab-claude">
       <h3>Anthropic API key</h3>
       <p class="muted">Stored encrypted for your Windows account on this PC. It is never shown again after you save it.</p>
       <div class="field-row">
@@ -108,6 +332,230 @@
       </div>
       <p id="key-msg" class="note" role="status"></p>
     </section>
+
+    <section id="pane-local" class="pane" role="tabpanel" aria-labelledby="tab-local" hidden>
+      <div class="sec-head">
+        <h3>Local AI on this PC</h3>
+        <span id="local-engine" class="chip-state">Checking</span>
+      </div>
+      <p class="muted">Runs models on your own PC through Ollama. Nothing you type leaves it, and no key is needed.</p>
+      <div class="fallback-card">
+        <label class="tick" for="fallbackOn">
+          <input id="fallbackOn" type="checkbox" aria-describedby="fallbackNote">
+          <span>Keep going on this PC when Claude's limit is reached</span>
+        </label>
+        <p id="fallbackNote" class="muted small" role="status" aria-live="polite"></p>
+      </div>
+      <div id="local-box" class="local-box" hidden>
+        <p id="local-text" class="muted"></p>
+        <div class="field-row">
+          <a id="local-get" class="btn" href="https://ollama.com/download/windows" target="_blank" rel="noopener noreferrer" hidden>Get Ollama (free)</a>
+          <button id="local-start" class="btn" type="button" hidden>Start Ollama</button>
+          <button id="local-refresh" class="btn ghost" type="button">Check again</button>
+        </div>
+      </div>
+      <div id="local-ram" class="ram" hidden>
+        <div class="ram-top"><strong id="ram-title">This PC</strong><span id="ram-free" class="muted small"></span></div>
+        <div class="ram-bar" aria-hidden="true"><span id="ram-budget"></span></div>
+        <p id="ram-text" class="muted small"></p>
+      </div>
+      <div id="local-list" class="catalog"></div>
+      <div id="local-extra" class="local-extra" hidden>
+        <div class="field-row">
+          <input id="local-custom" type="text" maxlength="80" spellcheck="false" placeholder="Another model name, like llama3.2:3b" aria-label="Another model name">
+          <button id="local-custom-get" class="btn ghost" type="button">Get it</button>
+        </div>
+        <div class="field-row">
+          <button id="local-free" class="btn ghost" type="button">Free up memory now</button>
+          <span id="local-loaded" class="muted small"></span>
+        </div>
+      </div>
+      <p id="local-msg" class="note" role="status"></p>
+    </section>
+
+    <section id="pane-updates" class="pane" role="tabpanel" aria-labelledby="tab-updates" hidden>
+      <div class="sec-head">
+        <h3>Updates</h3>
+        <span id="update-version" class="muted small"></span>
+      </div>
+      <p id="update-text" class="note" role="status">Checking...</p>
+      <p id="update-problem" class="note err" role="status" hidden></p>
+      <div id="update-bar" class="meter" hidden><span></span></div>
+      <div class="field-row">
+        <button id="update-check" class="btn ghost" type="button">Check for updates</button>
+        <button id="update-install" class="btn" type="button" hidden>Restart to update</button>
+        <a id="update-page" class="act" href="#" target="_blank" rel="noopener noreferrer" hidden>What is new</a>
+      </div>
+      <label class="tick"><input id="update-auto" type="checkbox"><span>Look for updates by itself</span></label>
+      <p id="update-notes" class="notes small" hidden></p>
+    </section>
+
+    <section id="consolePane" class="pane" role="tabpanel" aria-labelledby="tab-console" hidden>
+      <div class="sec-head">
+        <h3>Claude Console agent</h3>
+      </div>
+      <p class="muted">
+        Every bot answers through this agent. Each bot keeps its own name, instructions and notes: they go to the agent as a briefing.
+        A bot with its own Console switch keeps that one. Team chats and models on this PC do not use it.
+      </p>
+      <label class="tick" for="allBotsOn">
+        <input id="allBotsOn" type="checkbox">
+        <span>All bots answer through my Console agent</span>
+      </label>
+      <p id="allBotsSummary" class="muted small" aria-live="polite"></p>
+      <div class="field-row">
+        <button id="allBotsFind" class="btn ghost" type="button" disabled>Find my agents</button>
+      </div>
+      <label class="field" for="allBotsAgent">
+        Agent
+        <select id="allBotsAgent" disabled></select>
+      </label>
+      <label class="field" for="allBotsEnv">
+        Environment
+        <select id="allBotsEnv" disabled></select>
+      </label>
+      <div class="field-row">
+        <button id="allBotsSave" class="btn" type="button">Save Console choice</button>
+      </div>
+      <p id="allBotsStatus" class="note status-line" role="status" aria-live="polite"></p>
+      <p class="muted small">
+        Console agents are billed at list prices: model tokens, plus $0.08 an hour of session running time.
+      </p>
+    </section>
+
+    <section id="toolsSettings" class="pane" role="tabpanel" aria-labelledby="tab-tools" hidden>
+      <div class="sec-head">
+        <h3>Bot tools</h3>
+      </div>
+      <p class="muted">Changes apply to every chat from the next message on.</p>
+      <label class="tick" for="toolsOn">
+        <input id="toolsOn" type="checkbox">
+        <span>Bots can use tools</span>
+      </label>
+      <label class="tick" for="toolsFiles">
+        <input id="toolsFiles" type="checkbox">
+        <span>Let bots read and write files in each chat's folder</span>
+      </label>
+      <label class="tick" for="toolsWeb">
+        <input id="toolsWeb" type="checkbox" aria-describedby="toolsWebNote">
+        <span>Let bots open web pages</span>
+      </label>
+      <p id="toolsWebNote" class="muted small tick-note">
+        A bot opens only an address you gave it, one a search found, or one a page it already read showed. It can send a search or filter form to that same site. No logins or downloads.
+      </p>
+      <label class="tick" for="toolsHistory">
+        <input id="toolsHistory" type="checkbox" aria-describedby="toolsHistoryNote">
+        <span>Let bots look back through their old chats</span>
+      </label>
+      <p id="toolsHistoryNote" class="muted small tick-note">
+        A bot can search its own other chats and read one, never the chat it is writing in. Only the lead of a team can also look in a teammate's chats, and only in the team's own chat.
+      </p>
+      <label class="tick" for="toolsTests">
+        <input id="toolsTests" type="checkbox">
+        <span>Let bots run your tests</span>
+      </label>
+      <label class="tick" for="toolsNotify">
+        <input id="toolsNotify" type="checkbox">
+        <span>Show desktop notices</span>
+      </label>
+      <label class="field" for="toolsTestCommand">
+        Test command
+        <input id="toolsTestCommand" type="text" maxlength="300" spellcheck="false" autocomplete="off"
+          placeholder="for example: npm test" aria-describedby="toolsTestWarn">
+      </label>
+      <p id="toolsTestWarn" class="muted small">
+        Bots run this command on this PC, in the chat's folder. Only type a command you trust.
+      </p>
+      <label class="field" for="toolsTestSeconds">
+        Time limit for a test run (seconds)
+        <input id="toolsTestSeconds" type="number" min="5" max="600" step="5">
+      </label>
+      <div class="field-row">
+        <button id="toolsSave" class="btn" type="button">Save tools</button>
+      </div>
+      <p id="toolsStatus" class="note status-line" role="status" aria-live="polite"></p>
+    </section>
+
+    <section id="skillsSettings" class="pane" role="tabpanel" aria-labelledby="tab-skills" hidden>
+      <div class="sec-head">
+        <h3>Skills</h3>
+        <span id="skill-count" class="muted small"></span>
+      </div>
+      <p class="muted small">Saved steps a bot follows when a request fits them. Turn them on for a bot in its editor, or for one chat with the Skills button under the message box.</p>
+      <p id="skill-empty" class="muted small" hidden>No skills yet. Write one below.</p>
+      <ol id="skill-list" class="skill-list"></ol>
+      <form id="skill-form" class="skill-form" autocomplete="off">
+        <label class="field">Name <input id="skill-name" type="text" maxlength="40" placeholder="For example: Quiz me" aria-describedby="skill-problem"></label>
+        <label class="field">What the bot should do <textarea id="skill-text" rows="6" maxlength="2000" placeholder="For example: Ask one question at a time. Wait for my answer before the next one." aria-describedby="skill-text-count skill-problem"></textarea></label>
+        <span id="skill-text-count" class="note-counter muted small">0 / 2000</span>
+        <p id="skill-problem" class="note err" role="alert" hidden></p>
+        <div class="skill-actions">
+          <button id="skill-cancel" class="act" type="button" hidden>Cancel</button>
+          <button id="skill-save" class="btn small" type="submit">Add skill</button>
+        </div>
+      </form>
+      <p id="skill-status" class="note" role="status" aria-live="polite"></p>
+    </section>
+    <section id="routinesSettings" class="pane" role="tabpanel" aria-labelledby="tab-routines" hidden>
+      <div class="sec-head">
+        <h3>Routines</h3>
+        <span id="routine-count" class="muted small"></span>
+      </div>
+      <p class="muted small">A routine is a prompt a bot runs on a schedule while Aether is open. Each run is written in the routine's own chat. A run that came due while Aether was closed happens once when it opens again.</p>
+      <p id="routine-empty" class="muted small" hidden>No routines yet. Write one below.</p>
+      <ol id="routine-list" class="routine-list"></ol>
+      <form id="routine-form" class="routine-form" autocomplete="off" novalidate>
+        <label class="field">Name <input id="routine-name" type="text" maxlength="60" placeholder="For example: Morning plan" aria-describedby="routine-problem"></label>
+        <label class="field">Bot <select id="routine-bot"></select></label>
+        <label class="field">What the bot should do <textarea id="routine-prompt" rows="5" maxlength="2000" placeholder="For example: Give me three things to do today, one line each." aria-describedby="routine-prompt-count routine-problem"></textarea></label>
+        <span id="routine-prompt-count" class="note-counter muted small">0 / 2000</span>
+        <label class="field">How often <select id="routine-kind"><option value="daily">Every day at a time</option><option value="interval">Every so many minutes</option></select></label>
+        <label class="field" id="routine-time-field">Time <input id="routine-at" type="time" value="07:30"></label>
+        <label class="field" id="routine-every-field" hidden>Every how many minutes (15 to 1440) <input id="routine-minutes" type="number" min="15" max="1440" step="1" value="60"></label>
+        <p id="routine-problem" class="note err" role="alert" hidden></p>
+        <div class="routine-actions">
+          <button id="routine-cancel" class="act" type="button" hidden>Cancel</button>
+          <button id="routine-save" class="btn small" type="submit">Add routine</button>
+        </div>
+      </form>
+      <p id="routine-status" class="note" role="status" aria-live="polite"></p>
+    </section>
+    <section id="soundSettings" class="pane" role="tabpanel" aria-labelledby="tab-sound" hidden>
+      <div class="sec-head">
+        <h3>Sound</h3>
+      </div>
+      <label class="tick" for="soundOn">
+        <input id="soundOn" type="checkbox" checked>
+        <span>Sci-fi sounds on</span>
+      </label>
+      <div class="work-row">
+        <label class="work-label" for="soundVolume">Volume</label>
+        <input id="soundVolume" class="work-slider" type="range" min="0" max="100" step="1" value="50">
+        <output id="soundVolumeLabel" class="work-value" for="soundVolume">50%</output>
+      </div>
+      <div class="sec-head voice-head">
+        <h3>Read aloud</h3>
+      </div>
+      <p class="muted small">Press Read aloud under a reply to hear it. Code blocks are skipped.</p>
+      <label class="field voice-field" for="voicePick">
+        Voice
+        <select id="voicePick"></select>
+      </label>
+      <div class="work-row">
+        <label class="work-label" for="voiceRate">Speed</label>
+        <input id="voiceRate" class="work-slider" type="range" min="0.5" max="2" step="0.25" value="1">
+        <output id="voiceRateLabel" class="work-value" for="voiceRate">1&times;</output>
+      </div>
+      <label class="tick" for="voiceAuto">
+        <input id="voiceAuto" type="checkbox">
+        <span>Read new replies aloud</span>
+      </label>
+      <div class="field-row">
+        <button id="voiceTry" class="btn ghost" type="button">Try this voice</button>
+      </div>
+      <p id="voiceNote" class="note status-line" role="status" aria-live="polite"></p>
+    </section>
+
     <footer class="modal-foot">
       <p id="about" class="note muted"></p>
       <button class="btn ghost" type="button" data-close>Done</button>
@@ -123,24 +571,116 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
       </button>
     </header>
+    <section id="bot-companions" class="modal-sec" hidden>
+      <div class="sec-head">
+        <h3>Start from a companion</h3>
+      </div>
+      <p id="bot-companion-hint" class="muted small"></p>
+      <div id="bot-companion-list" class="companions" role="group" aria-label="Companions"></div>
+      <p id="bot-companion-status" class="note ok" role="status" hidden><span id="bot-companion-said"></span> <button id="bot-companion-undo" class="act" type="button" hidden>Undo</button></p>
+    </section>
     <section class="modal-sec">
       <div class="bot-top">
         <span id="bot-preview"></span>
         <label class="field">Name <input id="bot-name" type="text" maxlength="40" autocomplete="off" placeholder="For example: Study buddy"></label>
         <label class="field">Model <select id="bot-model"></select></label>
       </div>
+      <h3 class="pick-title">Colour</h3>
       <div id="bot-colors" class="swatches" role="radiogroup" aria-label="Colour"></div>
+      <h3 class="pick-title">Icon</h3>
+      <div id="bot-icons" class="icon-grid" role="radiogroup" aria-label="Icon"></div>
+    </section>
+    <section id="bot-prompt" class="modal-sec" aria-labelledby="bot-prompt-title">
+      <div class="sec-head">
+        <h3 id="bot-prompt-title">Instructions</h3>
+        <button id="bot-restore" class="act" type="button" hidden>Reset to default</button>
+      </div>
+      <div class="role-row">
+        <label class="field" for="bot-role">Role <select id="bot-role" aria-describedby="bot-role-blurb"></select></label>
+        <p id="bot-role-blurb" class="muted small"></p>
+      </div>
+      <label id="bot-lightning-row" class="tick"><input id="bot-lightning" type="checkbox" aria-describedby="bot-lightning-hint"><span>Build on Lightning</span></label>
+      <p id="bot-lightning-hint" class="muted small tick-hint">Lightning is the builder bot. With this on, this bot works the way Lightning does, and the words below go on top.</p>
+      <label id="bot-proactive-row" class="tick"><input id="bot-proactive" type="checkbox" aria-describedby="bot-proactive-hint"><span>Be proactive</span></label>
+      <p id="bot-proactive-hint" class="muted small tick-hint">The bot does the whole job, chooses sensible defaults and tells you what it chose, and adds buttons under its replies for what to do next.</p>
+      <h3 id="bot-autonomy-title" class="pick-title">How much it decides on its own</h3>
+      <div id="bot-autonomy" class="autonomy" role="radiogroup" aria-labelledby="bot-autonomy-title" aria-describedby="bot-autonomy-stops"></div>
+      <p id="bot-autonomy-stops" class="muted small">At every level it stops and asks first before it spends money, deletes or overwrites your things, or sends anything as you, unless you already asked for that exact step.</p>
+      <h3 class="pick-title">What it is told</h3>
+      <p id="bot-instructions-hint" class="muted small"></p>
+      <textarea id="bot-instructions" rows="14" maxlength="20000" aria-label="What this bot is told before every chat" aria-describedby="bot-instructions-hint bot-instructions-meter" placeholder="For example: You help me revise for tests. Ask me one question at a time."></textarea>
+      <p id="bot-instructions-meter" class="prompt-meter muted small" data-level="empty"></p>
     </section>
     <section class="modal-sec">
       <div class="sec-head">
-        <h3>Instructions</h3>
-        <button id="bot-restore" class="act" type="button" hidden>Put back the original</button>
+        <h3>Starter buttons</h3>
+        <span id="bot-starters-count" class="muted small"></span>
       </div>
-      <p class="muted small">What this bot is told before every chat. Empty means plain Claude.</p>
-      <textarea id="bot-instructions" rows="10" maxlength="20000" placeholder="For example: You help me revise for tests. Ask me one question at a time."></textarea>
+      <p id="bot-starters-hint" class="muted small">Shown on this bot's clean chat page. One per line, up to 4, 80 characters each. A line that ends with a colon, like "Review this code:", leaves the message box open for you to finish it. Empty means the usual ideas.</p>
+      <textarea id="bot-starters" rows="4" aria-describedby="bot-starters-hint bot-starters-problem" placeholder="For example: Quiz me on fractions"></textarea>
+      <p id="bot-starters-problem" class="note err" hidden></p>
+    </section>
+    <section id="bot-skills" class="modal-sec" aria-labelledby="bot-skills-title">
+      <div class="sec-head">
+        <h3 id="bot-skills-title">Skills</h3>
+        <span id="bot-skills-count" class="muted small"></span>
+      </div>
+      <p class="muted small">Library skills this bot follows in every chat, up to 6. Write new ones in Settings, Skills.</p>
+      <p id="bot-skills-empty" class="muted small" hidden>No skills in the library yet.</p>
+      <ul id="bot-skill-list" class="skill-check-list"></ul>
+      <p id="bot-skills-problem" class="note err" role="alert" hidden></p>
+    </section>
+    <section id="bot-memory" class="modal-sec" aria-labelledby="bot-memory-title">
+      <div class="sec-head">
+        <h3 id="bot-memory-title">Memory</h3>
+        <span class="sec-tools">
+          <span id="bot-memory-count" class="muted small"></span>
+          <button id="bot-forget" class="act" type="button" hidden>Forget all</button>
+        </span>
+      </div>
+      <p id="bot-memory-hint" class="muted small">Things this bot keeps in mind. It reads them before every chat, and it can add its own. Add, change or delete any of them here.</p>
+      <p id="bot-memory-empty" class="muted small" hidden></p>
+      <ol id="bot-notes" class="bot-notes"></ol>
+      <div id="bot-note-add" class="note-add">
+        <label class="sr" for="bot-note-new">Add a note</label>
+        <textarea id="bot-note-new" class="note-box" rows="2" maxlength="1000" autocomplete="off" placeholder="For example: Likes short answers" aria-describedby="bot-note-counter bot-note-problem"></textarea>
+        <div class="note-meta">
+          <span id="bot-note-counter" class="note-counter muted small">0 / 200</span>
+          <button id="bot-note-add-btn" class="btn small" type="button" disabled>Add note</button>
+        </div>
+        <p id="bot-note-problem" class="note err" hidden></p>
+      </div>
+      <p id="bot-memory-status" class="note" role="status" aria-live="polite"></p>
+    </section>
+    <section id="consoleSettings" class="modal-sec">
+      <div class="sec-head">
+        <h3>Lightning on the Claude Console</h3>
+      </div>
+      <label class="tick" for="botConsoleOn">
+        <input id="botConsoleOn" type="checkbox" aria-describedby="botConsoleNote">
+        <span>Build this bot on my Console agent</span>
+      </label>
+      <div class="field-row">
+        <button id="botConsoleFind" class="btn ghost" type="button" disabled>Find my agents</button>
+      </div>
+      <label class="field" for="botConsoleAgent">
+        Agent
+        <select id="botConsoleAgent" disabled></select>
+      </label>
+      <label class="field" for="botConsoleEnv">
+        Environment
+        <select id="botConsoleEnv" disabled></select>
+      </label>
+      <p id="botConsoleStatus" class="note status-line" role="status" aria-live="polite"></p>
+      <p id="botConsoleNote" class="muted small">
+        Console agents are billed at list prices: model tokens, plus $0.08 an hour of session running time.
+      </p>
     </section>
     <footer class="modal-foot">
       <button id="bot-delete" class="btn ghost danger" type="button">Delete bot</button>
+      <button id="bot-export" class="btn ghost" type="button" hidden>Export bot</button>
+      <button id="bot-import" class="btn ghost" type="button" hidden>Import a bot file</button>
+      <input id="bot-import-file" type="file" accept=".json,application/json" hidden>
       <p id="bot-msg" class="note" role="status"></p>
       <button class="btn ghost" type="button" data-close>Cancel</button>
       <button id="bot-save" class="btn" type="button">Save</button>
@@ -148,6 +688,84 @@
   </div>
 </div>
 
+<div id="team-editor" class="modal" hidden>
+  <div class="modal-card glass" role="dialog" aria-modal="true" aria-labelledby="team-title">
+    <header class="modal-head">
+      <h2 id="team-title">New team</h2>
+      <button class="icon-btn" type="button" data-close aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
+    <section class="modal-sec">
+      <p class="muted small">
+        The lead talks with you. It hands parts of the job to its teammates, then writes the final answer.
+      </p>
+      <label class="field">Name <input id="team-name" type="text" maxlength="40" autocomplete="off"
+        placeholder="For example: Study crew"></label>
+      <label class="field">Lead <select id="team-lead"></select></label>
+      <p id="team-hint" class="muted small" hidden>
+        A bot with its Console agent on cannot join a team. Turn it off in that bot's editor first.
+      </p>
+    </section>
+    <section class="modal-sec">
+      <div class="sec-head">
+        <h3 id="team-mates-title">Teammates</h3>
+        <span id="team-count" class="muted small"></span>
+      </div>
+      <div id="team-mates" class="team-mates" role="group" aria-labelledby="team-mates-title"></div>
+    </section>
+    <footer class="modal-foot">
+      <button id="team-delete" class="btn ghost danger" type="button">Delete team</button>
+      <p id="team-msg" class="note" role="status"></p>
+      <button class="btn ghost" type="button" data-close>Cancel</button>
+      <button id="team-save" class="btn" type="button">Save</button>
+    </footer>
+  </div>
+</div>
+
+<div id="demo-viewer" class="modal" hidden>
+  <div class="modal-card wide glass" role="dialog" aria-modal="true" aria-labelledby="demo-title">
+    <header class="modal-head">
+      <h2 id="demo-title">Example</h2>
+      <button class="icon-btn" type="button" data-close aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
+    <p id="demo-banner" class="demo-banner">This is an example. Nothing is sent to Claude and nothing is saved.</p>
+    <div id="demo-log" class="demo-log" role="log" aria-label="Example conversation"></div>
+    <div class="modal-foot">
+      <button id="demo-make" class="btn" type="button">Make one like this</button>
+      <button id="demo-close" class="btn ghost" type="button">Close</button>
+    </div>
+  </div>
+</div>
+<div id="palette" class="modal" hidden>
+  <div class="modal-card palette-card glass" role="dialog" aria-modal="true" aria-labelledby="palette-title">
+    <h2 id="palette-title" class="sr">Search and commands</h2>
+    <div id="palette-find" class="palette-pane">
+      <label class="search palette-search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
+        <input id="palette-input" type="text" role="combobox" aria-expanded="false" aria-controls="palette-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Search chats, bots and commands" aria-label="Search chats, bots and commands">
+      </label>
+      <ul id="palette-list" class="palette-list" role="listbox" aria-label="Results"></ul>
+      <div id="palette-empty" class="palette-empty" hidden>
+        <strong id="palette-empty-title"></strong>
+        <span>Try fewer letters, or the name of a chat, a bot, a team or a Settings page.</span>
+      </div>
+      <footer class="palette-foot">
+        <p id="palette-status" class="palette-status" role="status"></p>
+        <p class="palette-hints" aria-hidden="true"><kbd>↑</kbd><kbd>↓</kbd><span>move</span><kbd>Enter</kbd><span>open</span><kbd>Esc</kbd><span>close</span></p>
+      </footer>
+    </div>
+    <div id="palette-keys" class="palette-pane" hidden>
+      <header class="palette-keys-head">
+        <button id="palette-back" class="btn ghost small" type="button">Back</button>
+        <h3 id="palette-keys-title">Keyboard shortcuts</h3>
+      </header>
+      <ul id="palette-keylist" class="palette-keylist" aria-labelledby="palette-keys-title"></ul>
+    </div>
+  </div>
+</div>
 <div id="confirm" class="modal" hidden>
   <div class="modal-card small glass" role="alertdialog" aria-modal="true" aria-labelledby="confirm-text">
     <p id="confirm-text"></p>
@@ -157,10 +775,40 @@
     </div>
   </div>
 </div>
+<div id="boot" class="modal" hidden>
+  <div class="modal-card small glass" role="alertdialog" aria-modal="true" aria-labelledby="boot-title" aria-describedby="boot-msg">
+    <header class="modal-head">
+      <h2 id="boot-title">Aether could not start</h2>
+    </header>
+    <p id="boot-msg"></p>
+    <div class="modal-foot">
+      <button id="boot-retry" class="btn" type="button">Try again</button>
+    </div>
+  </div>
+</div>
 
-<div id="toast" class="toast" role="status" hidden></div>
+<div id="toast" class="toasts" role="status" aria-live="polite" hidden></div>
 
 <script src="/static/lib.js"></script>
+<script src="/static/icons.js"></script>
+<script src="/static/sounds.js"></script>
+<script src="/static/orb.js"></script>
+<script src="/static/work.js"></script>
+<script src="/static/effects.js"></script>
+<script src="/static/teams.js"></script>
+<script src="/static/research.js"></script>
+<script src="/static/voice.js"></script>
+<script src="/static/companions.js"></script>
+<script src="/static/memory.js"></script>
+<script src="/static/agent.js"></script>
+<script src="/static/demos.js"></script>
+<script src="/static/share.js"></script>
+<script src="/static/skills.js"></script>
+<script src="/static/routines.js"></script>
+<script src="/static/prompts.js"></script>
+<script src="/static/jobs.js"></script>
+<script src="/static/prefs.js"></script>
+<script src="/static/palette.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

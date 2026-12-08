@@ -2,10 +2,14 @@
 
 #include <windows.h>
 #include <bcrypt.h>
+#include <process.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <fstream>
+#include <memory>
+#include <new>
 #include <stdexcept>
 
 namespace aether {
@@ -142,6 +146,15 @@ std::string rtrim(std::string_view s) {
 
 std::string trim(std::string_view s) { return rtrim(s.substr(skip_leading_space(s))); }
 
+std::string unix_newlines(std::string_view text) {
+    std::string out;
+    out.reserve(text.size());
+    for (char c : text) {
+        if (c != '\r') out += c;
+    }
+    return out;
+}
+
 std::string collapse_spaces(std::string_view s) {
     std::string out;
     bool pending = false;
@@ -160,6 +173,45 @@ std::string collapse_spaces(std::string_view s) {
         out.append(s.substr(start, i - start));
     }
     return out;
+}
+
+std::string same_words(std::string_view text) {
+    std::string out = collapse_spaces(text);
+    for (char& c : out) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return out;
+}
+
+bool has_words(std::string_view text) {
+    for (char c : text) {
+        const unsigned char u = static_cast<unsigned char>(c);
+        if ((u >= '0' && u <= '9') || (u >= 'A' && u <= 'Z') || (u >= 'a' && u <= 'z') || u >= 0x80) return true;
+    }
+    return false;
+}
+
+static char lower_ascii(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
+
+size_t find_ci(std::string_view hay, std::string_view needle, size_t from) {
+    if (needle.empty() || hay.size() < needle.size()) return std::string_view::npos;
+    for (size_t i = from; i + needle.size() <= hay.size(); ++i) {
+        size_t k = 0;
+        while (k < needle.size() && lower_ascii(hay[i + k]) == lower_ascii(needle[k])) ++k;
+        if (k == needle.size()) return i;
+    }
+    return std::string_view::npos;
+}
+
+size_t partial_tag_suffix(std::string_view text, std::string_view tag) {
+    size_t most = std::min(tag.size() - 1, text.size());
+    for (size_t k = most; k > 0; --k) {
+        std::string_view tail = text.substr(text.size() - k);
+        size_t i = 0;
+        while (i < k && lower_ascii(tail[i]) == lower_ascii(tag[i])) ++i;
+        if (i == k) return k;
+    }
+    return 0;
 }
 
 bool is_hex_id(std::string_view s) {
@@ -328,5 +380,38 @@ std::string env_var(const wchar_t* name) {
     value.resize(got);
     return narrow(value);
 }
+
+namespace {
+
+struct DetachedJob {
+    std::function<void()> run;
+};
+
+std::atomic<int> g_detached_failures{0};  // the calls of run_detached a test has made fail
+
+// The thread owns its job from the first line, so the job is freed whether run() returns or the thread is cut short.
+unsigned __stdcall run_detached_job(void* raw) {
+    std::unique_ptr<DetachedJob> job(static_cast<DetachedJob*>(raw));
+    job->run();
+    return 0;
+}
+
+}  // namespace
+
+bool run_detached(std::function<void()> fn) {
+    if (!fn) return false;
+    for (int left = g_detached_failures.load(); left > 0;) {
+        if (g_detached_failures.compare_exchange_weak(left, left - 1)) return false;
+    }
+    std::unique_ptr<DetachedJob> job(new (std::nothrow) DetachedJob{std::move(fn)});
+    if (!job) return false;
+    const uintptr_t handle = _beginthreadex(nullptr, 0, run_detached_job, job.get(), 0, nullptr);
+    if (handle == 0) return false;
+    job.release();  // the new thread has it now
+    CloseHandle(reinterpret_cast<HANDLE>(handle));
+    return true;
+}
+
+void fail_detached_for_tests(int count) { g_detached_failures = count; }
 
 }  // namespace aether

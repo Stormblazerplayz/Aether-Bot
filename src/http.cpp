@@ -7,9 +7,12 @@
 #include <charconv>
 #include <chrono>
 #include <condition_variable>
+#include <exception>
 #include <mutex>
 #include <set>
 #include <thread>
+
+#include "util.h"
 
 namespace aether {
 
@@ -280,7 +283,16 @@ bool HttpServer::start(Handler handler, size_t max_body, std::string& error) {
                 ++state->connections;
                 state->reading.insert(client);
             }
-            std::thread([state, client] {
+            // The end of every connection, whether it was served or never got a thread.
+            const auto close_connection = [state, client] {
+                shutdown(client, SD_SEND);
+                std::lock_guard<std::mutex> guard(state->lock);
+                state->reading.erase(client);
+                closesocket(client);
+                --state->connections;
+                state->idle.notify_all();
+            };
+            if (!run_detached([state, client, close_connection] {
                 try {
                     HttpRequest req;
                     ReadResult result = read_request(client, state->max_body, req);
@@ -300,13 +312,13 @@ bool HttpServer::start(Handler handler, size_t max_body, std::string& error) {
                 } catch (const std::exception&) {
                     // Out of memory or similar: drop this connection.
                 }
-                shutdown(client, SD_SEND);
-                std::lock_guard<std::mutex> guard(state->lock);
-                state->reading.erase(client);
-                closesocket(client);
-                --state->connections;
-                state->idle.notify_all();
-            }).detach();
+                close_connection();
+            })) {
+                // No thread to be had right now: this connection is dropped (the page asks again) and the next one
+                // may find room.
+                close_connection();
+                Sleep(20);
+            }
         }
     });
     state_ = std::move(state);

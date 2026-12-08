@@ -6,7 +6,13 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <atomic>
+#include <exception>
 #include <functional>
+#include <mutex>
+#include <optional>
+#include <string_view>
+#include <utility>
 
 #include "../res/resource.h"
 #include "json.h"
@@ -21,6 +27,20 @@ using Microsoft::WRL::ComPtr;
 
 constexpr const wchar_t* kClassName = L"AetherWindow";
 constexpr COLORREF kBackground = RGB(5, 11, 22);
+constexpr UINT kMsgBalloon = WM_APP + 1;   // posted by show_balloon(): show the balloon that waits
+constexpr UINT kTrayId = 1;                // the tray icon's id (there is only one)
+constexpr size_t kBalloonTitleUnits = 63;  // the shell's title buffer is 64, the last unit being the end mark
+constexpr size_t kBalloonTextUnits = 255;  // and its text buffer is 256
+
+std::atomic<HWND> g_window{nullptr};  // for request_close(), which other threads call
+
+// A balloon waiting for the window thread to show it. Only the latest one is kept.
+struct Balloon {
+    std::wstring title;
+    std::wstring text;
+};
+std::mutex g_balloon_lock;
+std::optional<Balloon> g_balloon;  // guarded by g_balloon_lock
 
 // A COM callback object around a function.
 template <typename Interface, typename... Args>
@@ -56,6 +76,32 @@ ComPtr<Interface> callback(Fn fn) {
     return p;
 }
 
+// A balloon's text: one line, with control characters (line breaks too) as spaces, cut to fit.
+// A character is never cut in half.
+std::wstring balloon_text(std::string_view utf8, size_t max_units) {
+    std::string flat(utf8);
+    for (char& c : flat) {
+        const unsigned char byte = static_cast<unsigned char>(c);
+        if (byte < 0x20 || byte == 0x7F) c = ' ';
+    }
+    std::wstring wide = widen(trim(flat));
+    if (wide.size() > max_units) {
+        size_t keep = max_units;
+        if (IS_HIGH_SURROGATE(wide[keep - 1])) --keep;
+        wide.resize(keep);
+    }
+    return wide;
+}
+
+// The tray icon's record. The shell reads only the fields a call sets.
+NOTIFYICONDATAW tray_data(HWND hwnd) {
+    NOTIFYICONDATAW nid{};
+    nid.cbSize = sizeof nid;
+    nid.hWnd = hwnd;
+    nid.uID = kTrayId;
+    return nid;
+}
+
 class Window {
 public:
     Window(HINSTANCE instance, const WindowOptions& options) : instance_(instance), options_(options) {}
@@ -72,6 +118,9 @@ private:
     void open_external(const std::wstring& uri);
     void save_placement();
     void fit();
+    void add_tray_icon();
+    void remove_tray_icon();
+    void show_pending_balloon();
 
     HINSTANCE instance_;
     const WindowOptions& options_;
@@ -81,6 +130,9 @@ private:
     ComPtr<ICoreWebView2Environment> environment_;
     ComPtr<ICoreWebView2Controller> controller_;
     ComPtr<ICoreWebView2> web_;
+    bool tray_on_ = false;       // the tray icon was added (it is not, in the tests)
+    HICON tray_icon_ = nullptr;  // the app icon for the tray; made once, destroyed with the window
+    UINT taskbar_created_ = 0;   // the registered "TaskbarCreated" message: the shell has started again
 };
 
 LRESULT CALLBACK Window::proc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
@@ -103,6 +155,10 @@ void Window::fit() {
 }
 
 LRESULT Window::handle(UINT msg, WPARAM w, LPARAM l) {
+    if (taskbar_created_ && msg == taskbar_created_) {
+        add_tray_icon();  // the shell has started again (Explorer restarted) and forgot the tray icon
+        return 0;
+    }
     switch (msg) {
         case WM_SIZE:
             if (controller_) {
@@ -129,11 +185,16 @@ LRESULT Window::handle(UINT msg, WPARAM w, LPARAM l) {
                          SWP_NOZORDER | SWP_NOACTIVATE);
             return 0;
         }
+        case kMsgBalloon:
+            show_pending_balloon();
+            return 0;
         case WM_CLOSE:
             save_placement();
             DestroyWindow(hwnd_);
             return 0;
         case WM_DESTROY:
+            g_window = nullptr;
+            remove_tray_icon();
             if (controller_) controller_->Close();
             web_.Reset();
             controller_.Reset();
@@ -191,7 +252,8 @@ bool Window::create() {
     if (!options_.offscreen && !options_.width && read_file(options_.data_dir / "window.json", saved) &&
         Json::parse(saved, placement)) {
         RECT r{static_cast<LONG>(placement.at("left").integer()), static_cast<LONG>(placement.at("top").integer()),
-               static_cast<LONG>(placement.at("right").integer()), static_cast<LONG>(placement.at("bottom").integer())};
+               static_cast<LONG>(placement.at("right").integer()),
+               static_cast<LONG>(placement.at("bottom").integer())};
         if (r.right - r.left >= 300 && r.bottom - r.top >= 300 && MonitorFromRect(&r, MONITOR_DEFAULTTONULL)) {
             WINDOWPLACEMENT wp{};
             wp.length = sizeof wp;
@@ -202,7 +264,56 @@ bool Window::create() {
         }
     }
     ShowWindow(hwnd_, show);
+    g_window = hwnd_;
+    if (!options_.offscreen) {
+        taskbar_created_ = RegisterWindowMessageW(L"TaskbarCreated");
+        add_tray_icon();
+        show_pending_balloon();  // a balloon that came before the window existed
+    }
     return true;
+}
+
+void Window::add_tray_icon() {
+    if (!tray_icon_) {
+        tray_icon_ = static_cast<HICON>(LoadImageW(instance_, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON,
+                                                   GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
+                                                   LR_DEFAULTCOLOR));
+    }
+    if (!tray_icon_) return;
+    NOTIFYICONDATAW nid = tray_data(hwnd_);
+    nid.uFlags = NIF_ICON | NIF_TIP;
+    nid.hIcon = tray_icon_;
+    lstrcpynW(nid.szTip, L"Aether", ARRAYSIZE(nid.szTip));
+    tray_on_ = Shell_NotifyIconW(NIM_ADD, &nid) != FALSE;
+}
+
+void Window::remove_tray_icon() {
+    if (tray_on_) {
+        NOTIFYICONDATAW nid = tray_data(hwnd_);
+        Shell_NotifyIconW(NIM_DELETE, &nid);
+    }
+    tray_on_ = false;
+    if (tray_icon_) {
+        DestroyIcon(tray_icon_);
+        tray_icon_ = nullptr;
+    }
+}
+
+// Shows the waiting balloon, if there is one. Runs on the window thread only.
+void Window::show_pending_balloon() {
+    if (!tray_on_) return;  // no tray icon to show it from
+    std::optional<Balloon> balloon;
+    {
+        std::lock_guard<std::mutex> guard(g_balloon_lock);
+        balloon.swap(g_balloon);
+    }
+    if (!balloon) return;
+    NOTIFYICONDATAW nid = tray_data(hwnd_);
+    nid.uFlags = NIF_INFO;
+    nid.dwInfoFlags = NIIF_INFO;
+    lstrcpynW(nid.szInfoTitle, balloon->title.c_str(), ARRAYSIZE(nid.szInfoTitle));
+    lstrcpynW(nid.szInfo, balloon->text.c_str(), ARRAYSIZE(nid.szInfo));
+    Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 
 void Window::save_placement() {
@@ -247,7 +358,8 @@ void Window::create_webview() {
                : nullptr;
     if (!create_environment) return fail(L"Aether could not load WebView2Loader.dll.");
 
-    auto done = callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler, HRESULT, ICoreWebView2Environment*>(
+    auto done = callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler, HRESULT,
+                         ICoreWebView2Environment*>(
         [this](HRESULT hr, ICoreWebView2Environment* environment) -> HRESULT {
             if (FAILED(hr) || !environment) {
                 fail(L"Aether could not start the Microsoft Edge WebView2 Runtime.");
@@ -320,7 +432,8 @@ void Window::on_controller(HRESULT hr, ICoreWebView2Controller* controller) {
         });
     web_->add_NavigationStarting(navigating.Get(), &token);
 
-    auto failed = callback<ICoreWebView2ProcessFailedEventHandler, ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs*>(
+    auto failed = callback<ICoreWebView2ProcessFailedEventHandler, ICoreWebView2*,
+                           ICoreWebView2ProcessFailedEventArgs*>(
         [this](ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs* args) {
             int kind = -1;
             args->get_ProcessFailedKind(&kind);
@@ -350,6 +463,25 @@ int Window::run() {
 }
 
 }  // namespace
+
+void request_close() {
+    HWND hwnd = g_window.load();
+    if (hwnd) PostMessageW(hwnd, WM_CLOSE, 0, 0);
+}
+
+void show_balloon(const std::string& title, const std::string& text) {
+    Balloon balloon;
+    balloon.text = balloon_text(text, kBalloonTextUnits);
+    if (balloon.text.empty()) return;  // nothing to say
+    balloon.title = balloon_text(title, kBalloonTitleUnits);
+    if (balloon.title.empty()) balloon.title = L"Aether";
+    {
+        std::lock_guard<std::mutex> guard(g_balloon_lock);
+        g_balloon = std::move(balloon);
+    }
+    HWND hwnd = g_window.load();
+    if (hwnd) PostMessageW(hwnd, kMsgBalloon, 0, 0);
+}
 
 int run_window(HINSTANCE instance, const WindowOptions& options) {
     HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
