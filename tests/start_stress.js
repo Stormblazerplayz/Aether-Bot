@@ -21,7 +21,8 @@
 // failure: the program ended, answered with an error or with nothing, cut a file off, or never wrote run.json.
 // The last line says how many starts stalled and how many failed. The exit code is 0 when none did, 1 when any did, and
 // 2 when the tool itself could not run (an option it does not know or a value it cannot use, no program at the path, a
-// program that cannot be started at all). A Ctrl-C stops the program that is running, removes its folder and ends with 130.
+// program that cannot be started at all). A Ctrl-C, a hang-up of the terminal or a kill stops the program that is running,
+// removes its folder and ends with 130, 129 or 143.
 // It does not belong in the normal test run: 240 starts take a few minutes, and it is meant for a build that has just
 // changed how threads or the server start (the tests in tests/cpp/test_threads.cpp say what the code promises; this
 // shows what a real start does).
@@ -178,8 +179,9 @@ function stopProcess(proc) {
   });
 }
 
-// Whatever ends the tool (a Ctrl-C, a kill, an error nobody caught), the program of the start that is going is stopped
-// and its folder removed.
+// Whatever ends the tool (a Ctrl-C, a hang-up of the terminal, a kill, an error nobody caught), the program of the start
+// that is going is stopped and its folder removed. Only a kill -9, which nothing can catch, leaves them behind. The
+// program has a session of its own on Linux and macOS, so a hang-up of the terminal does not reach it: the tool must stop it.
 let running = null; // { proc, data }
 process.on('exit', () => {
   if (!running) return;
@@ -190,14 +192,18 @@ process.on('exit', () => {
     // it stays in the temp folder
   }
 });
-process.on('SIGINT', () => {
-  console.log('stopped');
-  process.exit(130);
-});
-process.on('SIGTERM', () => {
-  console.log('stopped');
-  process.exit(143);
-});
+// The exit code is 128 plus the number of the signal, as a shell reports it. SIGBREAK is Ctrl-Break on Windows; a system
+// that does not have a signal is told so when it is asked to listen for it, and that is all right.
+for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129], ['SIGQUIT', 131], ['SIGBREAK', 149]]) {
+  try {
+    process.on(signal, () => {
+      console.log('stopped');
+      process.exit(code);
+    });
+  } catch (err) {
+    // this system has no such signal
+  }
+}
 
 // A request that got no answer says more once it is known whether the program is still there. A timeout is a stall. A
 // connection that was refused or cut is a failure, and if the program has ended by then it is the program that failed.
@@ -209,7 +215,8 @@ async function lost(proc, what, answer) {
 }
 
 // One start. Returns { ok, ms } when all went well, { ok: false, stalled, why } when not, and { ok: false, fatal, why }
-// when the program cannot be started at all (the tool then stops). ms is the time from run.json to the last file.
+// when the program cannot be started at all (the tool then stops). ms is the time from the request for the page to the
+// last file.
 async function oneStart() {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'aether-start-stress-'));
   const nowhere = 'http://127.0.0.1:9';
@@ -221,8 +228,13 @@ async function oneStart() {
   let proc = null;
   let cannotStart = null;
   try {
-    proc = spawn(viaNode ? process.execPath : EXE, (viaNode ? [EXE] : []).concat(['--serve', '--data', data]),
-      { env, windowsHide: true, stdio: 'ignore', detached: GROUPS });
+    try {
+      proc = spawn(viaNode ? process.execPath : EXE, (viaNode ? [EXE] : []).concat(['--serve', '--data', data]),
+        { env, windowsHide: true, stdio: 'ignore', detached: GROUPS });
+    } catch (err) {
+      // spawn itself refuses some starts at once (a .cmd file on Windows, for one); it reports the others a moment later
+      return { ok: false, fatal: true, why: 'Aether could not be started: ' + (err && err.message || err) };
+    }
     proc.on('error', (err) => { cannotStart = err; });
     running = { proc, data };
     const runFile = path.join(data, 'run.json');

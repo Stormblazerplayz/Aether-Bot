@@ -6235,13 +6235,14 @@ async function main() {
       ' const t = last && last.querySelector("table"); if (!t) return null;' +
       ' return { head: [...t.querySelectorAll("th")].map((c) => c.textContent), rows: [...t.querySelectorAll("tbody tr")].map((r) =>' +
       ' [...r.children].map((c) => c.textContent)), links: [...t.querySelectorAll("a")].map((a) => a.href + "|" + a.target + "|" + a.rel) }; })()');
-    check('the reply\'s table has a row and a link for the page the button led to and for the page after it, opening in a new tab', !!buttonGrid &&
+    check('the reply\'s table (the words of the stand-in Claude) is drawn as a table of two rows whose links open in a new tab', !!buttonGrid &&
       JSON.stringify(buttonGrid.head) === JSON.stringify(['Page', 'What it says']) &&
       JSON.stringify(buttonGrid.rows) === JSON.stringify([['Sorted by rating', 'SORTED-MARKER-5'], ['Prices', 'Basic costs 5 dollars. Pro costs 12 dollars.']]) &&
       JSON.stringify(buttonGrid.links) === JSON.stringify([site + sortedPath + '|_blank|noopener noreferrer', site + '/prices|_blank|noopener noreferrer']), buttonGrid);
     const buttonText = await threadText();
-    check('the reply shows no tool block, no form or button number and nothing of what the page gave the bot',
-      buttonText.includes('Pressing the Rating button.') && !/<tool>|form: 1|click: 2|You sent form|button "Rating"|\[form 1\]|Buttons \(write click/.test(buttonText), buttonText);
+    check('the reply shows no tool block, no form or button number and none of the words the page gave the bot',
+      buttonText.includes('Pressing the Rating button.') &&
+      !/<tool>|form: 1|click: 2|You sent form|button "Rating"|\[form 1\]|Buttons \(write click|SORT-MARKER-6|in the order you pick|Newest first|the shop got/.test(buttonText), buttonText);
     await page.layout('a button that was pressed');
     await page.shot('web-buttons');
     await reload(page);

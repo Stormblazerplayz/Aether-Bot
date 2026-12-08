@@ -240,6 +240,24 @@ test('a program that cannot be started at all is said so, ends with 2 at the fir
   }
 });
 
+test('a start that spawn itself refuses (as it does for a .cmd file on Windows) is said so, ends with 2 at the first start and leaves nothing behind', () => {
+  const r = room();
+  try {
+    // spawn() throws at once for some starts, where for most it reports the problem a moment later: a preload makes it do so
+    const preload = path.join(r.home, 'spawn-refuses.js');
+    fs.writeFileSync(preload, "require('node:child_process').spawn = () => { throw Object.assign(new Error('spawn EINVAL'), { code: 'EINVAL' }); };\n");
+    const done = spawnSync(process.execPath, ['--require', preload, TOOL, '--exe', FAKE, '--rounds', '3', '--wait', '0'],
+      { env: envOf(r, 'ok'), encoding: 'utf8', timeout: 60000 });
+    assert.ifError(done.error);
+    assert.equal(done.status, 2, done.stdout + done.stderr);
+    assert.match(done.stderr, /^Aether could not be started: spawn EINVAL$/m);
+    assert.equal(done.stdout, '', 'it does not go on to count three failed starts');
+    assert.deepEqual(notes(r).left, []);
+  } finally {
+    r.remove();
+  }
+});
+
 test('a wrapper that does not hand over to the program is stopped together with it', { skip: !POSIX }, () => {
   const r = room();
   try {
@@ -286,7 +304,7 @@ test('a program its wrapper leaves running when the wrapper ends is killed too',
   }
 });
 
-for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]]) {
+for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129], ['SIGQUIT', 131]]) {
   test('a ' + signal + ' stops the program that is running, removes its folder and ends with ' + code, { skip: !POSIX }, async () => {
     const r = room();
     try {

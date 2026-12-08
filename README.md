@@ -163,6 +163,12 @@ the job, or sends anything as you (email, messages, posts, forms), it stops and 
 what it would change. It goes ahead only when you already asked for that exact step. It carries on with every
 part of the job that does not need your answer, and offers a safe alternative if there is one.
 
+The stops are **rules in the bot's instructions, not a lock in the program**: tests check that the words are sent at
+every level, but Aether does not stop a bot that ignores them. What the tools can do is limited on its own: no tool
+buys anything, sends email or posts; `run_tests` runs only the one command you typed in Settings; a form is only sent
+to its own site, with a plain GET; files are only written in the chat's own folder (writing a file again replaces
+it); and `note` with `action: forget` clears all of that bot's notes at once, with no undo.
+
 The level is sent with every chat, after the proactive rules and before the skills, the work timer and the
 tools, and costs about 200 to 250 tokens. It is saved with the bot as `autonomy` (`ask`, `balanced` or `full`).
 The local server refuses any other word with a sentence, and a bot file edited by hand to hold another is
@@ -1140,7 +1146,7 @@ A request for "the same perks as the Grok bot" came with a list of ten, and a la
 | 7 | Tasks that run on a schedule | Built | Routines: every day at a time or every 15 to 1440 minutes, history, pause, **Run now**. Skipped: routines that start from an event (GitHub, email, a web hook) |
 | 8 | Voice | Partly | **Read aloud** and automatic reading. Skipped: voice input (the Windows web view has no speech recognition) |
 | 9 | Share a bot | Already had | Export a bot to a file and import it; keys, chats and notes never go in |
-| 10 | Approval cards before risky steps | Skipped | No approval cards. The autonomy setting makes a bot stop and ask in the chat before a risky step, and spending money, deleting your things and sending as you always stop to ask, in every mode |
+| 10 | Approval cards before risky steps | Skipped | No approval cards. The autonomy setting makes a bot stop and ask in the chat before a risky step, and spending money, deleting your things and sending as you always stop to ask, in every mode (a rule in the bot's instructions, not a lock in the program) |
 | 11 | Search chat history, and read teammates' transcripts (only with the lead) | Built | The `search_chats` and `read_chat` tools (see [Looking back through old chats](#looking-back-through-old-chats)): a bot searches and reads its own old chats, and only the lead of a team, in the team's own chat, can look in a teammate's chats. Missing: a bot cannot search every chat in the app, and there is no word index (a search reads the newest 300 chats) |
 
 ### What this comparison leaves out
@@ -1244,14 +1250,17 @@ node tests/start_stress.js --rounds 60 --exe /path/to/Aether.exe
 
 The last line says how many starts stalled and how many failed. The exit code is 0 when none did, 1 when any did, and 2
 when the loop itself could not run (an option it does not know or a value it cannot use, no program at the path, a
-program that cannot be started). A stall is a file that was asked for and not answered within `--limit` (8000 ms unless
-told otherwise). Anything else that goes wrong is a failure: the program ended (before or after it was ready), answered
-with an error or with nothing, cut a file off, or never wrote `run.json` within `--ready`. `--exe` can be a wrapper
-script, for example one that starts the program through Wine: on Linux and macOS a start is stopped as a whole group of
-processes, so the wrapper does not have to hand over to the program. A Ctrl-C stops the program that is running and
-removes its folder. Run the loop on a build that has changed how threads or the server start, and run it while the PC
-is busy too: the stall depends on timing, and a quiet PC can pass 240 starts of a build that has it. What the loop
-counts is itself tested, in `tests/test_start_stress.js`: it runs the loop against a small stand-in for the program
+program that cannot be started). A stall is a file, or the page itself, that was asked for and not answered within
+`--limit` (8000 ms unless told otherwise). Anything else that goes wrong is a failure: the program ended (before or
+after it was ready), answered with an error or with nothing, cut a file off, or never wrote `run.json` within `--ready`.
+`--exe` can be a wrapper script, for example one that starts the program through Wine: on Linux and macOS a start is
+stopped as a whole group of processes, so the wrapper does not have to hand over to the program. A Ctrl-C, a hang-up of
+the terminal or a kill stops the program that is running and removes its folder, and the loop ends with 130, 129 or 143
+(a `kill -9` cannot be caught by anything). Run the loop on a build that has changed how threads or the server start,
+and run it while the PC is busy too: the stall depends on timing. On the real `Aether.exe` under Wine, the build from
+before the thread fix did not stall once in 240 starts on a quiet PC, and stalled 7 times in 720 starts while six busy
+loops used every core (`--wait 0`); the fixed build stalled 0 times in both runs. So a quiet PC can pass 240 starts of a
+build that has the fault. What the loop counts is itself tested, in `tests/test_start_stress.js`: it runs the loop against a small stand-in for the program
 (`tests/fake_aether.js`, which a `--exe` that ends in `.js` is run as) that stalls on every second start, ends before it
 is ready, ends once it is ready, ends while its files are loaded, is never ready, ignores a request to stop, answers a
 file with nothing, with 404 or only in part, answers the page itself with an error, and names too few files.
