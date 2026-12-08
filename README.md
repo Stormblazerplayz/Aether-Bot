@@ -112,6 +112,11 @@ the chat list, the empty page and every reply.
 Every bot has its own full instructions, and every word of them is yours to read and change. Open a bot's
 editor and look under **Instructions**.
 
+![The Instructions part of a bot's editor: the Coder role with its words and one line added at the end, Reset to default, the three levels of deciding with the three stops under them, and the count under the box](docs/instructions.jpg)
+
+The picture is the editor of a new bot after the Coder role was picked and one line was typed at the end of its
+words, so the box is scrolled to its end and the line above it says *Your own words*.
+
 - **A role.** Nine roles, each with a strong set of words written for the job: **Helper**, **Builder**,
   **Coder**, **Researcher**, **Writer**, **Tutor**, **Planner**, **Team lead** and **Plain** (no words at
   all: plain Claude plus the rules every bot follows). A new bot is a Helper. Pick another role and its
@@ -448,6 +453,8 @@ When a reply ends a job, a card called **Here's what you got** opens under it. A
 finishes (the bot says the work is done) or when a reply ticks the last task on the to-do list. The card
 shows the tasks (six at most, the rest are counted) with the count, *All 4 done*, then asks **Is this what
 you asked for?** with two buttons, **Yes** and **Not quite**.
+
+![A chat where the bot ticked the last task of its list: the card Here's what you got under the reply, with the three tasks, All 3 done, and the buttons Yes and Not quite](docs/job-card.jpg)
 
 - **Yes** says *Glad it helped.* **Not quite** says *Thanks for telling the bot. Say what is missing below
   and it will fix it.* and puts *This is not what I asked for.* at the start of the empty message box, so you
