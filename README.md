@@ -625,9 +625,10 @@ The chips are Aether's: the one for the form shows the address that was sent, wi
   button "Rating".*
 - **Small on purpose.** What the bot writes in one field is at most 200 characters, and everything one form sends is
   at most 1,500. A reply sends at most 12 forms (the same form sent again with the same words and the same button
-  is not counted twice) and numbers at most 60. A page keeps its first 8 forms, a form lists its first 8 buttons, and a menu its first 40 choices, and what is
-  left out is said. A form is not used when it has more than 24 fields, more than 200 controls (buttons and boxes without a
-  name count), a field name longer than 64 characters or a value longer than 500, and the listing says which.
+  is not counted twice) and numbers at most 60. A page keeps its first 8 forms, a form lists its first 8 buttons,
+  and a menu its first 40 choices, and what is left out is said. A form is not used when it has more than 24 fields,
+  more than 200 controls (buttons and boxes without a name count), a field name longer than 64 characters or a
+  value longer than 500, and the listing says which.
 - **The answer stays on the site.** If the site answers by sending the bot on to another site, Aether stops there
   and says so, so a site cannot pass on what the form carried. Redirects inside the site are followed.
 - **Nothing of you goes along.** Only the fields the bot wrote, as in a search, with the same plain request as any
@@ -1228,11 +1229,18 @@ way a browser does, and counts the starts where a file never came (stalled) and 
 node tests/start_stress.js --rounds 60 --exe /path/to/Aether.exe
 ```
 
-The last line says how many starts stalled and how many failed, and the exit code is 1 when any did. Run it on a build
-that has changed how threads or the server start. What the loop counts is itself tested, in `tests/test_start_stress.js`:
-it runs the loop against a small stand-in for the program (`tests/fake_aether.js`, which a `--exe` that ends in `.js` is
-run as) that stalls on every second start, ends early, answers a file with nothing or with 404, answers the page itself
-with an error, and names too few files.
+The last line says how many starts stalled and how many failed. The exit code is 0 when none did, 1 when any did, and 2
+when the loop itself could not run (an option it does not know or a value it cannot use, no program at the path, a
+program that cannot be started). A stall is a file that was asked for and not answered within `--limit` (8000 ms unless
+told otherwise). Anything else that goes wrong is a failure: the program ended (before or after it was ready), answered
+with an error or with nothing, cut a file off, or never wrote `run.json` within `--ready`. `--exe` can be a wrapper
+script, for example one that starts the program through Wine: on Linux and macOS a start is stopped as a whole group of
+processes, so the wrapper does not have to hand over to the program. A Ctrl-C stops the program that is running and
+removes its folder. Run the loop on a build that has changed how threads or the server start. What it counts is itself
+tested, in `tests/test_start_stress.js`: it runs the loop against a small stand-in for the program
+(`tests/fake_aether.js`, which a `--exe` that ends in `.js` is run as) that stalls on every second start, ends before it
+is ready, ends once it is ready, ends while its files are loaded, is never ready, ignores a request to stop, answers a
+file with nothing, with 404 or only in part, answers the page itself with an error, and names too few files.
 
 ## Command line
 
