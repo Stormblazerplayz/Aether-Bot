@@ -586,6 +586,12 @@ click: 2
 </tool>
 ```
 
+![A chat where the bot opened a sort page, pressed the Rating button of its form, followed the best match and answered with a table of links](docs/web-buttons.jpg)
+
+*The sort page in the picture is a small stand-in site on this PC, and the bot's words come from a stand-in for
+Claude. The chip for the pressed button shows where it led, cut short; the whole address, with what the button sent
+(`sort=rating`), is under the pointer.*
+
 ![A chat where the bot opened a shop page, sent its search form with the words "red shoes" and a price limit of 50, followed the best match and answered with a link](docs/web-form.jpg)
 
 *The shop in the picture is a small stand-in site on this PC, and the bot's words come from a stand-in for Claude.

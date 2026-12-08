@@ -6214,6 +6214,71 @@ async function main() {
     await page.layout('forms that were refused');
     await page.shot('web-form-refused');
 
+    // Buttons on a page: the bot reads the sort page, presses the second of the form's three buttons (Rating), follows the one
+    // link the answer has and answers with a table of links. A pressed button is drawn like a sent form: its chip says "form"
+    // and then the address it went to (cut to 40 characters), and links to the answer.
+    await newWebChat();
+    const hitsBeforeButton = (await siteHits()).length;
+    await ask(page, '[web-click-flow] Sort the shoes at ' + site + '/sort by their rating and tell me the price.');
+    const sortedPath = '/sorted?q=shoes&sort=rating';
+    const buttonChips = await pageChips();
+    check('a button that was pressed is a link chip that says "form" and where it went, between the sort page and the page its answer linked to',
+      buttonChips.length === 3 && pageLink(buttonChips[0], site + '/sort', 'Sort the list · ' + site + '/sort') &&
+      buttonChips[0].text === 'read_page ' + siteHost + '/sort' &&
+      pageLink(buttonChips[1], site + sortedPath, 'Sorted list · ' + site + sortedPath) &&
+      buttonChips[1].text === 'read_page ' + cutLabel('form ' + siteHost + sortedPath) &&
+      pageLink(buttonChips[2], site + '/prices', 'Prices · ' + site + '/prices') && buttonChips[2].text === 'read_page ' + siteHost + '/prices', buttonChips);
+    const buttonHits = (await siteHits()).slice(hitsBeforeButton);
+    check('the site was asked for the sort page, then for the answer with what the Rating button sends (not the other two buttons), then for the linked page: no POST',
+      JSON.stringify(buttonHits) === JSON.stringify(['/sort', sortedPath, '/prices']), buttonHits);
+    const buttonGrid = await page.eval('(() => { const last = [...document.querySelectorAll("#thread .msg.assistant")].pop();' +
+      ' const t = last && last.querySelector("table"); if (!t) return null;' +
+      ' return { head: [...t.querySelectorAll("th")].map((c) => c.textContent), rows: [...t.querySelectorAll("tbody tr")].map((r) =>' +
+      ' [...r.children].map((c) => c.textContent)), links: [...t.querySelectorAll("a")].map((a) => a.href + "|" + a.target + "|" + a.rel) }; })()');
+    check('the reply\'s table has a row and a link for the page the button led to and for the page after it, opening in a new tab', !!buttonGrid &&
+      JSON.stringify(buttonGrid.head) === JSON.stringify(['Page', 'What it says']) &&
+      JSON.stringify(buttonGrid.rows) === JSON.stringify([['Sorted by rating', 'SORTED-MARKER-5'], ['Prices', 'Basic costs 5 dollars. Pro costs 12 dollars.']]) &&
+      JSON.stringify(buttonGrid.links) === JSON.stringify([site + sortedPath + '|_blank|noopener noreferrer', site + '/prices|_blank|noopener noreferrer']), buttonGrid);
+    const buttonText = await threadText();
+    check('the reply shows no tool block, no form or button number and nothing of what the page gave the bot',
+      buttonText.includes('Pressing the Rating button.') && !/<tool>|form: 1|click: 2|You sent form|button "Rating"|\[form 1\]|Buttons \(write click/.test(buttonText), buttonText);
+    await page.layout('a button that was pressed');
+    await page.shot('web-buttons');
+    await reload(page);
+    const buttonAgain = await pageChips();
+    check('after the page is loaded again the chip of the pressed button is still a link to its answer, as it was', JSON.stringify(buttonAgain) === JSON.stringify(buttonChips), buttonAgain);
+    await page.size(420, 820);
+    await sleep(500);
+    check('in a narrow window the three chips of a pressed button still show, and none sticks out', (await pageChips()).length === 3 && await page.eval(
+      '[...document.querySelectorAll("#thread .tool-chip")].every((c) => { const r = c.getBoundingClientRect();' +
+      ' return r.left >= 0 && r.right <= innerWidth && r.width > 0; })'));
+    await page.layout('420 wide, a button that was pressed');
+    await page.shot('web-buttons-narrow');
+    await page.size(1280, 820);
+    await sleep(400);
+
+    // Buttons that cannot be pressed: one the form does not have, a button named in words and a click with a link. Each is a
+    // red chip with the reason as its tooltip; the site is asked for the sort page and for nothing else.
+    await newWebChat();
+    const hitsBeforeRefusedButtons = (await siteHits()).length;
+    await ask(page, '[web-click-refused] Look at ' + site + '/sort and try its buttons.');
+    const refusedButtons = await pageChips();
+    const noFourth = 'There is no button 4 in this form. Its buttons are numbered 1 to 3.';
+    const inWords = 'Say which button to press: click is the number of a button in the form\'s list of buttons, like click: 2.';
+    const onALink = 'click presses a button of a form, so it goes with form: the form\'s number. To follow a link, give link: its number.';
+    const failedChip = (chip, words, reason) => chip && chip.tag === 'SPAN' && chip.cls === 'tool-chip fail' && chip.href === '' &&
+      chip.text === 'read_page ' + words + ' (failed)' && chip.title === reason;
+    check('a button the bot cannot press is a red chip that says (failed), with the reason as its tooltip and no link, after the sort page it read',
+      refusedButtons.length === 4 && pageLink(refusedButtons[0], site + '/sort', 'Sort the list · ' + site + '/sort') &&
+      failedChip(refusedButtons[1], 'form 1', noFourth) && failedChip(refusedButtons[2], 'form 1', inWords) &&
+      failedChip(refusedButtons[3], 'link 1', onALink), refusedButtons);
+    const refusedButtonHits = (await siteHits()).slice(hitsBeforeRefusedButtons);
+    check('the site was asked for the sort page and for nothing else: no button was pressed',
+      JSON.stringify(refusedButtonHits) === JSON.stringify(['/sort']), refusedButtonHits);
+    check('the reply ends with what the bot said after the buttons were refused', (await threadText()).includes('None of those worked.'), await threadText());
+    await page.layout('buttons that were refused');
+    await page.shot('web-buttons-refused');
+
     // A page that answers slowly, and Stop: the run ends at once, says so, and the chat is still usable
     await newWebChat();
     const callsBefore = (await calls()).length;
