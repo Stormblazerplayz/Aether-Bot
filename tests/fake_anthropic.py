@@ -87,7 +87,9 @@ Markers in the last user message choose the behaviour:
                 with a table of links; [web-form] reads the shop page (/shop), sends its search form with four fields
                 written, then follows the one link the answer has; [web-form-refused] reads the shop page, then tries
                 the form that sends the answer to another site, a form number the page did not show, and a field the
-                form does not have
+                form does not have; [web-click] reads the sort page (/sort), presses the second of the form's three
+                buttons with click: 2, and answers from the page that comes back; [web-click-refused] reads the sort
+                page, then tries a button the form does not have, a button named in words and a click with a link
 The work, tool and web markers are read from the first message of a chat, not the last (see scripted_reply).
 "Plan a small app..." gets a sample build answer (the README picture). Anything else
 answers "You said: <text>." A key containing "reject" gets 401.
@@ -319,7 +321,7 @@ def _text_of(message):
 SCRIPTED = re.compile(
     r"\[(work-\d+|work-idle|work-tool|tool-(?:notify|remind|files|tests|note|history-mate|history|off)"
     r"|web-(?:read|follow|table|secret|leak|another|redirect|pdf|loop|away|packed|big|hold|later|two|kinds|found"
-    r"|form-refused|form))\]")
+    r"|form-refused|form|click-refused|click))\]")
 SITE = re.compile(r"http://127\.0\.0\.1:\d+")
 LINK_LINE = re.compile(r"^\[(\d+)\] (\S+)$", re.M)
 
@@ -428,6 +430,22 @@ def web_reply(kind, p, messages):
             return "Trying a form the page did not show.\n<tool>\nread_page\nform: 3\n</tool>"
         if p == 4:
             return "Trying a field the form does not have.\n<tool>\nread_page\nform: 1\n---\ncolour: red\n</tool>"
+        return "None of those worked."
+    if kind == "click":
+        if p == 1:
+            return "Opening the sort page.\n" + _read_page(site + "/sort")
+        if p == 2:
+            return "Pressing the Rating button.\n<tool>\nread_page\nform: 1\nclick: 2\n</tool>"
+        return "The list sorted by rating says SORTED-MARKER-5."
+    if kind == "click-refused":
+        if p == 1:
+            return "Opening the sort page.\n" + _read_page(site + "/sort")
+        if p == 2:
+            return "Trying a fourth button.\n<tool>\nread_page\nform: 1\nclick: 4\n</tool>"
+        if p == 3:
+            return "Trying a button by its name.\n<tool>\nread_page\nform: 1\nclick: Rating\n</tool>"
+        if p == 4:
+            return "Trying to click a link.\n<tool>\nread_page\nlink: 1\nclick: 2\n</tool>"
         return "None of those worked."
     if kind == "kinds":
         if p == 1:

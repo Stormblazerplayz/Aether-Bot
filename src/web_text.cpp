@@ -660,6 +660,7 @@ private:
         std::string type;  // an input's type (lower case, "text" when it has none or one that is not known), or a button's
         std::string name, value, id, hint, autocomplete;  // hint: its aria-label, else its title, else its placeholder
         std::string wrapped;  // the words of the <label> it sits in
+        std::string words;    // a button's own words: between its tags, or the value of its input, or a picture's alt
         bool has_value = false;
         bool checked = false;
         bool readonly = false;
@@ -685,6 +686,7 @@ private:
     RawControl* collect(const Attrs& a, const char* tag);
     void add_input(const Attrs& a);
     void add_button(const Attrs& a);
+    void finish_button();
     void add_textarea(const Attrs& a);
     void open_label(const Attrs& a);
     void close_label();
@@ -701,6 +703,7 @@ private:
     void add_hidden_input(const Attrs& a);
     bool disabled_here(const Attrs& a) const { return a.disabled || disabled_fieldsets_ > 0; }
     static bool sends_form(const RawControl& c);
+    static std::string button_label(const RawControl& c);
     void finish_forms();
     WebForm make_form(const RawForm& raw) const;
     std::string control_problem(const RawForm& raw) const;
@@ -718,6 +721,10 @@ private:
     std::string label_buf_;
     size_t label_form_ = kNoForm;
     size_t label_control_ = kNoForm;
+    bool button_open_ = false;  // inside a <button> that sends: its words are kept for the button
+    size_t button_form_ = kNoForm;
+    size_t button_control_ = kNoForm;
+    std::string button_buf_;
     bool in_select_ = false;
     size_t select_control_ = kNoForm;  // the menu's place in the form being read, when the menu is one that is kept
     bool in_option_ = false;
@@ -1045,6 +1052,10 @@ void HtmlText::accept(uint32_t cp) {
         if (spaced && !label_buf_.empty()) label_buf_ += ' ';
         utf8_append(label_buf_, cp);
     }
+    if (button_open_ && button_buf_.size() < 300) {  // and the words of a button, for the button
+        if (spaced && !button_buf_.empty()) button_buf_ += ' ';
+        utf8_append(button_buf_, cp);
+    }
 }
 
 void HtmlText::put_text(std::string_view utf8) {
@@ -1311,6 +1322,8 @@ void HtmlText::close_tag(const std::string& name) {
         close_form();
     } else if (name == "label") {
         close_label();
+    } else if (name == "button") {
+        finish_button();
     } else if (name == "fieldset") {
         close_fieldset();
     } else if (heading_level(name) || name == "p" || name == "li" || name == "tr" || is_block_element(name)) {
@@ -1375,6 +1388,7 @@ void HtmlText::open_form(const Attrs& a) {
 void HtmlText::close_form() {
     block_break(1);
     close_label();
+    finish_button();
     form_open_ = false;
     cur_form_ = kNoForm;
 }
@@ -1428,14 +1442,33 @@ void HtmlText::add_input(const Attrs& a) {
     c->type = type;
     c->checked = a.checked;
     c->readonly = a.readonly;
+    if (type == "submit" && a.has_value) c->words = cut_label(a.value);  // what the box says on it
+    if (type == "image") c->words = cut_label(a.alt);
 }
 
 void HtmlText::add_button(const Attrs& a) {
     if (cur_form_ == kNoForm || disabled_here(a)) return;
+    finish_button();  // a button inside a button ends the first, as in a browser
     std::string type = lower_text(trim_ascii(a.type));
     if (type != "button" && type != "reset") type = "submit";  // a button sends unless it says it does not
     RawControl* c = collect(a, "button");
-    if (c) c->type = type;
+    if (!c) return;
+    c->type = type;
+    if (type != "submit") return;  // only a button that sends is one the bot can choose
+    button_open_ = true;
+    button_form_ = cur_form_;
+    button_control_ = forms_raw_[cur_form_].controls.size() - 1;
+    button_buf_.clear();
+}
+
+// The words between <button> and </button> are the words of the button.
+void HtmlText::finish_button() {
+    if (!button_open_) return;
+    button_open_ = false;
+    if (button_form_ < forms_raw_.size() && button_control_ < forms_raw_[button_form_].controls.size()) {
+        forms_raw_[button_form_].controls[button_control_].words = cut_label(button_buf_);
+    }
+    button_buf_.clear();
 }
 
 void HtmlText::add_textarea(const Attrs& a) {
@@ -1481,6 +1514,15 @@ void HtmlText::leave_fieldset() {
 // A control that sends the form when it is pressed: a button that submits, or a picture or a "submit" box.
 bool HtmlText::sends_form(const RawControl& c) {
     return (c.tag == "button" && c.type == "submit") || (c.tag == "input" && (c.type == "submit" || c.type == "image"));
+}
+
+// What a button is called to the bot: its own words, else its title or aria-label, else its value or its name.
+std::string HtmlText::button_label(const RawControl& c) {
+    for (const std::string* words : {&c.words, &c.hint, &c.value, &c.name}) {
+        const std::string label = cut_label(*words);
+        if (!label.empty()) return label;
+    }
+    return std::string();
 }
 
 void HtmlText::open_label(const Attrs& a) {
@@ -1640,7 +1682,6 @@ WebForm HtmlText::make_form(const RawForm& raw) const {
         if (c.tag == "input" && c.type == "checkbox" && !c.name.empty()) ++boxes[c.name];
     }
     std::map<std::string, size_t> group_at;  // "r" or "c" and a name -> the field made of those radio buttons or boxes
-    bool submit_seen = false;
     bool lost_choice = false;  // a radio button or a box the page checked is past the choices that are kept
     const auto add_choice = [&](WebFormField& field, const RawControl& c, bool radio) {
         if (field.options.size() >= kWebFormOptions) {
@@ -1671,16 +1712,22 @@ WebForm HtmlText::make_form(const RawForm& raw) const {
     };
 
     for (const RawControl& c : raw.controls) {
-        // The page's first button that sends is the one pressed: its name and value go with the rest.
+        // The buttons that send the form the way it sends itself: the one pressed sends its name and value with the
+        // rest. (The first is the one pressed when nothing else is chosen, and control_problem has seen to it that it
+        // is one of these.)
         if (sends_form(c)) {
-            if (!submit_seen) {
-                submit_seen = true;
-                if (c.tag == "button" || c.type == "submit") {
-                    if (!c.name.empty()) {
-                        f.button_name = c.name;
-                        f.button_value = c.value;
-                    }
+            if (c.own_address || c.own_method == "post" || c.own_method == "dialog") {
+                ++f.other_buttons;  // it sends somewhere else or some other way: it cannot be pressed
+            } else if (f.buttons.size() >= kWebFormButtons) {
+                ++f.more_buttons;
+            } else {
+                WebFormButton b;
+                b.label = button_label(c);
+                if ((c.tag == "button" || c.type == "submit") && !c.name.empty()) {  // a picture sends its place, not a value
+                    b.name = c.name;
+                    b.value = c.value;
                 }
+                f.buttons.push_back(std::move(b));
             }
             continue;
         }
@@ -1748,8 +1795,9 @@ WebForm HtmlText::make_form(const RawForm& raw) const {
     }
     if (!f.problem.empty()) {
         f.fields.clear();
-        f.button_name.clear();
-        f.button_value.clear();
+        f.buttons.clear();
+        f.more_buttons = 0;
+        f.other_buttons = 0;
         return f;
     }
     // A name that more than one field has (names are told apart without regard to letter case): a line the bot writes
@@ -1763,6 +1811,7 @@ WebForm HtmlText::make_form(const RawForm& raw) const {
 }
 
 void HtmlText::finish_forms() {
+    finish_button();
     forms.clear();
     for (const RawForm& raw : forms_raw_) forms.push_back(make_form(raw));
 }

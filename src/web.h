@@ -52,6 +52,7 @@ inline constexpr size_t kWebFormLabelChars = 80;             // the words shown 
 inline constexpr size_t kWebFormValueChars = 200;            // what the bot may write in one field
 inline constexpr size_t kWebFormHiddenChars = 500;           // a value the page itself sets, sent as it is
 inline constexpr size_t kWebFormQueryChars = 1500;           // everything one form sends
+inline constexpr size_t kWebFormButtons = 8;                // buttons kept for one form (the bot may press any of them)
 inline constexpr int kWebFormsPerReply = 60;                 // forms numbered in one reply
 inline constexpr int kWebSubmitsPerReply = 12;               // forms sent in one reply
 
@@ -192,14 +193,26 @@ struct WebFormField {
     size_t more_options = 0;             // choices the page has that were not kept
 };
 
+// A button of a form that sends it. Pressing one sends its name and its value with the rest of the form, after the
+// fields (a button with no name sends nothing of its own).
+struct WebFormButton {
+    std::string label;  // the words on it (else its title, its value or its name)
+    std::string name;
+    std::string value;
+};
+
 struct WebForm {
     std::string name;     // what the page calls it (an aria-label or a title); often empty
     std::string action;   // the address it sends to; empty when it has none that can be used
     std::string problem;  // why a bot cannot use it, in plain words; empty when it can
     std::vector<WebFormField> fields;
-    // The first button the page has that sends the form (named or not: it is the one a browser presses), when it has a
-    // name: its name and value are sent with the rest, after the fields.
-    std::string button_name, button_value;
+    // The buttons the page has that send the form the way the form itself does, in the page's order (named or not).
+    // The first is the one a browser presses, and the one pressed when the bot chooses none. A button that sends to an
+    // address of its own, or another way than the form does (POST), is not here: it cannot be pressed (and when the
+    // first button is one, the form is not sent at all, because that is the button a browser would press).
+    std::vector<WebFormButton> buttons;
+    size_t more_buttons = 0;   // buttons past the kWebFormButtons that are kept
+    size_t other_buttons = 0;  // buttons that send another way, so they cannot be pressed
 };
 
 struct WebDoc {
@@ -267,9 +280,10 @@ public:
     // the bot sets, as name: value (or name=value); a field left out keeps the value the page gave it. The form goes
     // with GET to the address it names on the same site, with the fields in the page's own order, and the answer may not
     // leave that site. A form that asks for something private, sends with POST or sends to another site is not numbered
-    // at all, so it cannot be named here.
+    // at all, so it cannot be named here. click is the number of the button to press, in the list the form showed ("click
+    // 2", "[2]" and "2" all mean button 2); empty presses the first, as a browser does when nothing else is chosen.
     WebRead submit(std::string_view form, std::string_view values, int page, const WebFetchFn& fetch,
-                   const std::atomic<bool>* cancel);
+                   const std::atomic<bool>* cancel, std::string_view click = {});
 
     // A page is shorter, with fewer links, when the bot is a small model on this PC. A reply that falls back to one from
     // Claude, because Claude's usage limit was reached, says so for the pages it reads from then on.

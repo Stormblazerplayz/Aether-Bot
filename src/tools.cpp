@@ -999,6 +999,7 @@ void tool_read_page(const ToolCall& asked, ToolContext& ctx, ToolResult& r) {
     const std::string link_text = trim(call.arg("link"));
     const std::string page_text = trim(call.arg("page"));
     const std::string form_text = trim(call.arg("form"));
+    const std::string click_text = trim(call.arg("click"));
     // The chip says what was asked until a page has been read: the address, the link's number or the form's number.
     std::string asked_detail;
     if (form_mode) {
@@ -1032,11 +1033,19 @@ void tool_read_page(const ToolCall& asked, ToolContext& ctx, ToolResult& r) {
             refuse(r, "Give form, or url, or link: only one of them.");
             return;
         }
+        if (call.has("click") && click_text.empty()) {
+            refuse(r, "Say which button to press: click is the number of a button in the form's list of buttons, like "
+                      "click: 2.");
+            return;
+        }
         // The fields to set are the lines of the body, as name: value. A field written like a tool field (before the
-        // --- line) is one too, unless it is one of the tool's own (name, url, link, page and form).
+        // --- line) is one too, unless it is one of the tool's own (name, url, link, page, form and click).
         std::string values;
         for (const auto& field : call.args) {
-            if (field.first == "url" || field.first == "link" || field.first == "page" || field.first == "form") continue;
+            if (field.first == "url" || field.first == "link" || field.first == "page" || field.first == "form" ||
+                field.first == "click") {
+                continue;
+            }
             if (field.first.find_first_of(":=\r\n") != std::string::npos) {
                 refuse(r, "A form field whose name has a colon or an equals sign in it cannot be set.");
                 return;
@@ -1048,7 +1057,8 @@ void tool_read_page(const ToolCall& asked, ToolContext& ctx, ToolResult& r) {
             values += field.first + ": " + one_line + "\n";
         }
         values += call.body;
-        const WebRead got = ctx.web->submit(form_text, values, static_cast<int>(page), ctx.web_fetch, ctx.cancel);
+        const WebRead got =
+            ctx.web->submit(form_text, values, static_cast<int>(page), ctx.web_fetch, ctx.cancel, click_text);
         // The chip of a form that was sent says so, and then what was sent: the address the form sent to, with the
         // words in it ("form example.com/find?q=red+sh..."), even when the site sent the reader on to another page of
         // its own. It is the person's record of what left; the bot is told where it landed. The chip opens what was
@@ -1059,6 +1069,11 @@ void tool_read_page(const ToolCall& asked, ToolContext& ctx, ToolResult& r) {
         r.title = got.title;
         r.seen = got.seen;
         finish(r, got.ok, got.text, got.summary);
+        return;
+    }
+    if (call.has("click")) {
+        refuse(r, "click presses a button of a form, so it goes with form: the form's number. To follow a link, give "
+                  "link: its number.");
         return;
     }
     if (link > 0 && !target.empty()) {
@@ -1412,7 +1427,8 @@ const char kToolsWebLine[] =
     "search found, or one listed on a page you read) or link (the number after a [link N] on a page you read), and "
     "page (from 1) to read on when a page has more than one part. To use a search or filter form a page shows as "
     "[form N], give form (its number) instead of url, then a --- line, then one line for each field to set, as "
-    "name: value. The answer is the page the form opens.\n";
+    "name: value. The answer is the page the form opens. When the form lists several buttons, add click (a button's "
+    "number) to press that one; with no click the first is pressed.\n";
 
 const char kToolsWebNote[] =
     "A page opens as text only: no scripts, logins or downloads. A form can be sent only when the page shows it as "
@@ -1423,7 +1439,8 @@ const char kToolsWebNote[] =
 
 const char kToolsWebCompact[] =
     ", read_page (url: an address the person wrote or a page listed, or link: a [link N] number, or form: a [form N] "
-    "number with a --- line and name: value lines, and page: from 1)";
+    "number with a --- line and name: value lines and, for a form that lists buttons, click: a button's number, and "
+    "page: from 1)";
 
 // The same two rules for a form, in the short list a small model gets, after its "results come back" sentence.
 const char kToolsWebCompactNote[] =

@@ -14,6 +14,7 @@
 
 #include "check.h"
 #include "tests.h"
+#include "util.h"
 #include "web.h"
 #include "web_internal.h"
 
@@ -84,13 +85,36 @@ std::string describe_field(const WebFormField& f) {
     return s;
 }
 
-// A form in one piece of text: "@" and where it sends, then its fields and its button; or X[why it is not used].
+// A form in one piece of text: "@" and where it sends, then its fields and the button a browser presses (the first
+// that sends, when it has a name); or X[why it is not used]. The other buttons are described by describe_buttons.
 std::string describe_form(const WebForm& form) {
     if (!form.problem.empty()) return "X[" + form.problem + "]";
     std::string s = "@" + form.action;
     for (const WebFormField& f : form.fields) s += " | " + describe_field(f);
-    if (!form.button_name.empty()) s += " | button " + form.button_name + "=" + form.button_value;
+    if (!form.buttons.empty() && !form.buttons[0].name.empty()) {
+        s += " | button " + form.buttons[0].name + "=" + form.buttons[0].value;
+    }
     return s;
+}
+
+// All the buttons of a form: each as [its words], then (name=value) when it sends one; then "+N" for the ones past the
+// ones kept and "!N" for the ones that send another way and so cannot be pressed.
+std::string describe_buttons(const WebForm& form) {
+    std::string s;
+    for (const WebFormButton& b : form.buttons) {
+        s += (s.empty() ? "" : " | ") + ("[" + b.label + "]");
+        if (!b.name.empty()) s += "(" + b.name + "=" + b.value + ")";
+    }
+    if (form.more_buttons > 0) s += " | +" + std::to_string(form.more_buttons);
+    if (form.other_buttons > 0) s += " | !" + std::to_string(form.other_buttons);
+    return s;
+}
+
+std::string buttons_of(const std::string& html, const std::string& base = kPage) {
+    const WebDoc doc = read_html(html, base);
+    std::string out;
+    for (const WebForm& form : doc.forms) out += (out.empty() ? "" : " ;; ") + (form.problem.empty() ? describe_buttons(form) : "X");
+    return out;
 }
 
 std::string forms_of(const std::string& html, const std::string& base = kPage) {
@@ -589,8 +613,8 @@ struct Shop {
         fetch = site.fn();
     }
     WebRead open() { return session.read("https://example.com/", 0, 1, fetch, nullptr); }
-    WebRead send(const std::string& form, const std::string& values, int page = 1) {
-        return session.submit(form, values, page, fetch, nullptr);
+    WebRead send(const std::string& form, const std::string& values, int page = 1, const std::string& click = std::string()) {
+        return session.submit(form, values, page, fetch, nullptr, click);
     }
 };
 
@@ -1700,6 +1724,452 @@ void check_buttons_with_their_own_way() {
     });
 }
 
+
+// ---- choosing the button to press (click)
+
+// A form's buttons as the bot will be told them: the words on each, what each sends, and how many are left out.
+void check_the_buttons_of_a_form() {
+    const std::string q = "<input name=q>";
+    const auto buttons = [](const char* what, const std::string& html, const std::string& want) {
+        same(what, buttons_of(html), want);
+    };
+    buttons("two named buttons", "<form action=/s><button name=sort value=price>Price</button><button name=sort value=rating>Rating</button></form>",
+            "[Price](sort=price) | [Rating](sort=rating)");
+    buttons("buttons with no name send nothing of their own", "<form action=/s><button>Search</button><button>Lucky</button></form>",
+            "[Search] | [Lucky]");
+    buttons("a submit box says its value", "<form action=/s><input type=submit name=go value=Find><input type=submit value=Other></form>",
+            "[Find](go=Find) | [Other]");
+    buttons("a submit box with nothing written on it", "<form action=/s><input type=submit><input type=submit name=n></form>", "[] | [n](n=)");
+    buttons("a picture button says its alt and sends no value", "<form action=/s><input type=image name=go alt='Search now' src=x.png></form>",
+            "[Search now]");
+    buttons("a picture button with no alt", "<form action=/s><input type=image src=x.png></form>", "[]");
+    buttons("the words inside a button are all kept", "<form action=/s><button name=a value=1><span>Go</span> <b>now</b></button></form>",
+            "[Go now](a=1)");
+    buttons("a line break and spaces are one space", "<form action=/s><button>\n   Go\n\n   on  \n</button></form>", "[Go on]");
+    buttons("an entity is read", "<form action=/s><button>Q &amp; A</button></form>", "[Q & A]");
+    buttons("hidden words are not the button's", "<form action=/s><button>Go<span hidden> secret</span></button></form>", "[Go]");
+    buttons("a button with no words says its title", "<form action=/s><button title='Next page'></button></form>", "[Next page]");
+    buttons("an aria-label comes before the title", "<form action=/s><button aria-label=Forward title=Next></button></form>", "[Forward]");
+    buttons("its own words come before its title", "<form action=/s><button title=Next>Go</button></form>", "[Go]");
+    buttons("a button with no words says its value", "<form action=/s><button name=n value=7></button></form>", "[7](n=7)");
+    buttons("a button with no words and no value says its name", "<form action=/s><button name=nm></button></form>", "[nm](nm=)");
+    buttons("a button with nothing at all", "<form action=/s><button></button></form>", "[]");
+    buttons("a button that does not send, or is off, is not one to press",
+            "<form action=/s><button disabled>No</button><button type=button>No</button><button type=reset>No</button><input type=reset value=No>"
+            "<button>Yes</button></form>",
+            "[Yes]");
+    buttons("a button outside a form, or for another form, is not one of the form's",
+            "<button>Outside</button><form action=/s><button form=other>Elsewhere</button><button>In</button></form>", "[In]");
+    buttons("a button that ends where the next begins", "<form action=/s><button name=a value=1>One<button name=b value=2>Two</form>",
+            "[One](a=1) | [Two](b=2)");
+    buttons("a button never closed, at the end of the page", "<form action=/s><button name=a value=1>One", "[One](a=1)");
+    buttons("two forms keep their own buttons",
+            "<form action=/a><button>A1</button><button>A2</button></form><form action=/b><button>B1</button></form>", "[A1] | [A2] ;; [B1]");
+    // A button that sends some other way cannot be pressed: it is counted, not listed.
+    buttons("an address of its own", "<form action=/s><button>A</button><button formaction=/other>B</button></form>", "[A] | !1");
+    buttons("POST", "<form action=/s><button>A</button><button formmethod=post>B</button><input type=submit formmethod=POST value=C></form>",
+            "[A] | !2");
+    buttons("a dialog", "<form action=/s><button>A</button><button formmethod=dialog>B</button></form>", "[A] | !1");
+    buttons("GET is the form's own way", "<form action=/s><button>A</button><button formmethod=get>B</button></form>", "[A] | [B]");
+    buttons("odd ones among plain ones keep the order of the plain ones",
+            "<form action=/s><button>A</button><button formaction=/x>B</button><button>C</button><button formmethod=post>D</button><button>E</button></form>",
+            "[A] | [C] | [E] | !2");
+    buttons("a form whose first button is odd is not used at all (nothing is kept)",
+            "<form action=/s><button formaction=/x>A</button><button>B</button></form>", "X");
+    // At most kWebFormButtons are kept; the rest are counted.
+    std::string many = "<form action=/s>";
+    std::string want;
+    for (int k = 1; k <= 12; ++k) {
+        many += "<button name=b value=" + std::to_string(k) + ">B" + std::to_string(k) + "</button>";
+        if (k <= static_cast<int>(kWebFormButtons)) want += (want.empty() ? "" : " | ") + ("[B" + std::to_string(k) + "](b=" + std::to_string(k) + ")");
+    }
+    many += "</form>";
+    CHECK(kWebFormButtons == 8);
+    buttons("twelve buttons: eight kept", many, want + " | +4");
+    // The words of a button are cut as a field's label is, and every kept thing is clean UTF-8.
+    const WebDoc long_one = read_html("<form action=/s><button>" + std::string(300, 'x') + "</button></form>");
+    CHECK(long_one.forms.size() == 1 && long_one.forms[0].buttons.size() == 1);
+    if (long_one.forms.size() == 1 && long_one.forms[0].buttons.size() == 1) {
+        const std::string& label = long_one.forms[0].buttons[0].label;
+        CHECK(utf8_count(label) == kWebFormLabelChars && label.compare(label.size() - 3, 3, "...") == 0);
+    }
+    const WebDoc wide = read_html("<form action=/s><button name=n value=v>\xE2\x80\x8B\xC3\xA9t\xC3\xA9\xC2\xA0 d\xC3\xA9j\xC3\xA0</button></form>");
+    CHECK(wide.forms.size() == 1 && wide.forms[0].buttons.size() == 1);
+    if (wide.forms.size() == 1 && wide.forms[0].buttons.size() == 1) same("words with accents and an invisible mark", wide.forms[0].buttons[0].label, "\xC3\xA9t\xC3\xA9 d\xC3\xA9j\xC3\xA0");
+    // The button's words stay in the page's own words, as they were.
+    CHECK(contains(read_html("<p>Hi</p><form action=/s><button>Go on</button> <button>Or this</button></form>").text, "Go on Or this"));
+    // A form that cannot be used keeps no buttons.
+    const WebDoc bad = read_html("<form method=post action=/s><button>A</button><button>B</button></form>");
+    CHECK(bad.forms.size() == 1 && !bad.forms[0].problem.empty() && bad.forms[0].buttons.empty() && bad.forms[0].more_buttons == 0 &&
+          bad.forms[0].other_buttons == 0);
+    // The button a browser presses without being asked is the first one, as before.
+    same("the first button is the one a browser presses", forms_of("<form action=/s>" + q + "<button name=a value=1>A</button><button name=b value=2>B</button></form>"),
+         "@https://example.com/s | q:text | button a=1");
+}
+
+
+// A site with one page, a form on it, and a session that has read it. Any address the form sends to is answered.
+struct Press {
+    FormSite site;
+    WebSession session;
+    WebFetchFn fetch;
+    explicit Press(const std::string& html, bool small = false) {
+        site.html("https://example.com/b", html);
+        site.any_page = "<title>Answer</title><p>ok</p>";
+        session.set_small_model(small);
+        session.allow("https://example.com/b", true);
+        fetch = site.fn();
+    }
+    WebRead open() { return session.read("https://example.com/b", 0, 1, fetch, nullptr); }
+    WebRead send(const std::string& values, const std::string& click, const std::string& form = "1") {
+        return session.submit(form, values, 1, fetch, nullptr, click);
+    }
+    // The part of what the bot was shown that lists the form with this number, to the end
+    static std::string listing(const WebRead& r, const std::string& from) {
+        const size_t at = r.text.find(from);
+        return at == std::string::npos ? r.text : r.text.substr(at);
+    }
+};
+
+const char* const kSortPage =
+    "<title>Sort</title><h1>Sort</h1>"
+    "<form action='/list' aria-label='Sort the list'><input name=q value=shoes> "
+    "<button name=sort value=price>Price</button> <button name=sort value=rating>Rating</button> "
+    "<button>Reset the list</button></form>";
+
+const char* const kSayWhichButton = "Say which button to press: click is the number of a button in the form's list of buttons, like click: 2.";
+
+// A form with several buttons: what the bot is told, which button it presses, and what is sent for each
+void check_pressing_a_button() {
+    Press p(kSortPage);
+    WebRead r = p.open();
+    CHECK(r.ok && p.session.numbered_forms() == 1);
+    same("the list of buttons", Press::listing(r, "[form 1] Sort the list."),
+         "[form 1] Sort the list. It sends to https://example.com/list\n"
+         "  q: words. Now: \"shoes\".\n"
+         "  Buttons (write click: and a number to press one; with no click, button 1 is pressed): 1 \"Price\"; 2 \"Rating\"; 3 \"Reset the list\".");
+
+    // No click: the first button, as a browser does, and the bot is told which one it was
+    r = p.send("", "");
+    CHECK(r.ok);
+    same("no click", p.site.asked.back(), "https://example.com/list?q=shoes&sort=price");
+    CHECK(contains(r.text, "\nYou sent form 1 with button \"Price\".\n") && r.sent_to == "https://example.com/list?q=shoes&sort=price");
+    CHECK(p.session.submits() == 1 && p.site.fetches() == 2);
+
+    // Click 2 and click 3: each button sends its own name and value, after the fields; a button with no name sends none
+    r = p.send("", "2");
+    CHECK(r.ok);
+    same("the second button", p.site.asked.back(), "https://example.com/list?q=shoes&sort=rating");
+    CHECK(contains(r.text, "\nYou sent form 1 with button \"Rating\".\n") && r.sent_to == "https://example.com/list?q=shoes&sort=rating");
+    same("the chip names the address", r.summary, "Sent a form to example.com/list?q=shoes&sort=rating");
+    r = p.send("", "3");
+    CHECK(r.ok);
+    same("the third button, which has no name", p.site.asked.back(), "https://example.com/list?q=shoes");
+    CHECK(contains(r.text, "\nYou sent form 1 with button \"Reset the list\".\n"));
+    CHECK(p.session.submits() == 3 && p.site.fetches() == 4);
+
+    // The fields the bot sets go with the button it presses
+    r = p.send("q: red shoes", "2");
+    CHECK(r.ok);
+    same("a field and a button", p.site.asked.back(), "https://example.com/list?q=red+shoes&sort=rating");
+    CHECK(contains(r.text, "\nYou sent form 1 with q: red shoes; button \"Rating\".\n"));
+
+    // Button 2 can be written in the ways a link or a form number can; each is the same request, so nothing more is fetched or counted
+    const int fetched = p.site.fetches();
+    const int submitted = p.session.submits();
+    for (const char* shape : {"2", "[2]", "click 2", "click: 2", "Click: 2", "CLICK 2", "#2", "  2  ", "(2)", "`2`", "2.", "[click 2]", "click:2"}) {
+        r = p.send("", shape);
+        CHECK(r.ok && r.sent_to == "https://example.com/list?q=shoes&sort=rating" && p.site.fetches() == fetched && p.session.submits() == submitted);
+        if (!r.ok) std::printf("   click words [%s]: %s\n", shape, r.text.c_str());
+    }
+    // Button 1, said, is the same request as no click
+    r = p.send("", "1");
+    CHECK(r.ok && r.sent_to == "https://example.com/list?q=shoes&sort=price" && p.site.fetches() == fetched && p.session.submits() == submitted);
+    // Writing only spaces is no choice: the first button is pressed
+    r = p.send("", "   ");
+    CHECK(r.ok && r.sent_to == "https://example.com/list?q=shoes&sort=price");
+
+    // What cannot be pressed is refused in plain words, and nothing is fetched or counted
+    const auto refused = [&](const std::string& what, const std::string& click, const std::string& want) {
+        const WebRead x = p.send("", click);
+        CHECK(!x.ok);
+        same(what, x.text, want);
+        CHECK(p.site.fetches() == fetched && p.session.submits() == submitted);
+    };
+    refused("a button past the last", "4", "There is no button 4 in this form. Its buttons are numbered 1 to 3.");
+    refused("a button far past the last", "99999", "There is no button 99999 in this form. Its buttons are numbered 1 to 3.");
+    for (const char* bad : {"0", "x", "-1", "2.5", "1234567", "one", "Rating", "button 2", "2 3", "click", "[click]", "#", "all", "0x2"}) {
+        refused(std::string("click [") + bad + "]", bad, kSayWhichButton);
+    }
+    // The choice written among the fields, as a line of its own, is the same choice: the page has no field called click
+    for (const char* values : {"click: 2", "Click: 2", "- click: 2", "click = 2", "CLICK: [2]", "  click :  2  "}) {
+        r = p.send(values, "");
+        CHECK(r.ok && r.sent_to == "https://example.com/list?q=shoes&sort=rating" && p.site.fetches() == fetched && p.session.submits() == submitted);
+        if (!r.ok) std::printf("   click line [%s]: %s\n", values, r.text.c_str());
+    }
+    r = p.send("q: red shoes\nclick: 2", "");
+    CHECK(r.ok && r.sent_to == "https://example.com/list?q=red+shoes&sort=rating" && contains(r.text, "\nYou sent form 1 with q: red shoes; button \"Rating\".\n"));
+    CHECK(p.session.submits() == submitted && p.site.fetches() == fetched);  // the request made above: not another one
+    {
+        const int sent_so_far = p.session.submits();
+        const int fetches_so_far = p.site.fetches();
+        // An empty one, one that is not a number, or one past the last is refused as it is when written as click
+        for (const auto& line : std::vector<std::pair<std::string, std::string>>{
+                 {"click:", kSayWhichButton}, {"click: x", kSayWhichButton}, {"click: 0", kSayWhichButton},
+                 {"click: 7", "There is no button 7 in this form. Its buttons are numbered 1 to 3."}}) {
+            const WebRead x = p.send(line.first, "");
+            CHECK(!x.ok);
+            same("click line [" + line.first + "]", x.text, line.second);
+        }
+        // Written twice, or as a line and as click: the second is not a field of the form
+        WebRead x = p.send("click: 2\nclick: 3", "");
+        CHECK(!x.ok && contains(x.text, "\"click\"") && contains(x.text, "Its fields: q."));
+        x = p.send("click: 3", "2");
+        CHECK(!x.ok && contains(x.text, "\"click\"") && contains(x.text, "Its fields: q."));
+        CHECK(p.session.submits() == sent_so_far && p.site.fetches() == fetches_so_far);
+    }
+    // The fields are checked as always: a bad field is refused whatever button was chosen
+    {
+        const WebRead x = p.send("nonsense: 1", "2");
+        CHECK(!x.ok && contains(x.text, "nonsense"));
+        CHECK(p.site.fetches() == fetched);
+    }
+    // Which button is pressed does not change what a field is told or how it is checked
+    r = p.send("sort: price", "2");
+    CHECK(!r.ok);  // the form has no field named sort: the buttons are not fields
+}
+
+// A form that has a field of its own called click: a line for click sets that field, and the button is chosen by the
+// click argument only
+void check_a_field_called_click() {
+    Press p("<form action=/s><input name=click value=none><button name=b value=1>One</button><button name=b value=2>Two</button></form>");
+    WebRead r = p.open();
+    CHECK(r.ok);
+    same("a field and buttons", Press::listing(r, "[form 1] It sends"),
+         "[form 1] It sends to https://example.com/s\n"
+         "  click: words. Now: \"none\".\n"
+         "  Buttons (write click: and a number to press one; with no click, button 1 is pressed): 1 \"One\"; 2 \"Two\".");
+    r = p.send("click: left", "");
+    CHECK(r.ok && r.sent_to == "https://example.com/s?click=left&b=1");
+    r = p.send("click: left", "2");
+    CHECK(r.ok && r.sent_to == "https://example.com/s?click=left&b=2");
+    r = p.send("", "2");
+    CHECK(r.ok && r.sent_to == "https://example.com/s?click=none&b=2");
+    r = p.send("click: 2", "");  // here 2 is what the field is given
+    CHECK(r.ok && r.sent_to == "https://example.com/s?click=2&b=1");
+    // A field the page fills in by itself, called click, is not one the bot can set either
+    Press hidden("<form action=/s><input type=hidden name=click value=h><button name=b value=1>One</button><button name=b value=2>Two</button></form>");
+    hidden.open();
+    r = hidden.send("", "2");
+    CHECK(r.ok && r.sent_to == "https://example.com/s?click=h&b=2");
+    r = hidden.send("click: 2", "");
+    CHECK(!r.ok);  // the page keeps its own value: the line is not a way to press a button
+}
+
+// A form with one button, with none, and with more than are kept
+void check_buttons_of_other_numbers() {
+    // One button: it is not listed (there is nothing to choose), it is pressed as before, and click 1 is that button
+    {
+        Shop shop;
+        shop.open();
+        const std::string address = "https://example.com/search?q=shoes&max=&from=&sort=name&instock=1&lang=en&go=Find";
+        shop.site.html(address, "<title>As it is</title><p>All.</p>");
+        WebRead r = shop.send("1", "");
+        CHECK(r.ok && r.sent_to == address && contains(r.text, "\nYou sent form 1 as the page has it.\n") && !contains(r.text, "Buttons"));
+        const int fetched = shop.site.fetches();
+        r = shop.send("1", "", 1, "1");
+        CHECK(r.ok && r.sent_to == address && shop.site.fetches() == fetched && contains(r.text, "\nYou sent form 1 as the page has it.\n"));
+        r = shop.send("1", "", 1, "2");
+        CHECK(!r.ok);
+        same("one button only", r.text, "There is no button 2 in this form. It has one button, button 1.");
+        r = shop.send("1", "", 1, "0");
+        CHECK(!r.ok);
+        same("button 0", r.text, kSayWhichButton);
+        CHECK(shop.site.fetches() == fetched && shop.session.submits() == 1);
+    }
+    // No button at all: the form is sent as it is, and a click is refused
+    {
+        Press p("<form action=/s><input name=q value=a></form>");
+        WebRead r = p.open();
+        CHECK(r.ok && !contains(r.text, "Buttons"));
+        r = p.send("", "");
+        CHECK(r.ok && r.sent_to == "https://example.com/s?q=a" && contains(r.text, "\nYou sent form 1 as the page has it.\n"));
+        r = p.send("", "1");
+        CHECK(!r.ok);
+        same("no button to press", r.text, "This form has no button to press. Leave click out: it is sent as it is.");
+        r = p.send("", "x");
+        CHECK(!r.ok);
+        same("a click that is not a number, with no button", r.text, kSayWhichButton);
+    }
+    // More buttons than are kept: eight are listed, the rest are counted, and a button past the eighth cannot be pressed
+    {
+        std::string html = "<form action=/s><input name=q value=a>";
+        for (int k = 1; k <= 9; ++k) html += " <button name=b value=" + std::to_string(k) + ">Button " + std::to_string(k) + "</button>";
+        html += "</form>";
+        Press p(html);
+        WebRead r = p.open();
+        CHECK(r.ok);
+        same("nine buttons", Press::listing(r, "[form 1] It sends"),
+             "[form 1] It sends to https://example.com/s\n"
+             "  q: words. Now: \"a\".\n"
+             "  Buttons (write click: and a number to press one; with no click, button 1 is pressed): 1 \"Button 1\"; 2 \"Button 2\"; 3 \"Button 3\"; "
+             "4 \"Button 4\"; 5 \"Button 5\"; 6 \"Button 6\"; 7 \"Button 7\"; 8 \"Button 8\"; and 1 more that are not shown.");
+        r = p.send("", "8");
+        CHECK(r.ok && r.sent_to == "https://example.com/s?q=a&b=8");
+        r = p.send("", "9");
+        CHECK(!r.ok);
+        same("past the eighth", r.text, "There is no button 9 in this form. Its buttons are numbered 1 to 8. It has more buttons that are not kept.");
+    }
+}
+
+// A button that sends some other way is not one to press, and the bot is told so
+void check_buttons_that_cannot_be_pressed() {
+    {
+        Press p("<form action=/s><input name=q value=a><button name=a value=1>Go</button><button formaction=/x>Other</button></form>");
+        const WebRead r = p.open();
+        CHECK(r.ok);
+        same("one that can, one that cannot", Press::listing(r, "[form 1] It sends"),
+             "[form 1] It sends to https://example.com/s\n"
+             "  q: words. Now: \"a\".\n"
+             "  A button of this form sends in a way Aether does not, so it cannot be pressed.");
+        const WebRead sent = p.send("", "");
+        CHECK(sent.ok && sent.sent_to == "https://example.com/s?q=a&a=1" && contains(sent.text, "\nYou sent form 1 as the page has it.\n"));
+    }
+    {
+        Press p("<form action=/s><input name=q value=a><button name=a value=1>One</button><button name=a value=2>Two</button>"
+                "<button formmethod=post>Post</button><button formmethod=dialog>Close</button></form>");
+        const WebRead r = p.open();
+        CHECK(r.ok);
+        same("two that can, two that cannot", Press::listing(r, "[form 1] It sends"),
+             "[form 1] It sends to https://example.com/s\n"
+             "  q: words. Now: \"a\".\n"
+             "  Buttons (write click: and a number to press one; with no click, button 1 is pressed): 1 \"One\"; 2 \"Two\".\n"
+             "  Buttons of this form send in a way Aether does not, so they cannot be pressed.");
+        const WebRead second = p.send("", "2");
+        CHECK(second.ok && second.sent_to == "https://example.com/s?q=a&a=2");
+        const WebRead third = p.send("", "3");
+        CHECK(!third.ok);
+        same("the buttons that cannot be pressed have no number", third.text, "There is no button 3 in this form. Its buttons are numbered 1 to 2.");
+    }
+}
+
+// Buttons with no words, and words that are long, hidden or the page's own
+void check_button_words_the_bot_reads() {
+    {
+        Press p("<form action=/s><input name=q value=a><input type=image name=go src=x.png alt='Search now'><button name=n value=7></button>"
+                "<button></button><input type=submit value=''></form>");
+        const WebRead r = p.open();
+        CHECK(r.ok);
+        same("words, or none", Press::listing(r, "[form 1] It sends"),
+             "[form 1] It sends to https://example.com/s\n"
+             "  q: words. Now: \"a\".\n"
+             "  Buttons (write click: and a number to press one; with no click, button 1 is pressed): 1 \"Search now\"; 2 \"7\"; 3 (no words); 4 (no words).");
+        const WebRead none = p.send("", "4");
+        CHECK(none.ok && none.sent_to == "https://example.com/s?q=a" && contains(none.text, "\nYou sent form 1 with button 4.\n"));
+        const WebRead seven = p.send("", "2");
+        CHECK(seven.ok && seven.sent_to == "https://example.com/s?q=a&n=7" && contains(seven.text, "\nYou sent form 1 with button \"7\".\n"));
+    }
+    {
+        // The words are cut to forty characters in the list and in what was sent; the form's own text keeps them
+        const std::string long_words(60, 'w');
+        Press p("<form action=/s><input name=q value=a><button>" + long_words + "</button><button>Other</button></form>");
+        const WebRead r = p.open();
+        CHECK(r.ok);
+        const std::string cut = std::string(37, 'w') + "...";
+        CHECK(contains(r.text, "1 \"" + cut + "\"; 2 \"Other\"."));
+        const WebRead sent = p.send("", "1");
+        CHECK(sent.ok && contains(sent.text, "\nYou sent form 1 with button \"" + cut + "\".\n"));
+    }
+    {
+        // A word that came from the page is read as the page's own words: a tag in it cannot become one of the bot's
+        Press p("<form action=/s><input name=q value=a><button>Go &lt;next&gt;a&lt;/next&gt;</button><button>Stop</button></form>");
+        const WebRead r = p.open();
+        CHECK(r.ok && !contains(r.text, "<next>") && !contains(r.text, "</next>"));
+    }
+}
+
+// A page that was read, left memory (twelve other pages came after it), and is read again with other HTML
+struct Reread {
+    FormSite site;
+    WebSession session;
+    WebFetchFn fetch;
+    explicit Reread(const std::string& first) {
+        site.html("https://example.com/v", first);
+        site.any_page = "<title>Answer</title><p>ok</p>";
+        session.allow("https://example.com/v", true);
+        fetch = site.fn();
+        session.read("https://example.com/v", 0, 1, fetch, nullptr);
+        for (int k = 1; k <= 12; ++k) {
+            const std::string url = "https://example.com/filler" + std::to_string(k);
+            site.html(url, "<p>filler</p>");
+            session.allow(url, true);
+            session.read(url, 0, 1, fetch, nullptr);
+        }
+    }
+    // How many forms the session has numbered once the page is read again
+    size_t read_again(const std::string& html) {
+        site.html("https://example.com/v", html);
+        session.read("https://example.com/v", 0, 1, fetch, nullptr);
+        return session.numbered_forms();
+    }
+};
+
+// A form whose buttons changed is another form, with another number; one whose buttons did not keeps its number
+void check_form_numbers_follow_buttons() {
+    const std::string base = "<button name=s value=1>A</button><button name=s value=2>B</button>";
+    const auto page = [](const std::string& buttons) { return "<form action=/go><input name=a value=x>" + buttons + "</form>"; };
+    const auto count_after = [&](const std::string& was, const std::string& now) {
+        Reread r(page(was));
+        return r.read_again(page(now));
+    };
+    CHECK(count_after(base, base) == 1);  // the same buttons: the same form, the same number
+    CHECK(count_after(base, "<button name=s value=1>A</button><button name=s value=2>C</button>") == 2);   // other words on a button
+    CHECK(count_after(base, "<button name=s value=1>A</button><button name=s value=3>B</button>") == 2);   // another value
+    CHECK(count_after(base, "<button name=s value=1>A</button><button name=t value=2>B</button>") == 2);   // another name
+    CHECK(count_after(base, "<button name=s value=1>A</button>") == 2);                                   // a button fewer
+    CHECK(count_after(base, "<button name=s value=2>B</button><button name=s value=1>A</button>") == 2);   // the same buttons in another order
+    CHECK(count_after(base, base + "<button formaction=/x>X</button>") == 2);                             // one that cannot be pressed
+    CHECK(count_after(base + "<button formaction=/x>X</button>", base + "<button formaction=/x>X</button><button formmethod=post>Y</button>") == 2);
+    CHECK(count_after(base + "<button formaction=/x>X</button>", base + "<button formaction=/x>X</button>") == 1);
+    // Past the eighth button only a count is kept, and a change in that count is a change
+    std::string eight;
+    for (int k = 1; k <= 8; ++k) eight += "<button name=b value=" + std::to_string(k) + ">B" + std::to_string(k) + "</button>";
+    CHECK(count_after(eight + "<button>9</button>", eight + "<button>9</button><button>10</button>") == 2);
+    CHECK(count_after(eight + "<button>9</button>", eight + "<button>nine</button>") == 1);  // what is not kept is not compared
+
+    // Each old number still holds the buttons it was shown with
+    Reread r(page(base));
+    CHECK(r.read_again(page("<button name=s value=1>A</button><button name=s value=3>B</button>")) == 2);
+    WebRead sent = r.session.submit("1", "", 1, r.fetch, nullptr, "2");
+    CHECK(sent.ok && sent.sent_to == "https://example.com/go?a=x&s=2");
+    sent = r.session.submit("2", "", 1, r.fetch, nullptr, "2");
+    CHECK(sent.ok && sent.sent_to == "https://example.com/go?a=x&s=3");
+}
+
+// Buttons keep their room in the listing, even for a small model with a long form
+void check_buttons_in_a_small_model_listing() {
+    std::string fields;
+    for (size_t k = 1; k <= 24; ++k) fields += "<input name=f" + two_digits(k) + " placeholder='" + std::string(70, 'p') + "'>";
+    std::string buttons;
+    for (size_t k = 1; k <= 8; ++k) buttons += " <button name=b value=" + std::to_string(k) + ">" + std::string(40, static_cast<char>('a' + k)) + "</button>";
+    const std::string html = "<form action=/go>" + fields + buttons + "</form>";
+    for (const bool small : {false, true}) {
+        Press p(html, small);
+        const WebRead r = p.open();
+        CHECK(r.ok && p.session.numbered_forms() == 1);
+        std::string expected = "  Buttons (write click: and a number to press one; with no click, button 1 is pressed): ";
+        for (size_t k = 1; k <= 8; ++k) expected += (k > 1 ? "; " : "") + std::to_string(k) + " \"" + std::string(40, static_cast<char>('a' + k)) + "\"";
+        expected += ".";
+        const std::string shown = Press::listing(r, "[form 1] It sends");
+        CHECK(shown.size() >= expected.size() && shown.compare(shown.size() - expected.size(), expected.size(), expected) == 0);
+        const size_t fields_shown = count_of(shown, "words. Empty now.");
+        CHECK(small ? (fields_shown < 24 && fields_shown > 3) : fields_shown == 24);
+        CHECK(shown.size() < (small ? 1300u : 3500u) + 300u);
+        const WebRead sent = p.send("", "8");
+        CHECK(sent.ok && contains(sent.sent_to, "&b=8"));
+    }
+}
+
 // Names are told apart without regard to letter case or the spaces in them. A line the bot writes for a name goes to the
 // first field that has it, and each later one keeps the value the page gives it (the bot is told so, and is not offered it).
 void check_names_used_twice() {
@@ -1983,6 +2453,14 @@ void test_web_forms() {
     check_disabled_fieldsets();
     check_hidden_boxes();
     check_buttons_with_their_own_way();
+    check_the_buttons_of_a_form();
+    check_pressing_a_button();
+    check_a_field_called_click();
+    check_buttons_of_other_numbers();
+    check_buttons_that_cannot_be_pressed();
+    check_button_words_the_bot_reads();
+    check_form_numbers_follow_buttons();
+    check_buttons_in_a_small_model_listing();
     check_names_used_twice();
     check_notes_for_forms_that_are_not_used();
     check_refusals_are_neutral();

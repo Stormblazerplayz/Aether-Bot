@@ -1153,9 +1153,31 @@ std::string field_line(const WebFormField& f, size_t choice_room) {
     return line;
 }
 
+// What the bot is told about the buttons of a form: the list to choose from when there are several, and a word about a
+// button it cannot press. (One button needs no choosing, so it is not listed.)
+std::string buttons_text(const WebForm& form) {
+    std::string out;
+    if (form.buttons.size() >= 2) {
+        out += "  Buttons (write click: and a number to press one; with no click, button 1 is pressed): ";
+        for (size_t k = 0; k < form.buttons.size(); ++k) {
+            const std::string words = one_line(form.buttons[k].label, 40);
+            out += (k ? "; " : "") + std::to_string(k + 1) + " " + (words.empty() ? std::string("(no words)") : in_quotes(words));
+        }
+        if (form.more_buttons > 0) out += "; and " + std::to_string(form.more_buttons) + " more that are not shown";
+        out += ".\n";
+    }
+    if (form.other_buttons > 0) {
+        out += form.other_buttons == 1 ? "  A button of this form sends in a way Aether does not, so it cannot be pressed.\n"
+                                       : "  Buttons of this form send in a way Aether does not, so they cannot be pressed.\n";
+    }
+    return out;
+}
+
 // A form as the bot is shown it: its number, where it sends, and each field with how to fill it in. The text is at most
 // about room characters; what does not fit is said, never silently left out.
 std::string form_listing(int number, const WebForm& form, size_t room, size_t choice_room) {
+    const std::string tail = buttons_text(form);  // said last, so the room for it is kept
+    room = room > tail.size() ? room - tail.size() : 0;
     std::string out = "[form " + std::to_string(number) + "] ";
     if (!form.name.empty()) out += one_line(form.name, kWebFormLabelChars) + ". ";
     const std::string where = form.action.substr(0, form.action.find('?'));
@@ -1209,6 +1231,7 @@ std::string form_listing(int number, const WebForm& form, size_t room, size_t ch
         out += ".\n";
     }
     if (several) out += "  For a field that takes several, write its line once for each choice, or separate them with commas.\n";
+    out += tail;
     while (!out.empty() && out.back() == '\n') out.pop_back();
     return out;
 }
@@ -1217,7 +1240,8 @@ std::string form_listing(int number, const WebForm& form, size_t room, size_t ch
 // (Whether a field's name is one an earlier field has too follows from the names and kinds, so it is not written
 // again.)
 std::string form_signature(const WebForm& f) {
-    std::string s = f.action + "\n" + f.name + "\n" + f.button_name + "=" + f.button_value + "\n";
+    std::string s = f.action + "\n" + f.name + "\n" + std::to_string(f.more_buttons) + "|" + std::to_string(f.other_buttons) + "\n";
+    for (const WebFormButton& b : f.buttons) s += b.label + "|" + b.name + "=" + b.value + "\n";
     for (const WebFormField& field : f.fields) {
         s += field.name + "|" + std::to_string(static_cast<int>(field.kind)) + "|" + field.label + "|" + field.shape +
              "|" + field.value + "|" + (field.on ? "1" : "0") + "|" + (field.group ? "1" : "0") + "|" +
@@ -1381,9 +1405,10 @@ bool word_is(const std::string& text, std::initializer_list<const char*> words) 
     return false;
 }
 
-// What a form sends: its fields in the page's own order, the ones the bot set and the rest as the page has them. The
-// answer is the problem in plain words, or "" when the query is made. sent says in words what the bot set.
-std::string form_query(const WebForm& form, const FormValues& given, std::string& query, std::string& sent) {
+// What a form sends: its fields in the page's own order, the ones the bot set and the rest as the page has them, then
+// the button pressed (press: its place in the form's buttons). The answer is the problem in plain words, or "" when the
+// query is made. sent says in words what the bot set, and which button when the form has a choice of them.
+std::string form_query(const WebForm& form, const FormValues& given, size_t press, std::string& query, std::string& sent) {
     const size_t count = form.fields.size();
     std::vector<std::string> keys(count);  // each field's name as the listing shows it, in lower case
     for (size_t k = 0; k < count; ++k) keys[k] = lower_text(clean_text(form.fields[k].name));
@@ -1537,7 +1562,14 @@ std::string form_query(const WebForm& form, const FormValues& given, std::string
             }
         }
     }
-    if (!form.button_name.empty()) pairs.emplace_back(form.button_name, form.button_value);
+    if (press < form.buttons.size()) {  // the button pressed sends its own name and value after the fields
+        const WebFormButton& button = form.buttons[press];
+        if (!button.name.empty()) pairs.emplace_back(button.name, button.value);
+        if (form.buttons.size() >= 2) {  // with a choice of buttons, which one was pressed is said
+            const std::string words = one_line(button.label, 40);
+            said.push_back("button " + (words.empty() ? std::to_string(press + 1) : in_quotes(words)));
+        }
+    }
 
     query.clear();
     for (const auto& pair : pairs) {
@@ -1893,7 +1925,7 @@ WebRead WebSession::read(std::string_view target, int link, int page_number, con
 }
 
 WebRead WebSession::submit(std::string_view form_text, std::string_view values, int page_number,
-                           const WebFetchFn& fetch, const std::atomic<bool>* cancel) {
+                           const WebFetchFn& fetch, const std::atomic<bool>* cancel, std::string_view click) {
     if (page_number < 1) page_number = 1;
     const int number = lenient_number(form_text, "form");
     if (number < 1) return refusal("Say which form to send: form is the number a page showed, like form: 1.");
@@ -1911,13 +1943,46 @@ WebRead WebSession::submit(std::string_view form_text, std::string_view values, 
     std::string problem;
     if (!parse_form_values(values, given, problem)) return refusal(problem);
 
+    // The button pressed: the first, unless the bot chose another. The choice is click, or a line "click: 2" among the
+    // fields when the form has no field of that name (a bot may write it either way).
+    std::string button_words(trim_ascii(click));
+    bool button_said = !button_words.empty();
+    if (!button_said) {
+        bool own = false;
+        for (const WebFormField& f : ref.form.fields) own = own || lower_text(clean_text(f.name)) == "click";
+        for (size_t k = 0; k < given.size() && !own && !button_said; ++k) {
+            if (lower_text(given[k].first) != "click") continue;
+            button_words = given[k].second;
+            button_said = true;
+            given.erase(given.begin() + static_cast<std::ptrdiff_t>(k));
+        }
+    }
+    size_t press = 0;
+    if (button_said) {
+        const int pick = lenient_number(button_words, "click");
+        if (pick < 1) {
+            return refusal("Say which button to press: click is the number of a button in the form's list of buttons, like "
+                           "click: 2.");
+        }
+        const WebForm& wanted = ref.form;
+        if (wanted.buttons.empty()) return refusal("This form has no button to press. Leave click out: it is sent as it is.");
+        if (static_cast<size_t>(pick) > wanted.buttons.size()) {
+            return refusal("There is no button " + std::to_string(pick) + " in this form. " +
+                           (wanted.buttons.size() == 1 ? std::string("It has one button, button 1.")
+                                                       : "Its buttons are numbered 1 to " +
+                                                             std::to_string(wanted.buttons.size()) + ".") +
+                           (wanted.more_buttons > 0 ? " It has more buttons that are not kept." : ""));
+        }
+        press = static_cast<size_t>(pick) - 1;
+    }
+
     WebAddress origin, action;
     if (!parse_web_address(ref.page, origin, problem) || !parse_web_address(ref.form.action, action, problem) ||
         !web_same_site(origin, action)) {
         return refusal("That form sends to another site, so Aether does not send it.");
     }
     std::string query, sent;
-    problem = form_query(ref.form, given, query, sent);
+    problem = form_query(ref.form, given, press, query, sent);
     if (!problem.empty()) return refusal(problem);
 
     WebAddress target = action;

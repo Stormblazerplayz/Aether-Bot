@@ -33,6 +33,10 @@ The pages
   /find         "Shoe finder" (FIND-MARKER-4): says what the search sent it, like q=red shoes; max=50, and links to
                 /prices
   /leave        302 to /find on localhost, which is another site than 127.0.0.1 (Aether must stop there)
+  /sort         "Sort the list" (SORT-MARKER-6): one form, a search box that starts as "shoes" and three buttons that
+                each sort the list another way (Price, Rating, Newest first); a button sends its own sort=...
+  /sorted       "Sorted list" (SORTED-MARKER-5): says what the pressed button sent it, like q=shoes; sort=rating, and
+                links to /prices
   /join /login  never asked for if Aether does what it should: /join takes POST (any POST is recorded as "POST /join")
   /__hits       (for a test that runs this file as a program) the paths asked for so far, as a JSON list; it is not
                 a page of the site, and asking for it is not counted
@@ -93,6 +97,14 @@ SHOP = page("Shoe Shop", """<h1>Shoe Shop</h1>
 <form action="/login"><p><label for="u">Name</label> <input id="u" name="user"></p><p><label for="pw">Password</label> <input id="pw" name="pass" type="password"></p><input type="submit" value="Log in"></form>
 <h2>Elsewhere</h2>
 <form action="https://elsewhere.example/search"><p><label for="x">Search elsewhere</label> <input id="x" name="q"></p><input type="submit" value="Search"></form>""")
+SORT = page("Sort the list", """<h1>Sort the list</h1>
+<p>SORT-MARKER-6: the same shoes in the order you pick.</p>
+<form action="/sorted" method="get" aria-label="Sort the list">
+<p><label for="sq">Search</label> <input id="sq" name="q" value="shoes"></p>
+<button type="submit" name="sort" value="price">Price</button>
+<button type="submit" name="sort" value="rating">Rating</button>
+<button type="submit" name="sort" value="new">Newest first</button>
+</form>""")
 TEXT = b"Plain text page. TEXT-MARKER-5\n"
 PDF = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n"
 GZIP = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03\x4b\x4c\x4a\x06\x00\xc2\x41\x24\x35\x03\x00\x00\x00"
@@ -128,6 +140,13 @@ class FakeWeb:
                 got = "; ".join("%s=%s" % (name, ",".join(values)) for name, values in query.items()) or "nothing"
                 return page("Shoe finder", """<h1>Shoes</h1>
 <p>FIND-MARKER-4: the shop got %s.</p>
+<p>The best match is on <a href="/prices">the prices page</a>.</p>""" % html.escape(got))
+
+            def sorted_page(self, query):
+                """/sorted: tells what the pressed button and the box sent it, as name=value pairs in the order they came."""
+                got = "; ".join("%s=%s" % (name, ",".join(values)) for name, values in query.items()) or "nothing"
+                return page("Sorted list", """<h1>Sorted shoes</h1>
+<p>SORTED-MARKER-5: the shop got %s.</p>
 <p>The best match is on <a href="/prices">the prices page</a>.</p>""" % html.escape(got))
 
             def script_page(self):
@@ -181,6 +200,10 @@ class FakeWeb:
                     return self.send(200, SHOP)
                 if route == "/find":
                     return self.send(200, self.found_page(parse_qs(urlsplit(path).query, keep_blank_values=True)))
+                if route == "/sort":
+                    return self.send(200, SORT)
+                if route == "/sorted":
+                    return self.send(200, self.sorted_page(parse_qs(urlsplit(path).query, keep_blank_values=True)))
                 if route == "/leave":  # to the same server by another name, which is another site
                     return self.send(302, b"", extra={"Location": fake.url.replace("127.0.0.1", "localhost") + "/find?from=leave"})
                 return self.send(404, page("Not found", "<p>Not found.</p>"))

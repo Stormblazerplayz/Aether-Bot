@@ -1590,7 +1590,7 @@ std::string forms_problem(const WebDoc& doc, const std::string& base) {
         if (!utf8_valid(form.name) || utf8_count(form.name) > kWebFormLabelChars) return "a form name that is not kept short";
         if (!form.problem.empty()) {
             if (!is_form_reason(form.problem)) return "a form with a reason nobody wrote: " + escaped(form.problem, 80);
-            if (!form.fields.empty() || !form.button_name.empty() || !form.button_value.empty()) {
+            if (!form.fields.empty() || !form.buttons.empty() || form.more_buttons != 0 || form.other_buttons != 0) {
                 return "a form that cannot be sent still keeps its fields";
             }
             continue;
@@ -1607,10 +1607,16 @@ std::string forms_problem(const WebDoc& doc, const std::string& base) {
             }
         }
         if (form.fields.size() > kWebFormFields) return "a form with more fields than the limit";
-        if (!utf8_valid(form.button_name) || !utf8_valid(form.button_value)) return "a button that is not UTF-8";
-        if (utf8_count(form.button_name) > kWebFormNameChars || utf8_count(form.button_value) > kWebFormHiddenChars) {
-            return "a button name or value longer than the limit";
+        if (form.buttons.size() > kWebFormButtons) return "a form with more buttons than the limit";
+        for (const WebFormButton& b : form.buttons) {
+            if (!utf8_valid(b.label) || !utf8_valid(b.name) || !utf8_valid(b.value)) return "a button that is not UTF-8";
+            if (utf8_count(b.label) > kWebFormLabelChars || utf8_count(b.name) > kWebFormNameChars ||
+                utf8_count(b.value) > kWebFormHiddenChars) {
+                return "a button label, name or value longer than the limit";
+            }
+            if (b.name.empty() && !b.value.empty()) return "a button value that has no name to go with";
         }
+        if (form.more_buttons > 0 && form.buttons.size() != kWebFormButtons) return "buttons left out while there is room";
         std::set<std::string> names;  // the names of the fields before this one, as the bot reads them (lower case)
         for (const WebFormField& f : form.fields) {
             if (f.name.empty()) return "a field with no name";
