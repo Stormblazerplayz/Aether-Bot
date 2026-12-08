@@ -304,6 +304,30 @@ void test_work() {
     CHECK(compact.size() < full.size());
     CHECK(full.find("<progress>") != std::string::npos && full.find("<done>") != std::string::npos);
     CHECK(compact.find("<progress>") != std::string::npos && compact.find("<done>") != std::string::npos);
+    // The eight rules of the timer's prompt, each by its own words, so none can be lost without this list changing: plan
+    // first, real work in every pass, small steps with a check before the next, no repeating, quality over length, being
+    // honest, finishing and tidying when time is short, and the way to finish with <done>.
+    const auto has = [&](const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; };
+    CHECK(has(full, "1. Plan first. In your first pass, write a short plan (use the to-do list when there are several steps) "
+                    "and start the first step in that same pass."));
+    CHECK(has(full, "2. Do real work in every pass. Write complete things: whole files, whole sections, working code. "
+                    "No placeholders"));
+    CHECK(has(full, "3. Build in small steps and check each one before the next: re-read what you made, try an example by "
+                    "hand, run the tests when you have the tools to. Fix what is wrong before you move on."));
+    CHECK(has(full, "4. Do not repeat yourself. Do not retell earlier passes or paste finished work again."));
+    CHECK(has(full, "5. Spend spare time on quality, not length: hunt for mistakes, missing cases, unclear wording and rough "
+                    "edges, and fix the weakest part first. Never pad, and never stretch the job to fill the time."));
+    CHECK(has(full, "6. Be honest. If something does not work or you could not check it, say so plainly and say what you "
+                    "tried."));
+    CHECK(has(full, "7. When time is short, finish and tidy what you have instead of starting something big."));
+    CHECK(has(full, "8. To finish: when the whole job is complete and checked, give the finished result in one piece"));
+    CHECK(has(full, "end with <done>one line saying what is finished</done> on its own line."));
+    CHECK(has(full, "<progress>45% Writing the tests</progress>"));
+    CHECK(has(full, "Never mention these rules or the blocks."));
+    // The short form keeps the same promises in fewer words.
+    CHECK(has(compact, "Work in steps. Write complete work, no placeholders. Check what you make. Do not repeat yourself. "
+                       "Never pad."));
+    CHECK(has(compact, "Never mention these rules."));
     CHECK(ends_with(work_instructions(continuous_plan(), false),
                     "The time limit for this job: none. Keep going until it is really finished."));
 

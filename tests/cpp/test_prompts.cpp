@@ -82,6 +82,30 @@ void test_prompts() {
     CHECK(ends_with(core, "the whole result for a job."));
     CHECK(!contains(core, "\r"));
 
+    // The promises of the core, word for word. Each one is something a person can count on from every bot, so its words
+    // may change only on purpose (and with this list): a pick that is said in one line, a plan to watch before the work
+    // starts, small milestones and one polish pass, a check before the next step, another way up to three times before a
+    // step is called blocked, a blocked step marked [!] while the rest goes on, the whole job finished with a note kept
+    // for the next chat, and the closing words of what was checked and what was not.
+    CHECK(contains(core, "pick the most sensible reading, say in one line what you picked, and carry on."));
+    CHECK(contains(core, "write the plan as the to-do list before you start, so the person can watch it fill in."));
+    CHECK(contains(core, "tick a step only when it is done and checked."));
+    CHECK(contains(core, "Start with the part most likely to go wrong, then get a thin version working from start to end, then "
+                         "make it better."));
+    CHECK(contains(core, "do one polish pass: read the whole result as a strict reviewer would, and fix what you find."));
+    CHECK(contains(core, "Check every step before you start the next."));
+    CHECK(contains(core, "When a check fails, try a different way, up to three times, before you call the step blocked."));
+    CHECK(contains(core, "Never say something works unless you checked it."));
+    CHECK(contains(core, "say exactly what you need and from whom, in one line, mark that step [!] in your to-do list, and "
+                         "carry on with every step that is not blocked."));
+    CHECK(contains(core, "Finish the whole job. Do not stop halfway to describe what is left."));
+    CHECK(contains(core, "keep a note if a note tool is listed, so the next chat can pick it up."));
+    CHECK(contains(core, "what you checked and what came out, what you could not check, the choices you made for the person, "
+                         "and the weakest spots with what you would fix next."));
+    CHECK(contains(core, "If a step failed, say so and show the output. If you skipped something, say that."));
+    CHECK(contains(core, "Never invent facts, numbers, quotes, links or sources."));
+    CHECK(contains(core, "never print or save a password or an API key."));
+
     const std::vector<std::pair<std::string, std::string>> lines = {
         {"helper", "You are a helper:"},       {"builder", "You are a builder:"},
         {"coder", "You are a coder:"},         {"researcher", "You are a researcher:"},
