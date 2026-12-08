@@ -1024,11 +1024,16 @@ std::string cut_chars(const std::string& text, size_t max) {
     return utf8_prefix(text, max - 3) + "...";
 }
 
-// "link 3", "[link 3]", "#3" or "3" mean number 3 of the word given ("link" or "form"); an address never does.
+// "link 3", "[link 3]", "#3", "3" or the 3 in quotes mean number 3 of the word given ("link" or "form"); an address never does.
 int lenient_number(std::string_view text, std::string_view word) {
     std::string_view s = trim_ascii(text);
-    while (!s.empty() && (s.front() == '[' || s.front() == '(' || s.front() == '`')) s.remove_prefix(1);
-    while (!s.empty() && (s.back() == ']' || s.back() == ')' || s.back() == '`' || s.back() == '.')) s.remove_suffix(1);
+    while (!s.empty() && (s.front() == '[' || s.front() == '(' || s.front() == '`' || s.front() == '"' || s.front() == '\'')) {
+        s.remove_prefix(1);
+    }
+    while (!s.empty() &&
+           (s.back() == ']' || s.back() == ')' || s.back() == '`' || s.back() == '.' || s.back() == '"' || s.back() == '\'')) {
+        s.remove_suffix(1);
+    }
     s = trim_ascii(s);
     if (starts_with_ci(s, word)) s.remove_prefix(word.size());
     while (!s.empty() && (is_html_space(s.front()) || s.front() == '#' || s.front() == ':')) s.remove_prefix(1);

@@ -771,6 +771,7 @@ private:
     bool base_set_ = false;
     bool in_head_ = false;
     bool pending_space_ = false;
+    bool word_gap_ = false;  // a gap between words (a space, a line break, the end of a block) came after the last letter
     bool done_ = false;
     int pre_depth_ = 0;
     int cells_ = 0;
@@ -1032,28 +1033,32 @@ void HtmlText::accept(uint32_t cp) {
     }
     if (pre_depth_ > 0 && (cp == ' ' || cp == '\t')) {
         text += static_cast<char>(cp);
+        word_gap_ = true;
         return;
     }
     if (pre_depth_ > 0 && cp == '\n') {
         const size_t k = text.size();
         if (!(k >= 2 && text[k - 1] == '\n' && text[k - 2] == '\n')) text += '\n';
+        word_gap_ = true;
         return;
     }
     if (cp == ' ' || cp == '\t' || cp == '\n' || cp == '\r' || cp == '\f' || is_space_cp(cp)) {
         pending_space_ = true;
+        word_gap_ = true;
         return;
     }
     if (!keep_code_point(cp)) return;
-    const bool spaced = pending_space_;
+    const bool apart = word_gap_;  // the words of a label or a button are one space apart wherever the page keeps them apart
+    word_gap_ = false;
     flush_space();
     utf8_append(text, cp);
     if (anchor_open_) anchor_has_text_ = true;
     if (label_open_ && label_buf_.size() < 600) {  // the words of a <label> are kept for the field they name
-        if (spaced && !label_buf_.empty()) label_buf_ += ' ';
+        if (apart && !label_buf_.empty()) label_buf_ += ' ';
         utf8_append(label_buf_, cp);
     }
     if (button_open_ && button_buf_.size() < 300) {  // and the words of a button, for the button
-        if (spaced && !button_buf_.empty()) button_buf_ += ' ';
+        if (apart && !button_buf_.empty()) button_buf_ += ' ';
         utf8_append(button_buf_, cp);
     }
 }
@@ -1074,6 +1079,7 @@ void HtmlText::flush_space() {
 
 void HtmlText::block_break(int newlines) {
     pending_space_ = false;
+    word_gap_ = true;
     while (!text.empty() && text.back() == ' ') text.pop_back();
     if (text.empty()) return;
     int have = 0;
@@ -1086,6 +1092,7 @@ void HtmlText::block_break(int newlines) {
 
 void HtmlText::line_break() {
     pending_space_ = false;
+    word_gap_ = true;
     while (!text.empty() && text.back() == ' ') text.pop_back();
     if (text.empty()) return;
     const size_t k = text.size();
@@ -1447,8 +1454,8 @@ void HtmlText::add_input(const Attrs& a) {
 }
 
 void HtmlText::add_button(const Attrs& a) {
-    if (cur_form_ == kNoForm || disabled_here(a)) return;
     finish_button();  // a button inside a button ends the first, as in a browser
+    if (cur_form_ == kNoForm || disabled_here(a)) return;
     std::string type = lower_text(trim_ascii(a.type));
     if (type != "button" && type != "reset") type = "submit";  // a button sends unless it says it does not
     RawControl* c = collect(a, "button");

@@ -236,6 +236,16 @@ void check_field_labels() {
          "@https://example.com/l | s:choice(Sort by){a*} | n:number(How many)"},
         {"a label outside the form still names its box",
          "<label for=q>Search the shop</label><form action='/l'><input id=q name=q></form>", "@https://example.com/l | q:text(Search the shop)"},
+        // A line break, the end of a block or a <pre> between two words keeps them apart, as in a browser.
+        {"a line break, a block or a pre between the words of a label is a space",
+         "<form action='/l'><label for=a>Price<br>(US$)</label><input id=a name=a>"
+         "<label for=b><div>Sort</div><div>by</div></label><input id=b name=b>"
+         "<label for=c><pre>Max  \n price</pre></label><input id=c name=c></form>",
+         "@https://example.com/l | a:text(Price (US$)) | b:text(Sort by) | c:text(Max price)"},
+        {"a label wrapped around its box, with line breaks", "<form action='/l'><label><br>First<br>name<br><input name=n></label></form>",
+         "@https://example.com/l | n:text(First name)"},
+        {"a tag with no space around it joins the words of a label",
+         "<form action='/l'><label for=a>Go<b>od</b> to <i>know</i></label><input id=a name=a></form>", "@https://example.com/l | a:text(Good to know)"},
     });
     // A long label is cut to 80 characters, with three dots at the end
     const WebDoc doc = read_html("<form action='/l'><label for=a>" + std::string(100, 'w') + "</label><input id=a name=a></form>");
@@ -1751,6 +1761,10 @@ void check_the_buttons_of_a_form() {
     buttons("a button with no words says its title", "<form action=/s><button title='Next page'></button></form>", "[Next page]");
     buttons("an aria-label comes before the title", "<form action=/s><button aria-label=Forward title=Next></button></form>", "[Forward]");
     buttons("its own words come before its title", "<form action=/s><button title=Next>Go</button></form>", "[Go]");
+    buttons("a submit box's value is its words, before its title or label",
+            "<form action=/s><input type=submit name=go value=Find title='Run the search'>"
+            "<input type=submit value=Other aria-label='Another way'></form>",
+            "[Find](go=Find) | [Other]");
     buttons("a button with no words says its value", "<form action=/s><button name=n value=7></button></form>", "[7](n=7)");
     buttons("a button with no words and no value says its name", "<form action=/s><button name=nm></button></form>", "[nm](nm=)");
     buttons("a button with nothing at all", "<form action=/s><button></button></form>", "[]");
@@ -1763,6 +1777,37 @@ void check_the_buttons_of_a_form() {
     buttons("a button that ends where the next begins", "<form action=/s><button name=a value=1>One<button name=b value=2>Two</form>",
             "[One](a=1) | [Two](b=2)");
     buttons("a button never closed, at the end of the page", "<form action=/s><button name=a value=1>One", "[One](a=1)");
+    buttons("a button still open when its form ends does not take the words after the form",
+            "<form action=/s><button name=a value=1>One</form><p>Words after the form, and more of them</p>", "[One](a=1)");
+    buttons("the words after a button's end tag are not the button's",
+            "<form action=/s><button name=a value=1>One</button> and then some words <button name=b value=2>Two</button> and more</form>",
+            "[One](a=1) | [Two](b=2)");
+    // A line break, a block or a <pre> between two words keeps them apart in the button's words, as in a browser; a tag
+    // with nothing but the tag between the words does not.
+    buttons("a line break between the words of a button is a space",
+            "<form action=/s><button name=a value=1>Go<br>on</button></form>", "[Go on](a=1)");
+    buttons("so is the end of a block", "<form action=/s><button name=a value=1><div>Go</div><div>on</div></button></form>", "[Go on](a=1)");
+    buttons("so are a paragraph and a list",
+            "<form action=/s><button name=a value=1><p>Go</p><ul><li>on</li><li>and on</li></ul></button></form>", "[Go on and on](a=1)");
+    buttons("so are the spaces and lines of a pre", "<form action=/s><button name=a value=1><pre>Go  \n  on</pre></button></form>", "[Go on](a=1)");
+    buttons("so are the spaces alone of a pre", "<form action=/s><button name=a value=1><pre>Go   on</pre></button></form>", "[Go on](a=1)");
+    buttons("so is a line of a pre alone", "<form action=/s><button name=a value=1><pre>Go\non</pre></button></form>", "[Go on](a=1)");
+    buttons("so is the end of a pre", "<form action=/s><button name=a value=1><pre>Go</pre>on</button></form>", "[Go on](a=1)");
+    buttons("a line break at the start or the end adds no space",
+            "<form action=/s><button name=a value=1><br>Go<br>on<br></button></form>", "[Go on](a=1)");
+    buttons("a tag with no space around it joins the words", "<form action=/s><button name=a value=1>Go<span>on</span></button></form>", "[Goon](a=1)");
+    buttons("a picture inside a button gives its alt words", "<form action=/s><button name=a value=1><img alt='Search' src=x.png></button></form>",
+            "[[image: Search]](a=1)");
+    buttons("a space around a tag is kept", "<form action=/s><button name=a value=1>Go <span>on</span> and <b>on</b></button></form>",
+            "[Go on and on](a=1)");
+    // A button that starts inside a button ends the first, whatever the second is: one that is switched off, one that
+    // does not send, one that sends.
+    buttons("a button switched off inside a button ends the first",
+            "<form action=/s><button name=a value=1>Go<button disabled>Stop</button>Now</button></form>", "[Go](a=1)");
+    buttons("a button that does not send inside a button ends the first",
+            "<form action=/s><button name=a value=1>Go<button type=button>Stop</button>Now</button></form>", "[Go](a=1)");
+    buttons("a button for another form inside a button ends the first",
+            "<form action=/s><button name=a value=1>Go<button form=other>Stop</button>Now</button></form>", "[Go](a=1)");
     buttons("two forms keep their own buttons",
             "<form action=/a><button>A1</button><button>A2</button></form><form action=/b><button>B1</button></form>", "[A1] | [A2] ;; [B1]");
     // A button that sends some other way cannot be pressed: it is counted, not listed.
@@ -1877,7 +1922,8 @@ void check_pressing_a_button() {
     // Button 2 can be written in the ways a link or a form number can; each is the same request, so nothing more is fetched or counted
     const int fetched = p.site.fetches();
     const int submitted = p.session.submits();
-    for (const char* shape : {"2", "[2]", "click 2", "click: 2", "Click: 2", "CLICK 2", "#2", "  2  ", "(2)", "`2`", "2.", "[click 2]", "click:2"}) {
+    for (const char* shape : {"2", "[2]", "click 2", "click: 2", "Click: 2", "CLICK 2", "#2", "  2  ", "(2)", "`2`", "2.", "[click 2]", "click:2",
+                              "\"2\"", "'2'", "\"click 2\"", "\"[2]\"", "'click: 2'"}) {
         r = p.send("", shape);
         CHECK(r.ok && r.sent_to == "https://example.com/list?q=shoes&sort=rating" && p.site.fetches() == fetched && p.session.submits() == submitted);
         if (!r.ok) std::printf("   click words [%s]: %s\n", shape, r.text.c_str());
@@ -1898,11 +1944,13 @@ void check_pressing_a_button() {
     };
     refused("a button past the last", "4", "There is no button 4 in this form. Its buttons are numbered 1 to 3.");
     refused("a button far past the last", "99999", "There is no button 99999 in this form. Its buttons are numbered 1 to 3.");
-    for (const char* bad : {"0", "x", "-1", "2.5", "1234567", "one", "Rating", "button 2", "2 3", "click", "[click]", "#", "all", "0x2"}) {
+    for (const char* bad : {"0", "x", "-1", "2.5", "1234567", "one", "Rating", "button 2", "2 3", "click", "[click]", "#", "all", "0x2", "\"0\"",
+                            "\"x\"", "\"\"", "'", "\"2 3\""}) {
         refused(std::string("click [") + bad + "]", bad, kSayWhichButton);
     }
     // The choice written among the fields, as a line of its own, is the same choice: the page has no field called click
-    for (const char* values : {"click: 2", "Click: 2", "- click: 2", "click = 2", "CLICK: [2]", "  click :  2  "}) {
+    for (const char* values : {"click: 2", "Click: 2", "- click: 2", "click = 2", "CLICK: [2]", "  click :  2  ", "click: \"2\"", "click: '2'",
+                               "click = \"[2]\""}) {
         r = p.send(values, "");
         CHECK(r.ok && r.sent_to == "https://example.com/list?q=shoes&sort=rating" && p.site.fetches() == fetched && p.session.submits() == submitted);
         if (!r.ok) std::printf("   click line [%s]: %s\n", values, r.text.c_str());
@@ -1915,7 +1963,8 @@ void check_pressing_a_button() {
         const int fetches_so_far = p.site.fetches();
         // An empty one, one that is not a number, or one past the last is refused as it is when written as click
         for (const auto& line : std::vector<std::pair<std::string, std::string>>{
-                 {"click:", kSayWhichButton}, {"click: x", kSayWhichButton}, {"click: 0", kSayWhichButton},
+                 {"click:", kSayWhichButton}, {"click: x", kSayWhichButton}, {"click: 0", kSayWhichButton}, {"click: \"0\"", kSayWhichButton},
+                 {"click: \"\"", kSayWhichButton}, {"click: \"x\"", kSayWhichButton},
                  {"click: 7", "There is no button 7 in this form. Its buttons are numbered 1 to 3."}}) {
             const WebRead x = p.send(line.first, "");
             CHECK(!x.ok);

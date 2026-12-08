@@ -614,13 +614,15 @@ The chips are Aether's: the one for the form shows the address that was sent, wi
 - **Buttons.** A form with one button is sent as the page has it. With two or more, the bot is shown up to 8 of
   them by number, with the words on each (cut to 40 characters), and `click: 2` presses the second: its name and
   its value go with the form after the fields, as a browser sends them when you press it. With no `click`, button
-  1 is pressed. The bot can also write `click: 2` as a line under the `---`, and it is read the same way. Aether
-  presses only a button that sends the way its form does. A button with an address of its own, or one that sends
-  with POST, is not pressed: the listing says *A button of this form sends in a way Aether does not, so it cannot
-  be pressed.*, and a form whose first button is like that is not used at all. A number that is not a button of the
-  form (`click: 4` in a form of three), words where a number should be (`click: Rating`), or `click` with no form
-  (a link is followed with `link:`) is turned down in plain words, and nothing is sent. What the bot is told
-  afterwards names the button that was pressed, such as *You sent form 1 with button "Rating".*
+  1 is pressed. The bot can also write `click: 2` as a line under the `---`, and it is read the same way, unless the
+  form has a field of its own called `click`: then the line sets that field, and the button is chosen with the
+  `click` argument alone. Aether presses only a button that sends the way its form does. A button with an address
+  of its own, or one that sends with POST, is not pressed: the listing says *A button of this form sends in a way
+  Aether does not, so it cannot be pressed.*, and a form whose first button is like that is not used at all. A
+  number that is not a button of the form (`click: 4` in a form of three), words where a number should be
+  (`click: Rating`), or `click` with no form (a link is followed with `link:`) is turned down in plain words, and
+  nothing is sent. What the bot is told afterwards names the button that was pressed, such as *You sent form 1 with
+  button "Rating".*
 - **Small on purpose.** What the bot writes in one field is at most 200 characters, and everything one form sends is
   at most 1,500. A reply sends at most 12 forms (the same form sent again with the same words and the same button
   is not counted twice) and numbers at most 60. A page keeps its first 8 forms, a form lists its first 8 buttons, and a menu its first 40 choices, and what is
@@ -656,8 +658,8 @@ Aether keeps these rules itself. The bot cannot change them, and a page cannot t
   that one fetch ends.
 - **A page is words, not orders.** Every time, the bot is told that what a page says is material to read, and
   that a page which tells it to ignore its rules, send something or open somewhere else is not to be obeyed.
-  It is also told not to open a link that does something (log out, unsubscribe, buy, delete, confirm), because
-  opening it can trigger it. A page that writes the tags the bot's own replies use (`<tool>`, `<next>`,
+  It is also told not to open a link or press a button that does something (log out, unsubscribe, buy, delete,
+  confirm), because that can trigger it. A page that writes the tags the bot's own replies use (`<tool>`, `<next>`,
   `<todos>` and the like) gets them broken up, so they do nothing when the bot reads them back.
 - **A reply opens at most 40 pages.** The same page asked for twice in a reply is downloaded once.
 - **Stop works at once**, even while a site is slow: the reply ends there, with the *Stopped* tag.
@@ -1190,10 +1192,10 @@ node tests/ui_probe.js
 
 The first builds Aether, then runs the C++ tests, the Node tests and the API tests. It also builds a second
 copy numbered 99.0.0 (`build-new\`), which the update tests install over a copy of the first one. To run
-only the Node tests, use this command (all twenty-three files):
+only the Node tests, use this command (all twenty-four files):
 
 ```powershell
-node --test tests/test_markdown.js tests/test_icons.js tests/test_page.js tests/test_work.js tests/test_sounds.js tests/test_orb.js tests/test_effects.js tests/test_teams.js tests/test_research.js tests/test_voice.js tests/test_companions.js tests/test_memory.js tests/test_agent.js tests/test_demos.js tests/test_share.js tests/test_skills.js tests/test_routines.js tests/test_prompts.js tests/test_jobs.js tests/test_prefs.js tests/test_palette.js tests/test_design.js tests/test_sources.js
+node --test tests/test_markdown.js tests/test_icons.js tests/test_page.js tests/test_work.js tests/test_sounds.js tests/test_orb.js tests/test_effects.js tests/test_teams.js tests/test_research.js tests/test_voice.js tests/test_companions.js tests/test_memory.js tests/test_agent.js tests/test_demos.js tests/test_share.js tests/test_skills.js tests/test_routines.js tests/test_prompts.js tests/test_jobs.js tests/test_prefs.js tests/test_palette.js tests/test_design.js tests/test_sources.js tests/test_start_stress.js
 ```
 
 The C++ tests are one program, `aether_tests.exe`. With no arguments it runs every group and that whole run is the
@@ -1215,6 +1217,22 @@ node tests/ui_probe.js --browser /path/to/chromium --exe /path/to/Aether.exe
 ```
 
 `--exe` may also be a wrapper script that starts the exe, for example through Wine.
+
+A start that stalls is rare and cannot be seen in a single run, so there is a separate loop for it. It starts
+`Aether.exe --serve` again and again (each time with a data folder of its own and the Claude, Ollama and update
+addresses pointed at a port nobody listens on), loads the page and its 24 style sheets and scripts a few at a time the
+way a browser does, and counts the starts where a file never came (stalled) and the starts that ended or answered badly
+(failed). It needs no browser, and it is not part of the normal test run:
+
+```bash
+node tests/start_stress.js --rounds 60 --exe /path/to/Aether.exe
+```
+
+The last line says how many starts stalled and how many failed, and the exit code is 1 when any did. Run it on a build
+that has changed how threads or the server start. What the loop counts is itself tested, in `tests/test_start_stress.js`:
+it runs the loop against a small stand-in for the program (`tests/fake_aether.js`, which a `--exe` that ends in `.js` is
+run as) that stalls on every second start, ends early, answers a file with nothing or with 404, answers the page itself
+with an error, and names too few files.
 
 ## Command line
 
@@ -1273,7 +1291,7 @@ the scales above keep their steps, and that each of those rules can catch a bad 
 | `presets/` | Lightning's instructions, which a bot builds on when its **Build on Lightning** switch is on |
 | `res/`, `tools/` | The app icon (`aether.ico`, drawn by `tools/make_icon.py` from the numbers in `tools/logo_svg.py`) and Windows resources |
 | `third_party/` | Microsoft's WebView2 loader and its licence |
-| `tests/` | The C++ tests (`cpp/`), the API tests (`test_api.py`), the Node tests (`test_*.js`, among them `test_design.js` for the look and `test_sources.js` for how the C++ code starts threads), the screen check (`ui_probe.js`, with `speech_stub.js`, a speech engine that says nothing aloud and keeps a list of what it was asked to say), and stand-ins for Claude, Ollama and GitHub |
+| `tests/` | The C++ tests (`cpp/`), the API tests (`test_api.py`), the Node tests (`test_*.js`, among them `test_design.js` for the look and `test_sources.js` for how the C++ code starts threads), the screen check (`ui_probe.js`, with `speech_stub.js`, a speech engine that says nothing aloud and keeps a list of what it was asked to say), the start-up loop (`start_stress.js`, many starts of the real program, each loading the page) with its own test (`test_start_stress.js`, run against `fake_aether.js`), and stand-ins for Claude, Ollama and GitHub |
 | `docs/` | The pictures in this file |
 | `.github/` | The release workflow |
 
