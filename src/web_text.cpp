@@ -1296,6 +1296,7 @@ void HtmlText::open_tag(const std::string& name, const Attrs& a) {
     } else if (name == "td" || name == "th") {
         if (cells_ > 0) {
             pending_space_ = false;
+            word_gap_ = true;  // each cell is a column of its own: the words of two cells are two words in a label or a button too
             while (!text.empty() && text.back() == ' ') text.pop_back();
             text += " | ";
         }

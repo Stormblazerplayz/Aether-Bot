@@ -1236,8 +1236,9 @@ told otherwise). Anything else that goes wrong is a failure: the program ended (
 with an error or with nothing, cut a file off, or never wrote `run.json` within `--ready`. `--exe` can be a wrapper
 script, for example one that starts the program through Wine: on Linux and macOS a start is stopped as a whole group of
 processes, so the wrapper does not have to hand over to the program. A Ctrl-C stops the program that is running and
-removes its folder. Run the loop on a build that has changed how threads or the server start. What it counts is itself
-tested, in `tests/test_start_stress.js`: it runs the loop against a small stand-in for the program
+removes its folder. Run the loop on a build that has changed how threads or the server start, and run it while the PC
+is busy too: the stall depends on timing, and a quiet PC can pass 240 starts of a build that has it. What the loop
+counts is itself tested, in `tests/test_start_stress.js`: it runs the loop against a small stand-in for the program
 (`tests/fake_aether.js`, which a `--exe` that ends in `.js` is run as) that stalls on every second start, ends before it
 is ready, ends once it is ready, ends while its files are loaded, is never ready, ignores a request to stop, answers a
 file with nothing, with 404 or only in part, answers the page itself with an error, and names too few files.

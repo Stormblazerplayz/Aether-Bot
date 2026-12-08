@@ -246,6 +246,14 @@ void check_field_labels() {
          "@https://example.com/l | n:text(First name)"},
         {"a tag with no space around it joins the words of a label",
          "<form action='/l'><label for=a>Go<b>od</b> to <i>know</i></label><input id=a name=a></form>", "@https://example.com/l | a:text(Good to know)"},
+        // The cells of a table are columns of their own, so their words are apart too.
+        {"the cells of a table in a label are words apart",
+         "<form action='/l'><label for=a><table><tr><td>First</td><td>name</td></tr></table></label><input id=a name=a>"
+         "<label for=b><table><tr><th>Date</th><th>of</th><td>birth</td></tr></table></label><input id=b name=b></form>",
+         "@https://example.com/l | a:text(First name) | b:text(Date of birth)"},
+        {"a label wrapped around a table with its box in a cell",
+         "<form action='/l'><label><table><tr><td>First</td><td>name</td><td><input name=n></td></tr></table></label></form>",
+         "@https://example.com/l | n:text(First name)"},
     });
     // A long label is cut to 80 characters, with three dots at the end
     const WebDoc doc = read_html("<form action='/l'><label for=a>" + std::string(100, 'w') + "</label><input id=a name=a></form>");
@@ -1796,6 +1804,16 @@ void check_the_buttons_of_a_form() {
     buttons("a line break at the start or the end adds no space",
             "<form action=/s><button name=a value=1><br>Go<br>on<br></button></form>", "[Go on](a=1)");
     buttons("a tag with no space around it joins the words", "<form action=/s><button name=a value=1>Go<span>on</span></button></form>", "[Goon](a=1)");
+    // The cells of a table are columns of their own, so their words are apart too.
+    buttons("two table cells are two words",
+            "<form action=/s><button name=a value=1><table><tr><td>Go</td><td>on</td></tr></table></button></form>", "[Go on](a=1)");
+    buttons("so are header cells, and a third cell",
+            "<form action=/s><button name=a value=1><table><tr><th>Go</th><th>on</th><td>now</td></tr></table></button></form>", "[Go on now](a=1)");
+    buttons("cells with spaces of their own add no more than one",
+            "<form action=/s><button name=a value=1><table><tr><td>Go </td><td> on</td></tr></table></button></form>", "[Go on](a=1)");
+    buttons("the cells of two rows",
+            "<form action=/s><button name=a value=1><table><tr><td>Go</td></tr><tr><td>on</td><td>now</td></tr></table></button></form>",
+            "[Go on now](a=1)");
     buttons("a picture inside a button gives its alt words", "<form action=/s><button name=a value=1><img alt='Search' src=x.png></button></form>",
             "[[image: Search]](a=1)");
     buttons("a space around a tag is kept", "<form action=/s><button name=a value=1>Go <span>on</span> and <b>on</b></button></form>",
