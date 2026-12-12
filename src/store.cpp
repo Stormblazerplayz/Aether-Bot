@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "config.h"
+#include "history.h"
 #include "util.h"
 
 namespace aether {
@@ -325,7 +326,23 @@ Json Store::main_chat() {
         chat.set("merged", Json(false));
         write_chat(chat);
     }
-    if (chat.at("merged").truthy()) return chat;
+    if (chat.at("merged").truthy()) {
+        // Chats merged by an earlier build still carry the old hellos and error messages. This runs once.
+        const Json* cleaned = chat.find("cleaned");
+        if (cleaned && cleaned->truthy()) return chat;
+        std::error_code ec;
+        const fs::path backup = root_ / ("backup-chat-before-cleanup-" + file_stamp());
+        fs::create_directories(backup, ec);
+        fs::copy_file(root_ / "chats" / (std::string(config::kMainChatId) + ".json"), backup / "chat.json",
+                      fs::copy_options::overwrite_existing, ec);
+        if (ec) return chat;  // no backup, no change: the next launch tries again
+        Json cleaned_messages = without_old_noise(chat.at("messages"));
+        chat.set("helloed", Json(cleaned_messages.size() > 0));
+        chat.set("messages", std::move(cleaned_messages));
+        chat.set("cleaned", Json(true));
+        write_chat(chat);
+        return chat;
+    }
 
     // The one-time merge: every older chat's messages join this chat, sorted by time. Each old file is copied first.
     struct Row {
@@ -351,9 +368,11 @@ Json Store::main_chat() {
         for (const Json& m : messages->items()) rows.push_back({m.get_str("ts"), m});
     }
     std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.ts < b.ts; });
-    Json merged = Json::array();
-    for (const Row& r : rows) merged.push(r.message);
-    if (merged.size() > 0) chat.set("helloed", Json(true));  // a chat that has spoken has had its hello
+    Json all = Json::array();
+    for (const Row& r : rows) all.push(r.message);
+    Json merged = without_old_noise(all);
+    chat.set("helloed", Json(merged.size() > 0));  // a chat that has spoken has had its hello
+    chat.set("cleaned", Json(true));
     chat.set("messages", std::move(merged));
     chat.set("merged", Json(true));
     write_chat(chat);

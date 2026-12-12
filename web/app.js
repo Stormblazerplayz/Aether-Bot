@@ -1383,6 +1383,9 @@
       fillModels();
       renderSwatches();
       updateKeyStatus();
+      // The message box never keeps text from an earlier launch: the browser can restore a stale line on reload.
+      $('#input').value = '';
+      autosize();
       await loadMainChat();
       const firstRun = !welcomeHidden();
       if (firstRun) openWelcome();

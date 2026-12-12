@@ -32,7 +32,35 @@ static Json chat(std::initializer_list<Json> list) {
     return arr;
 }
 
+// ---- without_old_noise: the leftovers of earlier builds leave the one chat, the rest stays in order.
+static Json hidden_msg(const char* role, const std::string& text) {
+    Json m = msg(role, text);
+    m.set("hidden", Json(true));
+    return m;
+}
+
+static void test_old_noise() {
+    Json input = Json::array();
+    input.push(hidden_msg("user", "Say hello."));                                   // old auto-hello: drop
+    input.push(msg("assistant", "Hello, I am Lightning. What is your job?"));      // its reply: drop
+    input.push(msg("user", "hi"));                                                 // a real message: keep
+    input.push(msg("assistant", "Hi! What can I do?"));                            // a real reply: keep
+    input.push(msg("assistant", "   "));                                           // error only: drop
+    input.push(msg("assistant", "Hello, I am Lightning again."));                  // old greeting: drop
+    input.push(msg("user", "Plan my week"));                                       // keep
+    input.push(msg("assistant", "Here is a plan."));                               // keep, not after a hidden one
+    Json out = without_old_noise(input);
+    CHECK(out.items().size() == 4);
+    CHECK(out.items()[0].get_str("text") == "hi");
+    CHECK(out.items()[1].get_str("text") == "Hi! What can I do?");
+    CHECK(out.items()[2].get_str("text") == "Plan my week");
+    CHECK(out.items()[3].get_str("text") == "Here is a plan.");
+    CHECK(without_old_noise(Json::array()).items().empty());
+    CHECK(without_old_noise(out).items().size() == 4);  // running it again changes nothing
+}
+
 int main() {
+    test_old_noise();
     // Everything fits: nothing is cut.
     Json small = chat({msg("user", "aa"), msg("assistant", "bb"), msg("user", "cc")});
     CHECK(trim_history(small, 100).size() == 3);

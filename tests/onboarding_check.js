@@ -257,6 +257,7 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
     await page.reload();
     await page.waitForFunction((g) => document.body.innerText.includes(g), GREETING);
     check('3: a reload shows the same chat and does not say hello again', log.intros.length === 1, log.intros);
+    check('3: the message box is empty after a reload', (await page.inputValue('#input')) === '');
     await page.fill('#input', 'Help me plan a trip');
     await page.click('#btn-send');
     await page.waitForFunction(() => document.body.innerText.includes('Noted.'));

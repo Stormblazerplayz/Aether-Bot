@@ -24,4 +24,31 @@ Json trim_history(const Json& messages, size_t max_chars) {
     return out;
 }
 
+// Messages from the old auto-hello and from failed replies do not belong in the one chat: an old hidden hello, the
+// reply it drew, an old "Hello, I am Lightning" greeting, and any assistant message with no text (an error only).
+// Their chats are backed up before this runs, so nothing is lost.
+static bool starts_with_text(const std::string& text, const char* prefix) {
+    const std::string p(prefix);
+    return text.size() >= p.size() && text.compare(0, p.size(), p) == 0;
+}
+
+Json without_old_noise(const Json& messages) {
+    Json kept = Json::array();
+    bool after_hidden = false;
+    for (const Json& m : messages.items()) {
+        const Json* hidden_field = m.find("hidden");
+        const bool hidden = hidden_field && hidden_field->truthy();
+        const std::string role = m.get_str("role");
+        const std::string text = m.get_str("text");
+        const bool blank = text.find_first_not_of(" \t\r\n") == std::string::npos;
+        bool drop = hidden;
+        if (!drop && role == "assistant" && after_hidden) drop = true;
+        if (!drop && role == "assistant" && starts_with_text(text, "Hello, I am Lightning")) drop = true;
+        if (!drop && role == "assistant" && blank) drop = true;
+        after_hidden = hidden;
+        if (!drop) kept.push(m);
+    }
+    return kept;
+}
+
 }  // namespace aether

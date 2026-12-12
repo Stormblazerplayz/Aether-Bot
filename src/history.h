@@ -13,4 +13,8 @@ namespace aether {
 // even when it is longer than the limit on its own.
 Json trim_history(const Json& messages, size_t max_chars);
 
+// The messages of a chat with the leftovers of earlier builds removed: a hidden hello, the reply it drew, an old
+// "Hello, I am Lightning" greeting, and any assistant message with no text (an error only).
+Json without_old_noise(const Json& messages);
+
 }  // namespace aether
