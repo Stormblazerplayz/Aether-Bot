@@ -5,8 +5,12 @@
 // cannot read it, and cross-site requests are refused.
 #pragma once
 
+#include <chrono>
 #include <filesystem>
+#include <functional>
+#include <memory>
 #include <mutex>
+#include <vector>
 #include <optional>
 #include <set>
 #include <string>
@@ -14,6 +18,7 @@
 #include "connectors.h"
 #include "http.h"
 #include "json.h"
+#include "local_models.h"
 #include "store.h"
 #include "turn.h"
 #include "upstream.h"
@@ -56,6 +61,9 @@ private:
     Json bot_view(const Json& bot) const;  // a bot as the page sees it
     Json state();
     std::optional<std::string> get_key();  // throws if the saved key cannot be read
+    std::vector<LocalModel> local_models();  // the models on this PC, looked up at most every 15 seconds
+    std::optional<UpstreamError> route_local(const Json& body, const std::function<bool(const std::string&)>& on_text,
+                                             const std::function<bool()>& cancelled, Usage& usage);
 
     Store store_;
     Connectors connectors_;
@@ -69,6 +77,13 @@ private:
     std::mutex key_lock_;
     std::optional<std::string> key_;
     HttpServer server_;
+    std::mutex local_lock_;
+    std::vector<LocalModel> local_list_;
+    std::chrono::steady_clock::time_point local_at_{};
+    bool local_fresh_ = false;
+    std::mutex engine_lock_;  // one GGUF model is kept loaded at a time
+    std::shared_ptr<LocalEngine> engine_;
+    std::string engine_id_;
 };
 
 }  // namespace aether

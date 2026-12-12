@@ -4,7 +4,10 @@
 #include <stdexcept>
 
 #include "config.h"
+#include "local_engine.h"
 #include "messages.h"
+#include "ollama.h"
+#include "search.h"
 #include "util.h"
 
 namespace aether {
@@ -100,7 +103,60 @@ App::App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream
       vault_(data_dir / "api-key.bin"),
       upstream_(std::move(upstream)),
       assets_(std::move(assets)),
-      token_(new_token()) {}
+      token_(new_token()) {
+    upstream_.set_local_route([this](const Json& body, const std::function<bool(const std::string&)>& on_text,
+                                     const std::function<bool()>& cancelled, Usage& usage) {
+        return route_local(body, on_text, cancelled, usage);
+    });
+}
+
+std::vector<LocalModel> App::local_models() {
+    std::lock_guard<std::mutex> guard(local_lock_);
+    const auto now = std::chrono::steady_clock::now();
+    if (local_fresh_ && now - local_at_ < std::chrono::seconds(15)) return local_list_;
+    const std::filesystem::path folder = store_.root() / "models";
+    std::error_code ec;
+    std::filesystem::create_directories(folder, ec);  // so the user can see where to put GGUF files
+    std::vector<LocalModel> list = scan_gguf_models(folder);
+    std::string error;
+    if (auto names = ollama_list(error)) {
+        std::vector<LocalModel> more = ollama_entries(*names);
+        list.insert(list.end(), more.begin(), more.end());
+    }
+    local_list_ = list;
+    local_at_ = now;
+    local_fresh_ = true;
+    return list;
+}
+
+std::optional<UpstreamError> App::route_local(const Json& body, const std::function<bool(const std::string&)>& on_text,
+                                              const std::function<bool()>& cancelled, Usage& usage) {
+    const std::string id = body.get_str("model");
+    std::optional<LocalModel> found;
+    for (const LocalModel& m : local_models()) {
+        if (m.id == id) found = m;
+    }
+    if (!found) return UpstreamError{"local", "That model is not on this PC any more. Pick another in the model list."};
+    if (!found->ollama_name.empty()) return ollama_stream(found->ollama_name, body, on_text, cancelled, usage);
+
+    std::shared_ptr<LocalEngine> engine;
+    {
+        std::lock_guard<std::mutex> guard(engine_lock_);
+        if (!engine_ || engine_id_ != id) {
+            auto fresh = std::make_shared<LocalEngine>();
+            fresh->set_search([](const std::string& query, std::string& error) { return web_search(query, error); });
+            std::string path = narrow((store_.root() / "models" / std::filesystem::u8path(found->file)).wstring());
+            std::string error;
+            if (!fresh->load(path, false, error)) {
+                return UpstreamError{"local", "This model could not be opened: " + error};
+            }
+            engine_ = fresh;
+            engine_id_ = id;
+        }
+        engine = engine_;
+    }
+    return engine->stream(body, on_text, cancelled, usage);
+}
 
 bool App::start(std::string& error) {
     if (!server_.start([this](const HttpRequest& req, HttpResponse& res) { handle(req, res); }, config::kMaxJsonBytes,
@@ -207,6 +263,13 @@ Json App::state() {
     }
     Json models = Json::array();
     for (const config::Model& m : config::kModels) {
+        Json model = Json::object();
+        model.set("id", m.id);
+        model.set("label", m.label);
+        model.set("note", m.note);
+        models.push(std::move(model));
+    }
+    for (const LocalModel& m : local_models()) {
         Json model = Json::object();
         model.set("id", m.id);
         model.set("label", m.label);
@@ -358,6 +421,18 @@ void App::save_key(HttpResponse& res, const Json& body) {
 }
 
 void App::test_key(HttpResponse& res, const Json& body) {
+    const std::string wanted = body.get_str("model");
+    if (config::is_local_model_id(wanted)) {
+        // A model on this PC needs no key: check only that it is still there.
+        for (const LocalModel& m : local_models()) {
+            if (m.id == wanted) {
+                Json ok = ok_json(true);
+                ok.set("model", wanted);
+                return send_json(res, 200, ok);
+            }
+        }
+        return send_error(res, 404, "That model is not on this PC any more.", "not_found");
+    }
     std::optional<std::string> key;
     try {
         key = get_key();

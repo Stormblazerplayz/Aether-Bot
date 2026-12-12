@@ -89,13 +89,27 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
         throw TurnError{400, "Type a message or attach an image.", "bad_request"};
     }
 
-    std::optional<std::string> key;
-    try {
-        key = get_key();
-    } catch (const std::exception&) {
-        throw TurnError{500, "The saved key could not be read on this PC. Save it again.", "key_unreadable"};
+    // The model this turn will use, worked out the same way as below.
+    Json current = store.get_chat(chat_id);
+    std::string chosen = current.get_str("model");
+    if (!config::is_model(chosen)) {
+        std::optional<Json> owner = store.find_bot(current.get_str("botId"));
+        if (!owner) owner = store.find_bot(config::kLightningBotId);
+        chosen = owner ? owner->get_str("model") : config::kDefaultModel;
     }
-    if (!key) throw TurnError{412, "Add your API key in Settings first.", "no_key"};
+
+    // A model on this PC needs no key; only a Claude model reads the saved one.
+    std::optional<std::string> key;
+    if (config::is_local_model_id(chosen)) {
+        key = std::string("local-model");
+    } else {
+        try {
+            key = get_key();
+        } catch (const std::exception&) {
+            throw TurnError{500, "The saved key could not be read on this PC. Save it again.", "key_unreadable"};
+        }
+        if (!key) throw TurnError{412, "Add your API key in Settings first.", "no_key"};
+    }
 
     Claim claim{active, chat_id, active.add(chat_id)};
     if (!claim.flag) {

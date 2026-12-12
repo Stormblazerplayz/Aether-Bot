@@ -171,11 +171,31 @@
     fillSelect($('#bot-model'), models);
   }
 
+  // The model the next message will use: this chat's, else the one picked on the clean page, else the bot's.
+  function activeModel() {
+    if (state.chat) return state.chat.model || '';
+    if (state.draftModel) return state.draftModel;
+    const bot = currentBot();
+    return bot && bot.model ? bot.model : '';
+  }
+
+  function usesThisPc(model) {
+    return typeof model === 'string' && model.indexOf('local:') === 0;
+  }
+
+  // Claude needs the saved key; a model on this PC does not.
+  function canChat() {
+    return state.hasKey || usesThisPc(activeModel());
+  }
+
   function updateKeyStatus() {
     const box = $('#key-status');
-    box.classList.toggle('ok', state.hasKey);
+    const model = activeModel();
+    const local = usesThisPc(model);
+    box.classList.toggle('ok', local || state.hasKey);
     let text = 'No API key yet';
-    if (state.keyError) text = 'Key needs saving again';
+    if (local) text = 'On this PC: ' + modelLabel(model);
+    else if (state.keyError) text = 'Key needs saving again';
     else if (state.hasKey) text = 'Key saved on this PC';
     box.querySelector('.txt').textContent = text;
     box.title = text;
@@ -475,7 +495,6 @@
       const chat = await api('/api/chats/' + id);
       state.chat = chat;
       state.chatId = id;
-      state.draftModel = '';
       state.botId = chatBotId(chat);
       clearPending();
       setChrome();
@@ -492,7 +511,6 @@
     state.chat = null;
     state.chatId = null;
     state.botId = botId;
-    state.draftModel = '';
     clearPending();
     setChrome();
     renderThread(false);
@@ -531,7 +549,6 @@
     state.chat = chat;
     state.chatId = chat.id;
     state.botId = bot.id;
-    state.draftModel = '';
     await loadChats();
     setChrome();
   }
@@ -718,7 +735,7 @@
     }
     const attachments = state.pending.filter((p) => p.id);
     if (!text && !attachments.length) return;
-    if (!state.hasKey) {
+    if (!canChat()) {
       openSettings('Add your API key to start chatting.');
       return;
     }
@@ -750,7 +767,7 @@
     if (state.busy || !state.chat) return;
     const messages = state.chat.messages;
     if (!messages.length || messages[messages.length - 1].role !== 'assistant') return;
-    if (!state.hasKey) {
+    if (!canChat()) {
       openSettings('Add your API key to start chatting.');
       return;
     }
@@ -1154,16 +1171,40 @@
   }
 
   // ---- start-up
-  // The header picker is for this chat. A bot's own model is set in its editor.
+  // The header picker is for this chat. On the clean page it sets the model for new chats, and that
+  // choice is kept on this PC between launches. A bot's own model is set in its editor.
+  const DRAFT_KEY = 'aether.draftModel';
+
+  function saveDraftModel(value) {
+    try {
+      localStorage.setItem(DRAFT_KEY, value);
+    } catch (err) {
+      // Storage can be off; the choice then lasts for this launch only.
+    }
+  }
+
+  function restoreDraftModel() {
+    let saved = '';
+    try {
+      saved = localStorage.getItem(DRAFT_KEY) || '';
+    } catch (err) {
+      saved = '';
+    }
+    state.draftModel = state.models.some((m) => m.id === saved) ? saved : '';
+  }
+
   async function setModel(value) {
     if (!state.chat) {
       state.draftModel = value;
-      toast('This new chat will use ' + modelLabel(value) + '.');
+      saveDraftModel(value);
+      updateKeyStatus();
+      toast('New chats will use ' + modelLabel(value) + '.');
       return;
     }
     try {
       const updated = await api('/api/chats/' + state.chat.id + '/update', 'POST', { model: value });
       if (state.chat && state.chat.id === updated.id) state.chat.model = updated.model;
+      updateKeyStatus();
       toast('This chat now uses ' + modelLabel(value) + '.');
     } catch (err) {
       toast(err.message);
@@ -1307,6 +1348,7 @@
       state.colors = info.colors;
       state.bots = info.bots;
       $('#about').textContent = 'Aether ' + info.version;
+      restoreDraftModel();
       fillModels();
       renderSwatches();
       updateKeyStatus();

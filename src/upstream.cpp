@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <charconv>
 
+#include "config.h"
 #include "local_engine.h"
 #include "util.h"
 
@@ -212,6 +213,9 @@ constexpr int kRetries = 2;
 std::optional<UpstreamError> Upstream::stream(const std::string& api_key, Json body,
                                               const std::function<bool(const std::string&)>& on_text,
                                               const std::function<bool()>& cancelled, Usage& usage) const {
+    if (local_route_ && config::is_local_model_id(body.get_str("model"))) {
+        return local_route_(body, on_text, cancelled, usage);
+    }
     if (local_) return local_->stream(body, on_text, cancelled, usage);
     body.set("stream", true);
     const std::string payload = body.dump();
