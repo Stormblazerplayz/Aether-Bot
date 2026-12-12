@@ -882,6 +882,21 @@
     }
   }
 
+  function logText(s) {
+    const kb = s.bytes ? ' (' + Math.max(1, Math.round(s.bytes / 1024)) + ' KB)' : '';
+    return s.entries + ' replies logged' + kb + '. ' + (s.enabled ? 'Logging is on.' : 'Logging is off.');
+  }
+
+  async function loadLog() {
+    try {
+      const s = await api('/api/logs');
+      $('#log-enabled').checked = s.enabled;
+      setNote('#log-status', logText(s));
+    } catch (err) {
+      setNote('#log-status', err.message, 'err');
+    }
+  }
+
   async function loadConnectors() {
     try {
       const data = await api('/api/connectors');
@@ -894,6 +909,7 @@
   function openSettings(message) {
     $('#settings').hidden = false;
     loadConnectors();
+    loadLog();
     $('#key-input').value = '';
     if (message) {
       setNote('#key-msg', message, 'err');
@@ -1188,6 +1204,31 @@
     $('#search').addEventListener('input', renderChats);
     $('#btn-sidebar').addEventListener('click', toggleSidebar);
     $('#btn-settings').addEventListener('click', () => openSettings());
+    $('#log-enabled').addEventListener('change', async (event) => {
+      try {
+        const s = await api('/api/logs/enabled', 'POST', { enabled: event.target.checked });
+        setNote('#log-status', logText(s));
+      } catch (err) {
+        setNote('#log-status', err.message, 'err');
+      }
+    });
+    $('#log-export').addEventListener('click', async () => {
+      try {
+        const r = await api('/api/logs/export', 'POST', {});
+        setNote('#log-status', r.replies + ' replies written to ' + r.path + '.');
+      } catch (err) {
+        setNote('#log-status', err.message, 'err');
+      }
+    });
+    $('#log-clear').addEventListener('click', async () => {
+      if (!confirm('Delete every logged reply on this PC? This cannot be undone.')) return;
+      try {
+        const r = await api('/api/logs/clear', 'POST', {});
+        setNote('#log-status', r.removed + ' replies deleted. ' + logText(r.status));
+      } catch (err) {
+        setNote('#log-status', err.message, 'err');
+      }
+    });
     $('#connector-form').addEventListener('submit', async (event) => {
       event.preventDefault();
       setNote('#conn-msg', '');

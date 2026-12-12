@@ -13,6 +13,7 @@
 
 #include "connectors.h"
 #include "http.h"
+#include "conversation_log.h"
 #include "json.h"
 #include "store.h"
 #include "turn.h"
@@ -51,6 +52,9 @@ private:
     void create_bot(HttpResponse& res, const Json& body);
     void add_connector(HttpResponse& res, const Json& body);
     void remove_connector(HttpResponse& res, const Json& body);
+    void set_log_enabled(HttpResponse& res, const Json& body);
+    void export_log(HttpResponse& res);
+    void clear_log(HttpResponse& res);
     void bot_action(HttpResponse& res, const std::string& bot_id, const std::string& action, const Json& body);
     void create_chat(HttpResponse& res, const Json& body);
     Json bot_view(const Json& bot) const;  // a bot as the page sees it
@@ -59,6 +63,7 @@ private:
 
     Store store_;
     Connectors connectors_;
+    ConversationLog log_;
     KeyVault vault_;
     Upstream upstream_;
     Assets assets_;

@@ -389,3 +389,5 @@ textarea#input::placeholder { color: var(--muted); }
 .connector-text span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .small-btn { padding: 4px 10px; font-size: 12.5px; }
 .connector-form { margin-top: 8px; }
+
+.check-row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }

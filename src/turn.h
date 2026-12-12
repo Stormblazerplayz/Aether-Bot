@@ -53,7 +53,9 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
 
 // Streams the reply through emit(event), which returns false once the page has gone.
 // Always saves what was produced and frees the chat.
+class ConversationLog;
+
 void run_turn(Store& store, ActiveStreams& active, const Upstream& upstream, const Turn& turn,
-              const std::function<bool(const Json&)>& emit);
+              const std::function<bool(const Json&)>& emit, ConversationLog* log = nullptr);
 
 }  // namespace aether

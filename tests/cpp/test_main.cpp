@@ -8,6 +8,7 @@
 
 #include "config.h"
 #include "connectors.h"
+#include "conversation_log.h"
 #include "json.h"
 #include "messages.h"
 #include "store.h"
@@ -423,6 +424,41 @@ static void test_review() {
     CHECK(aether::review_nudge(review_reply(empty)).rfind("Checker: ", 0) == 0);
 }
 
+static void test_conversation_log(const fs::path& dir) {
+    aether::ConversationLog log(dir);
+    CHECK(log.enabled());
+    aether::LogEntry e;
+    e.ts = "2026-12-12T06:00:00.000Z";
+    e.chat_id = "c1";
+    e.model = "spark";
+    e.request = "What is the capital of France?";
+    e.reply = "Paris.";
+    e.review = "passed";
+    e.stop_reason = "end_turn";
+    CHECK(log.append(e));
+    aether::LogEntry blank = e;
+    blank.reply = "";
+    CHECK(!log.append(blank));
+    CHECK(log.status().at("entries").integer() == 1);
+
+    log.set_enabled(false);
+    CHECK(!log.enabled());
+    CHECK(!log.append(e));
+    CHECK(log.status().at("entries").integer() == 1);
+    log.set_enabled(true);
+
+    aether::Json out = log.export_training();
+    CHECK(out.at("replies").integer() == 1);
+    std::string text;
+    CHECK(read_file(out.at("path").str(), text));
+    CHECK(text.find("\"role\":\"assistant\"") != std::string::npos);
+    CHECK(text.find("Paris.") != std::string::npos);
+    CHECK(text.find("passed") == std::string::npos);  // the training file holds the chat, not the checker
+
+    CHECK(log.clear() == 1);
+    CHECK(log.status().at("entries").integer() == 0);
+}
+
 static void test_connectors(const fs::path& dir) {
     fs::create_directories(dir);
     {
@@ -464,6 +500,12 @@ int main() {
     test_upstream_helpers();
     test_store_and_vault();
     test_review();
+    {
+        fs::path dir = fs::temp_directory_path() / ("aether-log-" + new_id());
+        test_conversation_log(dir);
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+    }
     {
         fs::path dir = fs::temp_directory_path() / ("aether-conn-" + new_id());
         test_connectors(dir);

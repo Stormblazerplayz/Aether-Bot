@@ -27,6 +27,7 @@ struct Usage {
     long long input_tokens = -1;  // -1: not reported
     long long output_tokens = -1;
     std::string review;  // local engine only: passed, retried, warned, unresolved
+    int searches = 0;    // local engine only: web searches run for this reply
 };
 
 struct ApiEndpoint {
