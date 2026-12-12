@@ -1264,6 +1264,11 @@
     $('#welcome-next').addEventListener('click', () => welcomeStep(1));
     $('#welcome-back').addEventListener('click', () => welcomeStep(-1));
     $('#welcome-skip').addEventListener('click', () => closeWelcome(false));
+    $('#welcome-model').addEventListener('change', (event) => chooseWelcomeModel(event.target.value));
+    $('#welcome-open-connectors').addEventListener('click', () => {
+      closeWelcome(false);
+      openSettings();
+    });
     $('#welcome-reopen').addEventListener('click', () => {
       closeSettings();
       openWelcome();
@@ -1396,14 +1401,16 @@
       text: 'Aether is a chat app for this PC. Your chats, bots and key are saved on this computer. '
         + 'Each new chat opens with a hello from the bot, so you can start talking right away.' },
     { title: 'Pick a model',
-      text: 'The model list sits under the message box. Models on this PC need no key. To use Claude, '
-        + 'paste your Anthropic key in Settings, where it is encrypted for your Windows account.' },
+      text: 'Choose a model here. Models on this PC need no key. To use Claude, '
+        + 'paste your Anthropic key in Settings, where it is encrypted for your Windows account.',
+      control: 'model' },
     { title: 'Web search',
       text: 'A model on this PC can search the web when a question needs fresh facts. '
         + 'Only the search words leave this PC.' },
     { title: 'Connectors',
       text: 'Connectors are apps and servers of your own that Aether can use. '
-        + 'Add one in Settings, under Connectors.' },
+        + 'Add one in Settings, under Connectors.',
+      control: 'connectors' },
     { title: 'The blue dot',
       text: 'The blue dot at the top of the window shows what Aether is doing. It waves while a reply is being '
         + 'written and rests when Aether is ready.' },
@@ -1436,8 +1443,31 @@
     $('#welcome-back').disabled = welcomePage === 0;
     $('#welcome-next').textContent = last ? 'Done' : 'Next';
     $('#welcome-never-wrap').hidden = !last;  // the "don't show again" choice is only offered on the last page
+    const control = page.control || '';
+    $('#welcome-control').hidden = !control;
+    $('#welcome-model-wrap').hidden = control !== 'model';
+    $('#welcome-open-connectors').hidden = control !== 'connectors';
+    if (control === 'model') fillWelcomeModels();
     const dots = WELCOME_PAGES.map((_, i) => el('span', 'welcome-dot' + (i === welcomePage ? ' on' : '')));
     $('#welcome-dots').replaceChildren(...dots);
+  }
+
+  // The model picker inside the welcome: the same list as the composer's, local models first. Choosing one saves it
+  // the same way the composer does, so the first chat uses it.
+  function fillWelcomeModels() {
+    const select = $('#welcome-model');
+    const pairs = state.models.map((m) => [m.id, m.label + (m.note ? ' · ' + m.note : '')]);
+    if (!pairs.length) pairs.push(['', 'No model on this PC yet']);
+    fillSelect(select, pairs);
+    const current = state.draftModel || (localModels()[0] || {}).id || '';
+    select.value = current;
+  }
+
+  async function chooseWelcomeModel(value) {
+    if (!value) return;
+    await setModel(value);
+    if (!state.chat) $('#model-select').value = value;
+    updateKeyStatus();
   }
 
   function openWelcome() {

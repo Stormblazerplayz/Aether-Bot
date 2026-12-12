@@ -159,6 +159,12 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
 
     await page.click('#welcome-next');
     check('1: Next goes to step 2', (await page.textContent('#welcome-page-title')) === 'Pick a model');
+    check('1: step 2 has a working model picker', await visible(page, '#welcome-model'));
+    const offered = await page.$$eval('#welcome-model option', (os) => os.map((o) => o.value));
+    check('1: the picker lists the models on this PC', offered.includes(GGUF), offered);
+    await page.selectOption('#welcome-model', GGUF);
+    check('1: the choice is the composer\'s model too', (await page.inputValue('#model-select')) === GGUF);
+    check('1: the choice is saved for the next chat', (await page.evaluate(() => localStorage.getItem('aether.draftModel'))) === GGUF);
     await page.click('#welcome-back');
     check('1: Back returns to step 1', (await page.textContent('#welcome-page-title')) === 'What Aether is');
     const titles = [];
@@ -237,6 +243,18 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
     check('3: a typed message goes to the greeted chat', log.messages.length === 1 && log.messages[0].chat === log.chatsMade[1],
       log.messages);
     await page.screenshot({ path: path.join(SHOTS, 'welcome-new-chat.png') });
+  });
+
+  // 5. Step 4's button opens Settings on Connectors, and the welcome closes.
+  await scenario('5 connectors button', 18794, LOCAL_MODELS, null, async (page) => {
+    await page.waitForSelector('#welcome:not([hidden])');
+    for (let i = 0; i < 3; i++) await page.click('#welcome-next');
+    check('5: step 4 is Connectors', (await page.textContent('#welcome-page-title')) === 'Connectors');
+    check('5: step 4 offers the button', await visible(page, '#welcome-open-connectors'));
+    check('5: step 4 has no model picker', !(await visible(page, '#welcome-model')));
+    await page.click('#welcome-open-connectors');
+    check('5: the button opens Settings', await visible(page, '#settings'));
+    check('5: the welcome is closed behind it', !(await visible(page, '#welcome')));
   });
 
   // 4. No model and no key: nothing is made, and the empty page says what to do.
