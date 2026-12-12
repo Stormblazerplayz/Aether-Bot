@@ -166,9 +166,9 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 
 /* The Aether dot: a calm blue ball of water at the top middle of the window. Its waves drift
    slowly; while Aether is working they move a little faster, and the ring glows. */
-.pulse { display: grid; place-items: center; width: 52px; height: 52px; }
-.pulse-dot { position: relative; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; }
-.pulse-dot svg { width: 42px; height: 42px; stroke: none; fill: none; overflow: visible; }
+.pulse { display: grid; place-items: center; width: 64px; height: 64px; }
+.pulse-dot { position: relative; display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; }
+.pulse-dot svg { width: 56px; height: 56px; stroke: none; fill: none; overflow: visible; }
 .pulse-base { fill: #0b1d33; stroke: rgba(143, 194, 255, 0.45); stroke-width: 1.2; }
 .wave path { fill: url(#pulse-fill); }
 .wave-back path { fill-opacity: 0.55; }

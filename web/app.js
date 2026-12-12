@@ -315,7 +315,7 @@
     if (bot.builtin === 'lightning') title = 'What should we build?';
     if (bot.builtin === 'claude') title = 'What can I help with?';
     $('#hero-title').textContent = title;
-    $('#hero-sub').textContent = 'Chat with ' + bot.name + ' using your own Claude API key.';
+    $('#hero-sub').textContent = 'Chat with ' + bot.name + ' on this PC.';
     renderSuggestions(bot);
     renderBots();
     renderChats();
