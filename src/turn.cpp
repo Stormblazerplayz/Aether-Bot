@@ -58,12 +58,11 @@ struct Claim {
 
 }  // namespace
 
-// The hidden message an introduction sends: the bot greets the person first, says briefly what it can do and asks
-// what the job is. It is saved in the chat marked "hidden" so the page does not show it, and it stays in the history
-// so the reply that follows it has the message it answers.
+// The hidden message an introduction sends: the bot greets the person first. It is saved in the chat marked "hidden"
+// so the page does not show it, and it stays in the history so the reply that follows it has the message it answers.
 const char kIntroRequest[] =
-    "Introduce yourself to me. Say hello, say briefly what you can do here, and ask what my job is. Do not guess my "
-    "name, and do not invent a project.";
+    "Say a short, friendly hello. Say that you are Aether and that you can help with questions, writing, planning "
+    "and code. Then offer to help. Do not ask me a question, do not guess my name and do not invent a project.";
 
 Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::optional<std::string>()>& get_key,
                 const std::string& lightning, const std::string& chat_id, const Json& body) {

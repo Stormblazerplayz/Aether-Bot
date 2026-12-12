@@ -231,7 +231,7 @@ static void test_bots(const fs::path& dir) {
     Store store(dir);
     Json roster = store.bots();
     CHECK(roster.size() == 2);
-    CHECK(roster.items()[0].get_str("name") == "Lightning" && roster.items()[0].get_str("builtin") == "lightning");
+    CHECK(roster.items()[0].get_str("name") == "Aether" && roster.items()[0].get_str("builtin") == "lightning");
     CHECK(roster.items()[0].get_str("id") == config::kLightningBotId);
     CHECK(roster.items()[0].at("instructions").is_null());
     CHECK(roster.items()[1].get_str("builtin") == "claude");
@@ -436,7 +436,7 @@ static void test_intro(const fs::path& dir) {
     const Json& sent = turn.request.at("messages");
     CHECK(sent.size() == 1);
     CHECK(sent.items()[0].get_str("role") == "user");
-    CHECK(sent.items()[0].get_str("text").rfind("Introduce yourself", 0) == 0);
+    CHECK(sent.items()[0].get_str("text").rfind("Say a short, friendly hello", 0) == 0);
     active.remove(id, turn.cancel);
 
     Json saved = store.get_chat(id);

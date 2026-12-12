@@ -21,7 +21,7 @@ const TOKEN = 'test-token';
 const LIGHTNING = '00000000000000000000000000000001';
 const GGUF = 'local:gguf:qwen3-8b-Q4_K_M.gguf';
 const CLAUDE = 'claude-haiku-5-5';
-const GREETING = 'Hello, I am Aether. What is your job?';
+const GREETING = 'Hello, I am Aether. I can help with questions, writing, planning and code. Just tell me what you need.';
 const LOCAL_MODELS = [{ id: GGUF, label: 'qwen3-8b-Q4_K_M', note: 'on this PC, 4.9 GB' }];
 const KEY = 'aether.welcome.hidden';
 const CANNED = 'Pick a model under the message box to start';
@@ -40,7 +40,7 @@ function startApi(port, scenario) {
     hasKey: false,
     keyError: null,
     models: scenario.models,
-    bots: [{ id: LIGHTNING, name: 'Lightning', color: 'aqua', model: CLAUDE, builtin: 'lightning', instructions: '' }],
+    bots: [{ id: LIGHTNING, name: 'Aether', color: 'aqua', model: CLAUDE, builtin: 'lightning', instructions: '' }],
     colors: ['aqua', 'blue', 'green'],
   };
   const chats = new Map();
@@ -92,7 +92,7 @@ function startApi(port, scenario) {
           if (data.intro) {
             if (chat.messages.length) return json(409, { error: 'This chat already has messages.', code: 'has_messages' });
             log.intros.push(chat.id);
-            chat.messages.push({ id: 'h' + chat.id, role: 'user', text: 'Introduce yourself.', attachments: [], hidden: true });
+            chat.messages.push({ id: 'h' + chat.id, role: 'user', text: 'Say a short, friendly hello.', attachments: [], hidden: true });
             chat.messages.push({ id: 'a' + chat.id, role: 'assistant', text: GREETING });
             return res.end(['{"t":"start","assistantId":"a"}', JSON.stringify({ t: 'delta', text: GREETING }), '{"t":"done"}'].join('\n') + '\n');
           }
@@ -141,14 +141,20 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
 (async () => {
   fs.mkdirSync(SHOTS, { recursive: true });
 
-  // 1. First run: the welcome walks through five pages, Back and Next work, and Skip closes it.
+  // 1. First run: a full-screen step. Back and Next move; Escape and a click on the dimmed part do nothing;
+  // Skip closes it for now (nothing saved), so it comes back next launch.
   await scenario('1 first run', 18790, LOCAL_MODELS, null, async (page, log) => {
     await page.waitForSelector('#welcome:not([hidden])');
     check('1: the welcome opens on first run', await visible(page, '#welcome'));
     check('1: it starts on step 1 of 5', (await page.textContent('#welcome-count')) === 'Step 1 of 5');
     check('1: step 1 is "What Aether is"', (await page.textContent('#welcome-page-title')) === 'What Aether is');
     check('1: Back is off on the first page', await page.isDisabled('#welcome-back'));
+    check('1: the "don\'t show again" box is not offered yet', !(await visible(page, '#welcome-never')));
     check('1: the greeting waits for the welcome', log.intros.length === 0, log.intros);
+    await page.keyboard.press('Escape');
+    await page.mouse.click(5, 5);
+    check('1: Escape and a click outside do nothing', await visible(page, '#welcome'));
+    check('1: the welcome covers the window', (await page.$eval('#welcome', (w) => getComputedStyle(w).position)) === 'fixed');
     await page.screenshot({ path: path.join(SHOTS, 'welcome-1.png') });
 
     await page.click('#welcome-next');
@@ -164,25 +170,31 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
       titles.join('|') === 'What Aether is|Pick a model|Web search|Connectors' &&
       (await page.textContent('#welcome-page-title')) === 'The blue dot', titles);
     check('1: the last page says Done', (await page.textContent('#welcome-next')) === 'Done');
+    check('1: the "don\'t show again" box is offered on the last page', await visible(page, '#welcome-never'));
     check('1: the dots mark the last page', (await page.$$eval('.welcome-dot.on', (d) => d.length)) === 1);
     await page.screenshot({ path: path.join(SHOTS, 'welcome-5.png') });
 
+    await page.click('#welcome-back');
+    await page.click('#welcome-next');
     await page.click('#welcome-skip');
     check('1: Skip closes the welcome', !(await visible(page, '#welcome')));
-    check('1: Skip without the box ticked keeps it for next time', (await storedFlag(page)) === '0', await storedFlag(page));
+    check('1: Skip saves nothing, so it comes back next launch', (await storedFlag(page)) === null, await storedFlag(page));
     await page.waitForFunction((g) => document.body.innerText.includes(g), GREETING);
     check('1: the hello comes once the welcome closes', log.intros.length === 1, log.intros);
-    check('1: the hidden request is not shown', !(await bodyText(page)).includes('Introduce yourself'));
+    check('1: the hidden request is not shown', !(await bodyText(page)).includes('Say a short, friendly hello'));
     await page.screenshot({ path: path.join(SHOTS, 'welcome-after-skip.png') });
   });
 
-  // 2. "Don't show again" is kept, Escape closes, and the welcome can be reopened from Settings.
+  // 2. "Don't show again" is saved by Done on the last page, and Settings reopens the welcome.
   await scenario('2 dont show again', 18791, LOCAL_MODELS, null, async (page, log) => {
     await page.waitForSelector('#welcome:not([hidden])');
+    for (let i = 0; i < 4; i++) await page.click('#welcome-next');
     await page.check('#welcome-never');
     await page.keyboard.press('Escape');
-    check('2: Escape closes the welcome', !(await visible(page, '#welcome')));
-    check('2: the box is kept as seen', (await storedFlag(page)) === '1', await storedFlag(page));
+    check('2: Escape still does nothing on the last page', await visible(page, '#welcome'));
+    await page.click('#welcome-next');
+    check('2: Done closes the welcome', !(await visible(page, '#welcome')));
+    check('2: Done keeps the box as seen', (await storedFlag(page)) === '1', await storedFlag(page));
     await page.waitForFunction((g) => document.body.innerText.includes(g), GREETING);
     const before = log.intros.length;
 
@@ -196,17 +208,18 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
     await page.click('#welcome-reopen');
     await page.waitForSelector('#welcome:not([hidden])');
     check('2: Settings reopens the welcome on step 1', (await page.textContent('#welcome-page-title')) === 'What Aether is');
+    for (let i = 0; i < 4; i++) await page.click('#welcome-next');
     check('2: the box shows the kept choice', await page.isChecked('#welcome-never'));
-    await page.click('#welcome-next');
     await page.click('#welcome-skip');
     check('2: Skip after reopening keeps the choice', (await storedFlag(page)) === '1', await storedFlag(page));
     check('2: Settings is closed behind it', !(await visible(page, '#settings')));
 
     await page.click('#btn-settings');
     await page.click('#welcome-reopen');
+    for (let i = 0; i < 4; i++) await page.click('#welcome-next');
     await page.uncheck('#welcome-never');
-    await page.click('#welcome-x');
-    check('2: unticking and closing shows it again next time', (await storedFlag(page)) === '0', await storedFlag(page));
+    await page.click('#welcome-next');
+    check('2: unticking and Done shows it again next time', (await storedFlag(page)) === '0', await storedFlag(page));
   });
 
   // 3. New chat: the bot says hello in every new chat, and not in a chat that already has messages.

@@ -23,7 +23,7 @@ const LIGHTNING = '00000000000000000000000000000001';
 const GGUF = 'local:gguf:qwen3-8b-Q4_K_M.gguf';
 const OLLAMA = 'local:ollama:llama3.2:latest';
 const CLAUDE = 'claude-haiku-5-5';
-const GREETING = 'Hello, I am Aether. What is your job?';
+const GREETING = 'Hello, I am Aether. I can help with questions, writing, planning and code. Just tell me what you need.';
 
 const results = [];
 function check(name, ok, detail) {
@@ -50,7 +50,7 @@ function startApi(webPort, scenario) {
     hasKey: scenario.hasKey,
     keyError: null,
     models: scenario.models,
-    bots: [{ id: LIGHTNING, name: 'Lightning', color: 'aqua', model: CLAUDE, builtin: 'lightning', instructions: '' }],
+    bots: [{ id: LIGHTNING, name: 'Aether', color: 'aqua', model: CLAUDE, builtin: 'lightning', instructions: '' }],
     colors: ['aqua', 'blue', 'green'],
   };
   const chats = new Map();
@@ -104,7 +104,7 @@ function startApi(webPort, scenario) {
           if (data.intro) {
             if (chat.messages.length) return json(409, { error: 'This chat already has messages.', code: 'has_messages' });
             log.intros.push(chat.id);
-            chat.messages.push({ id: 'h' + chat.id, role: 'user', text: 'Introduce yourself.', attachments: [], hidden: true });
+            chat.messages.push({ id: 'h' + chat.id, role: 'user', text: 'Say a short, friendly hello.', attachments: [], hidden: true });
             chat.messages.push({ id: 'a' + chat.id, role: 'assistant', text: GREETING });
             return res.end(['{"t":"start","assistantId":"a"}', JSON.stringify({ t: 'delta', text: GREETING }), '{"t":"done"}'].join('\n') + '\n');
           }
@@ -172,7 +172,7 @@ async function runScenario(name, scenario, port, run) {
     check('A: sending does not open Settings', !(await page.isVisible('#settings')));
     check('A: the message reached the chat', log.messages.length === 1 && log.messages[0].body.text === 'Is it raining?', log.messages);
     check('A: the new chat uses the local model', log.chatsMade.length === 1 && log.chatsMade[0].model === GGUF, log.chatsMade);
-    check('A: the hidden request is not shown', !(await page.evaluate(() => document.body.innerText.includes('Introduce yourself'))));
+    check('A: the hidden request is not shown', !(await page.evaluate(() => document.body.innerText.includes('Say a short, friendly hello'))));
     await page.screenshot({ path: path.join(SHOTS, 'picker-2-chat-local.png') });
 
     await page.reload();

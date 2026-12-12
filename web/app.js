@@ -132,7 +132,7 @@
   function botById(id) {
     return state.bots.find((b) => b.id === id) ||
       state.bots.find((b) => b.id === LIGHTNING_ID) ||
-      { id: LIGHTNING_ID, name: 'Lightning', color: 'aqua', model: '', builtin: 'lightning' };
+      { id: LIGHTNING_ID, name: 'Aether', color: 'aqua', model: '', builtin: 'lightning' };
   }
 
   function currentBot() {
@@ -1263,8 +1263,7 @@
     $('#btn-settings').addEventListener('click', () => openSettings());
     $('#welcome-next').addEventListener('click', () => welcomeStep(1));
     $('#welcome-back').addEventListener('click', () => welcomeStep(-1));
-    $('#welcome-skip').addEventListener('click', closeWelcome);
-    $('#welcome-x').addEventListener('click', closeWelcome);
+    $('#welcome-skip').addEventListener('click', () => closeWelcome(false));
     $('#welcome-reopen').addEventListener('click', () => {
       closeSettings();
       openWelcome();
@@ -1370,10 +1369,10 @@
     // Escape closes the thing on top.
     document.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
-      if (!$('#confirm').hidden) {
+      if (!$('#welcome').hidden) {
+        return; // the welcome is a full-screen step: only Next, Back or Skip move it
+      } else if (!$('#confirm').hidden) {
         $('#confirm-cancel').click();
-      } else if (!$('#welcome').hidden) {
-        closeWelcome();
       } else if (!$('#bot-editor').hidden) {
         closeBotEditor();
       } else if (!$('#settings').hidden) {
@@ -1436,6 +1435,7 @@
     $('#welcome-page-text').textContent = page.text;
     $('#welcome-back').disabled = welcomePage === 0;
     $('#welcome-next').textContent = last ? 'Done' : 'Next';
+    $('#welcome-never-wrap').hidden = !last;  // the "don't show again" choice is only offered on the last page
     const dots = WELCOME_PAGES.map((_, i) => el('span', 'welcome-dot' + (i === welcomePage ? ' on' : '')));
     $('#welcome-dots').replaceChildren(...dots);
   }
@@ -1448,11 +1448,12 @@
     $('#welcome-next').focus();
   }
 
-  // Any way of closing keeps the "Don't show again" choice. A first chat that waited for the welcome greets now.
-  function closeWelcome() {
+  // Only Done (the last page) saves the "Don't show again" choice; Skip just closes it for now, so it comes back next
+  // launch. A first chat that waited for the welcome greets once it closes.
+  function closeWelcome(save) {
     if ($('#welcome').hidden) return;
     $('#welcome').hidden = true;
-    setWelcomeHidden($('#welcome-never').checked);
+    if (save) setWelcomeHidden($('#welcome-never').checked);
     if (welcomeGreetAfter) {
       welcomeGreetAfter = false;
       greetNewChat();
@@ -1461,7 +1462,7 @@
 
   function welcomeStep(delta) {
     if (delta > 0 && welcomePage === WELCOME_PAGES.length - 1) {
-      closeWelcome();
+      closeWelcome(true);
       return;
     }
     welcomePage = Math.min(WELCOME_PAGES.length - 1, Math.max(0, welcomePage + delta));

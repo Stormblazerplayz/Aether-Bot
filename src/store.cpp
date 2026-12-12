@@ -76,11 +76,14 @@ Json Store::bots() {
         for (const Json& item : saved.at("bots").items()) {
             if (!is_hex_id(item.get_str("id"))) continue;
             has_lightning = has_lightning || item.get_str("id") == config::kLightningBotId;
-            list.push(tidy_bot(item));
+            Json bot = tidy_bot(item);
+            // The built-in bot was called Lightning; a saved roster from before the rename moves to Aether.
+            if (bot.get_str("id") == config::kLightningBotId && bot.get_str("name") == "Lightning") bot.set("name", "Aether");
+            list.push(std::move(bot));
         }
     }
     if (!has_lightning) {
-        list.items().insert(list.items().begin(), new_bot(config::kLightningBotId, "Lightning", "aqua",
+        list.items().insert(list.items().begin(), new_bot(config::kLightningBotId, "Aether", "aqua",
                                                           config::kDefaultModel, "lightning", Json()));
     }
     if (!parsed) {
