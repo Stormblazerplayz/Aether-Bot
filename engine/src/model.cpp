@@ -270,6 +270,8 @@ std::atomic<long long> g_prof_type[64];      // summed over threads, per GType
 std::atomic<long long> g_prof_run_wall{0};   // main thread time inside the parallel matmuls
 std::atomic<long long> g_prof_fwd_wall{0};   // main thread time inside forward()
 std::atomic<long long> g_prof_fwd_calls{0};
+std::atomic<long long> g_prof_prefetch{0};    // time inside prefetch() calls (main thread)
+std::atomic<long long> g_prof_guess{0};       // next-layer expert guess: router dots and prefetch
 struct ProfScope {
     std::atomic<long long>& acc;
     ProfClock::time_point t0;
@@ -284,6 +286,9 @@ struct ProfReport {
         const double calls = static_cast<double>(g_prof_fwd_calls.load());
         std::fprintf(stderr, "[profile] forward calls %lld, forward wall %.1f ms per call, parallel matmul wall %.1f ms per call\n",
                      g_prof_fwd_calls.load(), g_prof_fwd_wall / 1e6 / calls, g_prof_run_wall / 1e6 / calls);
+        std::fprintf(stderr, "[profile] serial parts per call: prefetch %.1f ms, next-layer guess %.1f ms (includes prefetch), other main-thread work %.1f ms\n",
+                     g_prof_prefetch / 1e6 / calls, g_prof_guess / 1e6 / calls,
+                     (g_prof_fwd_wall - g_prof_run_wall - g_prof_guess) / 1e6 / calls);
         long long total = 0;
         for (int i = 0; i < 64; i++) total += g_prof_type[i];
         for (int i = 0; i < 64; i++) {
@@ -532,7 +537,7 @@ bool Model::forward(const int* tokens, int n, int pos, std::vector<float>* all_l
             if (!used[static_cast<size_t>(e)]) continue;
             stats_.experts_used++;
             if (std::find(s.spec.begin(), s.spec.end(), e) != s.spec.end()) stats_.prefetch_hits++;
-            if (prefetch_) expert_bytes(L, e, [](const uint8_t* p, size_t b) { prefetch(p, b); });
+            if (prefetch_) expert_bytes(L, e, [](const uint8_t* p, size_t b) { ProfScope ps(g_prof_prefetch); prefetch(p, b); });
         }
         {
             std::vector<Job> jobs;
@@ -601,6 +606,7 @@ bool Model::forward(const int* tokens, int n, int pos, std::vector<float>* all_l
         // while that layer's attention runs. The residual changes little in one attention step.
         s.spec.clear();
         if (prefetch_ && li + 1 < h.n_layer && n == 1) {
+            ProfScope guess_scope(g_prof_guess);
             const Layer& N = layers_[static_cast<size_t>(li + 1)];
             std::vector<float> hn(static_cast<size_t>(E)), logits(static_cast<size_t>(h.n_expert));
             rmsnorm(s.x.data(), N.ffn_norm.data(), hn.data(), E, h.rms_eps);
@@ -613,7 +619,7 @@ bool Model::forward(const int* tokens, int n, int pos, std::vector<float>* all_l
             for (int e : ids) {
                 s.spec.push_back(e);
                 stats_.experts_prefetched++;
-                expert_bytes(N, e, [](const uint8_t* p, size_t b) { prefetch(p, b); });
+                expert_bytes(N, e, [](const uint8_t* p, size_t b) { ProfScope ps(g_prof_prefetch); prefetch(p, b); });
             }
         }
     }
