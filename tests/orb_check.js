@@ -105,6 +105,15 @@ const pathD = (page) => page.evaluate(() => document.getElementById('orb-front')
     const rest = await orb(page);
     check('rest: mode is rest', rest.mode === 'rest', rest);
 
+    check('rest: the water line tilts (tilt is above 2)', rest.tilt > 2, rest);
+    let maxSplash = 0;
+    for (let i = 0; i < 60; i += 1) {
+      maxSplash = Math.max(maxSplash, (await orb(page)).splashes);
+      await sleep(50);
+    }
+    check('rest: splashes leave the edges as the water tilts', maxSplash >= 1, maxSplash);
+    check('rest: the splash circles are drawn outside the water', await page.evaluate(() => document.querySelectorAll('.orb-splash').length === 4));
+
     // Frame rate: count animation frames over two seconds.
     const fps = await page.evaluate(() => new Promise((resolve) => {
       let n = 0;

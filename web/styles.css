@@ -422,3 +422,4 @@ body.vibing .pulse-dot::after { animation-duration: 2.2s; }
 
 /* The orb's ripples (web/orb.js) draw outside the water, one ring each time a streamed word arrives. */
 .orb-ripple { fill: none; stroke-width: 1.1; pointer-events: none; }
+.orb-splash { fill: #bfe0ff; pointer-events: none; }

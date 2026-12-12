@@ -1,29 +1,33 @@
-// The orb: the wave inside the blue dot, drawn every frame so it moves in every state.
-// States: rest (slow rolling wave), thinking (faster, bigger, swirling), replying (ripples on each streamed word),
-// vibing (beat-driven swells, set by the music level), error (red flash and jolt) and stop (the wave drains flat).
+// The orb: the water inside the blue dot, drawn every frame so it moves in every state.
+// Layers slosh at different speeds, the water line tilts from side to side, a highlight sweeps across, and the whole
+// body bobs. States: rest (rolling waves), thinking (tall, fast, swirling), replying (a pulse and a ripple per streamed
+// word), vibing (beat-driven swells set by the PC's sound level), error (red jolt) and stop (the water drains flat).
+// Splashes leave the water at its edges each time it tilts past level.
 (function () {
   const TAU = Math.PI * 2;
   const BLUE = [77, 141, 255];
   const TARGETS = {
-    rest: { amp: 3.4, speed: 1.0, bob: 0.6, glow: 0.10, color: BLUE },
-    thinking: { amp: 6.5, speed: 2.8, bob: 1.2, glow: 0.30, color: BLUE },
-    replying: { amp: 4.2, speed: 1.9, bob: 0.9, glow: 0.22, color: BLUE },
-    vibing: { amp: 4.0, speed: 1.8, bob: 1.5, glow: 0.18, color: BLUE },
-    error: { amp: 8.0, speed: 4.0, bob: 2.0, glow: 0.55, color: [240, 90, 90] },
-    stop: { amp: 0.4, speed: 0.25, bob: 0.2, glow: 0.05, color: [120, 140, 165] },
+    rest: { amp: 8, tilt: 7, speed: 2.4, bob: 1.2, glow: 0.10, color: BLUE },
+    thinking: { amp: 14, tilt: 11, speed: 5.0, bob: 2.4, glow: 0.30, color: BLUE },
+    replying: { amp: 10, tilt: 8, speed: 3.6, bob: 1.8, glow: 0.22, color: BLUE },
+    vibing: { amp: 8, tilt: 6, speed: 3.2, bob: 2.4, glow: 0.18, color: BLUE },
+    error: { amp: 14, tilt: 12, speed: 6.5, bob: 3.5, glow: 0.55, color: [240, 90, 90] },
+    stop: { amp: 0.8, tilt: 0.2, speed: 0.3, bob: 0.2, glow: 0.05, color: [120, 140, 165] },
   };
-  // Three layers at different speeds and wavelengths. The back one is the slowest and the front one runs backwards.
+  // Three layers: the back one is slowest, the front one runs backwards.
   const LAYERS = [
-    { id: 'orb-back', base: 26.5, amp: 1.0, speed: 0.7, k: 0.28, opacity: 0.55 },
-    { id: 'orb-mid', base: 24.6, amp: 1.0, speed: 1.0, k: 0.24, opacity: 0.75 },
-    { id: 'orb-front', base: 23.0, amp: 0.8, speed: -1.3, k: 0.33, opacity: 0.92 },
+    { id: 'orb-back', base: 27, amp: 1.0, speed: 0.7, k: 0.22, opacity: 0.55 },
+    { id: 'orb-mid', base: 25, amp: 1.0, speed: 1.0, k: 0.27, opacity: 0.75 },
+    { id: 'orb-front', base: 23, amp: 0.8, speed: -1.3, k: 0.34, opacity: 0.92 },
   ];
   const RIPPLE_MS = 900;
+  const SPLASH_MS = 650;
   const STOP_MS = 1800;
   const ERROR_MS = 1400;
-  const EASE = 0.08;
+  const EASE = 0.1;
+  const SVG_NS = 'http://www.w3.org/2000/svg';
 
-  const cur = { amp: 3.4, speed: 1.0, bob: 0.6, glow: 0.1, color: BLUE.slice() };
+  const cur = { amp: 8, tilt: 7, speed: 2.4, bob: 1.2, glow: 0.1, color: BLUE.slice() };
   const phase = [0, 0.7, 1.4];
   let level = 0;
   let lastDelta = -1e9;
@@ -31,6 +35,8 @@
   let flashUntil = 0;
   let stopUntil = 0;
   let ripples = [];
+  let splashes = [];
+  let lastSide = 0;
   let last = 0;
   let mode = 'rest';
   let els = null;
@@ -39,27 +45,40 @@
     const root = document.getElementById('orb-waves');
     if (!root) return null;
     const paths = LAYERS.map((layer) => document.getElementById(layer.id));
+    paths.forEach((p) => p.setAttribute('fill', 'url(#pulse-fill)'));
+    const svg = root.parentNode.parentNode;
+    const after = root.parentNode.nextSibling;
+    // Ripples and splashes sit outside the clip, so they can spread past the edge of the water.
     const ripple = [0, 1, 2].map(() => {
-      const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      const c = document.createElementNS(SVG_NS, 'circle');
       c.setAttribute('cx', '24');
       c.setAttribute('cy', '24');
       c.setAttribute('r', '16');
       c.setAttribute('class', 'orb-ripple');
       c.setAttribute('opacity', '0');
-      // Outside the clip, so a ripple can spread past the edge of the water.
-      root.parentNode.parentNode.insertBefore(c, root.parentNode.nextSibling);
+      svg.insertBefore(c, after);
       return c;
     });
-    paths.forEach((p) => p.setAttribute('fill', 'url(#pulse-fill)'));
-    return { root, paths, ripple, shine: document.querySelector('.pulse-shine'), dot: document.querySelector('.pulse-dot') };
+    const splash = [0, 1, 2, 3].map(() => {
+      const c = document.createElementNS(SVG_NS, 'circle');
+      c.setAttribute('class', 'orb-splash');
+      c.setAttribute('opacity', '0');
+      c.setAttribute('r', '1');
+      svg.insertBefore(c, after);
+      return c;
+    });
+    return { root, paths, ripple, splash, shine: document.querySelector('.pulse-shine'), dot: document.querySelector('.pulse-dot') };
   }
 
-  function wavePath(layer, t) {
-    const ph = phase[LAYERS.indexOf(layer)];
+  // The water line: waves across the orb plus a tilt that sways from side to side.
+  function wavePath(index, layer, sway) {
+    const ph = phase[index];
     const amp = cur.amp * layer.amp;
+    const tilt = cur.tilt * layer.amp * sway;
     const parts = [];
-    for (let x = -36; x <= 84; x += 4) {
-      const y = layer.base + (amp * (Math.sin(layer.k * x + ph) + 0.5 * Math.sin(layer.k * 1.9 * x - ph * 1.4))) / 1.5;
+    for (let x = -36; x <= 84; x += 3) {
+      const wave = amp * (Math.sin(layer.k * x + ph) + 0.6 * Math.sin(layer.k * 1.9 * x - ph * 1.4)) / 1.6;
+      const y = layer.base + wave + tilt * ((x - 24) / 24);
       parts.push((x === -36 ? 'M' : 'L') + x + ' ' + y.toFixed(2));
     }
     return parts.join(' ') + ' V50 H-36 Z';
@@ -75,24 +94,39 @@
 
   function target(name, now) {
     const base = TARGETS[name];
-    const t = { amp: base.amp, speed: base.speed, bob: base.bob, glow: base.glow, color: base.color };
+    const t = { amp: base.amp, tilt: base.tilt, speed: base.speed, bob: base.bob, glow: base.glow, color: base.color };
     if (name === 'vibing') {
-      t.amp = 4 + 12 * level;
-      t.bob = 1.5 + 3 * level;
+      t.amp = 8 + 16 * level;
+      t.tilt = 6 + 12 * level;
+      t.bob = 2.4 + 4 * level;
       t.glow = 0.18 + 0.5 * level;
-      t.speed = 1.8 + 1.2 * level;
+      t.speed = 3.2 + 2 * level;
     } else if (name === 'replying') {
       const pulse = Math.max(0, 1 - (now - lastDelta) / 350);
-      t.amp = 4.2 + 3.2 * pulse;
+      t.amp = 10 + 6 * pulse;
       t.glow = 0.22 + 0.2 * pulse;
     } else if (name === 'thinking') {
-      const swell = 0.5 + 0.5 * Math.sin((now / 1600) * TAU);
+      const swell = 0.5 + 0.5 * Math.sin((now / 1200) * TAU);
       t.glow = 0.18 + 0.22 * swell;
+      t.amp = 12 + 4 * swell;
     } else if (name === 'error') {
       const age = Math.min(1, (now - (flashUntil - ERROR_MS)) / ERROR_MS);
-      t.amp = 2 + 7 * (1 - age);
+      t.amp = 6 + 10 * (1 - age);
     }
     return t;
+  }
+
+  function drawSplashes(now, els2) {
+    splashes = splashes.filter((s) => now - s.t < SPLASH_MS);
+    els2.splash.forEach((c, i) => {
+      const s = splashes[i];
+      if (!s) return c.setAttribute('opacity', '0');
+      const age = (now - s.t) / SPLASH_MS;
+      c.setAttribute('cx', s.x.toFixed(2));
+      c.setAttribute('cy', (s.y - age * 7).toFixed(2));
+      c.setAttribute('r', (1 + age * 2.4).toFixed(2));
+      c.setAttribute('opacity', ((1 - age) * 0.85).toFixed(3));
+    });
   }
 
   function frame(now) {
@@ -105,6 +139,7 @@
     mode = chooseMode(now, body.contains('thinking'), body.contains('vibing'));
     const want = target(mode, now);
     cur.amp += (want.amp - cur.amp) * EASE;
+    cur.tilt += (want.tilt - cur.tilt) * EASE;
     cur.speed += (want.speed - cur.speed) * EASE;
     cur.bob += (want.bob - cur.bob) * EASE;
     cur.glow += (want.glow - cur.glow) * EASE;
@@ -112,10 +147,20 @@
 
     LAYERS.forEach((layer, i) => {
       phase[i] += cur.speed * layer.speed * dt * TAU * 0.25;
-      els.paths[i].setAttribute('d', wavePath(layer, now));
-      els.paths[i].setAttribute('fill-opacity', String(layer.opacity));
     });
-    const bobY = Math.sin(now / 900) * cur.bob;
+    // The side-to-side sway of the water line; a splash leaves each edge as the water passes level.
+    const sway = Math.sin(phase[0] * 1.1);
+    const side = sway > 0.15 ? 1 : sway < -0.15 ? -1 : 0;
+    if (side !== 0 && lastSide !== 0 && side !== lastSide && cur.amp > 2) {
+      const edgeX = side > 0 ? 39 : 9;
+      splashes.push({ t: now, x: edgeX, y: 24 });
+      if (splashes.length > 4) splashes.shift();
+    }
+    if (side !== 0) lastSide = side;
+    LAYERS.forEach((layer, i) => els.paths[i].setAttribute('d', wavePath(i, layer, sway)));
+    drawSplashes(now, els);
+
+    const bobY = Math.sin(now / 800) * cur.bob;
     els.root.setAttribute('transform', 'translate(0 ' + bobY.toFixed(2) + ')');
     if (els.shine) els.shine.setAttribute('cx', (18 + 4 * Math.sin(now / 1300)).toFixed(2));
 
@@ -142,9 +187,8 @@
       if (ripples.length > 3) ripples.shift();
     },
     flash(kind) {
-      const now = performance.now();
       flashKind = kind;
-      flashUntil = now + ERROR_MS;
+      flashUntil = performance.now() + ERROR_MS;
     },
     stop() {
       stopUntil = performance.now() + STOP_MS;
@@ -153,7 +197,7 @@
       level = Math.min(1, Math.max(0, Number(value) || 0));
     },
     current() {
-      return { mode, amp: cur.amp, speed: cur.speed, glow: cur.glow, bob: cur.bob };
+      return { mode, amp: cur.amp, tilt: cur.tilt, speed: cur.speed, glow: cur.glow, bob: cur.bob, splashes: splashes.length };
     },
   };
   requestAnimationFrame(frame);
