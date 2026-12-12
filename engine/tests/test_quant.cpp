@@ -26,6 +26,7 @@ static std::vector<uint8_t> random_row(GType t, int64_t n, std::mt19937& rng) {
             case GType::Q4_1: case GType::Q5_1: put(o, u(rng)); put(o + 2, -u(rng)); break;
             case GType::Q4_K: case GType::Q5_K: put(o, u(rng)); put(o + 2, u(rng)); break;
             case GType::Q6_K: put(o + 208, u(rng)); break;
+            case GType::Q3_K: put(o + 108, u(rng)); break;
             default: break;
         }
     }
@@ -33,6 +34,40 @@ static std::vector<uint8_t> random_row(GType t, int64_t n, std::mt19937& rng) {
     if (t == GType::F16) { std::normal_distribution<float> g; for (int64_t i = 0; i < n; i++) { uint16_t h = float_to_half(g(rng)); std::memcpy(&row[2*i], &h, 2); } }
     if (t == GType::BF16) { std::normal_distribution<float> g; for (int64_t i = 0; i < n; i++) { float v = g(rng); uint32_t u32; std::memcpy(&u32, &v, 4); uint16_t h = u32 >> 16; std::memcpy(&row[2*i], &h, 2); } }
     return row;
+}
+
+// An independent transcription of ggml's reference Q3_K dequantiser (dequantize_row_q3_K),
+// kept apart from quant.cpp so a mistake in the unpacking there cannot pass both sides.
+static void ggml_q3k_ref(const uint8_t* x, float* y) {
+    const uint32_t kmask1 = 0x03030303, kmask2 = 0x0f0f0f0f;
+    const uint8_t* q = x + 32;
+    const uint8_t* hm = x;
+    uint32_t aux[4];
+    std::memcpy(aux, x + 96, 12);
+    float d_all;
+    uint16_t hb; std::memcpy(&hb, x + 108, 2); d_all = half_to_float(hb);
+    const int8_t* scales = reinterpret_cast<const int8_t*>(aux);
+    uint32_t tmp = aux[2];
+    aux[2] = ((aux[0] >> 4) & kmask2) | (((tmp >> 4) & kmask1) << 4);
+    aux[3] = ((aux[1] >> 4) & kmask2) | (((tmp >> 6) & kmask1) << 4);
+    aux[0] = (aux[0] & kmask2) | (((tmp >> 0) & kmask1) << 4);
+    aux[1] = (aux[1] & kmask2) | (((tmp >> 2) & kmask1) << 4);
+    uint8_t m = 1;
+    int is = 0;
+    for (int n = 0; n < 256; n += 128) {
+        int shift = 0;
+        for (int j = 0; j < 4; ++j) {
+            float dl = d_all * static_cast<float>(scales[is++] - 32);
+            for (int l = 0; l < 16; ++l)
+                *y++ = dl * static_cast<float>(static_cast<int8_t>((q[l] >> shift) & 3) - ((hm[l] & m) ? 0 : 4));
+            dl = d_all * static_cast<float>(scales[is++] - 32);
+            for (int l = 0; l < 16; ++l)
+                *y++ = dl * static_cast<float>(static_cast<int8_t>((q[l + 16] >> shift) & 3) - ((hm[l + 16] & m) ? 0 : 4));
+            shift += 2;
+            m <<= 1;
+        }
+        q += 32;
+    }
 }
 
 int main() {
@@ -59,9 +94,26 @@ int main() {
         CHECK(deq[0] == -8.0f && deq[31] == 7.5f, "q8_0 dequant %g %g", deq[0], deq[31]);
     }
 
+    // Q3_K: the fast unpacking against the ggml transcription, bit for bit, on random blocks.
+    {
+        std::mt19937 r3(99);
+        int bad = 0;
+        for (int trial = 0; trial < 200; trial++) {
+            std::vector<uint8_t> blk(110);
+            for (auto& b : blk) b = static_cast<uint8_t>(r3() & 0xff);
+            uint16_t dh = float_to_half(0.0123f); std::memcpy(&blk[108], &dh, 2);
+            std::vector<float> a(256), b2(256);
+            dequantize_row(GType::Q3_K, blk.data(), a.data(), 256);
+            ggml_q3k_ref(blk.data(), b2.data());
+            for (int i = 0; i < 256; i++) if (a[i] != b2[i]) { bad++; break; }
+        }
+        CHECK(bad == 0, "q3_k unpack differs from ggml transcription in %d of 200 blocks", bad);
+        std::printf("q3_k unpack vs ggml transcription: %d of 200 blocks differ\n", bad);
+    }
+
     std::mt19937 rng(1234);
     const GType types[] = {GType::F32, GType::F16, GType::BF16, GType::Q4_0, GType::Q4_1, GType::Q5_0,
-                           GType::Q5_1, GType::Q8_0, GType::Q4_K, GType::Q5_K, GType::Q6_K};
+                           GType::Q5_1, GType::Q8_0, GType::Q4_K, GType::Q5_K, GType::Q6_K, GType::Q3_K};
     const int64_t n = 2048;
     std::normal_distribution<float> g(0.0f, 1.0f);
     for (GType t : types) {

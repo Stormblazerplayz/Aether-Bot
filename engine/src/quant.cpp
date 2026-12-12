@@ -184,6 +184,43 @@ void deq_q6_k(const uint8_t* b, float* y) {
     }
 }
 
+// Q3_K: 256 weights in 16 groups of 16. Each weight is 2 low bits plus one high bit (hmask),
+// minus 4 when the high bit is clear. The 16 group scales are 6-bit, packed into 12 bytes,
+// stored with an offset of 32. Unpacked the same way as ggml's reference.
+void q3k_unpack(const uint8_t* b, int8_t* w, int8_t* sc) {
+    uint32_t aux[4];
+    std::memcpy(aux, b + 96, 12);
+    const uint32_t k1 = 0x03030303u, k2 = 0x0f0f0f0fu;
+    const uint32_t tmp = aux[2];
+    aux[2] = ((aux[0] >> 4) & k2) | (((tmp >> 4) & k1) << 4);
+    aux[3] = ((aux[1] >> 4) & k2) | (((tmp >> 6) & k1) << 4);
+    aux[0] = (aux[0] & k2) | (((tmp >> 0) & k1) << 4);
+    aux[1] = (aux[1] & k2) | (((tmp >> 2) & k1) << 4);
+    const int8_t* s8 = reinterpret_cast<const int8_t*>(aux);
+    for (int g = 0; g < 16; g++) sc[g] = static_cast<int8_t>(s8[g] - 32);
+    const uint8_t* hm = b;
+    const uint8_t* q = b + 32;
+    uint8_t m = 1;
+    for (int c = 0; c < 2; c++) {
+        int shift = 0;
+        for (int j = 0; j < 4; j++) {
+            for (int l = 0; l < 16; l++) {
+                w[128 * c + 32 * j + l] = static_cast<int8_t>(((q[32 * c + l] >> shift) & 3) - ((hm[l] & m) ? 0 : 4));
+                w[128 * c + 32 * j + 16 + l] = static_cast<int8_t>(((q[32 * c + 16 + l] >> shift) & 3) - ((hm[16 + l] & m) ? 0 : 4));
+            }
+            shift += 2;
+            m <<= 1;
+        }
+    }
+}
+
+void deq_q3_k(const uint8_t* b, float* y) {
+    int8_t w[256], sc[16];
+    q3k_unpack(b, w, sc);
+    const float d = h2f(b + 108);
+    for (int i = 0; i < 256; i++) y[i] = d * static_cast<float>(sc[i / 16]) * static_cast<float>(w[i]);
+}
+
 // ---------------------------------------------------------------- plain dot products
 
 float dot_f32_ref(const uint8_t* row, const float* x, int64_t n) {
@@ -355,6 +392,24 @@ float dot_q6_k_ref(const uint8_t* row, const QVec& x) {
             for (int k = 0; k < 8; k++) sumi += sc[8 * h + k] * g[k];
         }
         s += h2f(b + 208) * y.d * static_cast<float>(sumi);
+    }
+    return s;
+}
+
+float dot_q3_k_ref(const uint8_t* row, const QVec& x) {
+    float s = 0;
+    for (size_t i = 0; i < x.k.size(); i++) {
+        const uint8_t* b = row + 110 * i;
+        const BlockQ8K& y = x.k[i];
+        int8_t w[256], sc[16];
+        q3k_unpack(b, w, sc);
+        int sumi = 0;
+        for (int g = 0; g < 16; g++) {
+            int gs = 0;
+            for (int l = 0; l < 16; l++) gs += static_cast<int>(y.qs[16 * g + l]) * static_cast<int>(w[16 * g + l]);
+            sumi += static_cast<int>(sc[g]) * gs;
+        }
+        s += h2f(b + 108) * y.d * static_cast<float>(sumi);
     }
     return s;
 }
@@ -576,7 +631,7 @@ bool can_dot(GType t) {
     switch (t) {
         case GType::F32: case GType::F16: case GType::BF16: case GType::Q4_0: case GType::Q4_1:
         case GType::Q5_0: case GType::Q5_1: case GType::Q8_0: case GType::Q4_K: case GType::Q5_K:
-        case GType::Q6_K:
+        case GType::Q6_K: case GType::Q3_K:
             return true;
         default:
             return false;
@@ -611,6 +666,7 @@ void dequantize_row(GType t, const uint8_t* src, float* dst, int64_t n) {
             case GType::Q4_K: deq_q4_k(b, y); break;
             case GType::Q5_K: deq_q5_k(b, y); break;
             case GType::Q6_K: deq_q6_k(b, y); break;
+            case GType::Q3_K: deq_q3_k(b, y); break;
             default: std::fill(y, y + bs, 0.0f); break;
         }
     }
@@ -674,6 +730,7 @@ float vec_dot_ref(GType t, const uint8_t* row, const QVec& x) {
         case GType::Q4_K: return dot_q4_k_ref(row, x);
         case GType::Q5_K: return dot_q5_k_ref(row, x);
         case GType::Q6_K: return dot_q6_k_ref(row, x);
+        case GType::Q3_K: return dot_q3_k_ref(row, x);
         default: return 0;
     }
 }
@@ -689,6 +746,7 @@ float vec_dot(GType t, const uint8_t* row, const QVec& x) {
         case GType::Q4_K: return dot_q4_k_avx(row, x);
         case GType::Q5_K: return dot_q5_k_avx(row, x);
         case GType::Q6_K: return dot_q6_k_avx(row, x);
+        case GType::Q3_K: return dot_q3_k_ref(row, x);  // no SIMD version yet
         default: break;
     }
 #endif
