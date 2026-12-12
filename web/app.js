@@ -375,6 +375,8 @@
     if (message.usage && message.usage.output != null) {
       foot.appendChild(el('span', 'tag', message.usage.output + ' output tokens'));
     }
+    const checked = message.usage && message.usage.review;
+    if (checked) foot.appendChild(el('span', 'tag checked', reviewLabel(checked)));
     if (message.text) {
       const copy = el('button', 'act', 'Copy');
       copy.type = 'button';
@@ -397,6 +399,14 @@
     box.appendChild(el('div', 'err-kind', ERROR_TITLES[kind] || 'Error'));
     box.appendChild(el('div', '', message || 'Something went wrong.'));
     return box;
+  }
+
+  // What the self-review step found before the reply was shown.
+  function reviewLabel(review) {
+    if (review === 'passed') return 'checked';
+    if (review === 'retried') return 'checked after a retry';
+    if (review === 'warned') return 'checked: a problem was noted';
+    return 'checked: still unfinished';
   }
 
   // Why a reply may look short or empty.

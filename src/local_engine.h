@@ -28,6 +28,7 @@ class LocalEngine {
 public:
     static constexpr int kMaxSearches = 3;
     static constexpr int kMaxNewTokens = 1500;
+    static constexpr int kMaxReviewRetries = 2;  // the checker may send a reply back this many times
 
     // Loads the model. Returns false and says why in error if it cannot be used.
     bool load(const std::string& path, bool stream, std::string& error);
