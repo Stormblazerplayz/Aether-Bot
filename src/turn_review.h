@@ -16,6 +16,8 @@ struct ReviewFacts {
     bool search_failed = false;
     bool cut_off = false;    // the round stopped at the reply length limit
     bool can_search = true;  // the model was given the web_search tool
+    bool todo_touched = false;  // the reply changed the to-do list
+    int todo_open = 0;          // to-dos still open after it
 };
 
 struct ReviewVerdict {

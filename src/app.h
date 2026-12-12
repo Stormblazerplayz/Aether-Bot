@@ -16,6 +16,7 @@
 #include "conversation_log.h"
 #include "json.h"
 #include "store.h"
+#include "todos.h"
 #include "turn.h"
 #include "upstream.h"
 #include "vault.h"
@@ -55,15 +56,25 @@ private:
     void set_log_enabled(HttpResponse& res, const Json& body);
     void export_log(HttpResponse& res);
     void clear_log(HttpResponse& res);
+    void todo_route(HttpResponse& res, const std::string& action, const Json& body);
     void bot_action(HttpResponse& res, const std::string& bot_id, const std::string& action, const Json& body);
     void create_chat(HttpResponse& res, const Json& body);
     Json bot_view(const Json& bot) const;  // a bot as the page sees it
     Json state();
+
+public:
+    // The local model's todo tool calls land here.
+    TodoReply todo_apply(const std::string& action, const std::string& text, const std::string& id) {
+        return todos_.apply(action, text, id);
+    }
+
+private:
     std::optional<std::string> get_key();  // throws if the saved key cannot be read
 
     Store store_;
     Connectors connectors_;
     ConversationLog log_;
+    Todos todos_;
     KeyVault vault_;
     Upstream upstream_;
     Assets assets_;

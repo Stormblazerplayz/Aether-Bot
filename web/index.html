@@ -148,6 +148,19 @@
       </form>
       <p id="conn-msg" class="note" role="status"></p>
     </section>
+    <section class="modal-sec" id="todo-sec">
+      <h3>To do</h3>
+      <p class="muted small">Aether can add and tick these for you. You can do the same here.</p>
+      <ul id="todo-list" class="todo-list" aria-live="polite"></ul>
+      <form id="todo-form" class="connector-form" autocomplete="off">
+        <div class="field-row">
+          <input id="todo-text" type="text" maxlength="200" placeholder="Add a to-do" aria-label="New to-do">
+          <button class="btn ghost" type="submit">Add</button>
+          <button id="todo-clear" class="btn ghost danger" type="button">Clear all</button>
+        </div>
+      </form>
+      <p id="todo-msg" class="note" role="status"></p>
+    </section>
     <section class="modal-sec" id="log-sec">
       <h3>Chat log</h3>
       <label class="check-row"><input id="log-enabled" type="checkbox"> Keep a log of finished replies on this PC</label>

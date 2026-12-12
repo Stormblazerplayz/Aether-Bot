@@ -9,6 +9,8 @@
 #include "config.h"
 #include "connectors.h"
 #include "conversation_log.h"
+#include "local_engine.h"
+#include "todos.h"
 #include "json.h"
 #include "messages.h"
 #include "store.h"
@@ -421,6 +423,13 @@ static void test_review() {
     failed.search_failed = true;
     CHECK(!review_reply(failed).ok && !review_reply(failed).retry);
 
+    ReviewFacts todo = plain;
+    todo.todo_touched = true;
+    todo.todo_open = 2;
+    CHECK(!review_reply(todo).ok && !review_reply(todo).retry);
+    todo.todo_open = 0;
+    CHECK(review_reply(todo).ok);
+
     CHECK(aether::review_nudge(review_reply(empty)).rfind("Checker: ", 0) == 0);
 }
 
@@ -457,6 +466,34 @@ static void test_conversation_log(const fs::path& dir) {
 
     CHECK(log.clear() == 1);
     CHECK(log.status().at("entries").integer() == 0);
+}
+
+static void test_todos(const fs::path& dir) {
+    aether::Todos todos(dir);
+    CHECK(todos.open_count() == 0);
+    aether::TodoReply r = todos.apply("add", "  Buy milk  ", "");
+    CHECK(r.changed && r.open == 1);
+    CHECK(todos.list().at("todos").items()[0].get_str("text") == "Buy milk");
+    const std::string id = todos.list().at("todos").items()[0].get_str("id");
+    CHECK(todos.apply("add", "", "").text.find("Write") != std::string::npos);
+    CHECK(todos.apply("done", "", "nope").text.find("no to-do") != std::string::npos);
+    r = todos.apply("done", "", id);
+    CHECK(r.open == 0);
+    CHECK(todos.apply("list", "", "").text.find("[x] Buy milk") != std::string::npos);
+    aether::Todos again(dir);  // saved to disk
+    CHECK(again.open_count() == 0);
+    CHECK(again.apply("remove", "", id).changed);
+    CHECK(again.list().at("todos").items().size() == 0);
+    again.apply("add", "one", "");
+    again.apply("add", "two", "");
+    CHECK(again.apply("clear", "", "").text == "Cleared 2 to-dos.");
+    CHECK(again.apply("bogus", "", "").text.find("Unknown action") != std::string::npos);
+    CHECK(again.apply("add", std::string(201, 'x'), "").changed == false);
+
+    std::string action, text, id2;
+    CHECK(aether::parse_todo_call("{\"name\":\"todo\",\"arguments\":{\"action\":\"add\",\"text\":\"x\"}}", action, text, id2));
+    CHECK(action == "add" && text == "x");
+    CHECK(!aether::parse_todo_call("{\"name\":\"web_search\",\"arguments\":{\"query\":\"x\"}}", action, text, id2));
 }
 
 static void test_connectors(const fs::path& dir) {
@@ -503,6 +540,12 @@ int main() {
     {
         fs::path dir = fs::temp_directory_path() / ("aether-log-" + new_id());
         test_conversation_log(dir);
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+    }
+    {
+        fs::path dir = fs::temp_directory_path() / ("aether-todo-" + new_id());
+        test_todos(dir);
         std::error_code ec;
         fs::remove_all(dir, ec);
     }

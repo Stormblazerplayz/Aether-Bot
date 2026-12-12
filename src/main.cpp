@@ -126,8 +126,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         }
         // Kept alive until the process ends: request threads may still be finishing.
         Upstream upstream(endpoint);
+        std::shared_ptr<LocalEngine> engine;
         if (!options.model.empty()) {
-            auto engine = std::make_shared<LocalEngine>();
+            engine = std::make_shared<LocalEngine>();
             std::string model_error;
             if (!engine->load(narrow(options.model), options.stream, model_error)) {
                 throw std::runtime_error("The model could not be opened: " + model_error);
@@ -135,6 +136,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             upstream.use_local(engine);
         }
         App* app = new App(options.data, std::move(assets), upstream);
+        if (engine) {
+            engine->set_todo([app](const std::string& action, const std::string& text, const std::string& id) {
+                return app->todo_apply(action, text, id);
+            });
+        }
         std::string error;
         if (!app->start(error)) throw std::runtime_error(error);
 

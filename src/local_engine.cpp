@@ -136,6 +136,27 @@ std::string web_search_tool_json() {
            "\"string\",\"description\":\"What to search for\"}},\"required\":[\"query\"]}}}";
 }
 
+std::string todo_tool_json() {
+    return "{\"type\":\"function\",\"function\":{\"name\":\"todo\","
+           "\"description\":\"Keep the user's to-do list. action is add (give text), list, done (give id), "
+           "remove (give id) or clear.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"action\":"
+           "{\"type\":\"string\",\"enum\":[\"add\",\"list\",\"done\",\"remove\",\"clear\"]},"
+           "\"text\":{\"type\":\"string\",\"description\":\"The to-do, for add\"},\"id\":{\"type\":"
+           "\"string\",\"description\":\"The to-do's id, for done or remove\"}},\"required\":[\"action\"]}}}";
+}
+
+bool parse_todo_call(const std::string& call, std::string& action, std::string& text, std::string& id) {
+    Json j;
+    if (!Json::parse(call, j)) return false;
+    if (j.get_str("name") != "todo") return false;
+    const Json& args = j.at("arguments");
+    if (!args.is_object()) return false;
+    action = args.get_str("action");
+    text = args.get_str("text");
+    id = args.get_str("id");
+    return !action.empty() && action.size() <= 20 && text.size() <= 400 && id.size() <= 64;
+}
+
 bool parse_search_call(const std::string& call, std::string& query) {
     Json j;
     if (!Json::parse(call, j)) return false;
@@ -175,6 +196,7 @@ std::optional<UpstreamError> LocalEngine::stream(const Json& body, const std::fu
     const std::string& arch = model_->hp().arch;
     opts.no_think = arch == "qwen3" || arch == "qwen3moe";
     opts.tools.push_back(web_search_tool_json());
+    if (todo_) opts.tools.push_back(todo_tool_json());
 
     long long asked = body.at("max_tokens").integer(kMaxNewTokens);
     const int budget = static_cast<int>(asked < 1 ? kMaxNewTokens : (asked > kMaxNewTokens ? kMaxNewTokens : asked));
@@ -199,6 +221,9 @@ std::optional<UpstreamError> LocalEngine::stream(const Json& body, const std::fu
     std::string stop_reason = "end_turn";
     std::string review_status;
     std::string request;
+    int todo_calls = 0;
+    bool todo_touched = false;
+    int todo_open = 0;
     for (const PlainMessage& m : plain) {
         if (m.role == "user") request = m.content;
     }
@@ -215,6 +240,8 @@ std::optional<UpstreamError> LocalEngine::stream(const Json& body, const std::fu
         size_t sent = 0;    // bytes of round already moved into held
         bool searched = false;
         std::string query;
+        bool todo_called = false;
+        std::string t_action, t_text, t_id;
         // This round's answer text. It is shown only after the checker has read it, so a reply that
         // gets retried never reaches the user half-written.
         std::string held;
@@ -252,6 +279,9 @@ std::optional<UpstreamError> LocalEngine::stream(const Json& body, const std::fu
                 if (searches < kMaxSearches && parse_search_call(call, query)) {
                     searched = true;
                     round.resize(end + sizeof(kCallEnd) - 1);
+                } else if (todo_ && todo_calls < kMaxTodoCalls && parse_todo_call(call, t_action, t_text, t_id)) {
+                    todo_called = true;
+                    round.resize(end + sizeof(kCallEnd) - 1);
                 } else {
                     round.resize(at);  // a call we will not run is dropped, not shown
                 }
@@ -268,6 +298,22 @@ std::optional<UpstreamError> LocalEngine::stream(const Json& body, const std::fu
             }
         }
 
+        if (todo_called) {
+            // The model changed its to-do list: show the text before the call, run the call, and
+            // let the model read the result.
+            todo_calls++;
+            todo_touched = true;
+            if (!held.empty() && !on_text(held)) {
+                usage.stop_reason = "stopped";
+                return std::nullopt;
+            }
+            const TodoReply reply = todo_(t_action, t_text, t_id);
+            todo_open = reply.open;
+            chat.push_back({"assistant", round});
+            chat.push_back({"tool", reply.text});
+            continue;
+        }
+
         if (!searched) {
             // Whatever is left of the round joins the held text, minus any cut-off character.
             size_t unfinished = round.find(kCallStart, sent);  // a call the model never closed is not shown
@@ -281,6 +327,8 @@ std::optional<UpstreamError> LocalEngine::stream(const Json& body, const std::fu
             facts.search_failed = search_failed;
             facts.cut_off = made >= budget;
             facts.can_search = opts.format != tide::ChatFormat::Spark;  // Spark is not given tools
+            facts.todo_touched = todo_touched;
+            facts.todo_open = todo_open;
             const ReviewVerdict verdict = review_reply(facts);
             if (!verdict.ok && verdict.retry && retries < kMaxReviewRetries) {
                 // Back to the model with the checker's note. Nothing from this round was shown.
