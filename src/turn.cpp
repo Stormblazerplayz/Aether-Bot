@@ -109,9 +109,10 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
         chosen = owner ? owner->get_str("model") : config::kDefaultModel;
     }
 
-    // A model on this PC needs no key; only a Claude model reads the saved one.
+    // A model on this PC, or a Claude model run through Claude Code, needs no saved key; only a
+    // Claude API model reads it.
     std::optional<std::string> key;
-    if (config::is_local_model_id(chosen)) {
+    if (config::is_local_model_id(chosen) || config::is_plan_model_id(chosen)) {
         key = std::string("local-model");
     } else {
         try {

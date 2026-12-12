@@ -40,6 +40,17 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 
 That makes `Aether.exe` in the project folder. Run it, open Settings, paste your key.
 
+## Use your Claude plan (optional)
+
+If the Claude Code program is installed on this PC and signed in with your Claude plan, the model
+list shows your plan's models too (marked "Your Claude plan"). They need no API key. Aether starts
+the official `claude` program in the background for each reply and reads its answer. Aether never
+reads or stores your sign-in; Claude Code keeps it, as it does in a terminal.
+
+- Images cannot be sent this way yet. Use a Claude API model for images.
+- This is for your own use on your own PC. Anthropic's terms do not let an app hand your plan to
+  other people.
+
 ## Test it
 
 Needs Python 3 and Node.js 22 or newer. No test calls the real API or needs a key.

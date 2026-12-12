@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <stdexcept>
 
+#include "claude_cli.h"
 #include "config.h"
 #include "local_engine.h"
 #include "messages.h"
@@ -137,6 +138,9 @@ std::vector<LocalModel> App::local_models() {
 std::optional<UpstreamError> App::route_local(const Json& body, const std::function<bool(const std::string&)>& on_text,
                                               const std::function<bool()>& cancelled, Usage& usage) {
     const std::string id = body.get_str("model");
+    if (config::is_plan_model_id(id)) {
+        return claude_plan_stream(id, body, store_.root() / "claude-plan", on_text, cancelled, usage);
+    }
     std::optional<LocalModel> found;
     for (const LocalModel& m : local_models()) {
         if (m.id == id) found = m;
@@ -274,6 +278,17 @@ Json App::state() {
         model.set("label", m.label);
         model.set("note", m.note);
         models.push(std::move(model));
+    }
+    // Claude Code on this PC, signed in with the user's plan: no key needed. Not looked for in the
+    // test stand-in, so the tests see only the models they set up.
+    if (env_var(L"AETHER_API_BASE").empty() && find_claude_cli()) {
+        for (const config::Model& m : config::kModels) {
+            Json model = Json::object();
+            model.set("id", std::string(config::kPlanPrefix) + m.id);
+            model.set("label", m.label);
+            model.set("note", "Your Claude plan, through Claude Code on this PC");
+            models.push(std::move(model));
+        }
     }
     if (has_key) {
         for (const config::Model& m : config::kModels) {
@@ -430,6 +445,13 @@ void App::save_key(HttpResponse& res, const Json& body) {
 
 void App::test_key(HttpResponse& res, const Json& body) {
     const std::string wanted = body.get_str("model");
+    if (config::is_plan_model_id(wanted)) {
+        // A Claude plan model needs no key: check only that Claude Code is still on this PC.
+        if (!find_claude_cli()) return send_error(res, 404, "Claude Code is not on this PC any more.", "not_found");
+        Json ok = ok_json(true);
+        ok.set("model", wanted);
+        return send_json(res, 200, ok);
+    }
     if (config::is_local_model_id(wanted)) {
         // A model on this PC needs no key: check only that it is still there.
         for (const LocalModel& m : local_models()) {
