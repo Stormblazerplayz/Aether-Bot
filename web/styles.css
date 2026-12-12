@@ -22,8 +22,8 @@ body {
   color: var(--ink);
   font: 15px/1.55 "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
   background:
-    radial-gradient(1100px 760px at 8% -12%, rgba(57, 229, 196, 0.13), transparent 60%),
-    radial-gradient(900px 700px at 112% 8%, rgba(77, 141, 255, 0.15), transparent 60%),
+    radial-gradient(1100px 760px at 8% -12%, rgba(57, 229, 196, 0.05), transparent 60%),
+    radial-gradient(900px 700px at 112% 8%, rgba(77, 141, 255, 0.06), transparent 60%),
     linear-gradient(160deg, var(--bg), var(--bg2));
   overflow: hidden;
 }
@@ -38,11 +38,11 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 /* background */
 .bg { position: fixed; inset: 0; overflow: hidden; z-index: 0; pointer-events: none; }
 .blob { position: absolute; width: 55vmax; height: 55vmax; border-radius: 50%; animation: drift 44s ease-in-out infinite alternate; }
-.blob.b1 { left: -18vmax; top: -22vmax; background: radial-gradient(circle, rgba(57, 229, 196, 0.2), rgba(57, 229, 196, 0) 62%); }
-.blob.b2 { right: -20vmax; top: 10vh; background: radial-gradient(circle, rgba(77, 141, 255, 0.2), rgba(77, 141, 255, 0) 62%); animation-duration: 52s; animation-delay: -12s; }
-.blob.b3 { left: 30vw; bottom: -36vmax; background: radial-gradient(circle, rgba(124, 245, 160, 0.14), rgba(124, 245, 160, 0) 62%); animation-duration: 60s; animation-delay: -30s; }
+.blob.b1 { left: -18vmax; top: -22vmax; background: radial-gradient(circle, rgba(57, 229, 196, 0.07), rgba(57, 229, 196, 0) 62%); }
+.blob.b2 { right: -20vmax; top: 10vh; background: radial-gradient(circle, rgba(77, 141, 255, 0.07), rgba(77, 141, 255, 0) 62%); animation-duration: 52s; animation-delay: -12s; }
+.blob.b3 { left: 30vw; bottom: -36vmax; background: radial-gradient(circle, rgba(124, 245, 160, 0.05), rgba(124, 245, 160, 0) 62%); animation-duration: 60s; animation-delay: -30s; }
 @keyframes drift { from { transform: translate3d(0, 0, 0) scale(1); } to { transform: translate3d(6vw, 4vh, 0) scale(1.06); } }
-@keyframes breathe { 0%, 100% { box-shadow: 0 0 18px rgba(57, 229, 196, 0.4); } 50% { box-shadow: 0 0 30px rgba(77, 141, 255, 0.5); } }
+@keyframes breathe { 0%, 100% { box-shadow: 0 0 6px rgba(57, 229, 196, 0.12); } 50% { box-shadow: 0 0 10px rgba(77, 141, 255, 0.16); } }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes pulse { 0%, 100% { opacity: 0.25; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-2px); } }
 @keyframes blink { 50% { opacity: 0; } }
@@ -119,7 +119,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
   background: linear-gradient(135deg, rgba(57, 229, 196, 0.17), rgba(77, 141, 255, 0.14));
   transition: transform 0.15s, box-shadow 0.2s;
 }
-.btn-new:hover { transform: translateY(-1px); box-shadow: 0 8px 24px rgba(57, 229, 196, 0.16); }
+.btn-new:hover { transform: translateY(-1px); box-shadow: 0 4px 10px rgba(57, 229, 196, 0.06); }
 .search {
   display: flex; align-items: center; gap: 8px; padding: 0 10px; color: var(--muted);
   background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line); border-radius: 12px;
@@ -146,8 +146,8 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .side-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
 .key-status { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; color: var(--ink2); }
 .key-status .txt { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--amber); box-shadow: 0 0 10px rgba(255, 207, 112, 0.6); }
-.key-status.ok .dot { background: var(--green); box-shadow: 0 0 10px rgba(124, 245, 160, 0.7); }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--amber); box-shadow: 0 0 4px rgba(255, 207, 112, 0.3); }
+.key-status.ok .dot { background: var(--green); box-shadow: 0 0 4px rgba(124, 245, 160, 0.3); }
 
 .icon-btn {
   width: 36px; height: 36px; flex-shrink: 0; display: inline-grid; place-items: center; padding: 0;
@@ -178,13 +178,13 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .pulse-shine { fill: rgba(255, 255, 255, 0.55); }
 .pulse-dot::after {
   content: ""; position: absolute; inset: -5px; border-radius: 50%; pointer-events: none;
-  border: 1px solid rgba(77, 141, 255, 0.35); opacity: 0.6; animation: ring 4.5s ease-out infinite;
+  border: 1px solid rgba(77, 141, 255, 0.2); opacity: 0.4; animation: ring 4.5s ease-out infinite;
 }
 @keyframes ocean-drift { from { transform: translateX(0); } to { transform: translateX(-48px); } }
 @keyframes ring { 0% { transform: scale(0.92); opacity: 0.6; } 100% { transform: scale(1.22); opacity: 0; } }
 body.thinking .wave { animation-duration: 2.6s; }
 body.thinking .wave-front { animation-duration: 3.4s; }
-body.thinking .pulse-dot { box-shadow: 0 0 22px rgba(77, 141, 255, 0.55); }
+body.thinking .pulse-dot { box-shadow: 0 0 8px rgba(77, 141, 255, 0.2); }
 body.thinking .pulse-dot::after { animation-duration: 1.6s; }
 @media (prefers-reduced-motion: reduce) {
   .wave, .pulse-dot::after { animation: none; }
@@ -304,7 +304,7 @@ textarea#input {
 textarea#input::placeholder { color: var(--muted); }
 .send {
   width: 40px; height: 40px; flex-shrink: 0; display: inline-grid; place-items: center; padding: 0;
-  border: 0; border-radius: 50%; background: var(--grad); color: #04141a; box-shadow: 0 6px 18px rgba(57, 229, 196, 0.3);
+  border: 0; border-radius: 50%; background: var(--grad); color: #04141a; box-shadow: 0 2px 8px rgba(57, 229, 196, 0.12);
 }
 .send svg { stroke: #04141a; stroke-width: 2.2; }
 .send .i-stop { display: none; }
