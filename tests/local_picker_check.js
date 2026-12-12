@@ -31,17 +31,24 @@ function check(name, ok, detail) {
 }
 
 // The API stand-in. It records the calls the page makes to a chat, so the test can see them.
-function startApi(webPort) {
+const CLAUDE_MODELS = [
+  { id: CLAUDE, label: 'Haiku 5.5', note: 'fastest' },
+  { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', note: 'balanced' },
+];
+const LOCAL_MODELS = [
+  { id: GGUF, label: 'qwen3-8b-Q4_K_M', note: 'on this PC, 4.9 GB' },
+  { id: OLLAMA, label: 'llama3.2:latest', note: 'Ollama, on this PC' },
+];
+
+// The API stand-in for one scenario: which models the server lists and whether a key is saved.
+// (The real server does this filtering in C++; this stand-in lists what the scenario says.)
+function startApi(webPort, scenario) {
   const log = { chatsMade: [], messages: [] };
   const state = {
     version: '1.0.0',
-    hasKey: false,
+    hasKey: scenario.hasKey,
     keyError: null,
-    models: [
-      { id: CLAUDE, label: 'Haiku 5.5', note: 'fastest' },
-      { id: GGUF, label: 'qwen3-8b-Q4_K_M', note: 'on this PC, 4.9 GB' },
-      { id: OLLAMA, label: 'llama3.2:latest', note: 'Ollama, on this PC' },
-    ],
+    models: scenario.models,
     bots: [{ id: LIGHTNING, name: 'Lightning', color: 'aqua', model: CLAUDE, builtin: 'lightning', instructions: '' }],
     colors: ['aqua', 'blue', 'green'],
   };
@@ -106,74 +113,80 @@ function startApi(webPort) {
   return new Promise((resolve) => server.listen(webPort, '127.0.0.1', () => resolve({ server, log })));
 }
 
-(async () => {
-  fs.mkdirSync(SHOTS, { recursive: true });
-  const port = 18765;
-  const { server, log } = await startApi(port);
+async function runScenario(name, scenario, port, run) {
+  console.log('-- ' + name);
+  const { server, log } = await startApi(port, scenario);
   const browser = await chromium.launch();
   const context = await browser.newContext({ viewport: { width: 1100, height: 760 }, deviceScaleFactor: 2 });
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  const url = 'http://127.0.0.1:' + port + '/';
   try {
-    await page.goto(url);
+    await page.goto('http://127.0.0.1:' + port + '/');
     await page.waitForFunction(() => document.querySelector('#key-status .txt').textContent !== 'Checking key');
-
-    // 1. The picker is on screen and lists the models on this PC.
-    const pickerVisible = await page.isVisible('#model-select');
-    check('header model picker is visible on the clean page', pickerVisible);
-    const options = await page.$$eval('#model-select option', (os) => os.map((o) => o.value));
-    check('picker lists the GGUF model', options.includes(GGUF), options);
-    check('picker lists the Ollama model', options.includes(OLLAMA), options);
-    check('picker still lists the Claude models', options.includes(CLAUDE), options);
-    await page.screenshot({ path: path.join(SHOTS, 'picker-1-clean.png') });
-
-    // 2. Choosing a model on this PC replaces "No API key yet" and needs no key.
-    await page.selectOption('#model-select', GGUF);
-    await page.waitForTimeout(150);
-    let status = await page.textContent('#key-status .txt');
-    check('status shows the local model', status === 'On this PC: qwen3-8b-Q4_K_M', status);
-    check('"No API key yet" is gone with a local model', !status.includes('No API key'), status);
-    const okClass = await page.getAttribute('#key-status', 'class');
-    check('status dot shows ready for a local model', okClass.includes('ok'), okClass);
-
-    // 3. The choice is remembered across a reload.
-    await page.reload();
-    await page.waitForFunction(() => document.querySelector('#key-status .txt').textContent !== 'Checking key');
-    const picked = await page.inputValue('#model-select');
-    check('choice is remembered after reload', picked === GGUF, picked);
-    status = await page.textContent('#key-status .txt');
-    check('status still shows the local model after reload', status === 'On this PC: qwen3-8b-Q4_K_M', status);
-
-    // 4. Sending with a local model works with no key: no Settings pop-up, and the message goes out.
-    await page.fill('#input', 'Is it raining?');
-    await page.click('#btn-send');
-    await page.waitForTimeout(600);
-    const settingsOpen = await page.isVisible('#settings');
-    check('sending with a local model does not open Settings', !settingsOpen);
-    check('the message reached the chat', log.messages.length === 1 && log.messages[0].body.text === 'Is it raining?', log.messages);
-    check('the new chat was made with the local model', log.chatsMade.length === 1 && log.chatsMade[0].model === GGUF, log.chatsMade);
-    await page.screenshot({ path: path.join(SHOTS, 'picker-2-chat-local.png') });
-
-    // 5. A Claude model with no key still asks for the key first.
-    await page.selectOption('#model-select', CLAUDE);
-    await page.waitForTimeout(150);
-    status = await page.textContent('#key-status .txt');
-    check('Claude with no key shows "No API key yet"', status === 'No API key yet', status);
-    await page.fill('#input', 'Hello');
-    await page.click('#btn-send');
-    await page.waitForTimeout(400);
-    check('Claude with no key opens Settings', await page.isVisible('#settings'));
-    check('no message was sent for Claude without a key', log.messages.length === 1, log.messages.length);
-
-    check('no page errors', errors.length === 0, errors);
+    await run(page, log, port);
+    check(name + ': no page errors', errors.length === 0, errors);
   } catch (err) {
-    check('the check ran to its end', false, String(err && err.message ? err.message : err));
+    check(name + ': the check ran to its end', false, String(err && err.message ? err.message : err));
   } finally {
     await browser.close();
     server.close();
   }
+}
+
+(async () => {
+  fs.mkdirSync(SHOTS, { recursive: true });
+
+  // A. Models on this PC only, no key: the default is a local model, Claude is not offered, and it sends.
+  await runScenario('A local only', { hasKey: false, models: LOCAL_MODELS }, 18765, async (page, log) => {
+    const options = await page.$$eval('#model-select option', (os) => os.map((o) => o.value));
+    check('A: picker lists the GGUF and Ollama models', options.includes(GGUF) && options.includes(OLLAMA), options);
+    check('A: picker does not list Claude without a key', !options.some((v) => v.startsWith('claude-')), options);
+    check('A: the default is the first local model', (await page.inputValue('#model-select')) === GGUF);
+    let status = await page.textContent('#key-status .txt');
+    check('A: status shows the local model', status === 'On this PC: qwen3-8b-Q4_K_M', status);
+    check('A: "No API key yet" is not shown', !status.includes('No API key'), status);
+    await page.screenshot({ path: path.join(SHOTS, 'picker-1-clean.png') });
+
+    await page.fill('#input', 'Is it raining?');
+    await page.click('#btn-send');
+    await page.waitForTimeout(600);
+    check('A: sending does not open Settings', !(await page.isVisible('#settings')));
+    check('A: the message reached the chat', log.messages.length === 1 && log.messages[0].body.text === 'Is it raining?', log.messages);
+    check('A: the new chat uses the local model', log.chatsMade.length === 1 && log.chatsMade[0].model === GGUF, log.chatsMade);
+    await page.screenshot({ path: path.join(SHOTS, 'picker-2-chat-local.png') });
+
+    await page.reload();
+    await page.waitForFunction(() => document.querySelector('#key-status .txt').textContent !== 'Checking key');
+    check('A: the choice is kept after reload', (await page.inputValue('#model-select')) === GGUF);
+  });
+
+  // B. No model on this PC and no key: the picker says so, and sending explains how to add one.
+  await runScenario('B no models', { hasKey: false, models: [] }, 18766, async (page, log) => {
+    const options = await page.$$eval('#model-select option', (os) => os.map((o) => o.textContent));
+    check('B: picker says no model is on this PC', options.length === 1 && options[0].includes('No model on this PC yet'), options);
+    const status = await page.textContent('#key-status .txt');
+    check('B: status says no model yet', status === 'No model on this PC yet', status);
+    await page.fill('#input', 'Hi');
+    await page.click('#btn-send');
+    await page.waitForTimeout(400);
+    const text = await page.evaluate(() => document.body.innerText);
+    check('B: sending shows how to add a model', text.includes('Drop a .gguf file'), text.slice(0, 200));
+    check('B: nothing was sent', log.messages.length === 0, log.messages);
+    await page.screenshot({ path: path.join(SHOTS, 'picker-3-no-model.png') });
+  });
+
+  // C. A saved key: Claude is listed too, but the default is still the local model.
+  await runScenario('C key saved', { hasKey: true, models: [...LOCAL_MODELS, ...CLAUDE_MODELS] }, 18767, async (page) => {
+    const options = await page.$$eval('#model-select option', (os) => os.map((o) => o.value));
+    check('C: Claude is listed once a key is saved', options.includes(CLAUDE), options);
+    check('C: the default is still the local model', (await page.inputValue('#model-select')) === GGUF);
+    await page.selectOption('#model-select', CLAUDE);
+    await page.waitForTimeout(150);
+    const status = await page.textContent('#key-status .txt');
+    check('C: picking Claude shows the saved key', status === 'Key saved on this PC', status);
+  });
+
   const failed = results.filter((r) => !r.ok).length;
   if (failed) {
     console.log(failed + ' of ' + results.length + ' checks FAILED');

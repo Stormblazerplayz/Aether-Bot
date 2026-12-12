@@ -261,20 +261,23 @@ Json App::state() {
     } catch (const std::exception&) {
         key_error = "The saved key could not be read on this PC. Save it again.";
     }
+    // Models on this PC come first. Claude's models are listed only once a key is saved.
     Json models = Json::array();
-    for (const config::Model& m : config::kModels) {
-        Json model = Json::object();
-        model.set("id", m.id);
-        model.set("label", m.label);
-        model.set("note", m.note);
-        models.push(std::move(model));
-    }
     for (const LocalModel& m : local_models()) {
         Json model = Json::object();
         model.set("id", m.id);
         model.set("label", m.label);
         model.set("note", m.note);
         models.push(std::move(model));
+    }
+    if (has_key) {
+        for (const config::Model& m : config::kModels) {
+            Json model = Json::object();
+            model.set("id", m.id);
+            model.set("label", m.label);
+            model.set("note", m.note);
+            models.push(std::move(model));
+        }
     }
     Json bots = Json::array();
     const Json roster = store_.bots();
