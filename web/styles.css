@@ -170,24 +170,15 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .pulse-dot { position: relative; display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; }
 .pulse-dot svg { width: 56px; height: 56px; stroke: none; fill: none; overflow: visible; }
 .pulse-base { fill: #0b1d33; stroke: rgba(143, 194, 255, 0.45); stroke-width: 1.2; }
-.wave path { fill: url(#pulse-fill); }
-.wave-back path { fill-opacity: 0.55; }
-.wave-front path { fill-opacity: 0.9; }
-.wave { animation: ocean-drift 7s linear infinite; }
-.wave-front { animation-duration: 10s; animation-direction: reverse; }
 .pulse-shine { fill: rgba(255, 255, 255, 0.55); }
 .pulse-dot::after {
   content: ""; position: absolute; inset: -5px; border-radius: 50%; pointer-events: none;
   border: 1px solid rgba(77, 141, 255, 0.2); opacity: 0.4; animation: ring 4.5s ease-out infinite;
 }
-@keyframes ocean-drift { from { transform: translateX(0); } to { transform: translateX(-48px); } }
 @keyframes ring { 0% { transform: scale(0.92); opacity: 0.6; } 100% { transform: scale(1.22); opacity: 0; } }
-body.thinking .wave { animation-duration: 2.6s; }
-body.thinking .wave-front { animation-duration: 3.4s; }
-body.thinking .pulse-dot { box-shadow: 0 0 8px rgba(77, 141, 255, 0.2); }
 body.thinking .pulse-dot::after { animation-duration: 1.6s; }
 @media (prefers-reduced-motion: reduce) {
-  .wave, .pulse-dot::after { animation: none; }
+  .pulse-dot::after { animation: none; }
 }
 .head-bot { padding: 0; border: 0; background: transparent; border-radius: 50%; flex-shrink: 0; display: grid; }
 .head-bot .avatar { width: 32px; height: 32px; }
@@ -422,12 +413,12 @@ textarea#input::placeholder { color: var(--muted); }
 
 /* Vibe to music: after Aether sits idle, the dot swells with the sound this PC plays (--vibe, 0 to 1). */
 .pulse-dot { transform: scale(calc(1 + var(--vibe, 0) * 0.14)); transition: transform 60ms linear, box-shadow 90ms linear; }
-body.vibing .pulse-dot { box-shadow: 0 0 calc(4px + var(--vibe, 0) * 20px) rgba(77, 141, 255, calc(0.15 + var(--vibe, 0) * 0.5)); }
-body.vibing .wave { animation-duration: 3.2s; }
-body.vibing .wave-front { animation-duration: 4.4s; }
 body.vibing .pulse-dot::after { animation-duration: 2.2s; }
 .vibe-idle { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 .vibe-idle select { min-width: 140px; }
 @media (prefers-reduced-motion: reduce) {
   body.vibing .pulse-dot { transform: none; }
 }
+
+/* The orb's ripples (web/orb.js) draw outside the water, one ring each time a streamed word arrives. */
+.orb-ripple { fill: none; stroke-width: 1.1; pointer-events: none; }

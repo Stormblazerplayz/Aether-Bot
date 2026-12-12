@@ -46,8 +46,11 @@
             </defs>
             <circle class="pulse-base" cx="24" cy="24" r="16"/>
             <g clip-path="url(#pulse-clip)">
-              <g class="wave wave-back"><path d="M-36 26 Q-24 32 -12 26 Q0 29 12 26 Q24 23 36 26 Q48 29 60 26 Q72 23 84 26 V50 H-36 Z"/></g>
-              <g class="wave wave-front"><path d="M-36 24 Q-24 30 -12 24 Q0 27 12 24 Q24 21 36 24 Q48 27 60 24 Q72 21 84 24 V50 H-36 Z"/></g>
+              <g id="orb-waves">
+                <path id="orb-back" d="M-36 26 V50 H-36 Z"/>
+                <path id="orb-mid" d="M-36 24 V50 H-36 Z"/>
+                <path id="orb-front" d="M-36 23 V50 H-36 Z"/>
+              </g>
             </g>
             <circle class="pulse-shine" cx="18" cy="15" r="3"/>
           </svg>
@@ -225,6 +228,7 @@
 <div id="toast" class="toast" role="status" hidden></div>
 
 <script src="/static/lib.js"></script>
+<script src="/static/orb.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

@@ -569,11 +569,13 @@
       turn.assistantId = event.assistantId;
     } else if (event.t === 'delta') {
       turn.text += event.text;
+      if (window.AetherOrb) window.AetherOrb.pulse();
       scheduleRender(turn);
     } else if (event.t === 'done' || event.t === 'stopped') {
       turn.done = true;
     } else if (event.t === 'error') {
       turn.done = true;
+      if (window.AetherOrb) window.AetherOrb.flash('error');
       showTurnError(turn, event.kind, event.message);
     }
   }
@@ -701,6 +703,7 @@
   }
 
   async function stopReply() {
+    if (window.AetherOrb) window.AetherOrb.stop();
     if (!state.chat) return;
     try {
       await api('/api/chats/' + state.chat.id + '/stop', 'POST', {});
@@ -1394,6 +1397,7 @@
   }
 
   function setVibeLevel(level) {
+    if (window.AetherOrb) window.AetherOrb.setLevel(level);
     document.documentElement.style.setProperty('--vibe', String(Math.min(1, Math.max(0, level))));
   }
 
