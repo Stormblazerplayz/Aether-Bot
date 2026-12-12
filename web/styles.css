@@ -57,7 +57,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 }
 
 /* layout */
-.app { position: relative; z-index: 1; display: grid; grid-template-columns: 264px 1fr; gap: 12px; height: 100vh; padding: 12px; }
+.app { position: relative; z-index: 1; display: grid; grid-template-columns: 232px 1fr; gap: 12px; height: 100vh; padding: 12px; }
 .app.side-closed { grid-template-columns: 1fr; }
 .app.side-closed .sidebar { display: none; }
 .sidebar { display: flex; flex-direction: column; gap: 10px; padding: 14px; min-height: 0; }
