@@ -14,11 +14,14 @@
     error: { amp: 14, tilt: 12, speed: 6.5, bob: 3.5, glow: 0.55, color: [240, 90, 90] },
     stop: { amp: 0.8, tilt: 0.2, speed: 0.3, bob: 0.2, glow: 0.05, color: [120, 140, 165] },
   };
-  // Three layers: the back one is slowest, the front one runs backwards.
+  // Three ribbons of water float around the middle of the orb (centre line y = 24). The back one is thickest and
+  // slowest; the front one is thinnest and runs backwards.
+  const CENTRE = 24;
+  const RIBBON_RISE = 0.45;
   const LAYERS = [
-    { id: 'orb-back', base: 27, amp: 1.0, speed: 0.7, k: 0.22, opacity: 0.55 },
-    { id: 'orb-mid', base: 25, amp: 1.0, speed: 1.0, k: 0.27, opacity: 0.75 },
-    { id: 'orb-front', base: 23, amp: 0.8, speed: -1.3, k: 0.34, opacity: 0.92 },
+    { id: 'orb-back', thick: 16, amp: 1.0, speed: 0.7, k: 0.22, opacity: 0.55 },
+    { id: 'orb-mid', thick: 12, amp: 1.0, speed: 1.0, k: 0.27, opacity: 0.75 },
+    { id: 'orb-front', thick: 8, amp: 0.8, speed: -1.3, k: 0.34, opacity: 0.92 },
   ];
   const RIPPLE_MS = 900;
   const SPLASH_MS = 650;
@@ -70,18 +73,22 @@
     return { root, paths, ripple, splash, shine: document.querySelector('.pulse-shine'), dot: document.querySelector('.pulse-dot') };
   }
 
-  // The water line: waves across the orb plus a tilt that sways from side to side.
+  // One ribbon: its top edge and bottom edge are both waves, so the water floats between them, centred on CENTRE.
   function wavePath(index, layer, sway) {
     const ph = phase[index];
-    const amp = cur.amp * layer.amp;
+    // The ribbon rocks up and down a fraction of the wave height, so it stays a floating band, not a full fill.
+    const amp = cur.amp * layer.amp * RIBBON_RISE;
     const tilt = cur.tilt * layer.amp * sway;
-    const parts = [];
+    const half = layer.thick / 2;
+    const surf = (x, p) => amp * (Math.sin(layer.k * x + p) + 0.6 * Math.sin(layer.k * 1.9 * x - p * 1.4)) / 1.6;
+    const top = [];
+    const bottom = [];
     for (let x = -36; x <= 84; x += 3) {
-      const wave = amp * (Math.sin(layer.k * x + ph) + 0.6 * Math.sin(layer.k * 1.9 * x - ph * 1.4)) / 1.6;
-      const y = layer.base + wave + tilt * ((x - 24) / 24);
-      parts.push((x === -36 ? 'M' : 'L') + x + ' ' + y.toFixed(2));
+      const off = tilt * ((x - 24) / 24);
+      top.push((x === -36 ? 'M' : 'L') + x + ' ' + (CENTRE - half + surf(x, ph) + off).toFixed(2));
+      bottom.unshift('L' + x + ' ' + (CENTRE + half + surf(x, ph + 1.3) + off).toFixed(2));
     }
-    return parts.join(' ') + ' V50 H-36 Z';
+    return top.join(' ') + ' ' + bottom.join(' ') + ' Z';
   }
 
   function chooseMode(now, busy, vibing) {
