@@ -450,8 +450,20 @@ float dot_q4_k_avx(const uint8_t* row, const QVec& x) {
     for (size_t i = 0; i < x.k.size(); i++) {
         const uint8_t* b = row + 144 * i;
         const BlockQ8K& y = x.k[i];
-        uint8_t sc[8], mn[8];
-        for (int j = 0; j < 8; j++) scale_min_k4(j, b + 4, sc[j], mn[j]);
+        // The eight 6-bit scales and mins, unpacked without branches (j < 4 and j >= 4 both done here).
+        const uint8_t* s = b + 4;
+        uint8_t sc[8] = {static_cast<uint8_t>(s[0] & 63), static_cast<uint8_t>(s[1] & 63),
+                         static_cast<uint8_t>(s[2] & 63), static_cast<uint8_t>(s[3] & 63),
+                         static_cast<uint8_t>((s[8] & 0xF) | ((s[0] >> 6) << 4)),
+                         static_cast<uint8_t>((s[9] & 0xF) | ((s[1] >> 6) << 4)),
+                         static_cast<uint8_t>((s[10] & 0xF) | ((s[2] >> 6) << 4)),
+                         static_cast<uint8_t>((s[11] & 0xF) | ((s[3] >> 6) << 4))};
+        uint8_t mn[8] = {static_cast<uint8_t>(s[4] & 63), static_cast<uint8_t>(s[5] & 63),
+                         static_cast<uint8_t>(s[6] & 63), static_cast<uint8_t>(s[7] & 63),
+                         static_cast<uint8_t>((s[8] >> 4) | ((s[4] >> 6) << 4)),
+                         static_cast<uint8_t>((s[9] >> 4) | ((s[5] >> 6) << 4)),
+                         static_cast<uint8_t>((s[10] >> 4) | ((s[6] >> 6) << 4)),
+                         static_cast<uint8_t>((s[11] >> 4) | ((s[7] >> 6) << 4))};
         const uint8_t* q = b + 16;
         __m256i sumi = _mm256_setzero_si256();
         for (int j = 0; j < 4; j++) {
