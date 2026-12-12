@@ -39,7 +39,33 @@ inline constexpr size_t kMaxTextChars = 60000;
 inline constexpr size_t kMaxJsonBytes = 12 * 1024 * 1024;
 inline constexpr size_t kMaxHistoryChars = 400000;
 
+// A model on this PC has an id "local:gguf:<file name>" (a file in the models folder) or
+// "local:ollama:<model name>" (a model Ollama has). Only plain ASCII names are allowed, with no
+// "..", so an id can never name a path outside the models folder.
+inline bool is_local_model_id(std::string_view id) {
+    std::string_view rest;
+    constexpr std::string_view kGguf = "local:gguf:";
+    constexpr std::string_view kOllama = "local:ollama:";
+    if (id.substr(0, kGguf.size()) == kGguf) {
+        rest = id.substr(kGguf.size());
+    } else if (id.substr(0, kOllama.size()) == kOllama) {
+        rest = id.substr(kOllama.size());
+    } else {
+        return false;
+    }
+    if (rest.empty() || rest.size() > 200 || rest.front() == '/' || rest.find("..") != std::string_view::npos) {
+        return false;
+    }
+    for (char c : rest) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' ||
+                        c == '_' || c == '-' || c == ':' || c == '/' || c == ' ' || c == '(' || c == ')';
+        if (!ok) return false;
+    }
+    return true;
+}
+
 inline bool is_model(std::string_view id) {
+    if (is_local_model_id(id)) return true;
     for (const Model& m : kModels) {
         if (id == m.id) return true;
     }

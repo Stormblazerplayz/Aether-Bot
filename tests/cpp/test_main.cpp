@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "config.h"
+#include "connectors.h"
 #include "json.h"
 #include "messages.h"
 #include "store.h"
@@ -385,12 +386,52 @@ static void test_store_and_vault() {
     fs::remove_all(bots_dir, ec);
 }
 
+static void test_connectors(const fs::path& dir) {
+    fs::create_directories(dir);
+    {
+        Connectors c(dir);
+        CHECK(c.list().at("connectors").size() == 0);
+        Json item = c.add("  Notes  ", "npx", "-y notes-server");
+        CHECK(item.get_str("name") == "Notes");
+        CHECK(item.get_str("command") == "npx");
+        CHECK(item.get_str("args") == "-y notes-server");
+        CHECK(item.get_str("id").size() == 32);
+        CHECK(item.at("enabled").boolean(true) == false);
+        bool blocked = false;
+        try { c.add("", "npx", ""); } catch (const std::invalid_argument&) { blocked = true; }
+        CHECK(blocked);
+        blocked = false;
+        try { c.add("x", "bad\ncommand", ""); } catch (const std::invalid_argument&) { blocked = true; }
+        CHECK(blocked);
+    }
+    {
+        // Saved to disk: a new object sees the same list.
+        Connectors c(dir);
+        CHECK(c.list().at("connectors").size() == 1);
+        std::string id = c.list().at("connectors").items()[0].get_str("id");
+        c.remove(id);
+        bool missing = false;
+        try { c.remove(id); } catch (const std::invalid_argument&) { missing = true; }
+        CHECK(missing);
+    }
+    {
+        Connectors c(dir);
+        CHECK(c.list().at("connectors").size() == 0);
+    }
+}
+
 int main() {
     test_json();
     test_util();
     test_messages();
     test_upstream_helpers();
     test_store_and_vault();
+    {
+        fs::path dir = fs::temp_directory_path() / ("aether-conn-" + new_id());
+        test_connectors(dir);
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+    }
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

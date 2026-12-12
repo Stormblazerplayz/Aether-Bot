@@ -167,15 +167,49 @@
 
   function fillModels() {
     const models = state.models.map((m) => [m.id, m.label + (m.note ? ' · ' + m.note : '')]);
+    if (!models.length) models.push(['', 'No model on this PC yet']);
     fillSelect($('#model-select'), models);
     fillSelect($('#bot-model'), models);
   }
 
+  function usesThisPc(model) {
+    return typeof model === 'string' && model.indexOf('local:') === 0;
+  }
+
+  // The models on this PC, in the order the server lists them.
+  function localModels() {
+    return state.models.filter((m) => usesThisPc(m.id));
+  }
+
+  // The model the next message will use: this chat's, else the one picked on the clean page, else
+  // the bot's. Without a saved Claude key, a bot that points at Claude falls back to a model on this PC.
+  function activeModel() {
+    if (state.chat) return state.chat.model || '';
+    if (state.draftModel) return state.draftModel;
+    const bot = currentBot();
+    const own = bot && bot.model ? bot.model : '';
+    if (!state.hasKey && !usesThisPc(own) && localModels().length) return localModels()[0].id;
+    return own;
+  }
+
+  // What to tell someone who has no model to chat with yet.
+  const NO_MODEL_HELP = 'No model on this PC yet. Drop a .gguf file into %LOCALAPPDATA%\\Aether\\models, ' +
+    'or install Ollama and pull a model, then reopen this page.';
+
+  // Claude needs the saved key; a model on this PC does not.
+  function canChat() {
+    return state.hasKey || usesThisPc(activeModel());
+  }
+
   function updateKeyStatus() {
     const box = $('#key-status');
-    box.classList.toggle('ok', state.hasKey);
+    const model = activeModel();
+    const local = usesThisPc(model);
+    box.classList.toggle('ok', local || state.hasKey);
     let text = 'No API key yet';
-    if (state.keyError) text = 'Key needs saving again';
+    if (local) text = 'On this PC: ' + modelLabel(model);
+    else if (!state.hasKey && !localModels().length) text = 'No model on this PC yet';
+    else if (state.keyError) text = 'Key needs saving again';
     else if (state.hasKey) text = 'Key saved on this PC';
     box.querySelector('.txt').textContent = text;
     box.title = text;
@@ -315,7 +349,7 @@
     if (bot.builtin === 'lightning') title = 'What should we build?';
     if (bot.builtin === 'claude') title = 'What can I help with?';
     $('#hero-title').textContent = title;
-    $('#hero-sub').textContent = 'Chat with ' + bot.name + ' using your own Claude API key.';
+    $('#hero-sub').textContent = 'Chat with ' + bot.name + ' on this PC.';
     renderSuggestions(bot);
     renderBots();
     renderChats();
@@ -475,7 +509,6 @@
       const chat = await api('/api/chats/' + id);
       state.chat = chat;
       state.chatId = id;
-      state.draftModel = '';
       state.botId = chatBotId(chat);
       clearPending();
       setChrome();
@@ -492,7 +525,6 @@
     state.chat = null;
     state.chatId = null;
     state.botId = botId;
-    state.draftModel = '';
     clearPending();
     setChrome();
     renderThread(false);
@@ -526,12 +558,13 @@
   async function createChat() {
     const bot = currentBot();
     const body = { botId: bot.id };
-    if (state.draftModel) body.model = state.draftModel;
+    const model = activeModel();
+    // A model picked here, or a model on this PC, is sent with the new chat; a bot's own Claude model is not.
+    if (state.draftModel || usesThisPc(model)) body.model = model;
     const chat = await api('/api/chats', 'POST', body);
     state.chat = chat;
     state.chatId = chat.id;
     state.botId = bot.id;
-    state.draftModel = '';
     await loadChats();
     setChrome();
   }
@@ -646,6 +679,12 @@
     button.setAttribute('aria-label', busy ? 'Stop' : 'Send message');
     button.title = busy ? 'Stop' : 'Send';
     $('#btn-attach').disabled = busy;
+    document.body.classList.toggle('thinking', busy);
+    const pulse = $('#pulse');
+    if (pulse) {
+      pulse.setAttribute('aria-label', busy ? 'Aether is working' : 'Aether is ready');
+      pulse.title = busy ? 'Aether is working' : 'Aether is ready';
+    }
     renderBots();
   }
 
@@ -712,8 +751,9 @@
     }
     const attachments = state.pending.filter((p) => p.id);
     if (!text && !attachments.length) return;
-    if (!state.hasKey) {
-      openSettings('Add your API key to start chatting.');
+    if (!canChat()) {
+      if (!localModels().length) toast(NO_MODEL_HELP);
+      else openSettings('Add your API key to start chatting.');
       return;
     }
     const snapshot = state.pending.slice();
@@ -744,8 +784,9 @@
     if (state.busy || !state.chat) return;
     const messages = state.chat.messages;
     if (!messages.length || messages[messages.length - 1].role !== 'assistant') return;
-    if (!state.hasKey) {
-      openSettings('Add your API key to start chatting.');
+    if (!canChat()) {
+      if (!localModels().length) toast(NO_MODEL_HELP);
+      else openSettings('Add your API key to start chatting.');
       return;
     }
     messages.pop();
@@ -824,8 +865,60 @@
   }
 
   // ---- settings and the key
+  function renderConnectors(list) {
+    const ul = $('#connector-list');
+    ul.textContent = '';
+    if (!list.length) {
+      const empty = document.createElement('li');
+      empty.className = 'muted small';
+      empty.textContent = 'No servers added yet.';
+      ul.appendChild(empty);
+      return;
+    }
+    for (const c of list) {
+      const li = document.createElement('li');
+      li.className = 'connector';
+      const text = document.createElement('div');
+      text.className = 'connector-text';
+      const name = document.createElement('strong');
+      name.textContent = c.name;
+      const cmd = document.createElement('span');
+      cmd.className = 'muted small';
+      cmd.textContent = [c.command, c.args].filter(Boolean).join(' ');
+      text.append(name, cmd);
+      const off = document.createElement('span');
+      off.className = 'muted small';
+      off.textContent = 'Off';
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'btn ghost danger small-btn';
+      remove.textContent = 'Remove';
+      remove.addEventListener('click', async () => {
+        try {
+          const data = await api('/api/connectors/remove', 'POST', { id: c.id });
+          renderConnectors(data.connectors);
+          setNote('#conn-msg', 'Removed ' + c.name + '.');
+        } catch (err) {
+          setNote('#conn-msg', err.message, 'err');
+        }
+      });
+      li.append(text, off, remove);
+      ul.appendChild(li);
+    }
+  }
+
+  async function loadConnectors() {
+    try {
+      const data = await api('/api/connectors');
+      renderConnectors(data.connectors);
+    } catch (err) {
+      setNote('#conn-msg', err.message, 'err');
+    }
+  }
+
   function openSettings(message) {
     $('#settings').hidden = false;
+    loadConnectors();
     $('#key-input').value = '';
     if (message) {
       setNote('#key-msg', message, 'err');
@@ -1096,16 +1189,42 @@
   }
 
   // ---- start-up
-  // The header picker is for this chat. A bot's own model is set in its editor.
+  // The header picker is for this chat. On the clean page it sets the model for new chats, and that
+  // choice is kept on this PC between launches. A bot's own model is set in its editor.
+  const DRAFT_KEY = 'aether.draftModel';
+
+  function saveDraftModel(value) {
+    try {
+      localStorage.setItem(DRAFT_KEY, value);
+    } catch (err) {
+      // Storage can be off; the choice then lasts for this launch only.
+    }
+  }
+
+  function restoreDraftModel() {
+    let saved = '';
+    try {
+      saved = localStorage.getItem(DRAFT_KEY) || '';
+    } catch (err) {
+      saved = '';
+    }
+    const kept = state.models.some((m) => m.id === saved);
+    // Nothing saved yet: the first model on this PC is the default, never a Claude model.
+    state.draftModel = kept ? saved : (localModels()[0] || { id: '' }).id;
+  }
+
   async function setModel(value) {
     if (!state.chat) {
       state.draftModel = value;
-      toast('This new chat will use ' + modelLabel(value) + '.');
+      saveDraftModel(value);
+      updateKeyStatus();
+      toast('New chats will use ' + modelLabel(value) + '.');
       return;
     }
     try {
       const updated = await api('/api/chats/' + state.chat.id + '/update', 'POST', { model: value });
       if (state.chat && state.chat.id === updated.id) state.chat.model = updated.model;
+      updateKeyStatus();
       toast('This chat now uses ' + modelLabel(value) + '.');
     } catch (err) {
       toast(err.message);
@@ -1120,6 +1239,24 @@
     $('#search').addEventListener('input', renderChats);
     $('#btn-sidebar').addEventListener('click', toggleSidebar);
     $('#btn-settings').addEventListener('click', () => openSettings());
+    $('#connector-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      setNote('#conn-msg', '');
+      try {
+        await api('/api/connectors', 'POST', {
+          name: $('#conn-name').value,
+          command: $('#conn-command').value,
+          args: $('#conn-args').value,
+        });
+        $('#conn-name').value = '';
+        $('#conn-command').value = '';
+        $('#conn-args').value = '';
+        await loadConnectors();
+        setNote('#conn-msg', 'Added. It is off until you switch it on.');
+      } catch (err) {
+        setNote('#conn-msg', err.message, 'err');
+      }
+    });
     $('#chat-title').addEventListener('dblclick', renameTitle);
     $('#model-select').addEventListener('change', (event) => setModel(event.target.value));
 
@@ -1231,6 +1368,7 @@
       state.colors = info.colors;
       state.bots = info.bots;
       $('#about').textContent = 'Aether ' + info.version;
+      restoreDraftModel();
       fillModels();
       renderSwatches();
       updateKeyStatus();
