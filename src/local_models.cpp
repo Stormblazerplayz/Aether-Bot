@@ -1,5 +1,7 @@
 #include "local_models.h"
 
+#include "gguf_types.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
@@ -50,6 +52,12 @@ std::vector<LocalModel> scan_gguf_models(const std::filesystem::path& dir, const
         m.folder = dir.u8string();
         m.label = name.substr(0, name.size() - 5);  // drop ".gguf"
         m.note = (id_prefix.empty() ? std::string() : id_prefix + ", ") + "on this PC, " + gb_text(size);
+        // A file Tide cannot read is listed, greyed out, so the person can see why it is not chosen.
+        if (auto bad = unreadable_tensor_type(dir / std::filesystem::u8path(name))) {
+            m.readable = false;
+            m.unreadable_type = *bad;
+            m.note += " · not supported yet";
+        }
         out.push_back(std::move(m));
     }
     return out;

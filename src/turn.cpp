@@ -58,12 +58,6 @@ struct Claim {
 
 }  // namespace
 
-// The hidden message an introduction sends: the bot greets the person first. It is saved in the chat marked "hidden"
-// so the page does not show it, and it stays in the history so the reply that follows it has the message it answers.
-const char kIntroRequest[] =
-    "Say a short, friendly hello. Say that you are Aether and that you can help with questions, writing, planning "
-    "and code. Then offer to help. Do not ask me a question, do not guess my name and do not invent a project.";
-
 Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::optional<std::string>()>& get_key,
                 const std::string& lightning, const std::string& chat_id, const Json& body) {
     const Json* text_value = body.find("text");
@@ -71,7 +65,6 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
     std::string text = text_value ? trim(text_value->str()) : "";
     if (utf8_count(text) > config::kMaxTextChars) throw TurnError{413, "That message is too long.", "too_large"};
     bool regenerate = body.at("regenerate").truthy();
-    const bool intro = body.at("intro").truthy();
 
     const Json& raw = body.at("attachments");
     std::string limit = "Attach up to " + std::to_string(config::kMaxImagesPerMessage) + " images.";
@@ -92,10 +85,7 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
             attachments.push(std::move(att));
         }
     }
-    if (intro && (regenerate || !text.empty() || attachments.size() > 0)) {
-        throw TurnError{400, "An introduction takes no message of its own.", "bad_request"};
-    }
-    if (!regenerate && !intro && text.empty() && attachments.size() == 0) {
+    if (!regenerate && text.empty() && attachments.size() == 0) {
         throw TurnError{400, "Type a message or attach an image.", "bad_request"};
     }
 
@@ -134,19 +124,6 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
             if (messages.empty() || messages.back().get_str("role") != "user") {
                 throw TurnError{400, "There is no message to answer again.", "bad_request"};
             }
-            return;
-        }
-        if (intro) {
-            // Only a chat that has never been spoken in gets a hello, and it is not the title's first words.
-            if (!messages.empty()) throw TurnError{409, "This chat already has messages.", "has_messages"};
-            Json hello = Json::object();
-            hello.set("id", new_id());
-            hello.set("role", "user");
-            hello.set("text", std::string(kIntroRequest));
-            hello.set("attachments", Json::array());
-            hello.set("ts", now_iso());
-            hello.set("hidden", Json(true));
-            messages.push_back(std::move(hello));
             return;
         }
         Json message = Json::object();

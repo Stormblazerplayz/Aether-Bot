@@ -83,19 +83,19 @@ function startApi(port, scenario) {
         log.chatsMade.push(chat.id);
         return json(200, chat);
       }
-      const m = url.pathname.match(/^\/api\/chats\/([^/]+)(\/messages)?$/);
+      const m = url.pathname.match(/^\/api\/chats\/([^/]+)(\/messages|\/hello)?$/);
       if (m && chats.has(m[1])) {
         const chat = chats.get(m[1]);
-        if (m[2] && req.method === 'POST') {
+        if (m[2] === '/hello' && req.method === 'POST') {
+          if (chat.messages.length) return json(409, { error: 'This chat already has messages.', code: 'has_messages' });
+          log.intros.push(chat.id);
+          chat.messages.push({ id: 'h' + chat.id, role: 'user', text: 'Say hello.', attachments: [], hidden: true });
+          chat.messages.push({ id: 'a' + chat.id, role: 'assistant', text: GREETING });
+          return json(200, chat);
+        }
+        if (m[2] === '/messages' && req.method === 'POST') {
           const data = JSON.parse(body || '{}');
           res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8' });
-          if (data.intro) {
-            if (chat.messages.length) return json(409, { error: 'This chat already has messages.', code: 'has_messages' });
-            log.intros.push(chat.id);
-            chat.messages.push({ id: 'h' + chat.id, role: 'user', text: 'Say a short, friendly hello.', attachments: [], hidden: true });
-            chat.messages.push({ id: 'a' + chat.id, role: 'assistant', text: GREETING });
-            return res.end(['{"t":"start","assistantId":"a"}', JSON.stringify({ t: 'delta', text: GREETING }), '{"t":"done"}'].join('\n') + '\n');
-          }
           log.messages.push({ chat: chat.id, body: data });
           chat.messages.push({ id: 'u' + chat.messages.length, role: 'user', text: data.text || '', attachments: [] });
           chat.messages.push({ id: 'r' + chat.messages.length, role: 'assistant', text: 'Noted.' });
@@ -110,11 +110,11 @@ function startApi(port, scenario) {
 }
 
 // Runs one scenario in a fresh browser profile. withWelcomeSeen: whether the welcome is pre-marked as seen.
-async function scenario(name, port, models, seen, run) {
+async function scenario(name, port, models, seen, run, width = 1100) {
   console.log('-- ' + name);
   const { server, log, chats } = await startApi(port, { models });
   const browser = await chromium.launch();
-  const context = await browser.newContext({ viewport: { width: 1100, height: 760 }, deviceScaleFactor: 2 });
+  const context = await browser.newContext({ viewport: { width, height: 760 }, deviceScaleFactor: 2 });
   if (seen !== null) {
     await context.addInitScript((v) => localStorage.setItem('aether.welcome.hidden', v), seen);
   }
@@ -269,6 +269,29 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
     check('4: New chat still makes nothing', log.chatsMade.length === 0, log.chatsMade);
     check('4: no hello is sent', log.intros.length === 0, log.intros);
   });
+
+  // 6. A model Tide cannot read is listed but greyed out and not the default; the title bar stays clear of the dot.
+  const UNREADABLE = 'local:gguf:Inkling-2-Mini-Q2_K_XL.gguf';
+  await scenario('6 unreadable and narrow', 18795, [
+    { id: GGUF, label: 'a-very-long-local-model-name-for-the-title-bar-check-Q4_K_M', note: 'on this PC, 4.9 GB', supported: true },
+    { id: UNREADABLE, label: 'Inkling-2-Mini-Q2_K_XL', note: 'on this PC, 1.2 GB · not supported yet', supported: false },
+  ], '1', async (page, log) => {
+    await page.waitForFunction(() => document.querySelector('#model-select option') !== null);
+    const state = await page.$$eval('#model-select option', (os) => os.map((o) => [o.value, o.disabled]));
+    const greyed = state.find((x) => x[0] === UNREADABLE);
+    check('6: the unreadable model is listed', !!greyed, state);
+    check('6: the unreadable model cannot be chosen', !!greyed && greyed[1] === true, state);
+    check('6: the default is the readable model', (await page.inputValue('#model-select')) === GGUF);
+    const boxes = await page.evaluate(() => {
+      const r = (sel) => { const e = document.querySelector(sel); if (!e) return null; const b = e.getBoundingClientRect(); return { l: b.left, r: b.right, t: b.top, b: b.bottom }; };
+      return { dot: r('#pulse'), title: r('#chat-title'), pick: r('.top-controls .pick-wrap'), header: r('.topbar') };
+    });
+    const overlaps = (a, b) => a && b && a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
+    check('6: the blue dot does not cover the title', !overlaps(boxes.dot, boxes.title), boxes);
+    check('6: the blue dot does not cover the model list', !overlaps(boxes.dot, boxes.pick), boxes);
+    check('6: the model list stays inside the window', !!boxes.pick && !!boxes.header && boxes.pick.r <= boxes.header.r + 0.5, boxes);
+    await page.screenshot({ path: path.join(SHOTS, 'titlebar-narrow.png') });
+  }, 820);
 
   const failed = results.filter((r) => !r.ok).length;
   if (failed) {

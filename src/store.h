@@ -41,6 +41,9 @@ public:
     Json get_chat(const std::string& id) const;  // throws NotFound
     // Loads the chat fresh, lets change(chat) edit it, and saves it. Throws NotFound.
     Json mutate_chat(const std::string& id, const std::function<void(Json&)>& change);
+    // Saves the fixed hello of a new chat: a hidden user line (hidden_text) and the bot's hello (hello_text).
+    // Returns false, and saves nothing, when the chat already has messages. Throws NotFound.
+    bool say_hello(const std::string& id, const std::string& hidden_text, const std::string& hello_text);
     Json list_chats() const;  // newest first
     void delete_chat(const std::string& id);
 

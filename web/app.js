@@ -170,6 +170,8 @@
     if (!models.length) models.push(['', 'No model on this PC yet']);
     fillSelect($('#model-select'), models);
     fillSelect($('#bot-model'), models);
+    markUnsupported($('#model-select'));
+    markUnsupported($('#bot-model'));
   }
 
   function usesThisPc(model) {
@@ -178,7 +180,15 @@
 
   // The models on this PC, in the order the server lists them.
   function localModels() {
-    return state.models.filter((m) => usesThisPc(m.id));
+    return state.models.filter((m) => usesThisPc(m.id) && m.supported !== false);
+  }
+
+  // A model Tide cannot read yet stays in the list, greyed out with its note, and cannot be chosen.
+  function markUnsupported(select) {
+    for (const option of select.options) {
+      const model = state.models.find((m) => m.id === option.value);
+      option.disabled = !!model && model.supported === false;
+    }
   }
 
   // The model the next message will use: this chat's, else the one picked on the clean page, else
@@ -481,7 +491,7 @@
     const thread = $('#thread');
     const wasNear = thread.hidden || nearBottom();
     const top = thread.scrollTop;
-    // A hidden message (the introduction's request) is kept in the chat for the model, never shown.
+    // A hidden message (the hello's request) is kept in the chat for the model, never shown.
     const messages = state.chat ? state.chat.messages.filter((m) => !m.hidden) : [];
     const empty = messages.length === 0;
     $('#empty').hidden = !empty;
@@ -573,8 +583,13 @@
       toast(err.message);
       return;
     }
-    const turn = startTurnUI(false);
-    await runTurn(turn, { body: { intro: true }, restore: null });
+    // The hello is fixed text saved by Aether itself, so it needs no model and cannot come out differently.
+    try {
+      await api('/api/chats/' + state.chat.id + '/hello', 'POST', {});
+    } catch (err) {
+      toast(err.message);
+    }
+    await refreshChat(state.chat.id);
   }
 
   async function createChat() {
@@ -1454,6 +1469,7 @@
     const pairs = state.models.map((m) => [m.id, m.label + (m.note ? ' · ' + m.note : '')]);
     if (!pairs.length) pairs.push(['', 'No model on this PC yet']);
     fillSelect(select, pairs);
+    markUnsupported(select);
     const current = state.draftModel || (localModels()[0] || {}).id || '';
     select.value = current;
   }

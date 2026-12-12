@@ -16,8 +16,8 @@ add_subdirectory(engine)
 
 add_library(aether_core STATIC
   src/app.cpp src/connectors.cpp src/http.cpp src/json.cpp src/local_engine.cpp src/local_models.cpp
-  src/messages.cpp src/ollama.cpp src/search.cpp src/store.cpp src/turn.cpp src/upstream.cpp src/util.cpp
-  src/vault.cpp)
+  src/gguf_types.cpp src/messages.cpp src/ollama.cpp src/search.cpp src/store.cpp src/turn.cpp src/upstream.cpp
+  src/util.cpp src/vault.cpp)
 target_include_directories(aether_core PUBLIC src)
 target_link_libraries(aether_core PUBLIC tide_engine ws2_32 winhttp bcrypt crypt32)
 
@@ -46,3 +46,7 @@ target_link_libraries(aether_local_tests PRIVATE aether_core)
 # The models on this PC: GGUF files and Ollama names, their ids and the requests sent to Ollama.
 add_executable(aether_model_tests tests/cpp/test_models.cpp)
 target_link_libraries(aether_model_tests PRIVATE aether_core)
+
+# The GGUF header reader: which number formats a model file uses, from an in-memory file.
+add_executable(aether_gguf_tests tests/cpp/test_gguf_types.cpp)
+target_link_libraries(aether_gguf_tests PRIVATE aether_core)

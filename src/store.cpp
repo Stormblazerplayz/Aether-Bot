@@ -260,3 +260,32 @@ void Store::delete_upload(const std::string& id) {
 }
 
 }  // namespace aether
+
+namespace aether {
+
+bool Store::say_hello(const std::string& id, const std::string& hidden_text, const std::string& hello_text) {
+    bool added = false;
+    mutate_chat(id, [&](Json& c) {
+        std::vector<Json>& messages = c.find("messages")->items();
+        if (!messages.empty()) return;
+        const std::string stamp = now_iso();
+        Json hidden = Json::object();
+        hidden.set("id", new_id());
+        hidden.set("role", "user");
+        hidden.set("text", hidden_text);
+        hidden.set("attachments", Json::array());
+        hidden.set("ts", stamp);
+        hidden.set("hidden", Json(true));
+        messages.push_back(std::move(hidden));
+        Json reply = Json::object();
+        reply.set("id", new_id());
+        reply.set("role", "assistant");
+        reply.set("text", hello_text);
+        reply.set("ts", stamp);
+        messages.push_back(std::move(reply));
+        added = true;
+    });
+    return added;
+}
+
+}  // namespace aether

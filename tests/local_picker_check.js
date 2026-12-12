@@ -94,20 +94,21 @@ function startApi(webPort, scenario) {
         log.chatsMade.push(chat);
         return json(200, chat);
       }
-      const chatMatch = url.pathname.match(/^\/api\/chats\/([^/]+)(\/messages|\/update)?$/);
+      const chatMatch = url.pathname.match(/^\/api\/chats\/([^/]+)(\/messages|\/update|\/hello)?$/);
       if (chatMatch && chats.has(chatMatch[1])) {
+        if (chatMatch[2] === '/hello' && req.method === 'POST') {
+          const chat = chats.get(chatMatch[1]);
+          if (chat.messages.length) return json(409, { error: 'This chat already has messages.', code: 'has_messages' });
+          log.intros.push(chat.id);
+          chat.messages.push({ id: 'h' + chat.id, role: 'user', text: 'Say hello.', attachments: [], hidden: true });
+          chat.messages.push({ id: 'a' + chat.id, role: 'assistant', text: GREETING });
+          return json(200, chat);
+        }
         if (chatMatch[2] === '/messages' && req.method === 'POST') {
           const data = JSON.parse(body || '{}');
           const chat = chats.get(chatMatch[1]);
           res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8' });
           // A hello is saved hidden with its reply; a message is saved with a short reply. Both stream like the real server.
-          if (data.intro) {
-            if (chat.messages.length) return json(409, { error: 'This chat already has messages.', code: 'has_messages' });
-            log.intros.push(chat.id);
-            chat.messages.push({ id: 'h' + chat.id, role: 'user', text: 'Say a short, friendly hello.', attachments: [], hidden: true });
-            chat.messages.push({ id: 'a' + chat.id, role: 'assistant', text: GREETING });
-            return res.end(['{"t":"start","assistantId":"a"}', JSON.stringify({ t: 'delta', text: GREETING }), '{"t":"done"}'].join('\n') + '\n');
-          }
           log.messages.push({ chat: chat.id, body: data });
           chat.messages.push({ id: 'u' + chat.messages.length, role: 'user', text: data.text || '', attachments: [] });
           chat.messages.push({ id: 'r' + chat.messages.length, role: 'assistant', text: 'Noted.' });

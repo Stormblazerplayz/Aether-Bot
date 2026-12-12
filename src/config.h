@@ -39,6 +39,12 @@ inline constexpr size_t kMaxTextChars = 60000;
 inline constexpr size_t kMaxJsonBytes = 12 * 1024 * 1024;
 inline constexpr size_t kMaxHistoryChars = 400000;
 
+// A new chat's hello. It is fixed text, not a model's reply: the hidden line is what the chat keeps for the model
+// as the message the hello answers.
+inline constexpr const char* kHelloHiddenText = "Say hello.";
+inline constexpr const char* kHelloText =
+    "Hello, I am Aether. I can help with questions, writing, planning and code. Just tell me what you need.";
+
 // A model on this PC has an id "local:gguf:<file name>" (a file in the models folder) or
 // "local:ollama:<model name>" (a model Ollama has). Only plain ASCII names are allowed, with no
 // "..", so an id can never name a path outside the models folder.
