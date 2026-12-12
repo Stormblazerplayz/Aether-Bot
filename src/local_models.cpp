@@ -4,6 +4,8 @@
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
+#include <fstream>
+#include <set>
 
 #include "config.h"
 #include "local_engine.h"
@@ -43,9 +45,50 @@ std::vector<LocalModel> scan_gguf_models(const std::filesystem::path& dir) {
         m.id = "local:gguf:" + name;
         if (!config::is_local_model_id(m.id)) continue;
         m.file = name;
+        m.folder = dir.u8string();
         m.label = name.substr(0, name.size() - 5);  // drop ".gguf"
         m.note = "on this PC, " + gb_text(size);
         out.push_back(std::move(m));
+    }
+    return out;
+}
+
+std::vector<std::filesystem::path> model_folders(const std::filesystem::path& models_dir,
+                                                 const std::filesystem::path& list_file,
+                                                 const std::filesystem::path& home) {
+    std::vector<std::filesystem::path> candidates{models_dir};
+    std::ifstream in(list_file);
+    for (std::string line; std::getline(in, line);) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.pop_back();
+        size_t first = line.find_first_not_of(" \t");
+        if (first == std::string::npos || line[first] == '#') continue;
+        candidates.push_back(std::filesystem::u8path(line.substr(first)));
+    }
+    if (!home.empty()) {
+        candidates.push_back(home / "Documents" / "Projects" / "Nimbus" / "data" / "llm" / "gguf");
+        candidates.push_back(home / "Documents" / "Projects" / "NotchAssistant" / "data" / "llm" / "gguf");
+    }
+    std::vector<std::filesystem::path> out;
+    for (const auto& dir : candidates) {
+        std::error_code ec;
+        if (!std::filesystem::is_directory(dir, ec)) continue;
+        bool seen = false;
+        for (const auto& kept : out) {
+            if (std::filesystem::equivalent(kept, dir, ec)) seen = true;
+        }
+        if (!seen) out.push_back(dir);
+    }
+    return out;
+}
+
+std::vector<LocalModel> scan_model_folders(const std::vector<std::filesystem::path>& folders) {
+    std::vector<LocalModel> out;
+    std::set<std::string> names;
+    for (const auto& dir : folders) {
+        for (LocalModel& m : scan_gguf_models(dir)) {
+            if (!names.insert(m.file).second) continue;
+            out.push_back(std::move(m));
+        }
     }
     return out;
 }

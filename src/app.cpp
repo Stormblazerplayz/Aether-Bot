@@ -117,7 +117,12 @@ std::vector<LocalModel> App::local_models() {
     const std::filesystem::path folder = store_.root() / "models";
     std::error_code ec;
     std::filesystem::create_directories(folder, ec);  // so the user can see where to put GGUF files
-    std::vector<LocalModel> list = scan_gguf_models(folder);
+    // The default folders of other projects are looked at only for the real app, not the test
+    // stand-in (AETHER_API_BASE), so the tests see exactly the models they set up.
+    std::filesystem::path home;
+    if (env_var(L"AETHER_API_BASE").empty()) home = std::filesystem::u8path(env_var(L"USERPROFILE"));
+    std::vector<LocalModel> list = scan_model_folders(
+        model_folders(folder, store_.root() / "model-folders.txt", home));
     std::string error;
     if (auto names = ollama_list(error)) {
         std::vector<LocalModel> more = ollama_entries(*names);
@@ -145,7 +150,7 @@ std::optional<UpstreamError> App::route_local(const Json& body, const std::funct
         if (!engine_ || engine_id_ != id) {
             auto fresh = std::make_shared<LocalEngine>();
             fresh->set_search([](const std::string& query, std::string& error) { return web_search(query, error); });
-            std::string path = narrow((store_.root() / "models" / std::filesystem::u8path(found->file)).wstring());
+            std::string path = narrow((std::filesystem::u8path(found->folder) / std::filesystem::u8path(found->file)).wstring());
             std::string error;
             if (!fresh->load(path, false, error)) {
                 return UpstreamError{"local", "This model could not be opened: " + error};

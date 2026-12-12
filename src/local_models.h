@@ -17,13 +17,24 @@ struct LocalModel {
     std::string id;     // "local:gguf:<file>" or "local:ollama:<name>"
     std::string label;  // what the picker shows
     std::string note;   // short second line in the picker
-    std::string file;   // gguf only: the file name inside the models folder
+    std::string file;   // gguf only: the file name inside the folder
+    std::string folder;  // gguf only: the folder the file is in (UTF-8)
     std::string ollama_name;  // ollama only: the name Ollama knows it by
 };
 
 // Every .gguf file directly inside dir, sorted by name. Files whose names are not plain ASCII
 // (or that are too long) are skipped. A missing folder gives an empty list.
 std::vector<LocalModel> scan_gguf_models(const std::filesystem::path& dir);
+
+// The folders to look in for GGUF files: the models folder first, then the folders listed in
+// model-folders.txt (one per line, # for comments), then the default Nimbus and NotchAssistant
+// folders when they exist. Missing folders are dropped and each folder is listed once.
+std::vector<std::filesystem::path> model_folders(const std::filesystem::path& models_dir,
+                                                 const std::filesystem::path& list_file,
+                                                 const std::filesystem::path& home);
+
+// Scans each folder in order. A file name that was already found in an earlier folder is skipped.
+std::vector<LocalModel> scan_model_folders(const std::vector<std::filesystem::path>& folders);
 
 // The entries for the names Ollama reports. Names that fail the id rules are skipped.
 std::vector<LocalModel> ollama_entries(const std::vector<std::string>& names);
