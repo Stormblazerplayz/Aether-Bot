@@ -882,6 +882,47 @@
     }
   }
 
+  function renderTodos(data) {
+    const list = $('#todo-list');
+    list.textContent = '';
+    if (!data.todos.length) {
+      list.appendChild(el('li', 'connector-empty muted', 'Nothing on the list.'));
+      return;
+    }
+    for (const t of data.todos) {
+      const li = el('li', 'todo-item');
+      const box = el('input', '');
+      box.type = 'checkbox';
+      box.checked = t.done;
+      box.setAttribute('aria-label', 'Done: ' + t.text);
+      box.addEventListener('change', () => todoCall('/api/todos/done', { id: t.id, done: box.checked }));
+      const text = el('span', t.done ? 'todo-text done' : 'todo-text', t.text);
+      const rm = el('button', 'small-btn', 'Remove');
+      rm.type = 'button';
+      rm.addEventListener('click', () => todoCall('/api/todos/remove', { id: t.id }));
+      li.append(box, text, rm);
+      list.appendChild(li);
+    }
+  }
+
+  async function todoCall(path, body) {
+    try {
+      const data = await api(path, 'POST', body || {});
+      renderTodos(data);
+      setNote('#todo-msg', '');
+    } catch (err) {
+      setNote('#todo-msg', err.message, 'err');
+    }
+  }
+
+  async function loadTodos() {
+    try {
+      renderTodos(await api('/api/todos'));
+    } catch (err) {
+      setNote('#todo-msg', err.message, 'err');
+    }
+  }
+
   function logText(s) {
     const kb = s.bytes ? ' (' + Math.max(1, Math.round(s.bytes / 1024)) + ' KB)' : '';
     return s.entries + ' replies logged' + kb + '. ' + (s.enabled ? 'Logging is on.' : 'Logging is off.');
@@ -910,6 +951,7 @@
     $('#settings').hidden = false;
     loadConnectors();
     loadLog();
+    loadTodos();
     $('#key-input').value = '';
     if (message) {
       setNote('#key-msg', message, 'err');
@@ -1204,6 +1246,17 @@
     $('#search').addEventListener('input', renderChats);
     $('#btn-sidebar').addEventListener('click', toggleSidebar);
     $('#btn-settings').addEventListener('click', () => openSettings());
+    $('#todo-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const text = $('#todo-text').value;
+      if (!text.trim()) return;
+      $('#todo-text').value = '';
+      await todoCall('/api/todos', { text });
+    });
+    $('#todo-clear').addEventListener('click', async () => {
+      if (!confirm('Remove every to-do on the list?')) return;
+      await todoCall('/api/todos/clear', {});
+    });
     $('#log-enabled').addEventListener('change', async (event) => {
       try {
         const s = await api('/api/logs/enabled', 'POST', { enabled: event.target.checked });

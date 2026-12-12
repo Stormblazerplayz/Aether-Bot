@@ -46,6 +46,9 @@ ReviewVerdict review_reply(const ReviewFacts& facts) {
     if (facts.search_failed) {
         return {false, false, "The web search failed, so the answer must say that it could not check."};
     }
+    if (facts.todo_touched && facts.todo_open > 0) {
+        return {false, false, "Some to-dos are still open. Say which are left."};
+    }
     return {};
 }
 

@@ -390,4 +390,8 @@ textarea#input::placeholder { color: var(--muted); }
 .small-btn { padding: 4px 10px; font-size: 12.5px; }
 .connector-form { margin-top: 8px; }
 
+.todo-list { list-style: none; padding: 0; margin: 6px 0; }
+.todo-item { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+.todo-text { flex: 1; }
+.todo-text.done { text-decoration: line-through; color: var(--ink2); }
 .check-row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }

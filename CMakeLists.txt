@@ -15,7 +15,7 @@ endif()
 add_subdirectory(engine)
 
 add_library(aether_core STATIC
-  src/app.cpp src/connectors.cpp src/http.cpp src/json.cpp src/local_engine.cpp src/messages.cpp src/search.cpp src/turn_review.cpp src/conversation_log.cpp
+  src/app.cpp src/connectors.cpp src/http.cpp src/json.cpp src/local_engine.cpp src/messages.cpp src/search.cpp src/turn_review.cpp src/conversation_log.cpp src/todos.cpp
   src/store.cpp src/turn.cpp src/upstream.cpp src/util.cpp src/vault.cpp)
 target_include_directories(aether_core PUBLIC src)
 target_link_libraries(aether_core PUBLIC tide_engine ws2_32 winhttp bcrypt crypt32)

@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "json.h"
+#include "todos.h"
 #include "upstream.h"
 
 namespace tide {
@@ -27,6 +28,7 @@ namespace aether {
 class LocalEngine {
 public:
     static constexpr int kMaxSearches = 3;
+    static constexpr int kMaxTodoCalls = 8;  // to-do calls the model may make in one reply
     static constexpr int kMaxNewTokens = 1500;
     static constexpr int kMaxReviewRetries = 2;  // the checker may send a reply back this many times
 
@@ -46,6 +48,9 @@ public:
     using SearchFn = std::function<std::optional<std::string>(const std::string& query, std::string& error)>;
     void set_search(SearchFn fn) { search_ = std::move(fn); }
 
+    using TodoFn = std::function<TodoReply(const std::string& action, const std::string& text, const std::string& id)>;
+    void set_todo(TodoFn fn) { todo_ = std::move(fn); }
+
     // Tests only: replaces the model's words with these, one character at a time, round by round
     // (a round is one answer, and a new round starts after each search). Empty turns this off.
     void set_script(std::vector<std::string> rounds) { script_ = std::move(rounds); }
@@ -60,6 +65,7 @@ private:
     std::unique_ptr<tide::Model> model_;
     std::mutex lock_;  // one reply at a time: the model keeps one conversation
     SearchFn search_;
+    TodoFn todo_;
     unsigned long long seed_ = 0;
     std::vector<std::string> script_;
     size_t script_round_ = 0;
@@ -84,5 +90,7 @@ std::string web_search_tool_json();
 
 // Reads a tool call's arguments: {"name":"web_search","arguments":{"query":"..."}}.
 bool parse_search_call(const std::string& call, std::string& query);
+std::string todo_tool_json();
+bool parse_todo_call(const std::string& call, std::string& action, std::string& text, std::string& id);
 
 }  // namespace aether

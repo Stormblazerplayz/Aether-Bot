@@ -98,6 +98,7 @@ App::App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream
     : store_(data_dir),
       connectors_(data_dir),
       log_(data_dir),
+      todos_(data_dir),
       vault_(data_dir / "api-key.bin"),
       upstream_(std::move(upstream)),
       assets_(std::move(assets)),
@@ -241,6 +242,7 @@ void App::api_get(const HttpRequest& req, HttpResponse& res) {
     if (path == "/api/state") return send_json(res, 200, state());
     if (path == "/api/connectors") return send_json(res, 200, connectors_.list());
     if (path == "/api/logs") return send_json(res, 200, log_.status());
+    if (path == "/api/todos") return send_json(res, 200, todos_.list());
     if (path == "/api/chats") {
         Json body = Json::object();
         body.set("chats", store_.list_chats());
@@ -273,6 +275,10 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
     if (path == "/api/logs/enabled") return set_log_enabled(res, body);
     if (path == "/api/logs/export") return export_log(res);
     if (path == "/api/logs/clear") return clear_log(res);
+    if (path == "/api/todos") return todo_route(res, "add", body);
+    if (path == "/api/todos/done") return todo_route(res, "done", body);
+    if (path == "/api/todos/remove") return todo_route(res, "remove", body);
+    if (path == "/api/todos/clear") return todo_route(res, "clear", body);
     if (path == "/api/chats") return create_chat(res, body);
     if (path == "/api/uploads") return upload(res, body);
     std::string id, action;
@@ -309,6 +315,23 @@ void App::clear_log(HttpResponse& res) {
     j.set("removed", static_cast<long long>(log_.clear()));
     j.set("status", log_.status());
     send_json(res, 200, j);
+}
+
+void App::todo_route(HttpResponse& res, const std::string& action, const Json& body) {
+    try {
+        if (action == "add") {
+            todos_.add(body.get_str("text"));
+        } else if (action == "done") {
+            todos_.set_done(body.get_str("id"), body.at("done").boolean(true));
+        } else if (action == "remove") {
+            todos_.remove(body.get_str("id"));
+        } else {
+            todos_.clear();
+        }
+        send_json(res, 200, todos_.list());
+    } catch (const std::invalid_argument& e) {
+        send_error(res, 400, e.what(), "bad_request");
+    }
 }
 
 void App::remove_connector(HttpResponse& res, const Json& body) {
