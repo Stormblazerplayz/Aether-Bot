@@ -24,7 +24,8 @@ struct LocalModel {
 
 // Every .gguf file directly inside dir, sorted by name. Files whose names are not plain ASCII
 // (or that are too long) are skipped. A missing folder gives an empty list.
-std::vector<LocalModel> scan_gguf_models(const std::filesystem::path& dir);
+// id_prefix, when set, goes before the file name in the id ("org/repo/file.gguf").
+std::vector<LocalModel> scan_gguf_models(const std::filesystem::path& dir, const std::string& id_prefix = "");
 
 // The folders to look in for GGUF files: the models folder first, then the folders listed in
 // model-folders.txt (one per line, # for comments), then the default Nimbus and NotchAssistant
