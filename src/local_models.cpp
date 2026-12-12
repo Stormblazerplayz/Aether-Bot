@@ -23,7 +23,7 @@ std::string gb_text(std::uintmax_t bytes) {
 
 }  // namespace
 
-std::vector<LocalModel> scan_gguf_models(const std::filesystem::path& dir) {
+std::vector<LocalModel> scan_gguf_models(const std::filesystem::path& dir, const std::string& id_prefix) {
     std::vector<LocalModel> out;
     std::error_code ec;
     if (!std::filesystem::is_directory(dir, ec)) return out;
@@ -36,18 +36,20 @@ std::vector<LocalModel> scan_gguf_models(const std::filesystem::path& dir) {
         std::string ext = entry.path().extension().u8string();
         std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         if (ext != ".gguf") continue;
+        // A vision projector (mmproj-*) is a helper file for a vision model, not a model to chat with.
+        if (name.rfind("mmproj", 0) == 0) continue;
         uintmax_t size = entry.file_size(file_ec);
         files.emplace_back(name, file_ec ? 0 : size);
     }
     std::sort(files.begin(), files.end());
     for (const auto& [name, size] : files) {
         LocalModel m;
-        m.id = "local:gguf:" + name;
+        m.id = "local:gguf:" + (id_prefix.empty() ? name : id_prefix + "/" + name);
         if (!config::is_local_model_id(m.id)) continue;
         m.file = name;
         m.folder = dir.u8string();
         m.label = name.substr(0, name.size() - 5);  // drop ".gguf"
-        m.note = "on this PC, " + gb_text(size);
+        m.note = (id_prefix.empty() ? std::string() : id_prefix + ", ") + "on this PC, " + gb_text(size);
         out.push_back(std::move(m));
     }
     return out;
@@ -67,6 +69,17 @@ std::vector<std::filesystem::path> model_folders(const std::filesystem::path& mo
     if (!home.empty()) {
         candidates.push_back(home / "Documents" / "Projects" / "Nimbus" / "data" / "llm" / "gguf");
         candidates.push_back(home / "Documents" / "Projects" / "NotchAssistant" / "data" / "llm" / "gguf");
+        // Hugging Face cache, where Unsloth's downloads go: hub/models--<org>--<repo>/snapshots/<hash>/.
+        std::error_code ec;
+        const std::filesystem::path hub = home / ".cache" / "huggingface" / "hub";
+        for (const auto& repo : std::filesystem::directory_iterator(hub, ec)) {
+            if (ec) break;
+            if (repo.path().filename().u8string().rfind("models--", 0) != 0) continue;
+            for (const auto& snap : std::filesystem::directory_iterator(repo.path() / "snapshots", ec)) {
+                if (!ec) candidates.push_back(snap.path());
+            }
+            ec.clear();
+        }
     }
     std::vector<std::filesystem::path> out;
     for (const auto& dir : candidates) {
@@ -83,10 +96,22 @@ std::vector<std::filesystem::path> model_folders(const std::filesystem::path& mo
 
 std::vector<LocalModel> scan_model_folders(const std::vector<std::filesystem::path>& folders) {
     std::vector<LocalModel> out;
-    std::set<std::string> names;
+    std::set<std::string> ids;
     for (const auto& dir : folders) {
-        for (LocalModel& m : scan_gguf_models(dir)) {
-            if (!names.insert(m.file).second) continue;
+        // A Hugging Face snapshot folder is named by its hash; its repo folder, models--org--name,
+        // gives the prefix, so two repos with the same file name both show.
+        std::string prefix;
+        if (dir.parent_path().filename().u8string() == "snapshots") {
+            std::string repo = dir.parent_path().parent_path().filename().u8string();
+            if (repo.rfind("models--", 0) == 0) {
+                prefix = repo.substr(8);
+                for (size_t at = prefix.find("--"); at != std::string::npos; at = prefix.find("--")) {
+                    prefix.replace(at, 2, "/");
+                }
+            }
+        }
+        for (LocalModel& m : scan_gguf_models(dir, prefix)) {
+            if (!ids.insert(m.id).second) continue;
             out.push_back(std::move(m));
         }
     }
