@@ -64,8 +64,22 @@ inline bool is_local_model_id(std::string_view id) {
     return true;
 }
 
+// A Claude model run through the Claude Code program on this PC, with the plan the user signed in
+// to there: "claude-plan:" followed by one of kModels' ids. It needs no API key (see claude_plan.h).
+inline constexpr const char* kPlanPrefix = "claude-plan:";
+
+inline bool is_plan_model_id(std::string_view id) {
+    const std::string_view prefix = kPlanPrefix;
+    if (id.substr(0, prefix.size()) != prefix) return false;
+    const std::string_view rest = id.substr(prefix.size());
+    for (const Model& m : kModels) {
+        if (rest == m.id) return true;
+    }
+    return false;
+}
+
 inline bool is_model(std::string_view id) {
-    if (is_local_model_id(id)) return true;
+    if (is_local_model_id(id) || is_plan_model_id(id)) return true;
     for (const Model& m : kModels) {
         if (id == m.id) return true;
     }
