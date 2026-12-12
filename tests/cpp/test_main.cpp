@@ -436,7 +436,7 @@ static void test_intro(const fs::path& dir) {
     const Json& sent = turn.request.at("messages");
     CHECK(sent.size() == 1);
     CHECK(sent.items()[0].get_str("role") == "user");
-    CHECK(sent.items()[0].get_str("text").rfind("Say a short, friendly hello", 0) == 0);
+    CHECK(sent.items()[0].at("content").items()[0].get_str("text").rfind("Say a short, friendly hello", 0) == 0);
     active.remove(id, turn.cancel);
 
     Json saved = store.get_chat(id);
