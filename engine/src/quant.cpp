@@ -361,6 +361,8 @@ float dot_q6_k_ref(const uint8_t* row, const QVec& x) {
 
 #ifdef TIDE_AVX2
 // ---------------------------------------------------------------- AVX2
+// Half to float by the F16C instruction. The table in halves() is 256 KB and misses the cache.
+inline float h2f_hw(const uint8_t* p) { return _mm_cvtss_f32(_mm_cvtph_ps(_mm_cvtsi32_si128(rd16(p)))); }
 
 inline float hsum_ps(__m256 v) {
     __m128 lo = _mm256_castps256_ps128(v), hi = _mm256_extractf128_ps(v, 1);
@@ -398,7 +400,7 @@ float dot_f16_avx(const uint8_t* row, const float* x, int64_t n) {
         a1 = _mm256_fmadd_ps(w1, _mm256_loadu_ps(x + i + 8), a1);
     }
     float s = hsum_ps(_mm256_add_ps(a0, a1));
-    for (; i < n; i++) s += h2f(row + 2 * i) * x[i];
+    for (; i < n; i++) s += h2f_hw(row + 2 * i) * x[i];
     return s;
 }
 float dot_bf16_avx(const uint8_t* row, const float* x, int64_t n) {
@@ -421,7 +423,7 @@ float dot_q8_0_avx(const uint8_t* row, const QVec& x) {
         __m256i qx = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b + 2));
         __m256i qy = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(x.b[i].qs));
         __m256 p = _mm256_cvtepi32_ps(mul_sum_i8(qx, qy));
-        acc = _mm256_fmadd_ps(_mm256_set1_ps(h2f(b) * x.b[i].d), p, acc);
+        acc = _mm256_fmadd_ps(_mm256_set1_ps(h2f_hw(b) * x.b[i].d), p, acc);
     }
     return hsum_ps(acc);
 }
@@ -438,7 +440,7 @@ float dot_q4_0_avx(const uint8_t* row, const QVec& x) {
         __m256i qx = _mm256_sub_epi8(_mm256_set_m128i(hi, lo), eight);
         __m256i qy = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(x.b[i].qs));
         __m256 p = _mm256_cvtepi32_ps(mul_sum_i8(qx, qy));
-        acc = _mm256_fmadd_ps(_mm256_set1_ps(h2f(b) * x.b[i].d), p, acc);
+        acc = _mm256_fmadd_ps(_mm256_set1_ps(h2f_hw(b) * x.b[i].d), p, acc);
     }
     return hsum_ps(acc);
 }
@@ -450,8 +452,20 @@ float dot_q4_k_avx(const uint8_t* row, const QVec& x) {
     for (size_t i = 0; i < x.k.size(); i++) {
         const uint8_t* b = row + 144 * i;
         const BlockQ8K& y = x.k[i];
-        uint8_t sc[8], mn[8];
-        for (int j = 0; j < 8; j++) scale_min_k4(j, b + 4, sc[j], mn[j]);
+        // The eight 6-bit scales and mins, unpacked without branches (j < 4 and j >= 4 both done here).
+        const uint8_t* s = b + 4;
+        uint8_t sc[8] = {static_cast<uint8_t>(s[0] & 63), static_cast<uint8_t>(s[1] & 63),
+                         static_cast<uint8_t>(s[2] & 63), static_cast<uint8_t>(s[3] & 63),
+                         static_cast<uint8_t>((s[8] & 0xF) | ((s[0] >> 6) << 4)),
+                         static_cast<uint8_t>((s[9] & 0xF) | ((s[1] >> 6) << 4)),
+                         static_cast<uint8_t>((s[10] & 0xF) | ((s[2] >> 6) << 4)),
+                         static_cast<uint8_t>((s[11] & 0xF) | ((s[3] >> 6) << 4))};
+        uint8_t mn[8] = {static_cast<uint8_t>(s[4] & 63), static_cast<uint8_t>(s[5] & 63),
+                         static_cast<uint8_t>(s[6] & 63), static_cast<uint8_t>(s[7] & 63),
+                         static_cast<uint8_t>((s[8] >> 4) | ((s[4] >> 6) << 4)),
+                         static_cast<uint8_t>((s[9] >> 4) | ((s[5] >> 6) << 4)),
+                         static_cast<uint8_t>((s[10] >> 4) | ((s[6] >> 6) << 4)),
+                         static_cast<uint8_t>((s[11] >> 4) | ((s[7] >> 6) << 4))};
         const uint8_t* q = b + 16;
         __m256i sumi = _mm256_setzero_si256();
         for (int j = 0; j < 4; j++) {
@@ -465,8 +479,8 @@ float dot_q4_k_avx(const uint8_t* row, const QVec& x) {
         }
         int summ = 0;
         for (int j = 0; j < 8; j++) summ += mn[j] * (y.bsums[2 * j] + y.bsums[2 * j + 1]);
-        acc = _mm256_fmadd_ps(_mm256_set1_ps(h2f(b) * y.d), _mm256_cvtepi32_ps(sumi), acc);
-        minus += h2f(b + 2) * y.d * static_cast<float>(summ);
+        acc = _mm256_fmadd_ps(_mm256_set1_ps(h2f_hw(b) * y.d), _mm256_cvtepi32_ps(sumi), acc);
+        minus += h2f_hw(b + 2) * y.d * static_cast<float>(summ);
     }
     return hsum_ps(acc) - minus;
 }
@@ -498,8 +512,8 @@ float dot_q5_k_avx(const uint8_t* row, const QVec& x) {
         }
         int summ = 0;
         for (int j = 0; j < 8; j++) summ += mn[j] * (y.bsums[2 * j] + y.bsums[2 * j + 1]);
-        acc = _mm256_fmadd_ps(_mm256_set1_ps(h2f(b) * y.d), _mm256_cvtepi32_ps(sumi), acc);
-        minus += h2f(b + 2) * y.d * static_cast<float>(summ);
+        acc = _mm256_fmadd_ps(_mm256_set1_ps(h2f_hw(b) * y.d), _mm256_cvtepi32_ps(sumi), acc);
+        minus += h2f_hw(b + 2) * y.d * static_cast<float>(summ);
     }
     return hsum_ps(acc) - minus;
 }
@@ -538,7 +552,7 @@ float dot_q6_k_avx(const uint8_t* row, const QVec& x) {
             for (int k = 0; k < 8; k++) corr += s8[k] * y.bsums[8 * h + k];
         }
         sumi = _mm256_sub_epi32(sumi, _mm256_setr_epi32(32 * corr, 0, 0, 0, 0, 0, 0, 0));
-        acc = _mm256_fmadd_ps(_mm256_set1_ps(h2f(b + 208) * y.d), _mm256_cvtepi32_ps(sumi), acc);
+        acc = _mm256_fmadd_ps(_mm256_set1_ps(h2f_hw(b + 208) * y.d), _mm256_cvtepi32_ps(sumi), acc);
     }
     return hsum_ps(acc);
 }
