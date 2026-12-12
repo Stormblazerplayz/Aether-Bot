@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <charconv>
 
+#include "local_engine.h"
 #include "util.h"
 
 namespace aether {
@@ -211,6 +212,7 @@ constexpr int kRetries = 2;
 std::optional<UpstreamError> Upstream::stream(const std::string& api_key, Json body,
                                               const std::function<bool(const std::string&)>& on_text,
                                               const std::function<bool()>& cancelled, Usage& usage) const {
+    if (local_) return local_->stream(body, on_text, cancelled, usage);
     body.set("stream", true);
     const std::string payload = body.dump();
     for (int attempt = 0;; ++attempt) {
@@ -280,6 +282,7 @@ std::optional<UpstreamError> Upstream::stream(const std::string& api_key, Json b
 }
 
 std::optional<UpstreamError> Upstream::ping(const std::string& api_key, const std::string& model) const {
+    if (local_) return local_->ping();
     Json message = Json::object();
     message.set("role", "user");
     message.set("content", "Reply with the word OK.");

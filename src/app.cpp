@@ -188,6 +188,8 @@ void App::handle(const HttpRequest& req, HttpResponse& res) {
 }
 
 std::optional<std::string> App::get_key() {
+    // With the local model there is no Claude key; a fixed placeholder marks "ready".
+    if (upstream_.is_local()) return std::string("local-model");
     std::lock_guard<std::mutex> guard(key_lock_);
     if (!key_) key_ = vault_.load();
     return key_;

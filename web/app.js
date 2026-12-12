@@ -315,7 +315,7 @@
     if (bot.builtin === 'lightning') title = 'What should we build?';
     if (bot.builtin === 'claude') title = 'What can I help with?';
     $('#hero-title').textContent = title;
-    $('#hero-sub').textContent = 'Chat with ' + bot.name + ' using your own Claude API key.';
+    $('#hero-sub').textContent = 'Chat with ' + bot.name + ' on this PC.';
     renderSuggestions(bot);
     renderBots();
     renderChats();
@@ -646,6 +646,12 @@
     button.setAttribute('aria-label', busy ? 'Stop' : 'Send message');
     button.title = busy ? 'Stop' : 'Send';
     $('#btn-attach').disabled = busy;
+    document.body.classList.toggle('thinking', busy);
+    const pulse = $('#pulse');
+    if (pulse) {
+      pulse.setAttribute('aria-label', busy ? 'Aether is working' : 'Aether is ready');
+      pulse.title = busy ? 'Aether is working' : 'Aether is ready';
+    }
     renderBots();
   }
 
