@@ -258,6 +258,7 @@ void run_turn(Store& store, ActiveStreams& active, const Upstream& upstream, con
         u.set("input", usage.input_tokens >= 0 ? Json(usage.input_tokens) : Json());
         u.set("output", usage.output_tokens >= 0 ? Json(usage.output_tokens) : Json());
         u.set("stopReason", usage.stop_reason.empty() ? Json() : Json(usage.stop_reason));
+        if (!usage.review.empty()) u.set("review", usage.review);
         message.set("usage", std::move(u));
     }
     try {

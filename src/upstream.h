@@ -26,6 +26,7 @@ struct Usage {
     std::string stop_reason;
     long long input_tokens = -1;  // -1: not reported
     long long output_tokens = -1;
+    std::string review;  // local engine only: passed, retried, warned, unresolved
 };
 
 struct ApiEndpoint {

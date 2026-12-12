@@ -7,6 +7,7 @@
 #include "chat.h"
 #include "model.h"
 #include "sampler.h"
+#include "turn_review.h"
 
 namespace aether {
 
@@ -192,8 +193,15 @@ std::optional<UpstreamError> LocalEngine::stream(const Json& body, const std::fu
     script_pos_ = 0;
     int searches = 0;
     int made = 0;
+    int retries = 0;
+    bool search_failed = false;
     long long prompt_tokens = -1;
     std::string stop_reason = "end_turn";
+    std::string review_status;
+    std::string request;
+    for (const PlainMessage& m : plain) {
+        if (m.role == "user") request = m.content;
+    }
 
     for (;;) {
         std::vector<int> toks = model_->vocab().tokenize(tide::render_chat(chat, opts), true);
@@ -204,9 +212,12 @@ std::optional<UpstreamError> LocalEngine::stream(const Json& body, const std::fu
         }
         std::vector<int> history = toks;
         std::string round;  // what the model wrote this time
-        size_t sent = 0;    // bytes of round already passed on
+        size_t sent = 0;    // bytes of round already moved into held
         bool searched = false;
         std::string query;
+        // This round's answer text. It is shown only after the checker has read it, so a reply that
+        // gets retried never reaches the user half-written.
+        std::string held;
 
         while (made < budget) {
             if (cancelled && cancelled()) {
@@ -233,12 +244,7 @@ std::optional<UpstreamError> LocalEngine::stream(const Json& body, const std::fu
             size_t end = at == std::string::npos ? std::string::npos : round.find(kCallEnd, at);
             if (end != std::string::npos) {
                 // Everything before the call is answer text; the call itself is not shown.
-                std::string before = round.substr(sent, at - sent);
-                before = sanitize_utf8(before);
-                if (!before.empty() && !on_text(before)) {
-                    usage.stop_reason = "stopped";
-                    return std::nullopt;
-                }
+                held += sanitize_utf8(round.substr(sent, at - sent));
                 sent = at;
                 std::string call;
                 std::string raw = round.substr(at, end + sizeof(kCallEnd) - 1 - at);
@@ -254,11 +260,7 @@ std::optional<UpstreamError> LocalEngine::stream(const Json& body, const std::fu
             // Hold everything from the start of a call that is still being written.
             size_t limit = at != std::string::npos ? at : sent + safe_to_emit(round.substr(sent));
             if (limit > sent) {
-                std::string piece = sanitize_utf8(round.substr(sent, limit - sent));
-                if (!on_text(piece)) {
-                    usage.stop_reason = "stopped";
-                    return std::nullopt;
-                }
+                held += sanitize_utf8(round.substr(sent, limit - sent));
                 sent = limit;
             }
             if (!scripted && !model_->eval({id})) {
@@ -267,11 +269,33 @@ std::optional<UpstreamError> LocalEngine::stream(const Json& body, const std::fu
         }
 
         if (!searched) {
-            // Pass on whatever is left, minus any cut-off character.
+            // Whatever is left of the round joins the held text, minus any cut-off character.
             size_t unfinished = round.find(kCallStart, sent);  // a call the model never closed is not shown
             if (unfinished != std::string::npos) round.resize(unfinished);
-            std::string rest = sanitize_utf8(fix_utf8_tail(round.substr(sent)));
-            if (!rest.empty() && !on_text(rest)) {
+            held += sanitize_utf8(fix_utf8_tail(round.substr(sent)));
+
+            ReviewFacts facts;
+            facts.request = request;
+            facts.reply = held;
+            facts.searched = searches > 0;
+            facts.search_failed = search_failed;
+            facts.cut_off = made >= budget;
+            facts.can_search = opts.format != tide::ChatFormat::Spark;  // Spark is not given tools
+            const ReviewVerdict verdict = review_reply(facts);
+            if (!verdict.ok && verdict.retry && retries < kMaxReviewRetries) {
+                // Back to the model with the checker's note. Nothing from this round was shown.
+                retries++;
+                review_status = "retried";
+                if (!round.empty()) chat.push_back({"assistant", round});
+                chat.push_back({"user", review_nudge(verdict)});
+                continue;
+            }
+            if (verdict.ok) {
+                if (review_status.empty()) review_status = "passed";
+            } else {
+                review_status = retries > 0 ? "unresolved" : "warned";
+            }
+            if (!held.empty() && !on_text(held)) {
                 usage.stop_reason = "stopped";
                 return std::nullopt;
             }
@@ -279,7 +303,12 @@ std::optional<UpstreamError> LocalEngine::stream(const Json& body, const std::fu
             break;
         }
 
-        // The model asked for a search: run it, show the user, and let the model read the answer.
+        // The model asked for a search: show the text it wrote before the call, run the search, and
+        // let the model read the answer.
+        if (!held.empty() && !on_text(held)) {
+            usage.stop_reason = "stopped";
+            return std::nullopt;
+        }
         searches++;
         if (scripted) {
             script_round_++;
@@ -294,12 +323,14 @@ std::optional<UpstreamError> LocalEngine::stream(const Json& body, const std::fu
         std::string error;
         std::optional<std::string> found = search_ ? search_(query, error) : std::nullopt;
         if (!search_) error = "Web search is not set up.";
+        search_failed = !found;
         result = found ? *found : "Search failed: " + error;
         chat.push_back({"assistant", round});
         chat.push_back({"tool", result});
     }
 
     usage.stop_reason = stop_reason;
+    usage.review = review_status;
     usage.output_tokens = made;
     usage.input_tokens = prompt_tokens;
     return std::nullopt;

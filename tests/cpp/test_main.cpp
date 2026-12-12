@@ -12,6 +12,7 @@
 #include "messages.h"
 #include "store.h"
 #include "upstream.h"
+#include "turn_review.h"
 #include "util.h"
 #include "vault.h"
 
@@ -386,6 +387,42 @@ static void test_store_and_vault() {
     fs::remove_all(bots_dir, ec);
 }
 
+static void test_review() {
+    using aether::ReviewFacts;
+    using aether::review_reply;
+    ReviewFacts plain;
+    plain.request = "What is the capital of France?";
+    plain.reply = "Paris.";
+    CHECK(review_reply(plain).ok);
+
+    ReviewFacts empty = plain;
+    empty.reply = "   \n";
+    CHECK(!review_reply(empty).ok && review_reply(empty).retry);
+
+    ReviewFacts cut = plain;
+    cut.cut_off = true;
+    CHECK(!review_reply(cut).ok && review_reply(cut).retry);
+
+    ReviewFacts web;
+    web.request = "Search the web for the tallest mountain in Europe";
+    web.reply = "Mont Blanc.";
+    CHECK(!review_reply(web).ok && review_reply(web).retry);
+    CHECK(review_reply(web).problem.find("web_search") != std::string::npos);
+    web.searched = true;
+    CHECK(review_reply(web).ok);
+    web.searched = false;
+    web.can_search = false;
+    CHECK(review_reply(web).ok);
+    web.can_search = true;
+
+    ReviewFacts failed = web;
+    failed.searched = true;
+    failed.search_failed = true;
+    CHECK(!review_reply(failed).ok && !review_reply(failed).retry);
+
+    CHECK(aether::review_nudge(review_reply(empty)).rfind("Checker: ", 0) == 0);
+}
+
 static void test_connectors(const fs::path& dir) {
     fs::create_directories(dir);
     {
@@ -426,6 +463,7 @@ int main() {
     test_messages();
     test_upstream_helpers();
     test_store_and_vault();
+    test_review();
     {
         fs::path dir = fs::temp_directory_path() / ("aether-conn-" + new_id());
         test_connectors(dir);

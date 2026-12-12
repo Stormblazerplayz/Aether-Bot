@@ -276,6 +276,7 @@ body.thinking .pulse-dot::after { animation-duration: 1.6s; }
 .act:disabled { opacity: 0.4; cursor: default; }
 .tag { padding: 2px 9px; border-radius: 999px; border: 1px solid var(--line); color: var(--ink2); }
 .tag.stopped { color: var(--amber); border-color: rgba(255, 207, 112, 0.35); }
+.tag.checked { color: var(--ink2); }
 .msg-foot:empty { display: none; }
 .error-box {
   display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: 14px;
