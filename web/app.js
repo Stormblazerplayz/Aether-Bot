@@ -481,7 +481,8 @@
     const thread = $('#thread');
     const wasNear = thread.hidden || nearBottom();
     const top = thread.scrollTop;
-    const messages = state.chat ? state.chat.messages : [];
+    // A hidden message (the introduction's request) is kept in the chat for the model, never shown.
+    const messages = state.chat ? state.chat.messages.filter((m) => !m.hidden) : [];
     const empty = messages.length === 0;
     $('#empty').hidden = !empty;
     thread.hidden = empty;
@@ -548,11 +549,32 @@
 
   // "New chat" is a clean page. The chat is saved with its first message, so empty
   // chats never pile up.
-  function startNewChat() {
+  async function startNewChat() {
     if (refuseWhileBusy()) return;
     if (state.chat) showEmpty(currentBot().id);
     closeSidebarOnNarrow();
     $('#input').focus();
+    await greetNewChat();
+  }
+
+  // A new chat opens with the bot's hello, sent by Aether itself. Without a model ready there is nothing to greet
+  // with, so no chat is made: the empty page says what to do instead.
+  const CANNED_HELLO = 'Hello, I am Aether. Pick a model under the message box to start. Models on this PC need no key; '
+    + 'for Claude, paste your key in Settings.';
+  async function greetNewChat() {
+    if (state.busy || state.chat) return;
+    if (!canChat()) {
+      $('#hero-sub').textContent = CANNED_HELLO;
+      return;
+    }
+    try {
+      await createChat();
+    } catch (err) {
+      toast(err.message);
+      return;
+    }
+    const turn = startTurnUI(false);
+    await runTurn(turn, { body: { intro: true }, restore: null });
   }
 
   async function createChat() {
@@ -1239,6 +1261,14 @@
     $('#search').addEventListener('input', renderChats);
     $('#btn-sidebar').addEventListener('click', toggleSidebar);
     $('#btn-settings').addEventListener('click', () => openSettings());
+    $('#welcome-next').addEventListener('click', () => welcomeStep(1));
+    $('#welcome-back').addEventListener('click', () => welcomeStep(-1));
+    $('#welcome-skip').addEventListener('click', closeWelcome);
+    $('#welcome-x').addEventListener('click', closeWelcome);
+    $('#welcome-reopen').addEventListener('click', () => {
+      closeSettings();
+      openWelcome();
+    });
     $('#connector-form').addEventListener('submit', async (event) => {
       event.preventDefault();
       setNote('#conn-msg', '');
@@ -1342,6 +1372,8 @@
       if (event.key !== 'Escape') return;
       if (!$('#confirm').hidden) {
         $('#confirm-cancel').click();
+      } else if (!$('#welcome').hidden) {
+        closeWelcome();
       } else if (!$('#bot-editor').hidden) {
         closeBotEditor();
       } else if (!$('#settings').hidden) {
@@ -1356,6 +1388,84 @@
       if (event.target.closest('#sidebar, #btn-sidebar, .modal')) return;
       closeSidebarOnNarrow();
     });
+  }
+
+  // ---- the first-run welcome: a few short pages, reopened from Settings
+  const WELCOME_KEY = 'aether.welcome.hidden';
+  const WELCOME_PAGES = [
+    { title: 'What Aether is',
+      text: 'Aether is a chat app for this PC. Your chats, bots and key are saved on this computer. '
+        + 'Each new chat opens with a hello from the bot, so you can start talking right away.' },
+    { title: 'Pick a model',
+      text: 'The model list sits under the message box. Models on this PC need no key. To use Claude, '
+        + 'paste your Anthropic key in Settings, where it is encrypted for your Windows account.' },
+    { title: 'Web search',
+      text: 'A model on this PC can search the web when a question needs fresh facts. '
+        + 'Only the search words leave this PC.' },
+    { title: 'Connectors',
+      text: 'Connectors are apps and servers of your own that Aether can use. '
+        + 'Add one in Settings, under Connectors.' },
+    { title: 'The blue dot',
+      text: 'The blue dot at the top of the window shows what Aether is doing. It waves while a reply is being '
+        + 'written and rests when Aether is ready.' },
+  ];
+  let welcomePage = 0;
+  let welcomeGreetAfter = false;
+
+  function welcomeHidden() {
+    try {
+      return localStorage.getItem(WELCOME_KEY) === '1';
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function setWelcomeHidden(on) {
+    try {
+      localStorage.setItem(WELCOME_KEY, on ? '1' : '0');
+    } catch (err) {
+      // Storage is off: the welcome simply shows again next time.
+    }
+  }
+
+  function renderWelcome() {
+    const page = WELCOME_PAGES[welcomePage];
+    const last = welcomePage === WELCOME_PAGES.length - 1;
+    $('#welcome-count').textContent = 'Step ' + (welcomePage + 1) + ' of ' + WELCOME_PAGES.length;
+    $('#welcome-page-title').textContent = page.title;
+    $('#welcome-page-text').textContent = page.text;
+    $('#welcome-back').disabled = welcomePage === 0;
+    $('#welcome-next').textContent = last ? 'Done' : 'Next';
+    const dots = WELCOME_PAGES.map((_, i) => el('span', 'welcome-dot' + (i === welcomePage ? ' on' : '')));
+    $('#welcome-dots').replaceChildren(...dots);
+  }
+
+  function openWelcome() {
+    welcomePage = 0;
+    $('#welcome-never').checked = welcomeHidden();
+    renderWelcome();
+    $('#welcome').hidden = false;
+    $('#welcome-next').focus();
+  }
+
+  // Any way of closing keeps the "Don't show again" choice. A first chat that waited for the welcome greets now.
+  function closeWelcome() {
+    if ($('#welcome').hidden) return;
+    $('#welcome').hidden = true;
+    setWelcomeHidden($('#welcome-never').checked);
+    if (welcomeGreetAfter) {
+      welcomeGreetAfter = false;
+      greetNewChat();
+    }
+  }
+
+  function welcomeStep(delta) {
+    if (delta > 0 && welcomePage === WELCOME_PAGES.length - 1) {
+      closeWelcome();
+      return;
+    }
+    welcomePage = Math.min(WELCOME_PAGES.length - 1, Math.max(0, welcomePage + delta));
+    renderWelcome();
   }
 
   async function init() {
@@ -1373,10 +1483,15 @@
       renderSwatches();
       updateKeyStatus();
       await loadChats();
+      const firstRun = !welcomeHidden();
+      if (firstRun) openWelcome();
       if (state.chats.length) {
         await openChat(state.chats[0].id);
       } else {
         showEmpty(LIGHTNING_ID);
+        // The welcome comes first; the hello follows when it closes.
+        if (firstRun) welcomeGreetAfter = true;
+        else await greetNewChat();
       }
     } catch (err) {
       updateKeyStatus();

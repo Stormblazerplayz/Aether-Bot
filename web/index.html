@@ -150,7 +150,30 @@
     </section>
     <footer class="modal-foot">
       <p id="about" class="note muted"></p>
+      <button id="welcome-reopen" class="btn ghost" type="button">Show the welcome again</button>
       <button class="btn ghost" type="button" data-close>Done</button>
+    </footer>
+  </div>
+</div>
+
+<div id="welcome" class="modal" hidden>
+  <div class="modal-card welcome-card glass" role="dialog" aria-modal="true" aria-labelledby="welcome-page-title">
+    <header class="modal-head">
+      <span id="welcome-count" class="muted small"></span>
+      <button class="icon-btn" type="button" id="welcome-x" aria-label="Close the welcome" title="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </header>
+    <section class="modal-sec welcome-body">
+      <h2 id="welcome-page-title" class="welcome-title"></h2>
+      <p id="welcome-page-text" class="welcome-text"></p>
+    </section>
+    <div id="welcome-dots" class="welcome-dots" aria-hidden="true"></div>
+    <footer class="modal-foot welcome-foot">
+      <label class="welcome-check"><input id="welcome-never" type="checkbox"> Don't show again</label>
+      <button id="welcome-skip" class="btn ghost" type="button">Skip</button>
+      <button id="welcome-back" class="btn ghost" type="button">Back</button>
+      <button id="welcome-next" class="btn" type="button">Next</button>
     </footer>
   </div>
 </div>

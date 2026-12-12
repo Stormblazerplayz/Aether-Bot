@@ -11,6 +11,7 @@
 #include "json.h"
 #include "messages.h"
 #include "store.h"
+#include "turn.h"
 #include "upstream.h"
 #include "util.h"
 #include "vault.h"
@@ -420,6 +421,64 @@ static void test_connectors(const fs::path& dir) {
     }
 }
 
+// An introduction: the bot's hello is a hidden message the chat keeps, sent once to a chat with no messages yet.
+static void test_intro(const fs::path& dir) {
+    Store store(dir);
+    ActiveStreams active;
+    auto key = []() -> std::optional<std::string> { return std::string("sk-ant-test-0123456789abcdefghij"); };
+    const std::string lightning = "Be Lightning.";
+
+    Json chat = store.create_chat(config::kLightningBotId, config::kDefaultModel);
+    const std::string id = chat.get_str("id");
+    Json body = Json::object();
+    body.set("intro", Json(true));
+    Turn turn = start_turn(store, active, key, lightning, id, body);
+    const Json& sent = turn.request.at("messages");
+    CHECK(sent.size() == 1);
+    CHECK(sent.items()[0].get_str("role") == "user");
+    CHECK(sent.items()[0].get_str("text").rfind("Introduce yourself", 0) == 0);
+    active.remove(id, turn.cancel);
+
+    Json saved = store.get_chat(id);
+    CHECK(saved.at("messages").size() == 1);
+    CHECK(saved.at("messages").items()[0].at("hidden").truthy());
+    CHECK(saved.get_str("title") == kNewChatTitle);  // the hello does not name the chat
+
+    // A second hello for the same chat is refused: it has messages now.
+    bool refused_again = false;
+    try {
+        start_turn(store, active, key, lightning, id, body);
+    } catch (const TurnError& e) {
+        refused_again = e.status == 409;
+    }
+    CHECK(refused_again);
+    CHECK(store.get_chat(id).at("messages").size() == 1);
+
+    // A hello that carries a message of its own is refused, and nothing is saved.
+    Json fresh = store.create_chat(config::kLightningBotId, config::kDefaultModel);
+    Json wordy = Json::object();
+    wordy.set("intro", Json(true));
+    wordy.set("text", "hello");
+    bool refused_text = false;
+    try {
+        start_turn(store, active, key, lightning, fresh.get_str("id"), wordy);
+    } catch (const TurnError& e) {
+        refused_text = e.status == 400;
+    }
+    CHECK(refused_text);
+    CHECK(store.get_chat(fresh.get_str("id")).at("messages").size() == 0);
+
+    // A plain message in an empty chat still needs words, so a blank send stays refused.
+    Json blank = Json::object();
+    bool refused_blank = false;
+    try {
+        start_turn(store, active, key, lightning, fresh.get_str("id"), blank);
+    } catch (const TurnError& e) {
+        refused_blank = e.status == 400;
+    }
+    CHECK(refused_blank);
+}
+
 int main() {
     test_json();
     test_util();
@@ -429,6 +488,12 @@ int main() {
     {
         fs::path dir = fs::temp_directory_path() / ("aether-conn-" + new_id());
         test_connectors(dir);
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+    }
+    {
+        fs::path dir = fs::temp_directory_path() / ("aether-intro-" + new_id());
+        test_intro(dir);
         std::error_code ec;
         fs::remove_all(dir, ec);
     }

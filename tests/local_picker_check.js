@@ -23,6 +23,7 @@ const LIGHTNING = '00000000000000000000000000000001';
 const GGUF = 'local:gguf:qwen3-8b-Q4_K_M.gguf';
 const OLLAMA = 'local:ollama:llama3.2:latest';
 const CLAUDE = 'claude-haiku-5-5';
+const GREETING = 'Hello, I am Aether. What is your job?';
 
 const results = [];
 function check(name, ok, detail) {
@@ -43,7 +44,7 @@ const LOCAL_MODELS = [
 // The API stand-in for one scenario: which models the server lists and whether a key is saved.
 // (The real server does this filtering in C++; this stand-in lists what the scenario says.)
 function startApi(webPort, scenario) {
-  const log = { chatsMade: [], messages: [] };
+  const log = { chatsMade: [], messages: [], intros: [] };
   const state = {
     version: '1.0.0',
     hasKey: scenario.hasKey,
@@ -96,9 +97,21 @@ function startApi(webPort, scenario) {
       const chatMatch = url.pathname.match(/^\/api\/chats\/([^/]+)(\/messages|\/update)?$/);
       if (chatMatch && chats.has(chatMatch[1])) {
         if (chatMatch[2] === '/messages' && req.method === 'POST') {
-          log.messages.push({ chat: chatMatch[1], body: JSON.parse(body || '{}') });
+          const data = JSON.parse(body || '{}');
+          const chat = chats.get(chatMatch[1]);
           res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8' });
-          return res.end('');
+          // A hello is saved hidden with its reply; a message is saved with a short reply. Both stream like the real server.
+          if (data.intro) {
+            if (chat.messages.length) return json(409, { error: 'This chat already has messages.', code: 'has_messages' });
+            log.intros.push(chat.id);
+            chat.messages.push({ id: 'h' + chat.id, role: 'user', text: 'Introduce yourself.', attachments: [], hidden: true });
+            chat.messages.push({ id: 'a' + chat.id, role: 'assistant', text: GREETING });
+            return res.end(['{"t":"start","assistantId":"a"}', JSON.stringify({ t: 'delta', text: GREETING }), '{"t":"done"}'].join('\n') + '\n');
+          }
+          log.messages.push({ chat: chat.id, body: data });
+          chat.messages.push({ id: 'u' + chat.messages.length, role: 'user', text: data.text || '', attachments: [] });
+          chat.messages.push({ id: 'r' + chat.messages.length, role: 'assistant', text: 'Noted.' });
+          return res.end(['{"t":"start","assistantId":"r"}', '{"t":"delta","text":"Noted."}', '{"t":"done"}'].join('\n') + '\n');
         }
         if (url.pathname.endsWith('/update') && req.method === 'POST') {
           const chat = chats.get(chatMatch[1]);
@@ -118,6 +131,8 @@ async function runScenario(name, scenario, port, run) {
   const { server, log } = await startApi(port, scenario);
   const browser = await chromium.launch();
   const context = await browser.newContext({ viewport: { width: 1100, height: 760 }, deviceScaleFactor: 2 });
+  // Skip the first-run welcome here: these checks are about the model picker. onboarding_check.js covers the welcome.
+  await context.addInitScript(() => localStorage.setItem('aether.welcome.hidden', '1'));
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -148,12 +163,16 @@ async function runScenario(name, scenario, port, run) {
     check('A: "No API key yet" is not shown', !status.includes('No API key'), status);
     await page.screenshot({ path: path.join(SHOTS, 'picker-1-clean.png') });
 
+    // The hello of the new chat is sent by Aether on its own; wait for it to finish before sending.
+    await page.waitForFunction((g) => document.body.innerText.includes(g), GREETING);
+    check('A: the hello was sent once, on its own', log.intros.length === 1, log.intros);
     await page.fill('#input', 'Is it raining?');
     await page.click('#btn-send');
     await page.waitForTimeout(600);
     check('A: sending does not open Settings', !(await page.isVisible('#settings')));
     check('A: the message reached the chat', log.messages.length === 1 && log.messages[0].body.text === 'Is it raining?', log.messages);
     check('A: the new chat uses the local model', log.chatsMade.length === 1 && log.chatsMade[0].model === GGUF, log.chatsMade);
+    check('A: the hidden request is not shown', !(await page.evaluate(() => document.body.innerText.includes('Introduce yourself'))));
     await page.screenshot({ path: path.join(SHOTS, 'picker-2-chat-local.png') });
 
     await page.reload();

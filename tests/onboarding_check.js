@@ -1,0 +1,246 @@
+// Checks the first-run welcome and the hello a new chat opens with, on the real page files (web/).
+// Like local_picker_check.js it needs no Aether.exe: it serves web/ and answers /api/... itself, then drives the
+// page with Playwright and saves screenshots. Run it from the project folder:
+//
+//   node tests/onboarding_check.js [--shots folder]
+'use strict';
+
+const fs = require('node:fs');
+const http = require('node:http');
+const path = require('node:path');
+const { chromium } = require('playwright');
+
+const ROOT = path.resolve(__dirname, '..');
+const WEB = path.join(ROOT, 'web');
+const arg = (name, fallback) => {
+  const at = process.argv.indexOf(name);
+  return at > 0 ? process.argv[at + 1] : fallback;
+};
+const SHOTS = path.resolve(arg('--shots', path.join(ROOT, 'screenshots')));
+const TOKEN = 'test-token';
+const LIGHTNING = '00000000000000000000000000000001';
+const GGUF = 'local:gguf:qwen3-8b-Q4_K_M.gguf';
+const CLAUDE = 'claude-haiku-5-5';
+const GREETING = 'Hello, I am Aether. What is your job?';
+const LOCAL_MODELS = [{ id: GGUF, label: 'qwen3-8b-Q4_K_M', note: 'on this PC, 4.9 GB' }];
+const KEY = 'aether.welcome.hidden';
+const CANNED = 'Pick a model under the message box to start';
+
+const results = [];
+function check(name, ok, detail) {
+  results.push({ name, ok: !!ok });
+  console.log((ok ? 'PASS ' : 'FAIL ') + name + (ok || detail === undefined ? '' : '  -> ' + JSON.stringify(detail)));
+}
+
+// The API stand-in. A hello is hidden in the chat, and it streams a reply like the real server does.
+function startApi(port, scenario) {
+  const log = { chatsMade: [], messages: [], intros: [] };
+  const state = {
+    version: '1.0.0',
+    hasKey: false,
+    keyError: null,
+    models: scenario.models,
+    bots: [{ id: LIGHTNING, name: 'Lightning', color: 'aqua', model: CLAUDE, builtin: 'lightning', instructions: '' }],
+    colors: ['aqua', 'blue', 'green'],
+  };
+  const chats = new Map();
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      const url = new URL(req.url, 'http://x');
+      const json = (code, value) => {
+        res.writeHead(code, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify(value));
+      };
+      if (!url.pathname.startsWith('/api/')) {
+        const file = url.pathname === '/' ? path.join(WEB, 'index.html') : path.join(WEB, url.pathname.replace('/static/', ''));
+        if (!file.startsWith(WEB) || !fs.existsSync(file)) {
+          res.writeHead(404);
+          return res.end();
+        }
+        const type = file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'text/javascript' : 'text/html';
+        let text = fs.readFileSync(file, 'utf8');
+        if (file.endsWith('index.html')) text = text.replace('__TOKEN__', TOKEN);
+        res.writeHead(200, { 'content-type': type + '; charset=utf-8' });
+        return res.end(text);
+      }
+      if (req.headers['x-aether-token'] !== TOKEN) return json(403, { error: 'no token' });
+      if (url.pathname === '/api/state' && req.method === 'GET') return json(200, state);
+      if (url.pathname === '/api/chats' && req.method === 'GET') return json(200, { chats: [...chats.values()] });
+      if (url.pathname === '/api/chats' && req.method === 'POST') {
+        const data = JSON.parse(body || '{}');
+        const chat = {
+          id: 'chat' + (chats.size + 1),
+          botId: data.botId || LIGHTNING,
+          model: data.model || CLAUDE,
+          title: 'New chat',
+          messages: [],
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        chats.set(chat.id, chat);
+        log.chatsMade.push(chat.id);
+        return json(200, chat);
+      }
+      const m = url.pathname.match(/^\/api\/chats\/([^/]+)(\/messages)?$/);
+      if (m && chats.has(m[1])) {
+        const chat = chats.get(m[1]);
+        if (m[2] && req.method === 'POST') {
+          const data = JSON.parse(body || '{}');
+          res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8' });
+          if (data.intro) {
+            if (chat.messages.length) return json(409, { error: 'This chat already has messages.', code: 'has_messages' });
+            log.intros.push(chat.id);
+            chat.messages.push({ id: 'h' + chat.id, role: 'user', text: 'Introduce yourself.', attachments: [], hidden: true });
+            chat.messages.push({ id: 'a' + chat.id, role: 'assistant', text: GREETING });
+            return res.end(['{"t":"start","assistantId":"a"}', JSON.stringify({ t: 'delta', text: GREETING }), '{"t":"done"}'].join('\n') + '\n');
+          }
+          log.messages.push({ chat: chat.id, body: data });
+          chat.messages.push({ id: 'u' + chat.messages.length, role: 'user', text: data.text || '', attachments: [] });
+          chat.messages.push({ id: 'r' + chat.messages.length, role: 'assistant', text: 'Noted.' });
+          return res.end(['{"t":"start","assistantId":"r"}', '{"t":"delta","text":"Noted."}', '{"t":"done"}'].join('\n') + '\n');
+        }
+        return json(200, chat);
+      }
+      return json(200, {});
+    });
+  });
+  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve({ server, log, chats })));
+}
+
+// Runs one scenario in a fresh browser profile. withWelcomeSeen: whether the welcome is pre-marked as seen.
+async function scenario(name, port, models, seen, run) {
+  console.log('-- ' + name);
+  const { server, log, chats } = await startApi(port, { models });
+  const browser = await chromium.launch();
+  const context = await browser.newContext({ viewport: { width: 1100, height: 760 }, deviceScaleFactor: 2 });
+  if (seen !== null) {
+    await context.addInitScript((v) => localStorage.setItem('aether.welcome.hidden', v), seen);
+  }
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  try {
+    await page.goto('http://127.0.0.1:' + port + '/');
+    await page.waitForFunction(() => document.querySelector('#key-status .txt').textContent !== 'Checking key');
+    await run(page, log, chats, port);
+    check(name + ': no page errors', errors.length === 0, errors);
+  } catch (err) {
+    check(name + ': the check ran to its end', false, String(err && err.message ? err.message : err));
+  } finally {
+    await browser.close();
+    server.close();
+  }
+}
+
+const visible = (page, sel) => page.isVisible(sel);
+const storedFlag = (page) => page.evaluate((k) => localStorage.getItem(k), KEY);
+const bodyText = (page) => page.evaluate(() => document.body.innerText);
+
+(async () => {
+  fs.mkdirSync(SHOTS, { recursive: true });
+
+  // 1. First run: the welcome walks through five pages, Back and Next work, and Skip closes it.
+  await scenario('1 first run', 18790, LOCAL_MODELS, null, async (page, log) => {
+    await page.waitForSelector('#welcome:not([hidden])');
+    check('1: the welcome opens on first run', await visible(page, '#welcome'));
+    check('1: it starts on step 1 of 5', (await page.textContent('#welcome-count')) === 'Step 1 of 5');
+    check('1: step 1 is "What Aether is"', (await page.textContent('#welcome-page-title')) === 'What Aether is');
+    check('1: Back is off on the first page', await page.isDisabled('#welcome-back'));
+    check('1: the greeting waits for the welcome', log.intros.length === 0, log.intros);
+    await page.screenshot({ path: path.join(SHOTS, 'welcome-1.png') });
+
+    await page.click('#welcome-next');
+    check('1: Next goes to step 2', (await page.textContent('#welcome-page-title')) === 'Pick a model');
+    await page.click('#welcome-back');
+    check('1: Back returns to step 1', (await page.textContent('#welcome-page-title')) === 'What Aether is');
+    const titles = [];
+    for (let i = 0; i < 4; i++) {
+      titles.push(await page.textContent('#welcome-page-title'));
+      await page.click('#welcome-next');
+    }
+    check('1: the five pages are in order',
+      titles.join('|') === 'What Aether is|Pick a model|Web search|Connectors' &&
+      (await page.textContent('#welcome-page-title')) === 'The blue dot', titles);
+    check('1: the last page says Done', (await page.textContent('#welcome-next')) === 'Done');
+    check('1: the dots mark the last page', (await page.$$eval('.welcome-dot.on', (d) => d.length)) === 1);
+    await page.screenshot({ path: path.join(SHOTS, 'welcome-5.png') });
+
+    await page.click('#welcome-skip');
+    check('1: Skip closes the welcome', !(await visible(page, '#welcome')));
+    check('1: Skip without the box ticked keeps it for next time', (await storedFlag(page)) === '0', await storedFlag(page));
+    await page.waitForFunction((g) => document.body.innerText.includes(g), GREETING);
+    check('1: the hello comes once the welcome closes', log.intros.length === 1, log.intros);
+    check('1: the hidden request is not shown', !(await bodyText(page)).includes('Introduce yourself'));
+    await page.screenshot({ path: path.join(SHOTS, 'welcome-after-skip.png') });
+  });
+
+  // 2. "Don't show again" is kept, Escape closes, and the welcome can be reopened from Settings.
+  await scenario('2 dont show again', 18791, LOCAL_MODELS, null, async (page, log) => {
+    await page.waitForSelector('#welcome:not([hidden])');
+    await page.check('#welcome-never');
+    await page.keyboard.press('Escape');
+    check('2: Escape closes the welcome', !(await visible(page, '#welcome')));
+    check('2: the box is kept as seen', (await storedFlag(page)) === '1', await storedFlag(page));
+    await page.waitForFunction((g) => document.body.innerText.includes(g), GREETING);
+    const before = log.intros.length;
+
+    await page.reload();
+    await page.waitForFunction(() => document.querySelector('#key-status .txt').textContent !== 'Checking key');
+    await page.waitForTimeout(400);
+    check('2: no welcome after a reload', !(await visible(page, '#welcome')));
+    check('2: a reload with chats does not say hello again', log.intros.length === before, log.intros);
+
+    await page.click('#btn-settings');
+    await page.click('#welcome-reopen');
+    await page.waitForSelector('#welcome:not([hidden])');
+    check('2: Settings reopens the welcome on step 1', (await page.textContent('#welcome-page-title')) === 'What Aether is');
+    check('2: the box shows the kept choice', await page.isChecked('#welcome-never'));
+    await page.click('#welcome-next');
+    await page.click('#welcome-skip');
+    check('2: Skip after reopening keeps the choice', (await storedFlag(page)) === '1', await storedFlag(page));
+    check('2: Settings is closed behind it', !(await visible(page, '#settings')));
+
+    await page.click('#btn-settings');
+    await page.click('#welcome-reopen');
+    await page.uncheck('#welcome-never');
+    await page.click('#welcome-x');
+    check('2: unticking and closing shows it again next time', (await storedFlag(page)) === '0', await storedFlag(page));
+  });
+
+  // 3. New chat: the bot says hello in every new chat, and not in a chat that already has messages.
+  await scenario('3 new chat greets', 18792, LOCAL_MODELS, '1', async (page, log, chats) => {
+    await page.waitForFunction((g) => document.body.innerText.includes(g), GREETING);
+    check('3: the first chat greets on launch', log.intros.length === 1, log.intros);
+    await page.click('#new-chat');
+    await page.waitForTimeout(500);
+    check('3: New chat makes a second chat and a second hello', log.intros.length === 2 && log.chatsMade.length === 2,
+      { intros: log.intros, made: log.chatsMade });
+    check('3: the new chat says hello', (await bodyText(page)).includes(GREETING));
+    await page.fill('#input', 'Help me plan a trip');
+    await page.click('#btn-send');
+    await page.waitForFunction(() => document.body.innerText.includes('Noted.'));
+    check('3: a typed message goes to the greeted chat', log.messages.length === 1 && log.messages[0].chat === log.chatsMade[1],
+      log.messages);
+    await page.screenshot({ path: path.join(SHOTS, 'welcome-new-chat.png') });
+  });
+
+  // 4. No model and no key: nothing is made, and the empty page says what to do.
+  await scenario('4 no model', 18793, [], '1', async (page, log) => {
+    await page.waitForTimeout(300);
+    check('4: no chat is made without a model', log.chatsMade.length === 0, log.chatsMade);
+    check('4: the empty page says what to do', (await page.textContent('#hero-sub')).includes(CANNED), await page.textContent('#hero-sub'));
+    await page.click('#new-chat');
+    await page.waitForTimeout(300);
+    check('4: New chat still makes nothing', log.chatsMade.length === 0, log.chatsMade);
+    check('4: no hello is sent', log.intros.length === 0, log.intros);
+  });
+
+  const failed = results.filter((r) => !r.ok).length;
+  if (failed) {
+    console.log(failed + ' of ' + results.length + ' checks FAILED');
+    process.exit(1);
+  }
+  console.log('ONBOARDING OK (' + results.length + ' checks)');
+})();
