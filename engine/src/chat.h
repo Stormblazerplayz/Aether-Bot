@@ -17,7 +17,7 @@ struct ChatMessage {
     std::string content;  // for a tool: what the tool returned
 };
 
-enum class ChatFormat { ChatML, Llama3 };
+enum class ChatFormat { ChatML, Llama3, Spark };
 
 // The format a model expects, from the special tokens it has. False if neither is there.
 bool detect_format(const Vocab& v, ChatFormat& out);

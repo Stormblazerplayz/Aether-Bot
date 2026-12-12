@@ -13,6 +13,12 @@ bool detect_format(const Vocab& v, ChatFormat& out) {
         out = ChatFormat::Llama3;
         return true;
     }
+    // Spark: each turn is <|role|>text<|end|>, and the reply starts after <|assistant|>.
+    if (v.find("<|system|>") >= 0 && v.find("<|user|>") >= 0 && v.find("<|assistant|>") >= 0 &&
+        v.find("<|end|>") >= 0) {
+        out = ChatFormat::Spark;
+        return true;
+    }
     return false;
 }
 
@@ -41,6 +47,15 @@ std::string render_chat(const std::vector<ChatMessage>& messages, const ChatOpti
             out += "<|start_header_id|>" + role + "<|end_header_id|>\n\n" + m.content + "<|eot_id|>";
         }
         out += "<|start_header_id|>assistant<|end_header_id|>\n\n";
+        return out;
+    }
+    if (opts.format == ChatFormat::Spark) {
+        // Spark has no tool format yet: tools are not sent to it.
+        for (const ChatMessage& m : messages) {
+            std::string role = m.role == "tool" ? "user" : m.role;
+            out += "<|" + role + "|>" + m.content + "<|end|>";
+        }
+        out += "<|assistant|>";
         return out;
     }
     size_t first = 0;
