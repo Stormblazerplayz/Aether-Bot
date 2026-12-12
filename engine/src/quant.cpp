@@ -187,7 +187,8 @@ void deq_q6_k(const uint8_t* b, float* y) {
 // Q3_K: 256 weights in 16 groups of 16. Each weight is 2 low bits plus one high bit (hmask),
 // minus 4 when the high bit is clear. The 16 group scales are 6-bit, packed into 12 bytes,
 // stored with an offset of 32. Unpacked the same way as ggml's reference.
-void q3k_unpack(const uint8_t* b, int8_t* w, int8_t* sc) {
+// The 16 group scales: six bits each, packed into 12 bytes at offset 96, stored with an offset of 32.
+void q3k_scales(const uint8_t* b, int8_t* sc) {
     uint32_t aux[4];
     std::memcpy(aux, b + 96, 12);
     const uint32_t k1 = 0x03030303u, k2 = 0x0f0f0f0fu;
@@ -198,6 +199,10 @@ void q3k_unpack(const uint8_t* b, int8_t* w, int8_t* sc) {
     aux[1] = (aux[1] & k2) | (((tmp >> 2) & k1) << 4);
     const int8_t* s8 = reinterpret_cast<const int8_t*>(aux);
     for (int g = 0; g < 16; g++) sc[g] = static_cast<int8_t>(s8[g] - 32);
+}
+
+void q3k_unpack(const uint8_t* b, int8_t* w, int8_t* sc) {
+    q3k_scales(b, sc);
     const uint8_t* hm = b;
     const uint8_t* q = b + 32;
     uint8_t m = 1;
@@ -559,6 +564,57 @@ float dot_q5_k_avx(const uint8_t* row, const QVec& x) {
     return hsum_ps(acc) - minus;
 }
 
+// Q3_K, AVX2. The weight is kept unsigned: (2 low bits) + 4 when the high bit is set, so it is
+// 0..7 and multiplies the activation with the unsigned-by-signed instruction. The -4 that the
+// plain version applies to every weight is removed afterwards with the activation's own
+// per-16 sums (bsums), so the integer result is exactly the plain one.
+inline int hsum_epi32(__m256i v) {
+    __m128i lo = _mm256_castsi256_si128(v), hi = _mm256_extracti128_si256(v, 1);
+    lo = _mm_add_epi32(lo, hi);
+    lo = _mm_add_epi32(lo, _mm_shuffle_epi32(lo, 0x4E));
+    lo = _mm_add_epi32(lo, _mm_shuffle_epi32(lo, 0xB1));
+    return _mm_cvtsi128_si32(lo);
+}
+
+float dot_q3_k_avx(const uint8_t* row, const QVec& x) {
+    const __m256i ones = _mm256_set1_epi16(1);
+    const __m256i three = _mm256_set1_epi8(3);
+    const __m256i four = _mm256_set1_epi8(4);
+    const __m256i zero = _mm256_setzero_si256();
+    float s = 0;
+    for (size_t i = 0; i < x.k.size(); i++) {
+        const uint8_t* b = row + 110 * i;
+        const BlockQ8K& y = x.k[i];
+        int8_t sc[16];
+        q3k_scales(b, sc);
+        const __m256i q_lo = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b + 32));  // qs, 64 bytes
+        const __m256i q_hi = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b + 64));
+        const __m256i hm = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b));          // hmask, 32 bytes
+        __m256i acc = _mm256_setzero_si256();
+        for (int c = 0; c < 2; c++) {
+            const __m256i qv = c == 0 ? q_lo : q_hi;
+            for (int j = 0; j < 4; j++) {
+                const uint8_t mbit = static_cast<uint8_t>(1u << (4 * c + j));
+                const __m256i low = _mm256_and_si256(_mm256_srli_epi16(qv, 2 * j), three);
+                const __m256i hb = _mm256_and_si256(hm, _mm256_set1_epi8(static_cast<char>(mbit)));
+                const __m256i nz = _mm256_cmpeq_epi8(hb, zero);          // all ones where the high bit is clear
+                const __m256i hi4 = _mm256_andnot_si256(nz, four);       // 4 where the high bit is set
+                const __m256i wu = _mm256_or_si256(low, hi4);            // 0..7
+                const __m256i act = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(y.qs + 128 * c + 32 * j));
+                const __m256i p = _mm256_madd_epi16(_mm256_maddubs_epi16(wu, act), ones);  // 8 lanes, 4 values each
+                const int g0 = 8 * c + 2 * j, g1 = g0 + 1;
+                const __m256i scv = _mm256_setr_epi32(sc[g0], sc[g0], sc[g0], sc[g0], sc[g1], sc[g1], sc[g1], sc[g1]);
+                acc = _mm256_add_epi32(acc, _mm256_mullo_epi32(p, scv));
+            }
+        }
+        int corr = 0;
+        for (int g = 0; g < 16; g++) corr += static_cast<int>(sc[g]) * static_cast<int>(y.bsums[g]);
+        const int sumi = hsum_epi32(acc) - 4 * corr;
+        s += h2f(b + 108) * y.d * static_cast<float>(sumi);
+    }
+    return s;
+}
+
 float dot_q6_k_avx(const uint8_t* row, const QVec& x) {
     const __m256i m4 = _mm256_set1_epi8(0x0F);
     const __m256i m3 = _mm256_set1_epi8(3);
@@ -746,7 +802,7 @@ float vec_dot(GType t, const uint8_t* row, const QVec& x) {
         case GType::Q4_K: return dot_q4_k_avx(row, x);
         case GType::Q5_K: return dot_q5_k_avx(row, x);
         case GType::Q6_K: return dot_q6_k_avx(row, x);
-        case GType::Q3_K: return dot_q3_k_ref(row, x);  // no SIMD version yet
+        case GType::Q3_K: return dot_q3_k_avx(row, x);
         default: break;
     }
 #endif
