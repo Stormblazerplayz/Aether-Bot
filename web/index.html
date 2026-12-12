@@ -132,6 +132,17 @@
       <p id="conn-msg" class="note" role="status"></p>
     </section>
     <section class="modal-sec">
+      <h3>Vibe to music</h3>
+      <label class="welcome-check"><input id="vibe-on" type="checkbox"> Vibe to music when Aether sits idle</label>
+      <label class="vibe-idle">After <select id="vibe-idle" aria-label="Idle time before Aether vibes">
+        <option value="10">10 seconds</option>
+        <option value="30">30 seconds</option>
+        <option value="60">1 minute</option>
+        <option value="120">2 minutes</option>
+      </select> without a touch</label>
+      <p class="note muted">Aether only reads how loud this PC is playing. It records nothing and sends nothing.</p>
+    </section>
+    <section class="modal-sec">
       <h3>This chat</h3>
       <p class="note muted">Aether keeps one chat. Clearing it moves every message to an archive file on this PC. Nothing is deleted.</p>
       <button id="clear-chat" class="btn ghost" type="button">Clear chat</button>

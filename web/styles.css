@@ -419,3 +419,15 @@ textarea#input::placeholder { color: var(--muted); }
 .topbar .pulse { justify-self: center; position: relative; z-index: 1; }
 .top-controls .pick-wrap { min-width: 0; max-width: min(280px, 100%); overflow: hidden; }
 .top-controls .pick-wrap select.pick { width: 100%; }
+
+/* Vibe to music: after Aether sits idle, the dot swells with the sound this PC plays (--vibe, 0 to 1). */
+.pulse-dot { transform: scale(calc(1 + var(--vibe, 0) * 0.14)); transition: transform 60ms linear, box-shadow 90ms linear; }
+body.vibing .pulse-dot { box-shadow: 0 0 calc(4px + var(--vibe, 0) * 20px) rgba(77, 141, 255, calc(0.15 + var(--vibe, 0) * 0.5)); }
+body.vibing .wave { animation-duration: 3.2s; }
+body.vibing .wave-front { animation-duration: 4.4s; }
+body.vibing .pulse-dot::after { animation-duration: 2.2s; }
+.vibe-idle { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.vibe-idle select { min-width: 140px; }
+@media (prefers-reduced-motion: reduce) {
+  body.vibing .pulse-dot { transform: none; }
+}

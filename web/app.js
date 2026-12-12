@@ -1369,8 +1369,109 @@
     renderWelcome();
   }
 
+  // ---- vibe to music: after Aether sits idle, the dot swells with the sound this PC is playing.
+  const VIBE_KEY = 'aether.vibe';
+  const VIBE_IDLE_KEY = 'aether.vibe.idle';
+  const VIBE_IDLE_CHOICES = [10, 30, 60, 120];
+  const vibe = { on: false, idleSince: Date.now(), timer: null, poll: null };
+
+  function vibeEnabled() {
+    try {
+      return localStorage.getItem(VIBE_KEY) !== '0';
+    } catch (err) {
+      return true;
+    }
+  }
+
+  function vibeIdleSeconds() {
+    let value = 30;
+    try {
+      value = Number(localStorage.getItem(VIBE_IDLE_KEY)) || 30;
+    } catch (err) {
+      value = 30;
+    }
+    return VIBE_IDLE_CHOICES.includes(value) ? value : 30;
+  }
+
+  function setVibeLevel(level) {
+    document.documentElement.style.setProperty('--vibe', String(Math.min(1, Math.max(0, level))));
+  }
+
+  function stopVibe() {
+    vibe.on = false;
+    clearTimeout(vibe.poll);
+    vibe.poll = null;
+    document.body.classList.remove('vibing');
+    setVibeLevel(0);
+  }
+
+  // Asks for the PC's loudness about 25 times a second, only while vibing. A failed read counts as silence.
+  async function vibeTick() {
+    vibe.poll = null;
+    if (!vibe.on) return;
+    let level = 0;
+    try {
+      const data = await api('/api/audio-level');
+      level = data && data.active ? Number(data.level) || 0 : 0;
+    } catch (err) {
+      level = 0;
+    }
+    if (!vibe.on) return;
+    setVibeLevel(level);
+    vibe.poll = setTimeout(vibeTick, 40);
+  }
+
+  function startVibe() {
+    vibe.on = true;
+    document.body.classList.add('vibing');
+    vibeTick();
+  }
+
+  function noteActivity() {
+    vibe.idleSince = Date.now();
+    if (vibe.on) stopVibe();
+  }
+
+  // Once a second: vibe when the idle time has passed and nothing else is going on. Never while Aether is answering,
+  // while a window is open, or while the window is hidden.
+  function vibeCheck() {
+    const idle = (Date.now() - vibe.idleSince) / 1000;
+    const modalOpen = !!document.querySelector('.modal:not([hidden])');
+    const want = vibeEnabled() && !document.hidden && !state.busy && !modalOpen && idle >= vibeIdleSeconds();
+    if (want && !vibe.on) startVibe();
+    else if (!want && vibe.on) stopVibe();
+  }
+
+  function bindVibe() {
+    ['pointermove', 'pointerdown', 'keydown', 'wheel', 'touchstart'].forEach((name) =>
+      window.addEventListener(name, noteActivity, { capture: true, passive: true }));
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) stopVibe();
+    });
+    $('#vibe-on').checked = vibeEnabled();
+    $('#vibe-idle').value = String(vibeIdleSeconds());
+    $('#vibe-on').addEventListener('change', (event) => {
+      try {
+        localStorage.setItem(VIBE_KEY, event.target.checked ? '1' : '0');
+      } catch (err) {
+        // Storage can be off; the choice then lasts for this launch only.
+      }
+      if (!event.target.checked) stopVibe();
+    });
+    $('#vibe-idle').addEventListener('change', (event) => {
+      try {
+        localStorage.setItem(VIBE_IDLE_KEY, event.target.value);
+      } catch (err) {
+        // Storage can be off; the choice then lasts for this launch only.
+      }
+      noteActivity();
+    });
+    setInterval(vibeCheck, 1000);
+  }
+
   async function init() {
     bindEvents();
+    bindVibe();
     try {
       const info = await api('/api/state');
       state.hasKey = info.hasKey;

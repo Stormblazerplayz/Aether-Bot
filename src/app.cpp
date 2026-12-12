@@ -10,6 +10,7 @@
 #include "search.h"
 #include "gguf_types.h"
 #include "history.h"
+#include "loopback.h"
 #include "util.h"
 
 namespace aether {
@@ -321,6 +322,15 @@ void App::api_get(const HttpRequest& req, HttpResponse& res) {
     if (path == "/api/state") return send_json(res, 200, state());
     if (path == "/api/connectors") return send_json(res, 200, connectors_.list());
     if (path == "/api/chat") return send_json(res, 200, store_.main_chat());
+    if (path == "/api/audio-level") {
+        // How loud this PC is playing right now, 0 to 1. Only a number: nothing is recorded.
+        SystemLevel& sound = SystemLevel::instance();
+        const float level = sound.level();
+        Json body = Json::object();
+        body.set("level", Json(static_cast<double>(level)));
+        body.set("active", Json(sound.active()));
+        return send_json(res, 200, body);
+    }
     if (path == "/api/chats") {
         Json body = Json::object();
         body.set("chats", store_.list_chats());
