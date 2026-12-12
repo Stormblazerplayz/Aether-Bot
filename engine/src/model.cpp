@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <atomic>
 #include <numeric>
 
 #include "residency.h"
@@ -260,7 +263,41 @@ bool Model::eval(const std::vector<int>& tokens, std::vector<float>* all_logits,
     return true;
 }
 
+// ---- TIDE_PROFILE=1: where a token's time goes. Off unless the variable is set; costs one branch.
+using ProfClock = std::chrono::steady_clock;
+const bool g_prof_on = std::getenv("TIDE_PROFILE") != nullptr;
+std::atomic<long long> g_prof_type[64];      // summed over threads, per GType
+std::atomic<long long> g_prof_run_wall{0};   // main thread time inside the parallel matmuls
+std::atomic<long long> g_prof_fwd_wall{0};   // main thread time inside forward()
+std::atomic<long long> g_prof_fwd_calls{0};
+struct ProfScope {
+    std::atomic<long long>& acc;
+    ProfClock::time_point t0;
+    explicit ProfScope(std::atomic<long long>& a) : acc(a), t0(g_prof_on ? ProfClock::now() : ProfClock::time_point{}) {}
+    ~ProfScope() {
+        if (g_prof_on) acc += std::chrono::duration_cast<std::chrono::nanoseconds>(ProfClock::now() - t0).count();
+    }
+};
+struct ProfReport {
+    ~ProfReport() {
+        if (!g_prof_on || g_prof_fwd_calls == 0) return;
+        const double calls = static_cast<double>(g_prof_fwd_calls.load());
+        std::fprintf(stderr, "[profile] forward calls %lld, forward wall %.1f ms per call, parallel matmul wall %.1f ms per call\n",
+                     g_prof_fwd_calls.load(), g_prof_fwd_wall / 1e6 / calls, g_prof_run_wall / 1e6 / calls);
+        long long total = 0;
+        for (int i = 0; i < 64; i++) total += g_prof_type[i];
+        for (int i = 0; i < 64; i++) {
+            long long ns = g_prof_type[i];
+            if (ns <= 0) continue;
+            std::fprintf(stderr, "[profile]   %-6s %8.1f ms per call (summed over threads) %5.1f%%\n",
+                         type_name(static_cast<GType>(i)), ns / 1e6 / calls, 100.0 * ns / static_cast<double>(total));
+        }
+    }
+} g_prof_report;
+
 bool Model::forward(const int* tokens, int n, int pos, std::vector<float>* all_logits, const std::atomic<bool>* cancel) {
+    ProfScope fwd_scope(g_prof_fwd_wall);
+    if (g_prof_on) g_prof_fwd_calls++;
     const Hparams& h = hp_;
     Scratch& s = *s_;
     const int64_t E = h.n_embd, D = h.head_dim, H = h.n_head, KV = h.n_head_kv, QD = H * D, KD = KV * D;
@@ -311,9 +348,13 @@ bool Model::forward(const int* tokens, int n, int pos, std::vector<float>* all_l
                 const int64_t local = r - start[j];
                 const uint8_t* w = job.m->row(local, job.expert);
                 const GType ty = job.m->t->type;
+                const ProfClock::time_point t0 = g_prof_on ? ProfClock::now() : ProfClock::time_point{};
                 for (size_t a = 0; a < job.in.size(); a++) job.out[a][local] = vec_dot(ty, w, *job.in[a]);
+                if (g_prof_on)
+                    g_prof_type[static_cast<int>(ty)] += std::chrono::duration_cast<std::chrono::nanoseconds>(ProfClock::now() - t0).count();
             }
         };
+        ProfScope run_scope(g_prof_run_wall);
         pool_->run(total, grain, fn);
     };
     auto rope = [&](float* v, int p) {
