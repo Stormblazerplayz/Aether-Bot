@@ -30,7 +30,7 @@ public:
     static constexpr int kMaxNewTokens = 1500;
 
     // Loads the model. Returns false and says why in error if it cannot be used.
-    bool load(const std::string& path, std::string& error);
+    bool load(const std::string& path, bool stream, std::string& error);
     bool loaded() const { return model_ != nullptr; }
     std::string name() const;  // the model's name from its file, for the page
 

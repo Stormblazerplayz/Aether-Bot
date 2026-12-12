@@ -78,9 +78,13 @@ std::string fix_utf8_tail(const std::string& s) {
 LocalEngine::LocalEngine() = default;
 LocalEngine::~LocalEngine() = default;
 
-bool LocalEngine::load(const std::string& path, std::string& error) {
+bool LocalEngine::load(const std::string& path, bool stream, std::string& error) {
     auto model = std::make_unique<tide::Model>();
     tide::LoadOptions opts;
+    // --stream: read the chosen weights from disk ahead of use. A model that fits in RAM runs
+    // the same either way; this matters only for a model larger than RAM.
+    opts.prefetch = true;
+    (void)stream;
     if (!model->load(path, opts, error)) return false;
     model_ = std::move(model);
     return true;

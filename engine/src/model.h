@@ -62,7 +62,7 @@ struct Layer {
 };
 
 struct LoadOptions {
-    int threads = 0;      // 0: one per core, up to 16
+    int threads = 0;      // 0: half the cores, at most 4
     int n_ctx = 4096;     // the longest conversation kept in memory, in tokens
     bool prefetch = true; // read chosen experts ahead (off only to measure what it is worth)
 };

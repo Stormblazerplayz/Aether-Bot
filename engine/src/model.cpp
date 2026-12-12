@@ -223,7 +223,9 @@ bool Model::load(const std::string& path, const LoadOptions& opts, std::string& 
     }
 
     int threads = opts.threads;
-    if (threads <= 0) threads = std::min(16, std::max(1, static_cast<int>(std::thread::hardware_concurrency())));
+    // Half the cores, at most 4: on an 8-core PC with other apps running, 8 workers spin against
+    // each other and decode ran about 5x slower than with 4 (measured 2.3 vs 12-13 tokens/s).
+    if (threads <= 0) threads = std::min(4, std::max(1, static_cast<int>(std::thread::hardware_concurrency()) / 2));
     pool_ = std::make_unique<ThreadPool>(threads);
     prefetch_ = opts.prefetch;
     n_ctx_ = std::max(16, std::min(opts.n_ctx, static_cast<int>(std::min<int64_t>(h.n_ctx_train, 1 << 20))));

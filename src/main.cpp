@@ -6,6 +6,8 @@
 //   --data <folder>                where chats, bots and the key live (default: %LOCALAPPDATA%\Aether,
 //                                  or the AETHER_HOME environment variable)
 //   --size WxH                     window client size in 96-dpi units
+//   --stream                       with --model: read the weights from disk as they are needed
+//                                  (for a model larger than RAM; a small model runs the same way)
 #include "app.h"
 #include "local_engine.h"
 #include "upstream.h"
@@ -62,6 +64,7 @@ fs::path unpack_loader(HINSTANCE instance, const fs::path& data) {
 struct Options {
     bool serve = false;
     bool offscreen = false;
+    bool stream = false;  // --stream: read model weights from disk as needed
     int width = 0;
     int height = 0;
     fs::path data;
@@ -76,6 +79,7 @@ Options parse_args() {
         std::wstring arg = argv[i];
         if (arg == L"--serve") options.serve = true;
         else if (arg == L"--offscreen") options.offscreen = true;
+        else if (arg == L"--stream") options.stream = true;
         else if (arg == L"--data" && i + 1 < argc) options.data = argv[++i];
         else if (arg == L"--model" && i + 1 < argc) options.model = argv[++i];
         else if (arg == L"--size" && i + 1 < argc) {
@@ -125,7 +129,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         if (!options.model.empty()) {
             auto engine = std::make_shared<LocalEngine>();
             std::string model_error;
-            if (!engine->load(narrow(options.model), model_error)) {
+            if (!engine->load(narrow(options.model), options.stream, model_error)) {
                 throw std::runtime_error("The model could not be opened: " + model_error);
             }
             upstream.use_local(engine);
