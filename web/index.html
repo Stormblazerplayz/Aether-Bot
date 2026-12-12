@@ -13,14 +13,14 @@
 <div id="app" class="app">
   <aside id="sidebar" class="sidebar glass" aria-label="Bots and chats">
     <div class="brand"><span class="orb" aria-hidden="true"></span><span class="brand-name">Aether</span></div>
-    <div class="side-head">
+    <div class="side-head" hidden>
       <span class="side-title">Bots</span>
       <button id="new-bot" class="mini-btn" type="button" aria-label="New bot" title="New bot">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
         <span>New bot</span>
       </button>
     </div>
-    <nav id="bot-list" class="bot-list" aria-label="Bots"></nav>
+    <nav id="bot-list" class="bot-list" aria-label="Bots" hidden></nav>
     <button id="new-chat" class="btn-new" type="button">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
       <span>New chat</span>
@@ -40,15 +40,37 @@
 
   <main class="main">
     <header class="topbar glass">
-      <button id="btn-sidebar" class="icon-btn" type="button" aria-label="Show or hide the side list" title="Show or hide the side list">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
-      </button>
-      <button id="head-bot" class="head-bot" type="button" aria-label="Edit this bot" title="Edit this bot"></button>
-      <div class="head-text">
-        <h1 id="chat-title" class="chat-title" title="Double-click to rename">Aether</h1>
-        <span id="head-sub" class="head-sub"></span>
+      <div class="top-left">
+        <button id="btn-sidebar" class="icon-btn" type="button" aria-label="Show or hide the side list" title="Show or hide the side list">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+        <button id="head-bot" class="head-bot" type="button" aria-label="Edit this bot" title="Edit this bot" hidden></button>
+        <div class="head-text">
+          <h1 id="chat-title" class="chat-title" title="Double-click to rename">Aether</h1>
+          <span id="head-sub" class="head-sub"></span>
+        </div>
       </div>
-      <div class="top-controls">
+      <div id="pulse" class="pulse" role="status" aria-label="Aether is ready" title="Aether is ready">
+        <span class="pulse-dot" aria-hidden="true">
+          <svg viewBox="0 0 48 48" focusable="false">
+            <defs>
+              <linearGradient id="pulse-fill" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#8fc2ff"/>
+                <stop offset="0.55" stop-color="#3f86ff"/>
+                <stop offset="1" stop-color="#1d4fd6"/>
+              </linearGradient>
+              <clipPath id="pulse-clip"><circle cx="24" cy="24" r="16"/></clipPath>
+            </defs>
+            <circle class="pulse-base" cx="24" cy="24" r="16"/>
+            <g clip-path="url(#pulse-clip)">
+              <g class="wave wave-back"><path d="M-48 30 Q-36 24 -24 30 T0 30 T24 30 T48 30 T72 30 T96 30 V50 H-48 Z"/></g>
+              <g class="wave wave-front"><path d="M-48 27 Q-36 33 -24 27 T0 27 T24 27 T48 27 T72 27 T96 27 V50 H-48 Z"/></g>
+            </g>
+            <circle class="pulse-shine" cx="18" cy="15" r="3"/>
+          </svg>
+        </span>
+      </div>
+      <div class="top-controls" hidden>
         <label class="pick-wrap"><span class="sr">Model</span><select id="model-select" class="pick"></select></label>
       </div>
     </header>

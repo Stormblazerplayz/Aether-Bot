@@ -91,7 +91,7 @@ def make(path, arch, dtype, seed=0):
     moe = "moe" in arch
     w = gguf.GGUFWriter(path, arch)
     w.add_name(f"tiny-{arch}")
-    w.add_context_length(512)
+    w.add_context_length(4096)
     w.add_embedding_length(E)
     w.add_block_count(L)
     w.add_head_count(H)

@@ -7,6 +7,7 @@
 //                                  or the AETHER_HOME environment variable)
 //   --size WxH                     window client size in 96-dpi units
 #include "app.h"
+#include "local_engine.h"
 #include "upstream.h"
 #include "util.h"
 #include "window.h"
@@ -14,6 +15,7 @@
 #include <shellapi.h>
 
 #include <cstdio>
+#include <memory>
 #include <stdexcept>
 
 #include "../res/resource.h"
@@ -63,6 +65,7 @@ struct Options {
     int width = 0;
     int height = 0;
     fs::path data;
+    std::wstring model;  // a GGUF file to run instead of Claude
 };
 
 Options parse_args() {
@@ -74,6 +77,7 @@ Options parse_args() {
         if (arg == L"--serve") options.serve = true;
         else if (arg == L"--offscreen") options.offscreen = true;
         else if (arg == L"--data" && i + 1 < argc) options.data = argv[++i];
+        else if (arg == L"--model" && i + 1 < argc) options.model = argv[++i];
         else if (arg == L"--size" && i + 1 < argc) {
             int w = 0, h = 0;
             if (swscanf_s(argv[++i], L"%dx%d", &w, &h) == 2 && w >= 300 && h >= 300 && w <= 8000 && h <= 8000) {
@@ -117,7 +121,16 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             endpoint = *local;
         }
         // Kept alive until the process ends: request threads may still be finishing.
-        App* app = new App(options.data, std::move(assets), Upstream(endpoint));
+        Upstream upstream(endpoint);
+        if (!options.model.empty()) {
+            auto engine = std::make_shared<LocalEngine>();
+            std::string model_error;
+            if (!engine->load(narrow(options.model), model_error)) {
+                throw std::runtime_error("The model could not be opened: " + model_error);
+            }
+            upstream.use_local(engine);
+        }
+        App* app = new App(options.data, std::move(assets), upstream);
         std::string error;
         if (!app->start(error)) throw std::runtime_error(error);
 

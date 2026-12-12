@@ -156,7 +156,39 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .icon-btn:hover { color: var(--ink); background: rgba(255, 255, 255, 0.09); }
 
 .main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.topbar { display: flex; align-items: center; gap: 12px; padding: 10px 14px; flex-shrink: 0; }
+.topbar {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 12px;
+  padding: 10px 14px; flex-shrink: 0;
+}
+.top-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.top-left .head-text { min-width: 0; }
+.top-controls { justify-self: end; display: flex; gap: 8px; }
+
+/* The Aether dot: a calm blue ball of water at the top middle of the window. Its waves drift
+   slowly; while Aether is working they move a little faster, and the ring glows. */
+.pulse { display: grid; place-items: center; width: 52px; height: 52px; }
+.pulse-dot { position: relative; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; }
+.pulse-dot svg { width: 42px; height: 42px; stroke: none; fill: none; overflow: visible; }
+.pulse-base { fill: #0b1d33; stroke: rgba(143, 194, 255, 0.45); stroke-width: 1.2; }
+.wave path { fill: url(#pulse-fill); }
+.wave-back path { fill-opacity: 0.55; }
+.wave-front path { fill-opacity: 0.9; }
+.wave { animation: ocean-drift 7s linear infinite; }
+.wave-front { animation-duration: 10s; animation-direction: reverse; }
+.pulse-shine { fill: rgba(255, 255, 255, 0.55); }
+.pulse-dot::after {
+  content: ""; position: absolute; inset: -5px; border-radius: 50%; pointer-events: none;
+  border: 1px solid rgba(77, 141, 255, 0.35); opacity: 0.6; animation: ring 4.5s ease-out infinite;
+}
+@keyframes ocean-drift { from { transform: translateX(0); } to { transform: translateX(-48px); } }
+@keyframes ring { 0% { transform: scale(0.92); opacity: 0.6; } 100% { transform: scale(1.22); opacity: 0; } }
+body.thinking .wave { animation-duration: 2.6s; }
+body.thinking .wave-front { animation-duration: 3.4s; }
+body.thinking .pulse-dot { box-shadow: 0 0 22px rgba(77, 141, 255, 0.55); }
+body.thinking .pulse-dot::after { animation-duration: 1.6s; }
+@media (prefers-reduced-motion: reduce) {
+  .wave, .pulse-dot::after { animation: none; }
+}
 .head-bot { padding: 0; border: 0; background: transparent; border-radius: 50%; flex-shrink: 0; display: grid; }
 .head-bot .avatar { width: 32px; height: 32px; }
 .head-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
