@@ -135,14 +135,36 @@ std::string web_search_tool_json() {
            "\"string\",\"description\":\"What to search for\"}},\"required\":[\"query\"]}}}";
 }
 
-bool parse_search_call(const std::string& call, std::string& query) {
+bool parse_tool_call(const std::string& call, std::string& name, Json& arguments) {
     Json j;
     if (!Json::parse(call, j)) return false;
-    if (j.get_str("name") != "web_search") return false;
+    std::string n = j.get_str("name");
     const Json& args = j.at("arguments");
-    if (!args.is_object()) return false;
-    query = args.get_str("query");
+    if (n.empty() || n.size() > 64 || !args.is_object()) return false;
+    name = n;
+    arguments = args;
+    return true;
+}
+
+// A web search needs a query of 1 to 300 characters.
+static bool valid_search_args(const Json& args) {
+    const std::string query = args.get_str("query");
     return !query.empty() && query.size() <= 300;
+}
+
+bool parse_search_call(const std::string& call, std::string& query) {
+    std::string name;
+    Json args;
+    if (!parse_tool_call(call, name, args) || name != "web_search" || !valid_search_args(args)) return false;
+    query = args.get_str("query");
+    return true;
+}
+
+const LocalEngine::AgentTool* LocalEngine::find_tool(const std::string& name) const {
+    for (const AgentTool& t : extra_tools_) {
+        if (t.name == name) return &t;
+    }
+    return nullptr;
 }
 
 std::optional<UpstreamError> LocalEngine::ping() {
@@ -174,6 +196,7 @@ std::optional<UpstreamError> LocalEngine::stream(const Json& body, const std::fu
     const std::string& arch = model_->hp().arch;
     opts.no_think = arch == "qwen3" || arch == "qwen3moe";
     opts.tools.push_back(web_search_tool_json());
+    for (const AgentTool& t : extra_tools_) opts.tools.push_back(t.definition);
 
     long long asked = body.at("max_tokens").integer(kMaxNewTokens);
     const int budget = static_cast<int>(asked < 1 ? kMaxNewTokens : (asked > kMaxNewTokens ? kMaxNewTokens : asked));
@@ -206,7 +229,8 @@ std::optional<UpstreamError> LocalEngine::stream(const Json& body, const std::fu
         std::string round;  // what the model wrote this time
         size_t sent = 0;    // bytes of round already passed on
         bool searched = false;
-        std::string query;
+        std::string tool_name;
+        Json tool_args;
 
         while (made < budget) {
             if (cancelled && cancelled()) {
@@ -243,7 +267,8 @@ std::optional<UpstreamError> LocalEngine::stream(const Json& body, const std::fu
                 std::string call;
                 std::string raw = round.substr(at, end + sizeof(kCallEnd) - 1 - at);
                 tide::find_tool_call(raw, call);
-                if (searches < kMaxSearches && parse_search_call(call, query)) {
+                if (searches < kMaxSearches && parse_tool_call(call, tool_name, tool_args) &&
+                    (tool_name == "web_search" ? valid_search_args(tool_args) : find_tool(tool_name) != nullptr)) {
                     searched = true;
                     round.resize(end + sizeof(kCallEnd) - 1);
                 } else {
@@ -285,16 +310,26 @@ std::optional<UpstreamError> LocalEngine::stream(const Json& body, const std::fu
             script_round_++;
             script_pos_ = 0;
         }
-        std::string note = "\n\n_Searched the web for \"" + query + "\"._\n\n";
+        const bool is_search = tool_name == "web_search";
+        const AgentTool* tool = is_search ? nullptr : find_tool(tool_name);
+        const std::string query = is_search ? tool_args.get_str("query") : std::string();
+        const std::string note = is_search ? "\n\n_Searched the web for \"" + query + "\"._\n\n"
+                                           : "\n\n_Used the " + tool_name + " tool._\n\n";
         if (!on_text(note)) {
             usage.stop_reason = "stopped";
             return std::nullopt;
         }
-        std::string result;
         std::string error;
-        std::optional<std::string> found = search_ ? search_(query, error) : std::nullopt;
-        if (!search_) error = "Web search is not set up.";
-        result = found ? *found : "Search failed: " + error;
+        std::optional<std::string> found;
+        if (is_search) {
+            found = search_ ? search_(query, error) : std::nullopt;
+            if (!search_) error = "Web search is not set up.";
+        } else if (tool) {
+            found = tool->run(tool_args, error);
+        } else {
+            error = "No such tool.";
+        }
+        std::string result = found ? *found : (is_search ? "Search failed: " : "Tool failed: ") + error;
         chat.push_back({"assistant", round});
         chat.push_back({"tool", result});
     }

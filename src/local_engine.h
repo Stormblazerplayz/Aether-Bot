@@ -45,6 +45,16 @@ public:
     using SearchFn = std::function<std::optional<std::string>(const std::string& query, std::string& error)>;
     void set_search(SearchFn fn) { search_ = std::move(fn); }
 
+    // Tools besides web_search (for example a connector's). definition is one tool in the form
+    // web_search_tool_json() gives. run gets the call's arguments and returns the text the model
+    // reads, or sets error and returns nothing. A name may not be "web_search" or repeat another.
+    struct AgentTool {
+        std::string name;
+        std::string definition;
+        std::function<std::optional<std::string>(const Json& arguments, std::string& error)> run;
+    };
+    void set_tools(std::vector<AgentTool> tools) { extra_tools_ = std::move(tools); }
+
     // Tests only: replaces the model's words with these, one character at a time, round by round
     // (a round is one answer, and a new round starts after each search). Empty turns this off.
     void set_script(std::vector<std::string> rounds) { script_ = std::move(rounds); }
@@ -56,9 +66,12 @@ public:
     ~LocalEngine();
 
 private:
+    const AgentTool* find_tool(const std::string& name) const;
+
     std::unique_ptr<tide::Model> model_;
     std::mutex lock_;  // one reply at a time: the model keeps one conversation
     SearchFn search_;
+    std::vector<AgentTool> extra_tools_;
     unsigned long long seed_ = 0;
     std::vector<std::string> script_;
     size_t script_round_ = 0;
@@ -83,5 +96,8 @@ std::string web_search_tool_json();
 
 // Reads a tool call's arguments: {"name":"web_search","arguments":{"query":"..."}}.
 bool parse_search_call(const std::string& call, std::string& query);
+
+// Reads any tool call: its name (1 to 64 characters) and its arguments, which must be an object.
+bool parse_tool_call(const std::string& call, std::string& name, Json& arguments);
 
 }  // namespace aether

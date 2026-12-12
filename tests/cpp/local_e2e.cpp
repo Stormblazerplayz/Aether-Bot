@@ -56,7 +56,7 @@ int main(int argc, char** argv) {
     LocalEngine e;
     e.set_seed(7);
     std::string err;
-    CHECK(e.load(argv[1], err));
+    CHECK(e.load(argv[1], false, err));
     if (!err.empty()) std::printf("load: %s\n", err.c_str());
     // Scripted runs have a large budget, so the whole script is read; the real run is capped at 12.
     const Json req = body(R"({"system":"Be brief.","messages":[{"role":"user","content":"Is it raining?"}],"max_tokens":1000})");
@@ -97,6 +97,60 @@ int main(int argc, char** argv) {
     CHECK(!c.error && searches == 1);
     CHECK(c.text == "\n\n_Searched the web for \"rain\"._\n\nSorry, no news.");
 
+    // 3b. A connector tool runs with the arguments the model gave, and the model reads its answer.
+    {
+        static const char kLookup[] = "<tool_call>\n{\"name\": \"lookup\", \"arguments\": {\"day\": \"today\"}}\n</tool_call>";
+        static const char kBad[] = "<tool_call>\n{\"name\": \"nope\", \"arguments\": {}}\n</tool_call>";
+        int lookups = 0;
+        Json seen;
+        bool fail_next = false;
+        e.set_tools({LocalEngine::AgentTool{
+            "lookup",
+            "{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"description\":\"Look up a day\","
+            "\"parameters\":{\"type\":\"object\",\"properties\":{\"day\":{\"type\":\"string\"}}}}}",
+            [&](const Json& args, std::string& error) -> std::optional<std::string> {
+                lookups++;
+                seen = args;
+                if (fail_next) {
+                    error = "calendar offline";
+                    return std::nullopt;
+                }
+                return std::string("Dentist at 9");
+            }}});
+        e.set_script({std::string(kLookup), "You see the dentist at 9."});
+        Run h = run(e, req);
+        CHECK(!h.error);
+        CHECK(lookups == 1);
+        CHECK(seen.get_str("day") == "today");
+        CHECK(h.text == "\n\n_Used the lookup tool._\n\nYou see the dentist at 9.");
+
+        // A tool that fails still lets the model answer.
+        fail_next = true;
+        e.set_script({std::string(kLookup), "The calendar is down."});
+        Run i = run(e, req);
+        CHECK(!i.error && lookups == 2);
+        CHECK(i.text == "\n\n_Used the lookup tool._\n\nThe calendar is down.");
+
+        // A name nobody registered is dropped, never shown, and runs nothing.
+        e.set_script({std::string(kBad), "after"});
+        Run j = run(e, req);
+        CHECK(!j.error && lookups == 2);
+        CHECK(j.text.find("<tool_call>") == std::string::npos);
+        CHECK(j.text.find("nope") == std::string::npos);
+        e.set_tools({});
+    }
+
+    // 3c. A web search with an empty query is dropped as before: no search runs, nothing is shown.
+    {
+        static const char kEmpty[] = "<tool_call>\n{\"name\": \"web_search\", \"arguments\": {\"query\": \"\"}}\n</tool_call>";
+        searches = 0;
+        e.set_script({std::string(kEmpty), "after"});
+        Run k = run(e, req);
+        CHECK(!k.error && searches == 0);
+        CHECK(k.text.find("Searched") == std::string::npos);
+        CHECK(k.text.find("<tool_call>") == std::string::npos);
+    }
+
     // 4. Stop stops at once, and says so.
     e.set_script({"abcdefghijklmnop"});
     Run d = run(e, req, 3);
@@ -116,6 +170,15 @@ int main(int argc, char** argv) {
     CHECK(!g.error);
     CHECK(g.usage.output_tokens <= 12 && g.usage.output_tokens >= 0);
     CHECK(utf8_valid(g.text));
+    // parse_tool_call: any name, arguments must be an object, names 1 to 64 characters.
+    std::string nm;
+    Json ar;
+    CHECK(parse_tool_call(R"({"name":"lookup","arguments":{"day":"x"}})", nm, ar) && nm == "lookup" && ar.get_str("day") == "x");
+    CHECK(!parse_tool_call(R"({"name":"","arguments":{}})", nm, ar));
+    CHECK(!parse_tool_call(R"({"name":"x","arguments":[1]})", nm, ar));
+    CHECK(!parse_tool_call(R"({"arguments":{}})", nm, ar));
+    CHECK(!parse_tool_call(R"({"name":")" + std::string(65, 'a') + R"(","arguments":{}})", nm, ar));
+    CHECK(!parse_search_call(R"({"name":"lookup","arguments":{"query":"x"}})", nm));
     CHECK(g.usage.input_tokens > 0);
     std::printf("real engine said %lld tokens (%s)\n", g.usage.output_tokens, g.usage.stop_reason.c_str());
 
