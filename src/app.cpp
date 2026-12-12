@@ -1,6 +1,7 @@
 #include "app.h"
 
 #include <algorithm>
+#include <stdexcept>
 
 #include "config.h"
 #include "messages.h"
@@ -95,6 +96,7 @@ std::string apply_bot_fields(const Json& body, Json& bot) {
 
 App::App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream)
     : store_(data_dir),
+      connectors_(data_dir),
       vault_(data_dir / "api-key.bin"),
       upstream_(std::move(upstream)),
       assets_(std::move(assets)),
@@ -236,6 +238,7 @@ Json App::bot_view(const Json& bot) const {
 void App::api_get(const HttpRequest& req, HttpResponse& res) {
     const std::string& path = req.path;
     if (path == "/api/state") return send_json(res, 200, state());
+    if (path == "/api/connectors") return send_json(res, 200, connectors_.list());
     if (path == "/api/chats") {
         Json body = Json::object();
         body.set("chats", store_.list_chats());
@@ -263,6 +266,8 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
     }
     if (path == "/api/key/test") return test_key(res, body);
     if (path == "/api/bots") return create_bot(res, body);
+    if (path == "/api/connectors") return add_connector(res, body);
+    if (path == "/api/connectors/remove") return remove_connector(res, body);
     if (path == "/api/chats") return create_chat(res, body);
     if (path == "/api/uploads") return upload(res, body);
     std::string id, action;
@@ -271,6 +276,23 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
         return bot_action(res, id, action, body);
     }
     not_found(res);
+}
+
+void App::add_connector(HttpResponse& res, const Json& body) {
+    try {
+        send_json(res, 200, connectors_.add(body.get_str("name"), body.get_str("command"), body.get_str("args")));
+    } catch (const std::invalid_argument& e) {
+        send_error(res, 400, e.what(), "bad_request");
+    }
+}
+
+void App::remove_connector(HttpResponse& res, const Json& body) {
+    try {
+        connectors_.remove(body.get_str("id"));
+        send_json(res, 200, connectors_.list());
+    } catch (const std::invalid_argument& e) {
+        send_error(res, 404, e.what(), "not_found");
+    }
 }
 
 void App::create_bot(HttpResponse& res, const Json& body) {

@@ -130,6 +130,24 @@
       </div>
       <p id="key-msg" class="note" role="status"></p>
     </section>
+    <section class="modal-sec" id="connectors-sec">
+      <h3>Connectors</h3>
+      <p class="muted">Apps and your own servers that Aether can use. A server stays off until connections are switched on in a later step.</p>
+      <ul id="connector-list" class="connector-list" aria-live="polite"></ul>
+      <form id="connector-form" class="connector-form" autocomplete="off">
+        <div class="field-row">
+          <input id="conn-name" type="text" maxlength="40" placeholder="Name, e.g. Notes" aria-label="Connector name">
+        </div>
+        <div class="field-row">
+          <input id="conn-command" type="text" maxlength="260" placeholder="Command, e.g. npx or C:\tools\server.exe" aria-label="Command that starts the server">
+        </div>
+        <div class="field-row">
+          <input id="conn-args" type="text" maxlength="1000" placeholder="Arguments (optional)" aria-label="Arguments">
+          <button class="btn ghost" type="submit">Add server</button>
+        </div>
+      </form>
+      <p id="conn-msg" class="note" role="status"></p>
+    </section>
     <footer class="modal-foot">
       <p id="about" class="note muted"></p>
       <button class="btn ghost" type="button" data-close>Done</button>
