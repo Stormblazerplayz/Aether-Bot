@@ -1,5 +1,7 @@
 #include "turn.h"
 
+#include "conversation_log.h"
+
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -166,8 +168,31 @@ struct Pump {
 
 }  // namespace
 
+namespace {
+
+// The text of the user's last message in a request, or "" if it has none.
+std::string last_user_text(const Json& request) {
+    std::string text;
+    for (const Json& m : request.at("messages").items()) {
+        if (m.get_str("role") != "user") continue;
+        const Json& c = m.at("content");
+        if (c.is_string()) {
+            text = c.str();
+        } else if (c.is_array()) {
+            std::string t;
+            for (const Json& b : c.items()) {
+                if (b.get_str("type") == "text") t += b.get_str("text");
+            }
+            text = t;
+        }
+    }
+    return text;
+}
+
+}  // namespace
+
 void run_turn(Store& store, ActiveStreams& active, const Upstream& upstream, const Turn& turn,
-              const std::function<bool(const Json&)>& emit) {
+              const std::function<bool(const Json&)>& emit, ConversationLog* log) {
     bool connected = true;
     const auto send = [&](const Json& event) {
         if (!connected) return;
@@ -269,6 +294,24 @@ void run_turn(Store& store, ActiveStreams& active, const Upstream& upstream, con
         if (!stopped) error = UpstreamError{"storage", "The reply could not be saved on this PC."};
     }
     active.remove(turn.chat_id, turn.cancel);
+
+    // A finished reply goes to the local conversation log, if that is switched on.
+    if (log && !stopped && !error) {
+        LogEntry entry;
+        entry.ts = now_iso();
+        entry.chat_id = turn.chat_id;
+        entry.model = turn.model;
+        entry.request = last_user_text(turn.request);
+        entry.reply = text;
+        entry.review = usage.review;
+        entry.stop_reason = usage.stop_reason;
+        entry.searches = usage.searches;
+        try {
+            log->append(entry);
+        } catch (const std::exception&) {
+            // A full disk must not lose the reply, which is already saved.
+        }
+    }
 
     Json last = Json::object();
     if (stopped) {

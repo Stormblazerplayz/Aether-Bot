@@ -148,6 +148,16 @@
       </form>
       <p id="conn-msg" class="note" role="status"></p>
     </section>
+    <section class="modal-sec" id="log-sec">
+      <h3>Chat log</h3>
+      <label class="check-row"><input id="log-enabled" type="checkbox"> Keep a log of finished replies on this PC</label>
+      <p class="muted small">The log stays in your Aether data folder. It is never uploaded. Export makes a training file of your chats.</p>
+      <p id="log-status" class="note" role="status"></p>
+      <div class="field-row">
+        <button id="log-export" class="btn ghost" type="button">Export training file</button>
+        <button id="log-clear" class="btn ghost danger" type="button">Clear log</button>
+      </div>
+    </section>
     <footer class="modal-foot">
       <p id="about" class="note muted"></p>
       <button class="btn ghost" type="button" data-close>Done</button>

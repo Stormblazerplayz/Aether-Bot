@@ -97,6 +97,7 @@ std::string apply_bot_fields(const Json& body, Json& bot) {
 App::App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream)
     : store_(data_dir),
       connectors_(data_dir),
+      log_(data_dir),
       vault_(data_dir / "api-key.bin"),
       upstream_(std::move(upstream)),
       assets_(std::move(assets)),
@@ -239,6 +240,7 @@ void App::api_get(const HttpRequest& req, HttpResponse& res) {
     const std::string& path = req.path;
     if (path == "/api/state") return send_json(res, 200, state());
     if (path == "/api/connectors") return send_json(res, 200, connectors_.list());
+    if (path == "/api/logs") return send_json(res, 200, log_.status());
     if (path == "/api/chats") {
         Json body = Json::object();
         body.set("chats", store_.list_chats());
@@ -268,6 +270,9 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
     if (path == "/api/bots") return create_bot(res, body);
     if (path == "/api/connectors") return add_connector(res, body);
     if (path == "/api/connectors/remove") return remove_connector(res, body);
+    if (path == "/api/logs/enabled") return set_log_enabled(res, body);
+    if (path == "/api/logs/export") return export_log(res);
+    if (path == "/api/logs/clear") return clear_log(res);
     if (path == "/api/chats") return create_chat(res, body);
     if (path == "/api/uploads") return upload(res, body);
     std::string id, action;
@@ -284,6 +289,26 @@ void App::add_connector(HttpResponse& res, const Json& body) {
     } catch (const std::invalid_argument& e) {
         send_error(res, 400, e.what(), "bad_request");
     }
+}
+
+void App::set_log_enabled(HttpResponse& res, const Json& body) {
+    log_.set_enabled(body.at("enabled").boolean(true));
+    send_json(res, 200, log_.status());
+}
+
+void App::export_log(HttpResponse& res) {
+    try {
+        send_json(res, 200, log_.export_training());
+    } catch (const std::exception&) {
+        send_error(res, 500, "The training file could not be written on this PC.", "storage");
+    }
+}
+
+void App::clear_log(HttpResponse& res) {
+    Json j = Json::object();
+    j.set("removed", static_cast<long long>(log_.clear()));
+    j.set("status", log_.status());
+    send_json(res, 200, j);
 }
 
 void App::remove_connector(HttpResponse& res, const Json& body) {
@@ -406,7 +431,7 @@ void App::chat_action(HttpResponse& res, const std::string& chat_id, const std::
         // Run even if the page has already gone, so the turn is saved and the chat freed.
         res.start_stream("application/x-ndjson; charset=utf-8");
         run_turn(store_, active_, upstream_, turn,
-                 [&](const Json& event) { return res.write(event.dump() + "\n"); });
+                 [&](const Json& event) { return res.write(event.dump() + "\n"); }, &log_);
         return;
     }
     if (action == "update") {

@@ -331,6 +331,7 @@ std::optional<UpstreamError> LocalEngine::stream(const Json& body, const std::fu
 
     usage.stop_reason = stop_reason;
     usage.review = review_status;
+    usage.searches = searches;
     usage.output_tokens = made;
     usage.input_tokens = prompt_tokens;
     return std::nullopt;
