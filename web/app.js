@@ -1265,10 +1265,7 @@
     $('#welcome-back').addEventListener('click', () => welcomeStep(-1));
     $('#welcome-skip').addEventListener('click', () => closeWelcome(false));
     $('#welcome-model').addEventListener('change', (event) => chooseWelcomeModel(event.target.value));
-    $('#welcome-open-connectors').addEventListener('click', () => {
-      closeWelcome(false);
-      openSettings();
-    });
+
     $('#welcome-reopen').addEventListener('click', () => {
       closeSettings();
       openWelcome();
@@ -1409,8 +1406,7 @@
         + 'Only the search words leave this PC.' },
     { title: 'Connectors',
       text: 'Connectors are apps and servers of your own that Aether can use. '
-        + 'Add one in Settings, under Connectors.',
-      control: 'connectors' },
+        + 'You add them later in Settings, under Connectors. The welcome stays until you press Done or Skip.' },
     { title: 'The blue dot',
       text: 'The blue dot at the top of the window shows what Aether is doing. It waves while a reply is being '
         + 'written and rests when Aether is ready.' },
@@ -1446,7 +1442,6 @@
     const control = page.control || '';
     $('#welcome-control').hidden = !control;
     $('#welcome-model-wrap').hidden = control !== 'model';
-    $('#welcome-open-connectors').hidden = control !== 'connectors';
     if (control === 'model') fillWelcomeModels();
     const dots = WELCOME_PAGES.map((_, i) => el('span', 'welcome-dot' + (i === welcomePage ? ' on' : '')));
     $('#welcome-dots').replaceChildren(...dots);

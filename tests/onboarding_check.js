@@ -245,16 +245,18 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
     await page.screenshot({ path: path.join(SHOTS, 'welcome-new-chat.png') });
   });
 
-  // 5. Step 4's button opens Settings on Connectors, and the welcome closes.
-  await scenario('5 connectors button', 18794, LOCAL_MODELS, null, async (page) => {
+  // 5. Step 4 has no button that could end the welcome. Only Done or Skip close it, even with Escape and Next on the way.
+  await scenario('5 step 4 cannot skip', 18794, LOCAL_MODELS, null, async (page) => {
     await page.waitForSelector('#welcome:not([hidden])');
     for (let i = 0; i < 3; i++) await page.click('#welcome-next');
     check('5: step 4 is Connectors', (await page.textContent('#welcome-page-title')) === 'Connectors');
-    check('5: step 4 offers the button', await visible(page, '#welcome-open-connectors'));
-    check('5: step 4 has no model picker', !(await visible(page, '#welcome-model')));
-    await page.click('#welcome-open-connectors');
-    check('5: the button opens Settings', await visible(page, '#settings'));
-    check('5: the welcome is closed behind it', !(await visible(page, '#welcome')));
+    check('5: step 4 has no button that closes the welcome', !(await visible(page, '#welcome-open-connectors')));
+    check('5: step 4 offers no model picker', !(await visible(page, '#welcome-model')));
+    await page.keyboard.press('Escape');
+    await page.mouse.click(5, 5);
+    check('5: the welcome is still open after Escape and an outside click', await visible(page, '#welcome'));
+    await page.click('#welcome-next');
+    check('5: Next moves on to step 5', (await page.textContent('#welcome-page-title')) === 'The blue dot');
   });
 
   // 4. No model and no key: nothing is made, and the empty page says what to do.
