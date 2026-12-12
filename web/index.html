@@ -13,23 +13,6 @@
 <div id="app" class="app">
   <aside id="sidebar" class="sidebar glass" aria-label="Bots and chats">
     <div class="brand"><span class="orb" aria-hidden="true"></span><span class="brand-name">Aether</span></div>
-    <div class="side-head" hidden>
-      <span class="side-title">Bots</span>
-      <button id="new-bot" class="mini-btn" type="button" aria-label="New bot" title="New bot">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-        <span>New bot</span>
-      </button>
-    </div>
-    <nav id="bot-list" class="bot-list" aria-label="Bots" hidden></nav>
-    <button id="new-chat" class="btn-new" type="button">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-      <span>New chat</span>
-    </button>
-    <label class="search">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
-      <input id="search" type="search" placeholder="Search chats" autocomplete="off" aria-label="Search chats">
-    </label>
-    <nav id="chat-list" class="chat-list" aria-label="Chat history"></nav>
     <div class="side-foot">
       <div id="key-status" class="key-status" role="status"><span class="dot" aria-hidden="true"></span><span class="txt">Checking key</span></div>
       <button id="btn-settings" class="icon-btn" type="button" aria-label="Settings" title="Settings">
@@ -147,6 +130,11 @@
         </div>
       </form>
       <p id="conn-msg" class="note" role="status"></p>
+    </section>
+    <section class="modal-sec">
+      <h3>This chat</h3>
+      <p class="note muted">Aether keeps one chat. Clearing it moves every message to an archive file on this PC. Nothing is deleted.</p>
+      <button id="clear-chat" class="btn ghost" type="button">Clear chat</button>
     </section>
     <footer class="modal-foot">
       <p id="about" class="note muted"></p>

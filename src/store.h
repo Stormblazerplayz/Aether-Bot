@@ -44,6 +44,11 @@ public:
     // Saves the fixed hello of a new chat: a hidden user line (hidden_text) and the bot's hello (hello_text).
     // Returns false, and saves nothing, when the chat already has messages. Throws NotFound.
     bool say_hello(const std::string& id, const std::string& hidden_text, const std::string& hello_text);
+    // The one chat the window shows. Created on first use. The messages of every chat saved before are merged
+    // into it once, in time order; the old chat files are kept, and a copy of them goes to backup-chats-<time>/.
+    Json main_chat();
+    // Empties the main chat after keeping its messages in archive/chat-<time>.json. Never deletes data.
+    Json clear_main_chat();
     Json list_chats() const;  // newest first
     void delete_chat(const std::string& id);
 

@@ -6,6 +6,7 @@
 #include <thread>
 
 #include "config.h"
+#include "history.h"
 #include "messages.h"
 #include "util.h"
 
@@ -150,7 +151,8 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
         if (!found || !read_file(*found, bytes)) return std::nullopt;
         return std::make_pair(media_type(narrow(found->extension().wstring()).substr(1)), base64_encode(bytes));
     };
-    Json messages = build_api_messages(chat.at("messages"), load);
+    // Only the newest part of the chat that fits the limit is sent; the cut is never a reply first.
+    Json messages = build_api_messages(trim_history(chat.at("messages"), config::kMaxHistoryChars), load);
     if (messages.size() == 0) throw TurnError{400, "There is nothing to send yet.", "bad_request"};
 
     Json request = Json::object();

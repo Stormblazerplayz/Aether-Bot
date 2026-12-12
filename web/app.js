@@ -271,77 +271,22 @@
     });
   }
 
-  // ---- sidebar: bots and their chats
-  function renderBots() {
-    const list = $('#bot-list');
-    const active = currentBot().id;
-    list.textContent = '';
-    for (const bot of state.bots) {
-      const working = state.busy && state.busyBotId === bot.id;
-      const item = el('div', 'bot-item' + (bot.id === active ? ' active' : '') + (working ? ' working' : ''));
-      item.tabIndex = 0;
-      item.setAttribute('role', 'button');
-      item.setAttribute('aria-pressed', bot.id === active ? 'true' : 'false');
-      item.dataset.id = bot.id;
-      item.title = working ? bot.name + ' is answering' : bot.name;
-      const edit = el('button', 'bot-edit');
-      edit.type = 'button';
-      edit.title = 'Edit bot';
-      edit.setAttribute('aria-label', 'Edit bot: ' + bot.name);
-      edit.innerHTML = ICON_EDIT;
-      item.append(avatar(bot), el('span', 'bot-name', bot.name), edit);
-      item.addEventListener('click', () => selectBot(bot.id));
-      item.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter' && event.target === item) selectBot(bot.id);
-      });
-      edit.addEventListener('click', (event) => {
-        event.stopPropagation();
-        openBotEditor(bot);
-      });
-      list.appendChild(item);
+  // Aether keeps one chat. Its saved copy is fetched here and everything else reads from state.chat.
+  async function loadMainChat() {
+    let chat = await api('/api/chat');
+    // A chat with no model yet takes the model picked for new chats, or the one this PC can run.
+    if (!chat.model) {
+      const pick = activeModel();
+      if (pick) chat = await api('/api/chats/' + chat.id + '/update', 'POST', { model: pick });
     }
-  }
-
-  function renderChats() {
-    const list = $('#chat-list');
-    const query = $('#search').value.trim().toLowerCase();
-    const bot = currentBot();
-    const rows = state.chats.filter((c) => chatBotId(c) === bot.id &&
-      (!query || String(c.title || '').toLowerCase().indexOf(query) !== -1));
-    list.textContent = '';
-    if (!rows.length) {
-      list.appendChild(el('div', 'chat-empty', query ? 'No chats match.' : 'No chats with ' + bot.name + ' yet.'));
-      return;
-    }
-    for (const chat of rows) {
-      const item = el('div', 'chat-item' + (chat.id === state.chatId ? ' active' : ''));
-      item.tabIndex = 0;
-      item.setAttribute('role', 'button');
-      item.dataset.id = chat.id;
-      const title = el('span', 'ci-title', chat.title || 'New chat');
-      title.title = chat.title || 'New chat';
-      const del = el('button', 'ci-del');
-      del.type = 'button';
-      del.title = 'Delete chat';
-      del.setAttribute('aria-label', 'Delete chat: ' + (chat.title || 'New chat'));
-      del.innerHTML = ICON_TRASH;
-      item.append(title, del);
-      item.addEventListener('click', () => openChat(chat.id));
-      item.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter' && event.target === item) openChat(chat.id);
-      });
-      del.addEventListener('click', (event) => {
-        event.stopPropagation();
-        deleteChat(chat);
-      });
-      list.appendChild(item);
-    }
-  }
-
-  async function loadChats() {
-    const data = await api('/api/chats');
-    state.chats = data.chats;
-    renderChats();
+    state.chat = chat;
+    state.chatId = chat.id;
+    state.botId = chatBotId(chat);
+    state.chats = [chat];
+    clearPending();
+    setChrome();
+    renderThread(false);
+    return chat;
   }
 
   // Everything around the thread: header, empty state and sidebar highlight.
@@ -361,8 +306,6 @@
     $('#hero-title').textContent = title;
     $('#hero-sub').textContent = 'Chat with ' + bot.name + ' on this PC.';
     renderSuggestions(bot);
-    renderBots();
-    renderChats();
   }
 
   function renderSuggestions(bot) {
@@ -514,105 +457,33 @@
     return state.busy;
   }
 
-  async function openChat(id) {
-    if (refuseWhileBusy()) return;
-    try {
-      const chat = await api('/api/chats/' + id);
-      state.chat = chat;
-      state.chatId = id;
-      state.botId = chatBotId(chat);
-      clearPending();
-      setChrome();
-      renderThread(false);
-      closeSidebarOnNarrow();
-      $('#input').focus();
-    } catch (err) {
-      toast(err.message);
-      await loadChats().catch(() => {});
-    }
-  }
-
-  function showEmpty(botId) {
-    state.chat = null;
-    state.chatId = null;
-    state.botId = botId;
-    clearPending();
-    setChrome();
-    renderThread(false);
-  }
-
-  async function selectBot(id) {
-    if (id === currentBot().id) {
-      closeSidebarOnNarrow();
-      return;
-    }
-    if (refuseWhileBusy()) return;
-    const newest = state.chats.find((c) => chatBotId(c) === id);
-    if (newest) {
-      await openChat(newest.id);
-    } else {
-      showEmpty(id);
-      closeSidebarOnNarrow();
-      $('#input').focus();
-    }
-  }
-
-  // "New chat" is a clean page. The chat is saved with its first message, so empty
-  // chats never pile up.
-  async function startNewChat() {
-    if (refuseWhileBusy()) return;
-    if (state.chat) showEmpty(currentBot().id);
-    closeSidebarOnNarrow();
-    $('#input').focus();
-    await greetNewChat();
-  }
-
-  // A new chat opens with the bot's hello, sent by Aether itself. Without a model ready there is nothing to greet
-  // with, so no chat is made: the empty page says what to do instead.
-  const CANNED_HELLO = 'Hello, I am Aether. Pick a model under the message box to start. Models on this PC need no key; '
-    + 'for Claude, paste your key in Settings.';
+  // Aether has one chat. Its hello is fixed text saved by Aether itself, so it needs no model and cannot come out
+  // differently. A chat that has messages, or has said hello before, is left alone.
   async function greetNewChat() {
-    if (state.busy || state.chat) return;
-    if (!canChat()) {
-      $('#hero-sub').textContent = CANNED_HELLO;
-      return;
-    }
-    try {
-      await createChat();
-    } catch (err) {
-      toast(err.message);
-      return;
-    }
-    // The hello is fixed text saved by Aether itself, so it needs no model and cannot come out differently.
+    if (state.busy || !state.chat || state.chat.messages.length) return;
     try {
       await api('/api/chats/' + state.chat.id + '/hello', 'POST', {});
     } catch (err) {
-      toast(err.message);
+      if (err.status !== 409) toast(err.message);
     }
     await refreshChat(state.chat.id);
   }
 
-  async function createChat() {
-    const bot = currentBot();
-    const body = { botId: bot.id };
-    const model = activeModel();
-    // A model picked here, or a model on this PC, is sent with the new chat; a bot's own Claude model is not.
-    if (state.draftModel || usesThisPc(model)) body.model = model;
-    const chat = await api('/api/chats', 'POST', body);
-    state.chat = chat;
-    state.chatId = chat.id;
-    state.botId = bot.id;
-    await loadChats();
-    setChrome();
-  }
-
-  async function deleteChat(chat) {
-    const ok = await confirmBox('Delete "' + (chat.title || 'New chat') + '"? Its messages and images are removed from this PC.', 'Delete');
+  // Clears the one chat. Its messages are moved to an archive file first, so nothing is lost.
+  async function clearChat() {
+    if (refuseWhileBusy()) return;
+    const ok = await confirmBox('Clear this chat? Every message moves to an archive file on this PC. Nothing is deleted.', 'Clear chat');
     if (!ok) return;
     try {
-      await api('/api/chats/' + chat.id + '/delete', 'POST', {});
-      if (state.chatId === chat.id) showEmpty(chatBotId(chat));
-      await loadChats();
+      const chat = await api('/api/chat/clear', 'POST', {});
+      state.chat = chat;
+      state.chatId = chat.id;
+      state.botId = chatBotId(chat);
+      clearPending();
+      setChrome();
+      renderThread(false);
+      closeSettings();
+      toast('Chat cleared. The old messages are in the archive folder.');
     } catch (err) {
       toast(err.message);
     }
@@ -629,7 +500,6 @@
     } catch (err) {
       // Keep what is on screen; the next action reloads it.
     }
-    await loadChats().catch(() => {});
   }
 
   // ---- streaming a reply
@@ -722,7 +592,6 @@
       pulse.setAttribute('aria-label', busy ? 'Aether is working' : 'Aether is ready');
       pulse.title = busy ? 'Aether is working' : 'Aether is ready';
     }
-    renderBots();
   }
 
   async function runTurn(turn, payload) {
@@ -795,7 +664,7 @@
     }
     const snapshot = state.pending.slice();
     try {
-      if (!state.chat) await createChat();
+      if (!state.chat) await loadMainChat();
     } catch (err) {
       toast(err.message);
       return;
@@ -1113,8 +982,6 @@
         const created = await api('/api/bots', 'POST', body);
         state.bots.push(created);
         closeBotEditor();
-        if (!state.busy) showEmpty(created.id);
-        else renderBots();
         toast(created.name + ' is ready.');
       }
     } catch (err) {
@@ -1131,7 +998,6 @@
       'Its ' + (count === 1 ? 'chat is' : count + ' chats are') + ' removed from this PC too.';
     const ok = await confirmBox('Delete the bot "' + bot.name + '"? ' + what, 'Delete bot');
     if (!ok) return;
-    const showing = currentBot().id === bot.id;
     try {
       await api('/api/bots/' + bot.id + '/delete', 'POST', {});
     } catch (err) {
@@ -1140,13 +1006,6 @@
     }
     state.bots = state.bots.filter((b) => b.id !== bot.id);
     closeBotEditor();
-    if (showing) showEmpty(LIGHTNING_ID);
-    await loadChats().catch(() => {});
-    if (showing) {
-      const newest = state.chats.find((c) => chatBotId(c) === LIGHTNING_ID);
-      if (newest) await openChat(newest.id);
-    }
-    renderBots();
     toast('Deleted ' + bot.name + '.');
   }
 
@@ -1182,7 +1041,6 @@
           state.chat.title = updated.title;
           title.textContent = updated.title;
         }
-        await loadChats();
       } catch (err) {
         if (state.chat && state.chat.id === chatId) title.textContent = before;
         toast(err.message);
@@ -1270,10 +1128,8 @@
   }
 
   function bindEvents() {
-    $('#new-chat').addEventListener('click', startNewChat);
-    $('#new-bot').addEventListener('click', () => openBotEditor(null));
+    $('#clear-chat').addEventListener('click', clearChat);
     $('#head-bot').addEventListener('click', () => openBotEditor(currentBot()));
-    $('#search').addEventListener('input', renderChats);
     $('#btn-sidebar').addEventListener('click', toggleSidebar);
     $('#btn-settings').addEventListener('click', () => openSettings());
     $('#welcome-next').addEventListener('click', () => welcomeStep(1));
@@ -1477,6 +1333,9 @@
   async function chooseWelcomeModel(value) {
     if (!value) return;
     await setModel(value);
+    // The welcome's pick is also the model for the next chat, so it is saved even though the one chat already exists.
+    state.draftModel = value;
+    saveDraftModel(value);
     if (!state.chat) $('#model-select').value = value;
     updateKeyStatus();
   }
@@ -1524,17 +1383,12 @@
       fillModels();
       renderSwatches();
       updateKeyStatus();
-      await loadChats();
+      await loadMainChat();
       const firstRun = !welcomeHidden();
       if (firstRun) openWelcome();
-      if (state.chats.length) {
-        await openChat(state.chats[0].id);
-      } else {
-        showEmpty(LIGHTNING_ID);
-        // The welcome comes first; the hello follows when it closes.
-        if (firstRun) welcomeGreetAfter = true;
-        else await greetNewChat();
-      }
+      // The welcome comes first; the hello follows when it closes.
+      if (firstRun) welcomeGreetAfter = true;
+      else await greetNewChat();
     } catch (err) {
       updateKeyStatus();
       $('#key-status .txt').textContent = err.message;

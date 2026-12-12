@@ -9,6 +9,7 @@
 #include "ollama.h"
 #include "search.h"
 #include "gguf_types.h"
+#include "history.h"
 #include "util.h"
 
 namespace aether {
@@ -319,6 +320,7 @@ void App::api_get(const HttpRequest& req, HttpResponse& res) {
     const std::string& path = req.path;
     if (path == "/api/state") return send_json(res, 200, state());
     if (path == "/api/connectors") return send_json(res, 200, connectors_.list());
+    if (path == "/api/chat") return send_json(res, 200, store_.main_chat());
     if (path == "/api/chats") {
         Json body = Json::object();
         body.set("chats", store_.list_chats());
@@ -349,6 +351,7 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
     if (path == "/api/connectors") return add_connector(res, body);
     if (path == "/api/connectors/remove") return remove_connector(res, body);
     if (path == "/api/chats") return create_chat(res, body);
+    if (path == "/api/chat/clear") return clear_chat(res);
     if (path == "/api/uploads") return upload(res, body);
     std::string id, action;
     if (parse_chat_route(path, id, action) && !action.empty()) return chat_action(res, id, action, body);
@@ -356,6 +359,14 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
         return bot_action(res, id, action, body);
     }
     not_found(res);
+}
+
+void App::clear_chat(HttpResponse& res) {
+    try {
+        send_json(res, 200, store_.clear_main_chat());
+    } catch (const std::exception&) {
+        send_error(res, 500, "The chat could not be cleared. Nothing was deleted.", "storage");
+    }
 }
 
 void App::add_connector(HttpResponse& res, const Json& body) {

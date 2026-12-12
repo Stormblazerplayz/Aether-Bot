@@ -20,6 +20,7 @@ const arg = (name, fallback) => {
 const SHOTS = path.resolve(arg('--shots', path.join(ROOT, 'screenshots')));
 const TOKEN = 'test-token';
 const LIGHTNING = '00000000000000000000000000000001';
+const MAIN = '00000000000000000000000000000003';
 const GGUF = 'local:gguf:qwen3-8b-Q4_K_M.gguf';
 const OLLAMA = 'local:ollama:llama3.2:latest';
 const CLAUDE = 'claude-haiku-5-5';
@@ -54,6 +55,11 @@ function startApi(webPort, scenario) {
     colors: ['aqua', 'blue', 'green'],
   };
   const chats = new Map();
+  // Aether keeps one chat, and it exists from the start, as the real server makes it. It has no model until one is picked.
+  const stamp = new Date().toISOString();
+  const main = { id: MAIN, botId: LIGHTNING, model: '', title: 'Aether', messages: [], helloed: false, createdAt: stamp, updatedAt: stamp };
+  chats.set(MAIN, main);
+  log.chatsMade.push(main);
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => (body += c));
@@ -78,6 +84,7 @@ function startApi(webPort, scenario) {
       }
       if (req.headers['x-aether-token'] !== TOKEN) return json(403, { error: { message: 'no token' } });
       if (url.pathname === '/api/state' && req.method === 'GET') return json(200, state);
+      if (url.pathname === '/api/chat' && req.method === 'GET') return json(200, chats.get(MAIN));
       if (url.pathname === '/api/chats' && req.method === 'GET') return json(200, { chats: [...chats.values()] });
       if (url.pathname === '/api/chats' && req.method === 'POST') {
         const data = JSON.parse(body || '{}');
@@ -98,8 +105,9 @@ function startApi(webPort, scenario) {
       if (chatMatch && chats.has(chatMatch[1])) {
         if (chatMatch[2] === '/hello' && req.method === 'POST') {
           const chat = chats.get(chatMatch[1]);
-          if (chat.messages.length) return json(409, { error: 'This chat already has messages.', code: 'has_messages' });
+          if (chat.messages.length || chat.helloed) return json(409, { error: 'This chat already has messages.', code: 'has_messages' });
           log.intros.push(chat.id);
+          chat.helloed = true;
           chat.messages.push({ id: 'h' + chat.id, role: 'user', text: 'Say hello.', attachments: [], hidden: true });
           chat.messages.push({ id: 'a' + chat.id, role: 'assistant', text: GREETING });
           return json(200, chat);

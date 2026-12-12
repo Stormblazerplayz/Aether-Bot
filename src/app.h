@@ -58,6 +58,7 @@ private:
     void remove_connector(HttpResponse& res, const Json& body);
     void bot_action(HttpResponse& res, const std::string& bot_id, const std::string& action, const Json& body);
     void create_chat(HttpResponse& res, const Json& body);
+    void clear_chat(HttpResponse& res);
     Json bot_view(const Json& bot) const;  // a bot as the page sees it
     Json state();
     std::optional<std::string> get_key();  // throws if the saved key cannot be read

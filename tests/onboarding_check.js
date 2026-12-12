@@ -24,7 +24,7 @@ const CLAUDE = 'claude-haiku-5-5';
 const GREETING = 'Hello, I am Aether. I can help with questions, writing, planning and code. Just tell me what you need.';
 const LOCAL_MODELS = [{ id: GGUF, label: 'qwen3-8b-Q4_K_M', note: 'on this PC, 4.9 GB' }];
 const KEY = 'aether.welcome.hidden';
-const CANNED = 'Pick a model under the message box to start';
+const MAIN = '00000000000000000000000000000003';
 
 const results = [];
 function check(name, ok, detail) {
@@ -34,7 +34,7 @@ function check(name, ok, detail) {
 
 // The API stand-in. A hello is hidden in the chat, and it streams a reply like the real server does.
 function startApi(port, scenario) {
-  const log = { chatsMade: [], messages: [], intros: [] };
+  const log = { chatsMade: [], messages: [], intros: [], clears: 0 };
   const state = {
     version: '1.0.0',
     hasKey: false,
@@ -44,6 +44,11 @@ function startApi(port, scenario) {
     colors: ['aqua', 'blue', 'green'],
   };
   const chats = new Map();
+  // Aether keeps one chat, and it exists from the start, as the real server makes it.
+  const stamp = new Date().toISOString();
+  chats.set(MAIN, { id: MAIN, botId: LIGHTNING, model: CLAUDE, title: 'Aether', messages: [], helloed: false, createdAt: stamp, updatedAt: stamp });
+  chats.get(MAIN).model = '';
+  log.chatsMade.push(MAIN);
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => (body += c));
@@ -67,6 +72,13 @@ function startApi(port, scenario) {
       }
       if (req.headers['x-aether-token'] !== TOKEN) return json(403, { error: 'no token' });
       if (url.pathname === '/api/state' && req.method === 'GET') return json(200, state);
+      if (url.pathname === '/api/chat' && req.method === 'GET') return json(200, chats.get(MAIN));
+      if (url.pathname === '/api/chat/clear' && req.method === 'POST') {
+        log.clears += 1;
+        const main = chats.get(MAIN);
+        main.messages = [];
+        return json(200, main);
+      }
       if (url.pathname === '/api/chats' && req.method === 'GET') return json(200, { chats: [...chats.values()] });
       if (url.pathname === '/api/chats' && req.method === 'POST') {
         const data = JSON.parse(body || '{}');
@@ -83,14 +95,19 @@ function startApi(port, scenario) {
         log.chatsMade.push(chat.id);
         return json(200, chat);
       }
-      const m = url.pathname.match(/^\/api\/chats\/([^/]+)(\/messages|\/hello)?$/);
+      const m = url.pathname.match(/^\/api\/chats\/([^/]+)(\/messages|\/hello|\/update)?$/);
       if (m && chats.has(m[1])) {
         const chat = chats.get(m[1]);
         if (m[2] === '/hello' && req.method === 'POST') {
-          if (chat.messages.length) return json(409, { error: 'This chat already has messages.', code: 'has_messages' });
+          if (chat.messages.length || chat.helloed) return json(409, { error: 'This chat already has messages.', code: 'has_messages' });
           log.intros.push(chat.id);
+          chat.helloed = true;
           chat.messages.push({ id: 'h' + chat.id, role: 'user', text: 'Say hello.', attachments: [], hidden: true });
           chat.messages.push({ id: 'a' + chat.id, role: 'assistant', text: GREETING });
+          return json(200, chat);
+        }
+        if (m[2] === '/update' && req.method === 'POST') {
+          Object.assign(chat, JSON.parse(body || '{}'));
           return json(200, chat);
         }
         if (m[2] === '/messages' && req.method === 'POST') {
@@ -228,21 +245,30 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
     check('2: unticking and Done shows it again next time', (await storedFlag(page)) === '0', await storedFlag(page));
   });
 
-  // 3. New chat: the bot says hello in every new chat, and not in a chat that already has messages.
-  await scenario('3 new chat greets', 18792, LOCAL_MODELS, '1', async (page, log, chats) => {
+  // 3. One chat: the hello comes once, a reload does not repeat it, there is no chat list, New chat or search, and
+  // Clear moves the messages out without a new hello.
+  await scenario('3 one chat', 18792, LOCAL_MODELS, '1', async (page, log) => {
     await page.waitForFunction((g) => document.body.innerText.includes(g), GREETING);
-    check('3: the first chat greets on launch', log.intros.length === 1, log.intros);
-    await page.click('#new-chat');
-    await page.waitForTimeout(500);
-    check('3: New chat makes a second chat and a second hello', log.intros.length === 2 && log.chatsMade.length === 2,
-      { intros: log.intros, made: log.chatsMade });
-    check('3: the new chat says hello', (await bodyText(page)).includes(GREETING));
+    check('3: the one chat greets on launch', log.intros.length === 1, log.intros);
+    check('3: the only chat is the main chat', log.chatsMade.length === 1 && log.chatsMade[0] === MAIN, log.chatsMade);
+    check('3: there is no New chat button', (await page.$('#new-chat')) === null);
+    check('3: there is no chat list', (await page.$('#chat-list')) === null);
+    check('3: there is no search box', (await page.$('#search')) === null);
+    await page.reload();
+    await page.waitForFunction((g) => document.body.innerText.includes(g), GREETING);
+    check('3: a reload shows the same chat and does not say hello again', log.intros.length === 1, log.intros);
     await page.fill('#input', 'Help me plan a trip');
     await page.click('#btn-send');
     await page.waitForFunction(() => document.body.innerText.includes('Noted.'));
-    check('3: a typed message goes to the greeted chat', log.messages.length === 1 && log.messages[0].chat === log.chatsMade[1],
-      log.messages);
-    await page.screenshot({ path: path.join(SHOTS, 'welcome-new-chat.png') });
+    check('3: a typed message goes to the one chat', log.messages.length === 1 && log.messages[0].chat === MAIN, log.messages);
+    await page.click('#btn-settings');
+    await page.click('#clear-chat');
+    await page.click('#confirm-ok');
+    await page.waitForTimeout(400);
+    check('3: Clear reaches the server once', log.clears === 1, log.clears);
+    check('3: the chat is empty after Clear', !(await bodyText(page)).includes('Help me plan a trip'));
+    check('3: Clear does not say hello again', log.intros.length === 1 && !(await bodyText(page)).includes(GREETING));
+    await page.screenshot({ path: path.join(SHOTS, 'one-chat-cleared.png') });
   });
 
   // 5. Step 4 has no button that could end the welcome. Only Done or Skip close it, even with Escape and Next on the way.
@@ -259,15 +285,14 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
     check('5: Next moves on to step 5', (await page.textContent('#welcome-page-title')) === 'The blue dot');
   });
 
-  // 4. No model and no key: nothing is made, and the empty page says what to do.
+  // 4. No model: the hello still comes, because it is fixed text, but a message is not sent until a model is picked.
   await scenario('4 no model', 18793, [], '1', async (page, log) => {
-    await page.waitForTimeout(300);
-    check('4: no chat is made without a model', log.chatsMade.length === 0, log.chatsMade);
-    check('4: the empty page says what to do', (await page.textContent('#hero-sub')).includes(CANNED), await page.textContent('#hero-sub'));
-    await page.click('#new-chat');
-    await page.waitForTimeout(300);
-    check('4: New chat still makes nothing', log.chatsMade.length === 0, log.chatsMade);
-    check('4: no hello is sent', log.intros.length === 0, log.intros);
+    await page.waitForFunction((g) => document.body.innerText.includes(g), GREETING);
+    check('4: the hello comes without a model', log.intros.length === 1, log.intros);
+    await page.fill('#input', 'Hello?');
+    await page.click('#btn-send');
+    await page.waitForTimeout(400);
+    check('4: no message is sent without a model', log.messages.length === 0, log.messages);
   });
 
   // 6. A model Tide cannot read is listed but greyed out and not the default; the title bar stays clear of the dot.
