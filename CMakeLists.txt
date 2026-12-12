@@ -11,11 +11,14 @@ if(MSVC)
                       $<$<COMPILE_LANGUAGE:CXX>:/permissive->)
 endif()
 
+# Tide, the model engine that runs Aether's own model (engine/).
+add_subdirectory(engine)
+
 add_library(aether_core STATIC
-  src/app.cpp src/http.cpp src/json.cpp src/messages.cpp src/store.cpp
-  src/turn.cpp src/upstream.cpp src/util.cpp src/vault.cpp)
+  src/app.cpp src/connectors.cpp src/http.cpp src/json.cpp src/local_engine.cpp src/messages.cpp src/search.cpp
+  src/store.cpp src/turn.cpp src/upstream.cpp src/util.cpp src/vault.cpp)
 target_include_directories(aether_core PUBLIC src)
-target_link_libraries(aether_core PUBLIC ws2_32 winhttp bcrypt crypt32)
+target_link_libraries(aether_core PUBLIC tide_engine ws2_32 winhttp bcrypt crypt32)
 
 set(AETHER_EMBEDDED
   ${CMAKE_CURRENT_SOURCE_DIR}/web/index.html
@@ -34,3 +37,7 @@ target_link_libraries(Aether PRIVATE aether_core ole32 shell32 dwmapi)
 
 add_executable(aether_tests tests/cpp/test_main.cpp)
 target_link_libraries(aether_tests PRIVATE aether_core)
+
+# The agent's pure parts: message layout, streaming safety, tool calls, search parsing.
+add_executable(aether_local_tests tests/cpp/test_local.cpp)
+target_link_libraries(aether_local_tests PRIVATE aether_core)

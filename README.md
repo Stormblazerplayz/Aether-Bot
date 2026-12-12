@@ -61,6 +61,8 @@ against the stand-in and saves pictures to `screenshots\`.
 |:--|:--|
 | `--data <folder>` | Keep data somewhere else (or set `AETHER_HOME`) |
 | `--size 1200x800` | Window size |
+| `--model <file.gguf>` | Run this GGUF file on this PC instead of Claude |
+| `--stream` | With `--model`: read the weights from disk as they are needed. Only matters for a model larger than RAM; a small model runs the same either way |
 | `--serve` | Only the local server, no window (used by the tests) |
 | `--offscreen` | A window that is never visible (used by the tests) |
 

@@ -11,6 +11,7 @@
 #include <set>
 #include <string>
 
+#include "connectors.h"
 #include "http.h"
 #include "json.h"
 #include "store.h"
@@ -48,6 +49,8 @@ private:
     void save_key(HttpResponse& res, const Json& body);
     void test_key(HttpResponse& res, const Json& body);
     void create_bot(HttpResponse& res, const Json& body);
+    void add_connector(HttpResponse& res, const Json& body);
+    void remove_connector(HttpResponse& res, const Json& body);
     void bot_action(HttpResponse& res, const std::string& bot_id, const std::string& action, const Json& body);
     void create_chat(HttpResponse& res, const Json& body);
     Json bot_view(const Json& bot) const;  // a bot as the page sees it
@@ -55,6 +58,7 @@ private:
     std::optional<std::string> get_key();  // throws if the saved key cannot be read
 
     Store store_;
+    Connectors connectors_;
     KeyVault vault_;
     Upstream upstream_;
     Assets assets_;

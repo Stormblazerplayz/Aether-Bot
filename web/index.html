@@ -13,14 +13,14 @@
 <div id="app" class="app">
   <aside id="sidebar" class="sidebar glass" aria-label="Bots and chats">
     <div class="brand"><span class="orb" aria-hidden="true"></span><span class="brand-name">Aether</span></div>
-    <div class="side-head">
+    <div class="side-head" hidden>
       <span class="side-title">Bots</span>
       <button id="new-bot" class="mini-btn" type="button" aria-label="New bot" title="New bot">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
         <span>New bot</span>
       </button>
     </div>
-    <nav id="bot-list" class="bot-list" aria-label="Bots"></nav>
+    <nav id="bot-list" class="bot-list" aria-label="Bots" hidden></nav>
     <button id="new-chat" class="btn-new" type="button">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
       <span>New chat</span>
@@ -40,15 +40,37 @@
 
   <main class="main">
     <header class="topbar glass">
-      <button id="btn-sidebar" class="icon-btn" type="button" aria-label="Show or hide the side list" title="Show or hide the side list">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
-      </button>
-      <button id="head-bot" class="head-bot" type="button" aria-label="Edit this bot" title="Edit this bot"></button>
-      <div class="head-text">
-        <h1 id="chat-title" class="chat-title" title="Double-click to rename">Aether</h1>
-        <span id="head-sub" class="head-sub"></span>
+      <div class="top-left">
+        <button id="btn-sidebar" class="icon-btn" type="button" aria-label="Show or hide the side list" title="Show or hide the side list">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+        <button id="head-bot" class="head-bot" type="button" aria-label="Edit this bot" title="Edit this bot" hidden></button>
+        <div class="head-text">
+          <h1 id="chat-title" class="chat-title" title="Double-click to rename">Aether</h1>
+          <span id="head-sub" class="head-sub"></span>
+        </div>
       </div>
-      <div class="top-controls">
+      <div id="pulse" class="pulse" role="status" aria-label="Aether is ready" title="Aether is ready">
+        <span class="pulse-dot" aria-hidden="true">
+          <svg viewBox="0 0 48 48" focusable="false">
+            <defs>
+              <linearGradient id="pulse-fill" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#8fc2ff"/>
+                <stop offset="0.55" stop-color="#3f86ff"/>
+                <stop offset="1" stop-color="#1d4fd6"/>
+              </linearGradient>
+              <clipPath id="pulse-clip"><circle cx="24" cy="24" r="16"/></clipPath>
+            </defs>
+            <circle class="pulse-base" cx="24" cy="24" r="16"/>
+            <g clip-path="url(#pulse-clip)">
+              <g class="wave wave-back"><path d="M-36 26 Q-24 32 -12 26 Q0 29 12 26 Q24 23 36 26 Q48 29 60 26 Q72 23 84 26 V50 H-36 Z"/></g>
+              <g class="wave wave-front"><path d="M-36 24 Q-24 30 -12 24 Q0 27 12 24 Q24 21 36 24 Q48 27 60 24 Q72 21 84 24 V50 H-36 Z"/></g>
+            </g>
+            <circle class="pulse-shine" cx="18" cy="15" r="3"/>
+          </svg>
+        </span>
+      </div>
+      <div class="top-controls" hidden>
         <label class="pick-wrap"><span class="sr">Model</span><select id="model-select" class="pick"></select></label>
       </div>
     </header>
@@ -57,7 +79,7 @@
       <div class="hero">
         <span id="hero-avatar" class="hero-avatar"></span>
         <h2 id="hero-title">What should we build?</h2>
-        <p id="hero-sub">Chat with Claude using your own API key.</p>
+        <p id="hero-sub">Chat with Aether on this PC.</p>
       </div>
       <div id="suggest" class="suggest"></div>
     </section>
@@ -107,6 +129,24 @@
         <span class="muted small">Test sends one tiny request.</span>
       </div>
       <p id="key-msg" class="note" role="status"></p>
+    </section>
+    <section class="modal-sec" id="connectors-sec">
+      <h3>Connectors</h3>
+      <p class="muted">Apps and your own servers that Aether can use. A server stays off until connections are switched on in a later step.</p>
+      <ul id="connector-list" class="connector-list" aria-live="polite"></ul>
+      <form id="connector-form" class="connector-form" autocomplete="off">
+        <div class="field-row">
+          <input id="conn-name" type="text" maxlength="40" placeholder="Name, e.g. Notes" aria-label="Connector name">
+        </div>
+        <div class="field-row">
+          <input id="conn-command" type="text" maxlength="260" placeholder="Command, e.g. npx or C:\tools\server.exe" aria-label="Command that starts the server">
+        </div>
+        <div class="field-row">
+          <input id="conn-args" type="text" maxlength="1000" placeholder="Arguments (optional)" aria-label="Arguments">
+          <button class="btn ghost" type="submit">Add server</button>
+        </div>
+      </form>
+      <p id="conn-msg" class="note" role="status"></p>
     </section>
     <footer class="modal-foot">
       <p id="about" class="note muted"></p>

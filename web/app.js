@@ -315,7 +315,7 @@
     if (bot.builtin === 'lightning') title = 'What should we build?';
     if (bot.builtin === 'claude') title = 'What can I help with?';
     $('#hero-title').textContent = title;
-    $('#hero-sub').textContent = 'Chat with ' + bot.name + ' using your own Claude API key.';
+    $('#hero-sub').textContent = 'Chat with ' + bot.name + ' on this PC.';
     renderSuggestions(bot);
     renderBots();
     renderChats();
@@ -646,6 +646,12 @@
     button.setAttribute('aria-label', busy ? 'Stop' : 'Send message');
     button.title = busy ? 'Stop' : 'Send';
     $('#btn-attach').disabled = busy;
+    document.body.classList.toggle('thinking', busy);
+    const pulse = $('#pulse');
+    if (pulse) {
+      pulse.setAttribute('aria-label', busy ? 'Aether is working' : 'Aether is ready');
+      pulse.title = busy ? 'Aether is working' : 'Aether is ready';
+    }
     renderBots();
   }
 
@@ -824,8 +830,60 @@
   }
 
   // ---- settings and the key
+  function renderConnectors(list) {
+    const ul = $('#connector-list');
+    ul.textContent = '';
+    if (!list.length) {
+      const empty = document.createElement('li');
+      empty.className = 'muted small';
+      empty.textContent = 'No servers added yet.';
+      ul.appendChild(empty);
+      return;
+    }
+    for (const c of list) {
+      const li = document.createElement('li');
+      li.className = 'connector';
+      const text = document.createElement('div');
+      text.className = 'connector-text';
+      const name = document.createElement('strong');
+      name.textContent = c.name;
+      const cmd = document.createElement('span');
+      cmd.className = 'muted small';
+      cmd.textContent = [c.command, c.args].filter(Boolean).join(' ');
+      text.append(name, cmd);
+      const off = document.createElement('span');
+      off.className = 'muted small';
+      off.textContent = 'Off';
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'btn ghost danger small-btn';
+      remove.textContent = 'Remove';
+      remove.addEventListener('click', async () => {
+        try {
+          const data = await api('/api/connectors/remove', 'POST', { id: c.id });
+          renderConnectors(data.connectors);
+          setNote('#conn-msg', 'Removed ' + c.name + '.');
+        } catch (err) {
+          setNote('#conn-msg', err.message, 'err');
+        }
+      });
+      li.append(text, off, remove);
+      ul.appendChild(li);
+    }
+  }
+
+  async function loadConnectors() {
+    try {
+      const data = await api('/api/connectors');
+      renderConnectors(data.connectors);
+    } catch (err) {
+      setNote('#conn-msg', err.message, 'err');
+    }
+  }
+
   function openSettings(message) {
     $('#settings').hidden = false;
+    loadConnectors();
     $('#key-input').value = '';
     if (message) {
       setNote('#key-msg', message, 'err');
@@ -1120,6 +1178,24 @@
     $('#search').addEventListener('input', renderChats);
     $('#btn-sidebar').addEventListener('click', toggleSidebar);
     $('#btn-settings').addEventListener('click', () => openSettings());
+    $('#connector-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      setNote('#conn-msg', '');
+      try {
+        await api('/api/connectors', 'POST', {
+          name: $('#conn-name').value,
+          command: $('#conn-command').value,
+          args: $('#conn-args').value,
+        });
+        $('#conn-name').value = '';
+        $('#conn-command').value = '';
+        $('#conn-args').value = '';
+        await loadConnectors();
+        setNote('#conn-msg', 'Added. It is off until you switch it on.');
+      } catch (err) {
+        setNote('#conn-msg', err.message, 'err');
+      }
+    });
     $('#chat-title').addEventListener('dblclick', renameTitle);
     $('#model-select').addEventListener('change', (event) => setModel(event.target.value));
 

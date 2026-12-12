@@ -6,6 +6,7 @@
 #pragma once
 
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -13,6 +14,8 @@
 #include "json.h"
 
 namespace aether {
+
+class LocalEngine;
 
 struct UpstreamError {
     std::string kind;
@@ -54,6 +57,10 @@ class Upstream {
 public:
     explicit Upstream(ApiEndpoint endpoint = {}) : endpoint_(std::move(endpoint)) {}
 
+    // Sends every request to a model on this PC instead of to Claude (see local_engine.h).
+    void use_local(std::shared_ptr<LocalEngine> engine) { local_ = std::move(engine); }
+    bool is_local() const { return local_ != nullptr; }
+
     // Streams a reply. body is the request without "stream". on_text receives each piece and
     // returns false to stop. cancelled() is checked between reads and while waiting to retry.
     // Returns nothing on success (or when stopped).
@@ -66,6 +73,7 @@ public:
 
 private:
     ApiEndpoint endpoint_;
+    std::shared_ptr<LocalEngine> local_;
 };
 
 }  // namespace aether
