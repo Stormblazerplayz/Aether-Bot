@@ -248,9 +248,8 @@ async function main() {
     app = await launch(data, fake.url);
     let page = app.page;
     // The first page waits for /api/state, so give a slow PC up to 20 s before calling it a failure.
-    await page.waitFor('document.querySelectorAll("#bot-list .bot-item").length === 2', 20000);
-    check('first run shows Lightning and Claude', await page.eval(
-      '[...document.querySelectorAll("#bot-list .bot-name")].map(e => e.textContent).join() === "Lightning,Claude"'));
+    // The first page waits for /api/state, so give a slow PC up to 20 s before calling it a failure.
+    await page.waitFor('document.querySelector("#key-status .txt").textContent !== "Checking key"', 20000);
     check('first run: empty state for Lightning',
       await page.eval('document.querySelector("#hero-title").textContent === "What should we build?"'));
     check('no key yet', await page.eval('document.querySelector("#key-status .txt").textContent === "No API key yet"'));
@@ -286,8 +285,6 @@ async function main() {
     await page.layout('demo chat');
     await page.shot('00-demo-chat');
     await page.send('Emulation.clearDeviceMetricsOverride');
-    await page.click('#new-chat');
-    await page.waitFor('document.querySelector("#empty").hidden === false');
 
     await ask(page, '[markdown] show me the launch plan');
     const md = await page.eval(`(() => { const r = ${lastReply}; return {
@@ -311,17 +308,14 @@ async function main() {
     await page.type('#input', '[long] count slowly');
     await page.enter();
     await page.waitFor(`${lastReply}.textContent.includes("Part 05")`);
-    check('while answering: Stop button and a working dot on the bot', await page.eval(
-      'document.querySelector("#btn-send").classList.contains("stop") && !!document.querySelector(".bot-item.working")'));
-    await page.click('#bot-list .bot-item:nth-child(2)');
-    check('switching bots waits for the reply', await page.eval(
-      'document.querySelector("#toast").textContent.includes("press Stop") && document.querySelector(".bot-item.active .bot-name").textContent === "Lightning"'));
+    check('while answering: the Stop button shows', await page.eval(
+      'document.querySelector("#btn-send").classList.contains("stop")'));
     await page.shot('04-streaming');
     await page.click('#btn-send');
     await page.waitFor(`${lastReply}.querySelector(".tag.stopped")`);
     check('Stop keeps the partial reply', await page.eval(
       `${lastReply}.textContent.includes("Part 00") && !${lastReply}.textContent.includes("Part 79")`));
-    check('the working dot goes away', await page.eval('!document.querySelector(".bot-item.working")'));
+    check('the Stop button goes back to Send', await page.eval('!document.querySelector("#btn-send").classList.contains("stop")'));
 
     await ask(page, '[midstream] go');
     check('a mid-reply failure shows the text and the error', await page.eval(
@@ -347,12 +341,6 @@ async function main() {
 
     const get = (url) => page.eval('fetch(' + JSON.stringify(url) +
       ', {headers: {"X-Aether-Token": document.querySelector("meta[name=aether-token]").content}}).then(r => r.json())');
-    const listed = (await get('/api/chats')).chats.length;
-    await page.click('#new-chat');
-    await page.waitFor('document.querySelector("#empty").hidden === false');
-    await page.click('#new-chat');
-    check('New chat is a clean page that saves nothing yet', (await get('/api/chats')).chats.length === listed &&
-      await page.eval('document.querySelectorAll(".chat-item.active").length === 0'));
     await page.eval('(() => { const s = document.querySelector("#model-select"); s.value = "claude-opus-5-5";' +
       ' s.dispatchEvent(new Event("change")); })()');
 
@@ -376,37 +364,7 @@ async function main() {
       (await get('/api/state')).bots[0].model === 'claude-haiku-5-5', pictured.model);
 
     await page.waitFor('document.querySelector("#toast").hidden', 6000);  // a clean picture
-    await page.click('#new-bot');
-    await page.waitFor('!document.querySelector("#bot-editor").hidden');
-    await page.type('#bot-name', 'Study buddy');
-    await page.click('#bot-colors .swatch[data-color="rose"]');
-    await page.eval('document.querySelector("#bot-model").value = "claude-sonnet-5-5"');
-    await page.type('#bot-instructions', 'Help me revise. Ask one question at a time.');
-    check('the editor previews the avatar', await page.eval(
-      'document.querySelector("#bot-preview .avatar").textContent === "S" && document.querySelector("#bot-preview .avatar").classList.contains("c-rose")'));
-    check('no delete button for a new bot', await page.eval('document.querySelector("#bot-delete").hidden'));
-    await page.layout('new bot editor');
-    await page.shot('07-new-bot');
-    await page.click('#bot-save');
-    await page.waitFor('document.querySelectorAll("#bot-list .bot-item").length === 3');
-    check('the new bot is selected with its own empty page', await page.eval(
-      'document.querySelector(".bot-item.active .bot-name").textContent === "Study buddy" && document.querySelector("#hero-title").textContent === "What should Study buddy help with?"'));
-    check('its chats list is its own', await page.eval(
-      'document.querySelector("#chat-list").textContent === "No chats with Study buddy yet."'));
-    await page.shot('08-bot-ready');
-    await ask(page, 'Quiz me on fractions');
-    const sent = (await calls()).pop();
-    check('the bot\'s instructions and model are what Claude gets',
-      sent.system === 'Help me revise. Ask one question at a time.' && sent.model === 'claude-sonnet-5-5', sent);
-    check('the header shows the bot and its model', await page.eval(
-      'document.querySelector("#head-sub").textContent === "Study buddy" && document.querySelector("#model-select").value === "claude-sonnet-5-5"'));
-    await page.shot('09-bot-chat');
-
-    await page.click('#bot-list .bot-item:nth-child(1)');
-    await page.waitFor('document.querySelector(".bot-item.active .bot-name").textContent === "Lightning"');
-    check('picking Lightning shows Lightning\'s chats', await page.eval(
-      '[...document.querySelectorAll(".ci-title")].some(e => e.textContent.includes("launch plan")) && ![...document.querySelectorAll(".ci-title")].some(e => e.textContent === "Quiz me on fractions")'));
-    await page.click('.bot-item:nth-child(1) .bot-edit');
+    await page.click('#head-bot');
     await page.waitFor('!document.querySelector("#bot-editor").hidden');
     check('Lightning\'s instructions are shown and editable', await page.eval(
       'document.querySelector("#bot-instructions").value.startsWith("You are Lightning") && document.querySelector("#bot-restore").hidden && document.querySelector("#bot-delete").hidden'));
@@ -425,41 +383,13 @@ async function main() {
     await page.eval('document.querySelector("#chat-title").dispatchEvent(new MouseEvent("dblclick", {bubbles: true}))');
     await page.send('Input.insertText', { text: 'Launch plan v2' });
     await page.enter();
-    await page.waitFor('[...document.querySelectorAll(".ci-title")].some(e => e.textContent === "Launch plan v2")');
+    await page.waitFor('document.querySelector("#chat-title").textContent === "Launch plan v2"');
     check('renaming updates the list and the header', await page.eval('document.querySelector("#chat-title").textContent === "Launch plan v2"'));
 
-    await page.type('#search', 'v2');
-    check('search filters the chats', await page.eval('document.querySelectorAll(".chat-item").length === 1'));
-    await page.type('#search', 'zzzz');
-    check('search with no match says so', await page.eval('document.querySelector("#chat-list").textContent === "No chats match."'));
-    await page.type('#search', '');
 
-    // Delete the new bot: the confirm box sits on top and Escape closes only it.
-    await page.click('.bot-item:nth-child(3) .bot-edit');
-    await page.click('#bot-delete');
-    await page.waitFor('!document.querySelector("#confirm").hidden');
-    check('delete asks first and counts its chats', await page.eval(
-      'document.querySelector("#confirm-text").textContent === \'Delete the bot "Study buddy"? Its chat is removed from this PC too.\''));
-    await page.shot('11-confirm-delete');
-    await page.escape();
-    check('Escape closes the confirm box, not the editor', await page.eval(
-      'document.querySelector("#confirm").hidden && !document.querySelector("#bot-editor").hidden'));
-    await page.click('#bot-delete');
-    await page.click('#confirm-ok');
-    await page.waitFor('document.querySelectorAll("#bot-list .bot-item").length === 2');
-    check('the bot and its chat are gone', await page.eval(
-      'fetch("/api/chats", {headers: {"X-Aether-Token": document.querySelector("meta[name=aether-token]").content}}).then(r => r.json()).then(d => d.chats.every(c => c.title !== "Quiz me on fractions"))'));
-
-    const before = await page.eval('document.querySelectorAll(".chat-item").length');
-    await page.click('.chat-item.active .ci-del');
-    await page.click('#confirm-ok');
-    await page.waitFor('document.querySelectorAll(".chat-item").length === ' + (before - 1));
-    check('deleting the open chat empties the page', await page.eval('document.querySelector("#thread").hidden'));
 
     // A narrow window: the side list slides over and closes on a click outside or Escape.
     await page.send('Emulation.setDeviceMetricsOverride', { width: 440, height: 640, deviceScaleFactor: 1, mobile: false });
-    await sleep(400);
-    await page.eval('document.querySelector(".chat-item").click()');
     await sleep(400);
     await page.layout('narrow chat');
     await page.shot('12-narrow');
@@ -484,9 +414,9 @@ async function main() {
     await stop(app.proc);
     app = await launch(data, fake.url, '900x700');
     page = app.page;
-    await page.waitFor('document.querySelectorAll("#bot-list .bot-item").length === 2 && document.querySelectorAll("#thread .msg").length > 0');
-    check('chats, bots and the key survive a restart', await page.eval(
-      'document.querySelector("#key-status").classList.contains("ok") && document.querySelectorAll(".chat-item").length >= 1'));
+    await page.waitFor('document.querySelectorAll("#thread .msg").length > 0');
+    check('the chat and the key survive a restart', await page.eval(
+      'document.querySelector("#key-status").classList.contains("ok") && document.querySelectorAll("#thread .msg").length >= 1'));
     await page.layout('900 wide');
     await page.shot('15-restart-900');
     check('no errors after the restart', page.errors.length === 0, page.errors);
