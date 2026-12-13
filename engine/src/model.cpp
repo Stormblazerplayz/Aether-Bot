@@ -232,6 +232,15 @@ bool Model::load(const std::string& path, const LoadOptions& opts, std::string& 
     pool_ = std::make_unique<ThreadPool>(threads);
     prefetch_ = opts.prefetch;
     n_ctx_ = std::max(16, std::min(opts.n_ctx, static_cast<int>(std::min<int64_t>(h.n_ctx_train, 1 << 20))));
+    if (opts.memory_budget_mb > 0) {
+        // Pin everything that is not an expert (attention, norms, the router, the output and the
+        // embeddings): every token reads them, and the experts stream from the file as before.
+        std::vector<std::pair<const void*, size_t>> pins;
+        for (const Tensor& t : gguf_.tensors()) {
+            if (t.name.find("_exps.") == std::string::npos) pins.emplace_back(t.data, t.bytes);
+        }
+        pinned_bytes_ = limit_working_set(static_cast<uint64_t>(opts.memory_budget_mb) << 20, pins);
+    }
     kcache_.assign(static_cast<size_t>(h.n_layer) * static_cast<size_t>(n_ctx_) * static_cast<size_t>(KD), 0);
     vcache_.assign(kcache_.size(), 0);
     s_ = std::make_unique<Scratch>();

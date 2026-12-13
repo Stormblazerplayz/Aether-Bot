@@ -125,3 +125,40 @@ double resident_fraction(const void* p, size_t bytes) {
 }
 
 }  // namespace tide
+
+namespace tide {
+
+size_t limit_working_set(uint64_t budget_bytes, const std::vector<std::pair<const void*, size_t>>& pins) {
+#ifdef _WIN32
+    if (budget_bytes == 0) return 0;
+    const size_t ps = page_size();
+    std::vector<std::pair<uintptr_t, size_t>> ranges;
+    size_t pinned = 0;
+    const size_t allow = static_cast<size_t>(budget_bytes / 2);
+    for (const auto& [p, bytes] : pins) {
+        if (!p || bytes == 0 || pinned + bytes > allow) continue;
+        uintptr_t start = reinterpret_cast<uintptr_t>(p) & ~(ps - 1);
+        uintptr_t end = reinterpret_cast<uintptr_t>(p) + bytes;
+        ranges.emplace_back(start, end - start);
+        pinned += bytes;
+    }
+    // The minimum has to cover the locked pages, with some slack for the rest of the process.
+    SIZE_T min_ws = static_cast<SIZE_T>(pinned + (32u << 20));
+    if (min_ws > budget_bytes) min_ws = static_cast<SIZE_T>(budget_bytes);
+    if (!SetProcessWorkingSetSizeEx(GetCurrentProcess(), min_ws, static_cast<SIZE_T>(budget_bytes),
+                                    QUOTA_LIMITS_HARDWS_MAX_ENABLE)) {
+        return 0;
+    }
+    size_t locked = 0;
+    for (const auto& [start, len] : ranges) {
+        if (VirtualLock(reinterpret_cast<void*>(start), len)) locked += len;
+    }
+    return locked;
+#else
+    (void)budget_bytes;
+    (void)pins;
+    return 0;
+#endif
+}
+
+}  // namespace tide

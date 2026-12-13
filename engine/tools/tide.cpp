@@ -34,6 +34,7 @@ double now() {
 struct Args {
     std::vector<std::string> pos;
     int n = -1, p = 64, threads = 0, ctx = 4096;
+    int64_t budget_mb = 0;
     float temp = 0.7f;
     uint64_t seed = 1;
     bool chat = false, special = false, prefetch = true;
@@ -48,6 +49,7 @@ bool parse(int argc, char** argv, Args& a) {
         else if (s == "-p" && (v = next())) a.p = std::atoi(v);
         else if (s == "--threads" && (v = next())) a.threads = std::atoi(v);
         else if (s == "--ctx" && (v = next())) a.ctx = std::atoi(v);
+        else if (s == "--memory-budget-mb" && (v = next())) a.budget_mb = std::atoll(v);
         else if (s == "--temp" && (v = next())) a.temp = static_cast<float>(std::atof(v));
         else if (s == "--seed" && (v = next())) a.seed = std::strtoull(v, nullptr, 10);
         else if (s == "--chat") a.chat = true;
@@ -66,6 +68,7 @@ bool load(Model& m, const Args& a) {
     o.threads = a.threads;
     o.n_ctx = a.ctx;
     o.prefetch = a.prefetch;
+    o.memory_budget_mb = a.budget_mb;
     std::string err;
     double t0 = now();
     if (!m.load(a.pos[1], o, err)) {
@@ -79,6 +82,7 @@ bool load(Model& m, const Args& a) {
     std::fprintf(stderr, "\n[tide] weights %.2f GB, %.2f GB read per token, %d threads, %s, opened in %.2f s\n",
                  m.weight_bytes() / 1e9, m.active_bytes_per_token() / 1e9, m.threads(), simd_enabled() ? "AVX2" : "plain C++",
                  now() - t0);
+    if (m.pinned_bytes() > 0) std::fprintf(stderr, "[tide] memory budget %lld MB: %.0f MB of the weights locked in RAM\n", (long long)o.memory_budget_mb, m.pinned_bytes() / 1e6);
     return true;
 }
 
