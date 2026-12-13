@@ -300,7 +300,14 @@ bool HttpServer::start(Handler handler, size_t max_body, std::string& error) {
                 } catch (const std::exception&) {
                     // Out of memory or similar: drop this connection.
                 }
+                // Say the reply is finished, then wait briefly for the client to read it and hang up. Closing
+                // straight away can send a reset (WSAECONNRESET on the client) while the reply is still in flight.
                 shutdown(client, SD_SEND);
+                DWORD linger_ms = 500;
+                setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&linger_ms), sizeof linger_ms);
+                char drain[512];
+                while (recv(client, drain, sizeof drain, 0) > 0) {
+                }
                 std::lock_guard<std::mutex> guard(state->lock);
                 state->reading.erase(client);
                 closesocket(client);
