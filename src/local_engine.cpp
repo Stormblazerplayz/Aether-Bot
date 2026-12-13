@@ -1,5 +1,7 @@
 #include "local_engine.h"
 
+#include "config.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cstring>
@@ -84,6 +86,7 @@ bool LocalEngine::load(const std::string& path, bool stream, std::string& error)
     // --stream: read the chosen weights from disk ahead of use. A model that fits in RAM runs
     // the same either way; this matters only for a model larger than RAM.
     opts.prefetch = true;
+    opts.memory_budget_mb = aether::config::kLocalMemoryBudgetMb;
     (void)stream;
     if (!model->load(path, opts, error)) return false;
     model_ = std::move(model);
