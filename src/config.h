@@ -32,6 +32,10 @@ inline constexpr size_t kMaxBotNameChars = 40;
 inline constexpr size_t kMaxInstructionChars = 20000;
 
 inline constexpr int kMaxOutputTokens = 16000;
+
+// RAM a local model may use, in MB, before its weights are read again from the model file.
+// The non-expert weights stay locked in RAM. 0 means no cap. Set in the Settings page later.
+inline constexpr int kLocalMemoryBudgetMb = 8192;
 inline constexpr size_t kMaxImageBytes = 5 * 1024 * 1024;
 inline constexpr size_t kMaxImagesPerMessage = 4;
 inline constexpr size_t kImageHistoryTurns = 4;  // older images are named, not re-sent

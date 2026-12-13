@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <atomic>
 #include <numeric>
 
 #include "residency.h"
@@ -229,6 +232,15 @@ bool Model::load(const std::string& path, const LoadOptions& opts, std::string& 
     pool_ = std::make_unique<ThreadPool>(threads);
     prefetch_ = opts.prefetch;
     n_ctx_ = std::max(16, std::min(opts.n_ctx, static_cast<int>(std::min<int64_t>(h.n_ctx_train, 1 << 20))));
+    if (opts.memory_budget_mb > 0) {
+        // Pin everything that is not an expert (attention, norms, the router, the output and the
+        // embeddings): every token reads them, and the experts stream from the file as before.
+        std::vector<std::pair<const void*, size_t>> pins;
+        for (const Tensor& t : gguf_.tensors()) {
+            if (t.name.find("_exps.") == std::string::npos) pins.emplace_back(t.data, t.bytes);
+        }
+        pinned_bytes_ = limit_working_set(static_cast<uint64_t>(opts.memory_budget_mb) << 20, pins);
+    }
     kcache_.assign(static_cast<size_t>(h.n_layer) * static_cast<size_t>(n_ctx_) * static_cast<size_t>(KD), 0);
     vcache_.assign(kcache_.size(), 0);
     s_ = std::make_unique<Scratch>();
@@ -260,7 +272,46 @@ bool Model::eval(const std::vector<int>& tokens, std::vector<float>* all_logits,
     return true;
 }
 
+// ---- TIDE_PROFILE=1: where a token's time goes. Off unless the variable is set; costs one branch.
+using ProfClock = std::chrono::steady_clock;
+const bool g_prof_on = std::getenv("TIDE_PROFILE") != nullptr;
+std::atomic<long long> g_prof_type[64];      // summed over threads, per GType
+std::atomic<long long> g_prof_run_wall{0};   // main thread time inside the parallel matmuls
+std::atomic<long long> g_prof_fwd_wall{0};   // main thread time inside forward()
+std::atomic<long long> g_prof_fwd_calls{0};
+std::atomic<long long> g_prof_prefetch{0};    // time inside prefetch() calls (main thread)
+std::atomic<long long> g_prof_guess{0};       // next-layer expert guess: router dots and prefetch
+struct ProfScope {
+    std::atomic<long long>& acc;
+    ProfClock::time_point t0;
+    explicit ProfScope(std::atomic<long long>& a) : acc(a), t0(g_prof_on ? ProfClock::now() : ProfClock::time_point{}) {}
+    ~ProfScope() {
+        if (g_prof_on) acc += std::chrono::duration_cast<std::chrono::nanoseconds>(ProfClock::now() - t0).count();
+    }
+};
+struct ProfReport {
+    ~ProfReport() {
+        if (!g_prof_on || g_prof_fwd_calls == 0) return;
+        const double calls = static_cast<double>(g_prof_fwd_calls.load());
+        std::fprintf(stderr, "[profile] forward calls %lld, forward wall %.1f ms per call, parallel matmul wall %.1f ms per call\n",
+                     g_prof_fwd_calls.load(), g_prof_fwd_wall / 1e6 / calls, g_prof_run_wall / 1e6 / calls);
+        std::fprintf(stderr, "[profile] serial parts per call: prefetch %.1f ms, next-layer guess %.1f ms (includes prefetch), other main-thread work %.1f ms\n",
+                     g_prof_prefetch / 1e6 / calls, g_prof_guess / 1e6 / calls,
+                     (g_prof_fwd_wall - g_prof_run_wall - g_prof_guess) / 1e6 / calls);
+        long long total = 0;
+        for (int i = 0; i < 64; i++) total += g_prof_type[i];
+        for (int i = 0; i < 64; i++) {
+            long long ns = g_prof_type[i];
+            if (ns <= 0) continue;
+            std::fprintf(stderr, "[profile]   %-6s %8.1f ms per call (summed over threads) %5.1f%%\n",
+                         type_name(static_cast<GType>(i)), ns / 1e6 / calls, 100.0 * ns / static_cast<double>(total));
+        }
+    }
+} g_prof_report;
+
 bool Model::forward(const int* tokens, int n, int pos, std::vector<float>* all_logits, const std::atomic<bool>* cancel) {
+    ProfScope fwd_scope(g_prof_fwd_wall);
+    if (g_prof_on) g_prof_fwd_calls++;
     const Hparams& h = hp_;
     Scratch& s = *s_;
     const int64_t E = h.n_embd, D = h.head_dim, H = h.n_head, KV = h.n_head_kv, QD = H * D, KD = KV * D;
@@ -311,9 +362,13 @@ bool Model::forward(const int* tokens, int n, int pos, std::vector<float>* all_l
                 const int64_t local = r - start[j];
                 const uint8_t* w = job.m->row(local, job.expert);
                 const GType ty = job.m->t->type;
+                const ProfClock::time_point t0 = g_prof_on ? ProfClock::now() : ProfClock::time_point{};
                 for (size_t a = 0; a < job.in.size(); a++) job.out[a][local] = vec_dot(ty, w, *job.in[a]);
+                if (g_prof_on)
+                    g_prof_type[static_cast<int>(ty)] += std::chrono::duration_cast<std::chrono::nanoseconds>(ProfClock::now() - t0).count();
             }
         };
+        ProfScope run_scope(g_prof_run_wall);
         pool_->run(total, grain, fn);
     };
     auto rope = [&](float* v, int p) {
@@ -491,7 +546,7 @@ bool Model::forward(const int* tokens, int n, int pos, std::vector<float>* all_l
             if (!used[static_cast<size_t>(e)]) continue;
             stats_.experts_used++;
             if (std::find(s.spec.begin(), s.spec.end(), e) != s.spec.end()) stats_.prefetch_hits++;
-            if (prefetch_) expert_bytes(L, e, [](const uint8_t* p, size_t b) { prefetch(p, b); });
+            if (prefetch_) expert_bytes(L, e, [](const uint8_t* p, size_t b) { ProfScope ps(g_prof_prefetch); prefetch(p, b); });
         }
         {
             std::vector<Job> jobs;
@@ -560,6 +615,7 @@ bool Model::forward(const int* tokens, int n, int pos, std::vector<float>* all_l
         // while that layer's attention runs. The residual changes little in one attention step.
         s.spec.clear();
         if (prefetch_ && li + 1 < h.n_layer && n == 1) {
+            ProfScope guess_scope(g_prof_guess);
             const Layer& N = layers_[static_cast<size_t>(li + 1)];
             std::vector<float> hn(static_cast<size_t>(E)), logits(static_cast<size_t>(h.n_expert));
             rmsnorm(s.x.data(), N.ffn_norm.data(), hn.data(), E, h.rms_eps);
@@ -572,7 +628,7 @@ bool Model::forward(const int* tokens, int n, int pos, std::vector<float>* all_l
             for (int e : ids) {
                 s.spec.push_back(e);
                 stats_.experts_prefetched++;
-                expert_bytes(N, e, [](const uint8_t* p, size_t b) { prefetch(p, b); });
+                expert_bytes(N, e, [](const uint8_t* p, size_t b) { ProfScope ps(g_prof_prefetch); prefetch(p, b); });
             }
         }
     }

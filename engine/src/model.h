@@ -65,6 +65,7 @@ struct LoadOptions {
     int threads = 0;      // 0: half the cores, at most 4
     int n_ctx = 4096;     // the longest conversation kept in memory, in tokens
     bool prefetch = true; // read chosen experts ahead (off only to measure what it is worth)
+    int64_t memory_budget_mb = 0;  // cap on this process's RAM use; 0: no cap (see limit_working_set)
 };
 
 // What the last eval did, so the app and the benchmark can say why something was slow.
@@ -89,6 +90,7 @@ public:
     int n_ctx() const { return n_ctx_; }
     int threads() const { return pool_ ? pool_->size() : 1; }
     size_t weight_bytes() const { return weight_bytes_; }
+    size_t pinned_bytes() const { return pinned_bytes_; }  // locked in RAM by the memory budget
     size_t active_bytes_per_token() const { return active_bytes_; }  // weights one token reads
 
     // The tokens currently in the cache, oldest first.
@@ -122,6 +124,7 @@ private:
     std::unique_ptr<Scratch> s_;
     std::vector<uint16_t> kcache_, vcache_;  // f16, [layer][pos][n_head_kv * head_dim]
     std::vector<int> cached_;
+    size_t pinned_bytes_ = 0;
     std::vector<float> logits_;
     int n_ctx_ = 0;
     bool prefetch_ = true;
