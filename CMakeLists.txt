@@ -17,7 +17,7 @@ add_subdirectory(engine)
 add_library(aether_core STATIC
   src/app.cpp src/claude_cli.cpp src/claude_plan.cpp src/connectors.cpp src/http.cpp src/json.cpp
   src/local_engine.cpp src/local_models.cpp src/gguf_types.cpp src/history.cpp src/messages.cpp src/ollama.cpp
-  src/search.cpp src/store.cpp src/turn.cpp src/upstream.cpp src/util.cpp src/vault.cpp src/vibe.cpp src/loopback.cpp src/tools.cpp src/tools_win.cpp src/work.cpp src/hearing.cpp src/hearing_win.cpp)
+  src/search.cpp src/store.cpp src/turn.cpp src/upstream.cpp src/util.cpp src/vault.cpp src/vibe.cpp src/loopback.cpp src/tools.cpp src/tools_win.cpp src/work.cpp src/hearing.cpp src/hearing_win.cpp src/brief.cpp)
 target_include_directories(aether_core PUBLIC src)
 target_link_libraries(aether_core PUBLIC tide_engine ws2_32 winhttp bcrypt crypt32 ole32)
 
@@ -74,6 +74,10 @@ target_link_libraries(aether_tools_tests PRIVATE aether_core)
 # Work mode: saved state, timer, restart, step prompts, the repeat check.
 add_executable(aether_work_tests tests/cpp/test_work.cpp)
 target_link_libraries(aether_work_tests PRIVATE aether_core)
+
+# Morning brief: the day it is due, one a day, the saved settings, the text of the brief.
+add_executable(aether_brief_tests tests/cpp/test_brief.cpp)
+target_link_libraries(aether_brief_tests PRIVATE aether_core)
 
 # Hearing: resampling, the WAV clip, the speech gate, the hearing model's request and answer.
 add_executable(aether_hearing_tests tests/cpp/test_hearing.cpp)

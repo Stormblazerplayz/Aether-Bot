@@ -187,6 +187,17 @@
       </div>
       <p id="mem-msg" class="note" role="status"></p>
     </section>
+    <section class="modal-sec" id="brief-sec">
+      <h3>Morning brief</h3>
+      <p class="muted">Once a day, at the time you pick, Aether writes a short brief into the chat: the date and any work you left unfinished. It runs on this PC only. It uses no model and no internet.</p>
+      <div class="field-row">
+        <label class="field-label inline" for="brief-on">Write it each morning</label>
+        <input id="brief-on" type="checkbox" aria-label="Write a morning brief">
+        <label class="field-label inline" for="brief-time">at</label>
+        <input id="brief-time" type="time" step="60" value="08:00" aria-label="Time of the morning brief">
+      </div>
+      <p id="brief-msg" class="note" role="status"></p>
+    </section>
     <section class="modal-sec" id="hearing-sec">
       <h3>Hearing</h3>
       <p class="muted">Press the microphone next to the message box and talk: Aether writes down what you say and sends it. It hears with LFM3 Omni through Ollama on this PC. The sound stays in memory and is never saved or sent anywhere else.</p>
