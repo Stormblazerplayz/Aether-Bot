@@ -1349,7 +1349,8 @@
     { title: 'The blue dot',
       text: 'The blue dot at the top of the window shows what Aether is doing. It waves while a reply is being '
         + 'written and rests when Aether is ready. For a big job, press the circle-arrow button next to the message box: '
-        + 'Aether then keeps working on its own until the timer ends or you press Stop.' },
+        + 'Aether then keeps working on its own until the timer ends or you press Stop. The microphone button '
+        + 'lets you talk instead of typing.' },
   ];
   let welcomePage = 0;
   let welcomeGreetAfter = false;
