@@ -68,7 +68,9 @@ static void test_scan() {
         CHECK(found[0].id == "local:gguf:Alpha.GGUF");
         CHECK(found[0].label == "Alpha");
         CHECK(found[1].file == "zeta.gguf");
-        CHECK(found[1].note == "on this PC, 0.0 GB");   // 3000 bytes
+        // 3000 bytes of 'x' is not a GGUF file, so it is listed greyed out with the reason.
+        CHECK(found[1].note == "on this PC, 0.0 GB · not supported yet");
+        CHECK(!found[1].readable);
     }
     CHECK(scan_gguf_models(dir / "missing").empty());
     fs::remove_all(dir);

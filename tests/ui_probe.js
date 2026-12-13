@@ -247,7 +247,8 @@ async function main() {
   try {
     app = await launch(data, fake.url);
     let page = app.page;
-    await page.waitFor('document.querySelectorAll("#bot-list .bot-item").length === 2');
+    // The first page waits for /api/state, so give a slow PC up to 20 s before calling it a failure.
+    await page.waitFor('document.querySelectorAll("#bot-list .bot-item").length === 2', 20000);
     check('first run shows Lightning and Claude', await page.eval(
       '[...document.querySelectorAll("#bot-list .bot-name")].map(e => e.textContent).join() === "Lightning,Claude"'));
     check('first run: empty state for Lightning',

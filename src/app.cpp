@@ -131,10 +131,14 @@ std::vector<LocalModel> App::local_models() {
     if (env_var(L"AETHER_API_BASE").empty()) home = std::filesystem::u8path(env_var(L"USERPROFILE"));
     std::vector<LocalModel> list = scan_model_folders(
         model_folders(folder, store_.root() / "model-folders.txt", home));
-    std::string error;
-    if (auto names = ollama_list(error)) {
-        std::vector<LocalModel> more = ollama_entries(*names);
-        list.insert(list.end(), more.begin(), more.end());
+    // Ollama's models are asked for only by the real app. The test stand-in sees only the models it
+    // sets up, and a slow or busy Ollama must not hold up the first page either.
+    if (env_var(L"AETHER_API_BASE").empty()) {
+        std::string error;
+        if (auto names = ollama_list(error)) {
+            std::vector<LocalModel> more = ollama_entries(*names);
+            list.insert(list.end(), more.begin(), more.end());
+        }
     }
     local_list_ = list;
     local_at_ = now;
