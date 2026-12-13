@@ -7,6 +7,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "json.h"
 #include "upstream.h"
@@ -28,6 +29,8 @@ std::optional<ClaudeCli> find_claude_cli();
 std::optional<UpstreamError> claude_plan_stream(const std::string& model_id, const Json& request,
                                                 const std::filesystem::path& work_dir,
                                                 const std::function<bool(const std::string&)>& on_text,
-                                                const std::function<bool()>& cancelled, Usage& usage);
+                                                const std::function<bool()>& cancelled, Usage& usage,
+                                                const std::vector<std::string>& tools = {},
+                                                const std::filesystem::path& tool_dir = {});
 
 }  // namespace aether

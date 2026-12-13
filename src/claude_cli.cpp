@@ -87,7 +87,8 @@ std::optional<ClaudeCli> find_claude_cli() {
 std::optional<UpstreamError> claude_plan_stream(const std::string& model_id, const Json& request,
                                                 const fs::path& work_dir,
                                                 const std::function<bool(const std::string&)>& on_text,
-                                                const std::function<bool()>& cancelled, Usage& usage) {
+                                                const std::function<bool()>& cancelled, Usage& usage,
+                                                const std::vector<std::string>& tools, const fs::path& tool_dir) {
     const std::string model(std::string_view(model_id).substr(std::string_view(config::kPlanPrefix).size()));
 
     std::optional<ClaudeCli> cli = find_claude_cli();
@@ -130,7 +131,15 @@ std::optional<UpstreamError> claude_plan_stream(const std::string& model_id, con
     nul.reset(n);
 
     std::vector<std::wstring> args;
-    for (const std::string& arg : claude_plan::arguments(model, narrow(system_file.wstring()))) {
+    // With file or command tools, Claude Code works in the work folder, as Aether's own tools do.
+    const bool in_folder = !tools.empty() && !tool_dir.empty();
+    if (in_folder) {
+        std::error_code ec;
+        fs::create_directories(tool_dir, ec);
+    }
+    const fs::path run_dir = in_folder ? tool_dir : work_dir;
+    for (const std::string& arg : claude_plan::arguments(model, narrow(system_file.wstring()), tools,
+                                                         in_folder ? narrow(tool_dir.wstring()) : std::string())) {
         args.push_back(widen(arg));
     }
     std::wstring line = claude_plan::command_line(cli->path.wstring(), args, cli->is_cmd);
@@ -145,7 +154,7 @@ std::optional<UpstreamError> claude_plan_stream(const std::string& model_id, con
     si.hStdError = nul.h;
     PROCESS_INFORMATION pi{};
     if (!CreateProcessW(nullptr, mutable_line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr,
-                        work_dir.c_str(), &si, &pi)) {
+                        run_dir.c_str(), &si, &pi)) {
         return start_failure();
     }
     Handle process(pi.hProcess);
@@ -185,6 +194,11 @@ std::optional<UpstreamError> claude_plan_stream(const std::string& model_id, con
         if (!ReadFile(out_read.h, buf, sizeof buf, &got, nullptr) || got == 0) break;  // the child is done
         split_lines(pending, std::string_view(buf, got), [&](const std::string& text) {
             if (stopped || failure) return;
+            const std::string note = claude_plan::tool_note(text);
+            if (!note.empty()) {
+                if (!on_text("\n\n_" + note + "._\n\n")) stopped = true;
+                return;
+            }
             claude_plan::Piece piece;
             if (!claude_plan::parse_line(text, piece)) {
                 if (raw.size() < 4096) raw += text + "\n";

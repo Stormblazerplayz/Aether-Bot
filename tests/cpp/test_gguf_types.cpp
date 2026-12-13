@@ -37,7 +37,8 @@ struct Builder {
 };
 
 // A GGUF v3 header: a few key/value pairs of each kind, then one tensor per type given.
-std::string make_gguf(const std::vector<uint32_t>& tensor_types, bool damaged_array = false) {
+std::string make_gguf(const std::vector<uint32_t>& tensor_types, bool damaged_array = false,
+                      const std::string& arch = "llama") {
     Builder b;
     b.raw("GGUF", 4);
     b.put<uint32_t>(3);
@@ -45,7 +46,7 @@ std::string make_gguf(const std::vector<uint32_t>& tensor_types, bool damaged_ar
     b.put<uint64_t>(4);
     b.str("general.architecture");
     b.put<uint32_t>(8);
-    b.str("llama");
+    b.str(arch);
     b.str("general.file_type");
     b.put<uint32_t>(4);
     b.put<uint32_t>(7);
@@ -93,6 +94,7 @@ int main() {
     GgufHeader ok = parse(make_gguf({0, 12, 14}));
     CHECK(ok.ok);
     CHECK(ok.types.size() == 3);
+    CHECK(ok.arch == "llama");
     CHECK(ok.types.size() == 3 && ok.types[0] == 0 && ok.types[1] == 12 && ok.types[2] == 14);
 
     // A file with one format Tide does not read is reported by that format.
@@ -121,6 +123,13 @@ int main() {
     CHECK(unreadable_tensor_type(blocked).has_value() && *unreadable_tensor_type(blocked) == 23);
     CHECK(!unreadable_tensor_type(dir / "missing.gguf").has_value() ||
           *unreadable_tensor_type(dir / "missing.gguf") == kHeaderDamaged);
+    // A model kind Tide does not run (Inkling's) is blocked before its number formats are looked at.
+    fs::path inkling = dir / "inkling.gguf";
+    { std::ofstream f(inkling, std::ios::binary); f << make_gguf({0, 12}, false, "inkling2_loop"); }
+    CHECK(unreadable_tensor_type(inkling).has_value() && *unreadable_tensor_type(inkling) == kUnsupportedArch);
+    CHECK(gguf_architecture(inkling) == "inkling2_loop");
+    CHECK(gguf_architecture(good) == "llama");
+    CHECK(tide_runs_architecture("qwen3moe") && !tide_runs_architecture("inkling2_loop") && !tide_runs_architecture(""));
     std::error_code ec;
     fs::remove_all(dir, ec);
 

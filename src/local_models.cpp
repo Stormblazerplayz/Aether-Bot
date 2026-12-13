@@ -56,7 +56,12 @@ std::vector<LocalModel> scan_gguf_models(const std::filesystem::path& dir, const
         if (auto bad = unreadable_tensor_type(dir / std::filesystem::u8path(name))) {
             m.readable = false;
             m.unreadable_type = *bad;
-            m.note += " · not supported yet";
+            if (*bad == kUnsupportedArch) {
+                std::string arch = gguf_architecture(dir / std::filesystem::u8path(name));
+                m.note += arch.empty() ? " · model type not supported yet" : " · " + arch + " models not supported yet";
+            } else {
+                m.note += " · not supported yet";
+            }
         }
         out.push_back(std::move(m));
     }
@@ -173,6 +178,7 @@ Json ollama_chat_body(const Json& request, const std::string& ollama_name) {
     long long asked = request.at("max_tokens").integer(LocalEngine::kMaxNewTokens);
     if (asked < 1 || asked > LocalEngine::kMaxNewTokens) asked = LocalEngine::kMaxNewTokens;
     options.set("num_predict", asked);
+    options.set("num_ctx", static_cast<long long>(LocalEngine::kContextTokens));
     Json body = Json::object();
     body.set("model", ollama_name);
     body.set("messages", std::move(messages));
@@ -187,6 +193,8 @@ bool parse_ollama_line(const std::string& line, OllamaPiece& out) {
     const Json& error = j.at("error");
     if (error.is_string()) out.error = error.str();
     out.text = j.at("message").get_str("content");
+    const Json& calls = j.at("message").at("tool_calls");
+    if (calls.is_array()) out.tool_calls = calls;
     out.done = j.at("done").boolean(false);
     if (out.done) {
         out.done_reason = j.get_str("done_reason");

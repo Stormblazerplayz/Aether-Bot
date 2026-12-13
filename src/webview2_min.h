@@ -8,7 +8,11 @@
 
 #include <windows.h>
 #include <unknwn.h>
+#if defined(__MINGW32__) && !__has_include(<EventToken.h>)
+typedef struct EventRegistrationToken { __int64 value; } EventRegistrationToken;
+#else
 #include <EventToken.h>
+#endif
 
 #define AETHER_SLOT(name) virtual HRESULT STDMETHODCALLTYPE slot_##name() = 0
 
@@ -172,3 +176,14 @@ using CreateCoreWebView2EnvironmentFn = HRESULT(STDAPICALLTYPE*)(
     ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler* handler);
 
 #undef AETHER_SLOT
+
+#ifdef __MINGW32__
+// MinGW reads __declspec(uuid) but needs these to answer __uuidof (used only by test builds made with MinGW).
+__CRT_UUID_DECL(ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler, 0x4e8a3389, 0xc9d8, 0x4bd2, 0xb6, 0xb5, 0x12, 0x4f, 0xee, 0x6c, 0xc1, 0x4d)
+__CRT_UUID_DECL(ICoreWebView2CreateCoreWebView2ControllerCompletedHandler, 0x6c4819f3, 0xc9b7, 0x4260, 0x81, 0x27, 0xc9, 0xf5, 0xbd, 0xe7, 0xf6, 0x8c)
+__CRT_UUID_DECL(ICoreWebView2NewWindowRequestedEventHandler, 0xd4c185fe, 0xc81c, 0x4989, 0x97, 0xaf, 0x2d, 0x3f, 0xa7, 0xab, 0x56, 0x51)
+__CRT_UUID_DECL(ICoreWebView2NavigationStartingEventHandler, 0x9adbe429, 0xf36d, 0x432b, 0x9d, 0xdc, 0xf8, 0x88, 0x1f, 0xbd, 0x76, 0xe3)
+__CRT_UUID_DECL(ICoreWebView2ProcessFailedEventHandler, 0x79e0aea4, 0x990b, 0x42d9, 0xaa, 0x1d, 0x0f, 0xcc, 0x2e, 0x5b, 0xc7, 0xf1)
+__CRT_UUID_DECL(ICoreWebView2Controller, 0x4d00c0d1, 0x9434, 0x4eb6, 0x80, 0x78, 0x86, 0x97, 0xa5, 0x60, 0x33, 0x4f)
+__CRT_UUID_DECL(ICoreWebView2Controller2, 0xc979903e, 0xd4ca, 0x4228, 0x92, 0xeb, 0x47, 0xee, 0x3f, 0xa9, 0x6e, 0xab)
+#endif

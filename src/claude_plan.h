@@ -31,6 +31,18 @@ bool build_prompt(const Json& request, Prompt& out, std::string& error);
 // the Messages API id, such as "claude-sonnet-5-5".
 std::vector<std::string> arguments(const std::string& model_id, const std::string& system_file);
 
+// The same, letting Claude Code use these of its own tools (such as WebSearch or Read) without asking,
+// and reach extra_dir (empty: none). No tools gives the same list as above.
+std::vector<std::string> arguments(const std::string& model_id, const std::string& system_file,
+                                   const std::vector<std::string>& tools, const std::string& extra_dir);
+
+// Claude Code's own tools that match Aether's tools that are on (web_search -> WebSearch, and so on).
+// Aether's notes, to-do, calculator and time tools have no match and are left out.
+std::vector<std::string> plan_tools(const std::vector<std::string>& aether_tools);
+
+// "Used the X tool" for a tool_use block in the stream-json output, or "" for any other line.
+std::string tool_note(const std::string& line);
+
 // Joins a program and its arguments into one Windows command line. Each argument is quoted by
 // the MSVC rules. With via_cmd, the line runs through cmd.exe, which a .cmd file needs.
 std::wstring command_line(const std::wstring& program, const std::vector<std::wstring>& args, bool via_cmd);

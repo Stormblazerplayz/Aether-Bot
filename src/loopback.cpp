@@ -9,6 +9,12 @@
 #include <algorithm>
 #include <vector>
 
+namespace {
+// The two sample formats a shared-mode mix can use (ksmedia.h). Written out so no extra library is needed.
+const GUID kSubtypePcm = {0x00000001, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
+const GUID kSubtypeFloat = {0x00000003, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
+}  // namespace
+
 namespace aether {
 
 namespace {
@@ -18,7 +24,7 @@ bool is_float_format(const WAVEFORMATEX* f) {
     if (f->wFormatTag == WAVE_FORMAT_IEEE_FLOAT) return true;
     if (f->wFormatTag == WAVE_FORMAT_EXTENSIBLE && f->cbSize >= 22) {
         const auto* ext = reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(f);
-        return IsEqualGUID(ext->SubFormat, KSDATAFORMAT_SUBTYPE_IEEE_FLOAT) != 0;
+        return IsEqualGUID(ext->SubFormat, kSubtypeFloat) != 0;
     }
     return false;
 }
@@ -27,7 +33,7 @@ bool is_pcm16_format(const WAVEFORMATEX* f) {
     if (f->wFormatTag == WAVE_FORMAT_PCM) return f->wBitsPerSample == 16;
     if (f->wFormatTag == WAVE_FORMAT_EXTENSIBLE && f->cbSize >= 22) {
         const auto* ext = reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(f);
-        return IsEqualGUID(ext->SubFormat, KSDATAFORMAT_SUBTYPE_PCM) && f->wBitsPerSample == 16;
+        return IsEqualGUID(ext->SubFormat, kSubtypePcm) && f->wBitsPerSample == 16;
     }
     return false;
 }

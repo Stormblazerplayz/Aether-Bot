@@ -48,8 +48,9 @@ struct Turn {
 
 // get_key returns the saved key (nothing if none) and throws std::runtime_error if it cannot be read.
 // Throws TurnError or NotFound.
+// hidden: the user's message is kept for the model but never shown (work mode's step requests).
 Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::optional<std::string>()>& get_key,
-                const std::string& lightning, const std::string& chat_id, const Json& body);
+                const std::string& lightning, const std::string& chat_id, const Json& body, bool hidden = false);
 
 // Streams the reply through emit(event), which returns false once the page has gone.
 // Always saves what was produced and frees the chat.

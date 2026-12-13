@@ -104,6 +104,56 @@ std::vector<std::string> arguments(const std::string& model_id, const std::strin
             ""};
 }
 
+std::vector<std::string> arguments(const std::string& model_id, const std::string& system_file,
+                                   const std::vector<std::string>& tools, const std::string& extra_dir) {
+    std::vector<std::string> args = arguments(model_id, system_file);
+    if (tools.empty()) return args;
+    args.pop_back();  // the empty tool list
+    args.pop_back();  // --tools
+    std::string joined;
+    for (const std::string& t : tools) joined += (joined.empty() ? "" : ",") + t;
+    if (!extra_dir.empty()) {
+        args.push_back("--add-dir");
+        args.push_back(extra_dir);
+    }
+    // Pre-approved, so they run without a question nobody could answer; anything else stays refused.
+    args.push_back("--allowedTools");
+    args.push_back(joined);
+    args.push_back("--tools");
+    args.push_back(joined);
+    return args;
+}
+
+std::vector<std::string> plan_tools(const std::vector<std::string>& aether_tools) {
+    std::vector<std::string> out;
+    const auto add = [&](const char* t) {
+        for (const std::string& have : out)
+            if (have == t) return;
+        out.push_back(t);
+    };
+    for (const std::string& a : aether_tools) {
+        if (a == "web_search") add("WebSearch");
+        else if (a == "read_page") add("WebFetch");
+        else if (a == "list_files") { add("Glob"); add("Grep"); }
+        else if (a == "read_file") { add("Read"); add("Grep"); }
+        else if (a == "write_file") { add("Write"); add("Edit"); }
+        else if (a == "run_command") add("Bash");
+    }
+    return out;
+}
+
+std::string tool_note(const std::string& line) {
+    Json j;
+    if (!Json::parse(line, j) || j.get_str("type") != "stream_event") return {};
+    const Json& event = j.at("event");
+    if (event.get_str("type") != "content_block_start") return {};
+    const Json& block = event.at("content_block");
+    if (block.get_str("type") != "tool_use") return {};
+    const std::string name = block.get_str("name");
+    if (name.empty() || name.size() > 64) return {};
+    return "Used Claude Code's " + name + " tool";
+}
+
 std::wstring quote_windows_arg(std::wstring_view arg) {
     if (!arg.empty() && arg.find_first_of(L" \t\"") == std::wstring_view::npos) return std::wstring(arg);
     // The MSVC rules: a quote gets a backslash in front, and backslashes before a quote or the end

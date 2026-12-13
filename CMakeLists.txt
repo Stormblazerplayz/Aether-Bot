@@ -17,7 +17,7 @@ add_subdirectory(engine)
 add_library(aether_core STATIC
   src/app.cpp src/claude_cli.cpp src/claude_plan.cpp src/connectors.cpp src/http.cpp src/json.cpp
   src/local_engine.cpp src/local_models.cpp src/gguf_types.cpp src/history.cpp src/messages.cpp src/ollama.cpp
-  src/search.cpp src/store.cpp src/turn.cpp src/upstream.cpp src/util.cpp src/vault.cpp src/vibe.cpp src/loopback.cpp)
+  src/search.cpp src/store.cpp src/turn.cpp src/upstream.cpp src/util.cpp src/vault.cpp src/vibe.cpp src/loopback.cpp src/tools.cpp src/tools_win.cpp src/work.cpp)
 target_include_directories(aether_core PUBLIC src)
 target_link_libraries(aether_core PUBLIC tide_engine ws2_32 winhttp bcrypt crypt32 ole32)
 
@@ -35,6 +35,9 @@ set_source_files_properties(res/aether.rc PROPERTIES OBJECT_DEPENDS "${AETHER_EM
 add_executable(Aether WIN32 src/main.cpp src/window.cpp res/aether.rc res/app.manifest)
 target_include_directories(Aether PRIVATE res)
 target_link_libraries(Aether PRIVATE aether_core ole32 shell32 dwmapi)
+if(MINGW)
+  target_link_options(Aether PRIVATE -municode)  # wWinMain
+endif()
 
 add_executable(aether_tests tests/cpp/test_main.cpp)
 target_link_libraries(aether_tests PRIVATE aether_core)

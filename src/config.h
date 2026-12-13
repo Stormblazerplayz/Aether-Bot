@@ -42,6 +42,8 @@ inline constexpr size_t kImageHistoryTurns = 4;  // older images are named, not 
 inline constexpr size_t kMaxTextChars = 60000;
 inline constexpr size_t kMaxJsonBytes = 12 * 1024 * 1024;
 inline constexpr size_t kMaxHistoryChars = 400000;
+// A model on this PC remembers far less (Tide and Ollama run with 8192 tokens), so less of the chat is sent.
+inline constexpr size_t kMaxLocalHistoryChars = 24000;
 
 // A new chat's hello. It is fixed text, not a model's reply: the hidden line is what the chat keeps for the model
 // as the message the hello answers.

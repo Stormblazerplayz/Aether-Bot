@@ -8,6 +8,7 @@
 
 #include "config.h"
 #include "local_engine.h"
+#include "tools.h"
 #include "util.h"
 
 namespace aether {
@@ -218,6 +219,65 @@ std::optional<UpstreamError> Upstream::stream(const std::string& api_key, Json b
         return local_route_(body, on_text, cancelled, usage);
     }
     if (local_) return local_->stream(body, on_text, cancelled, usage);
+
+    std::vector<ToolSpec> specs = tools_ && !body.find("tools") ? tools_->enabled_tools() : std::vector<ToolSpec>{};
+    if (!specs.empty()) body.set("tools", anthropic_tools(specs));
+    int calls = 0;
+    long long output_total = 0;
+    for (;;) {
+        Json blocks = Json::array();
+        Usage round;
+        if (auto error = stream_once(api_key, body, on_text, cancelled, round, blocks)) return error;
+        if (usage.input_tokens < 0) usage.input_tokens = round.input_tokens;
+        if (round.output_tokens > 0) output_total += round.output_tokens;
+        usage.output_tokens = output_total > 0 ? output_total : round.output_tokens;
+        usage.stop_reason = round.stop_reason;
+        if (cancelled() || round.stop_reason != "tool_use" || specs.empty()) return std::nullopt;
+
+        // Claude asked for tools: run each, tell the reader, and send the results back.
+        Json results = Json::array();
+        for (const Json& block : blocks.items()) {
+            if (block.get_str("type") != "tool_use") continue;
+            const std::string name = block.get_str("name");
+            const Json& input = block.at("input");
+            ToolResult result{false, "Only " + std::to_string(ToolBox::kMaxCallsPerReply) +
+                                         " tool calls fit in one reply. Answer with what you have now."};
+            if (calls < ToolBox::kMaxCallsPerReply) {
+                ++calls;
+                if (!on_text("\n\n_" + ToolBox::note(name, input) + "._\n\n")) {
+                    usage.stop_reason = "stopped";
+                    return std::nullopt;
+                }
+                result = tools_->run(name, input);
+            }
+            if (cancelled()) {
+                usage.stop_reason = "stopped";
+                return std::nullopt;
+            }
+            Json r = Json::object();
+            r.set("type", "tool_result");
+            r.set("tool_use_id", block.get_str("id"));
+            r.set("content", result.text.empty() ? std::string("(empty)") : result.text);
+            if (!result.ok) r.set("is_error", true);
+            results.push(std::move(r));
+        }
+        if (results.size() == 0) return std::nullopt;
+        Json assistant = Json::object();
+        assistant.set("role", "assistant");
+        assistant.set("content", std::move(blocks));
+        Json user = Json::object();
+        user.set("role", "user");
+        user.set("content", std::move(results));
+        body.find("messages")->push(std::move(assistant));
+        body.find("messages")->push(std::move(user));
+    }
+}
+
+std::optional<UpstreamError> Upstream::stream_once(const std::string& api_key, const Json& request,
+                                                   const std::function<bool(const std::string&)>& on_text,
+                                                   const std::function<bool()>& cancelled, Usage& usage,
+                                                   Json& blocks) const {
+    Json body = request;
     body.set("stream", true);
     const std::string payload = body.dump();
     for (int attempt = 0;; ++attempt) {
@@ -244,6 +304,16 @@ std::optional<UpstreamError> Upstream::stream(const std::string& api_key, Json b
         SseParser parser;
         std::optional<UpstreamError> failure;
         bool finished = false, stopped = false;
+        std::vector<Json> parts;           // the content blocks by index
+        std::vector<std::string> inputs;   // a tool_use block's input JSON, as it arrives
+        const auto at = [&](long long index) -> long long {
+            if (index < 0 || index > 64) return -1;
+            while (parts.size() <= static_cast<size_t>(index)) {
+                parts.push_back(Json());
+                inputs.emplace_back();
+            }
+            return index;
+        };
         const auto on_event = [&](const std::string&, const std::string& data) {
             if (failure || stopped || finished) return;
             Json j;
@@ -251,11 +321,26 @@ std::optional<UpstreamError> Upstream::stream(const std::string& api_key, Json b
             std::string type = j.get_str("type");
             if (type == "message_start") {
                 usage.input_tokens = j.at("message").at("usage").at("input_tokens").integer(-1);
+            } else if (type == "content_block_start") {
+                long long i = at(j.at("index").integer(-1));
+                const Json& block = j.at("content_block");
+                if (i >= 0 && (block.get_str("type") == "text" || block.get_str("type") == "tool_use")) {
+                    parts[static_cast<size_t>(i)] = block;
+                    if (block.get_str("type") == "text") parts[static_cast<size_t>(i)].set("text", "");
+                }
             } else if (type == "content_block_delta") {
                 const Json& delta = j.at("delta");
+                long long i = at(j.at("index").integer(-1));
                 if (delta.get_str("type") == "text_delta") {
                     std::string text = delta.get_str("text");
+                    if (i >= 0 && parts[static_cast<size_t>(i)].is_object()) {
+                        parts[static_cast<size_t>(i)].set("text", parts[static_cast<size_t>(i)].get_str("text") + text);
+                    }
                     if (!text.empty() && !on_text(text)) stopped = true;
+                } else if (delta.get_str("type") == "input_json_delta" && i >= 0) {
+                    if (inputs[static_cast<size_t>(i)].size() < 4 * 1024 * 1024) {
+                        inputs[static_cast<size_t>(i)] += delta.get_str("partial_json");
+                    }
                 }
             } else if (type == "message_delta") {
                 std::string reason = j.at("delta").get_str("stop_reason");
@@ -282,6 +367,17 @@ std::optional<UpstreamError> Upstream::stream(const std::string& api_key, Json b
             if (stopped) return std::nullopt;
         }
         if (!finished) return UpstreamError{"network", "The connection to Claude was lost before the reply was finished."};
+        for (size_t i = 0; i < parts.size(); ++i) {
+            if (!parts[i].is_object()) continue;
+            if (parts[i].get_str("type") == "tool_use") {
+                Json input;
+                if (inputs[i].empty() || !Json::parse(inputs[i], input) || !input.is_object()) input = Json::object();
+                parts[i].set("input", std::move(input));
+            } else if (parts[i].get_str("text").empty()) {
+                continue;  // the API refuses an empty text block in a later request
+            }
+            blocks.push(parts[i]);
+        }
         return std::nullopt;
     }
 }

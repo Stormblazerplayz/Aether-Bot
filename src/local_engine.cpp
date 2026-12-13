@@ -80,13 +80,14 @@ std::string fix_utf8_tail(const std::string& s) {
 LocalEngine::LocalEngine() = default;
 LocalEngine::~LocalEngine() = default;
 
-bool LocalEngine::load(const std::string& path, bool stream, std::string& error) {
+bool LocalEngine::load(const std::string& path, bool stream, std::string& error, int memory_budget_mb) {
     auto model = std::make_unique<tide::Model>();
     tide::LoadOptions opts;
     // --stream: read the chosen weights from disk ahead of use. A model that fits in RAM runs
     // the same either way; this matters only for a model larger than RAM.
     opts.prefetch = true;
-    opts.memory_budget_mb = aether::config::kLocalMemoryBudgetMb;
+    opts.memory_budget_mb = memory_budget_mb < 0 ? aether::config::kLocalMemoryBudgetMb : memory_budget_mb;
+    opts.n_ctx = kContextTokens;  // capped by what the model was trained for
     (void)stream;
     if (!model->load(path, opts, error)) return false;
     model_ = std::move(model);
@@ -163,8 +164,22 @@ bool parse_search_call(const std::string& call, std::string& query) {
     return true;
 }
 
-const LocalEngine::AgentTool* LocalEngine::find_tool(const std::string& name) const {
-    for (const AgentTool& t : extra_tools_) {
+int messages_to_drop(size_t message_count, const std::function<size_t(size_t dropped)>& count, size_t limit) {
+    if (count(0) <= limit) return 0;
+    if (message_count <= 1) return -1;
+    // Dropping more never makes it longer, so the fewest that fit is found by halving.
+    size_t lo = 1, hi = message_count - 1;  // the newest message always stays
+    if (count(hi) > limit) return -1;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (count(mid) <= limit) hi = mid;
+        else lo = mid + 1;
+    }
+    return static_cast<int>(lo);
+}
+
+const LocalEngine::AgentTool* LocalEngine::find_tool(const std::vector<AgentTool>& list, const std::string& name) const {
+    for (const AgentTool& t : list) {
         if (t.name == name) return &t;
     }
     return nullptr;
@@ -182,7 +197,8 @@ std::optional<UpstreamError> LocalEngine::ping() {
 }
 
 std::optional<UpstreamError> LocalEngine::stream(const Json& body, const std::function<bool(const std::string&)>& on_text,
-                                                 const std::function<bool()>& cancelled, Usage& usage) {
+                                                 const std::function<bool()>& cancelled, Usage& usage,
+                                                 const std::vector<AgentTool>* given_tools) {
     std::lock_guard<std::mutex> guard(lock_);
     if (!model_) return UpstreamError{"local", "No model file is loaded. Start Aether with --model <file.gguf>."};
 
@@ -190,6 +206,7 @@ std::optional<UpstreamError> LocalEngine::stream(const Json& body, const std::fu
     std::vector<PlainMessage> plain = plain_messages(body, &system);
     std::vector<tide::ChatMessage> chat;
     if (!system.empty()) chat.push_back({"system", system});
+    const size_t first_turn = chat.size();
     for (const PlainMessage& m : plain) chat.push_back({m.role, m.content});
 
     tide::ChatOptions opts;
@@ -198,11 +215,38 @@ std::optional<UpstreamError> LocalEngine::stream(const Json& body, const std::fu
     }
     const std::string& arch = model_->hp().arch;
     opts.no_think = arch == "qwen3" || arch == "qwen3moe";
-    opts.tools.push_back(web_search_tool_json());
-    for (const AgentTool& t : extra_tools_) opts.tools.push_back(t.definition);
+    const bool builtin_search = given_tools == nullptr;
+    const std::vector<AgentTool>& tools = given_tools ? *given_tools : extra_tools_;
+    const int max_calls = given_tools ? kMaxToolCalls : kMaxSearches;
+    if (builtin_search) opts.tools.push_back(web_search_tool_json());
+    for (const AgentTool& t : tools) opts.tools.push_back(t.definition);
 
     long long asked = body.at("max_tokens").integer(kMaxNewTokens);
     const int budget = static_cast<int>(asked < 1 ? kMaxNewTokens : (asked > kMaxNewTokens ? kMaxNewTokens : asked));
+
+    // A long chat is cut from the oldest end so it fits the model's memory with room for the answer.
+    // The newest message always stays, and the cut never starts on a reply.
+    if (script_.empty()) {
+        const size_t limit = static_cast<size_t>(std::max(256, model_->n_ctx() - budget - 64));
+        const size_t turns = chat.size() - first_turn;
+        const auto count = [&](size_t dropped) {
+            std::vector<tide::ChatMessage> rest(chat.begin(), chat.begin() + static_cast<long>(first_turn));
+            size_t from = first_turn + dropped;
+            while (from < chat.size() - 1 && chat[from].role != "user") ++from;
+            rest.insert(rest.end(), chat.begin() + static_cast<long>(from), chat.end());
+            return model_->vocab().tokenize(tide::render_chat(rest, opts), true).size();
+        };
+        int drop = messages_to_drop(turns, count, limit);
+        if (drop < 0) {
+            return UpstreamError{"too_large", "This message is too long for the local model. Send a shorter one, or "
+                                              "pick a Claude model."};
+        }
+        if (drop > 0) {
+            size_t from = first_turn + static_cast<size_t>(drop);
+            while (from < chat.size() - 1 && chat[from].role != "user") ++from;
+            chat.erase(chat.begin() + static_cast<long>(first_turn), chat.begin() + static_cast<long>(from));
+        }
+    }
 
     tide::SampleParams sp;
     sp.temperature = 0.7f;
@@ -223,6 +267,14 @@ std::optional<UpstreamError> LocalEngine::stream(const Json& body, const std::fu
 
     for (;;) {
         std::vector<int> toks = model_->vocab().tokenize(tide::render_chat(chat, opts), true);
+        // Tool results pile up over a reply: the oldest ones are left out first when room runs short.
+        for (size_t k = 0; !scripted && k < chat.size() &&
+                           toks.size() + static_cast<size_t>(budget - made) + 64 > static_cast<size_t>(model_->n_ctx());
+             ++k) {
+            if (chat[k].role != "tool" || chat[k].content.size() < 100) continue;
+            chat[k].content = "[This older tool result was left out to save room.]";
+            toks = model_->vocab().tokenize(tide::render_chat(chat, opts), true);
+        }
         if (prompt_tokens < 0) prompt_tokens = static_cast<long long>(toks.size());
         model_->truncate(0);
         if (!scripted && !model_->eval(toks)) {
@@ -270,8 +322,9 @@ std::optional<UpstreamError> LocalEngine::stream(const Json& body, const std::fu
                 std::string call;
                 std::string raw = round.substr(at, end + sizeof(kCallEnd) - 1 - at);
                 tide::find_tool_call(raw, call);
-                if (searches < kMaxSearches && parse_tool_call(call, tool_name, tool_args) &&
-                    (tool_name == "web_search" ? valid_search_args(tool_args) : find_tool(tool_name) != nullptr)) {
+                if (searches < max_calls && parse_tool_call(call, tool_name, tool_args) &&
+                    (builtin_search && tool_name == "web_search" ? valid_search_args(tool_args)
+                                                                 : find_tool(tools, tool_name) != nullptr)) {
                     searched = true;
                     round.resize(end + sizeof(kCallEnd) - 1);
                 } else {
@@ -313,11 +366,13 @@ std::optional<UpstreamError> LocalEngine::stream(const Json& body, const std::fu
             script_round_++;
             script_pos_ = 0;
         }
-        const bool is_search = tool_name == "web_search";
-        const AgentTool* tool = is_search ? nullptr : find_tool(tool_name);
+        const bool is_search = builtin_search && tool_name == "web_search";
+        const AgentTool* tool = is_search ? nullptr : find_tool(tools, tool_name);
         const std::string query = is_search ? tool_args.get_str("query") : std::string();
-        const std::string note = is_search ? "\n\n_Searched the web for \"" + query + "\"._\n\n"
-                                           : "\n\n_Used the " + tool_name + " tool._\n\n";
+        const std::string line = is_search ? "Searched the web for \"" + query + "\""
+                                 : (tool && tool->note) ? tool->note(tool_args)
+                                                        : "Used the " + tool_name + " tool";
+        const std::string note = "\n\n_" + line + "._\n\n";
         if (!on_text(note)) {
             usage.stop_reason = "stopped";
             return std::nullopt;
@@ -333,8 +388,13 @@ std::optional<UpstreamError> LocalEngine::stream(const Json& body, const std::fu
             error = "No such tool.";
         }
         std::string result = found ? *found : (is_search ? "Search failed: " : "Tool failed: ") + error;
+        // A tool result is cut so the next round still fits; the model is told it was cut.
+        if (result.size() > 6000) result = fix_utf8_tail(result.substr(0, 6000)) + "\n[cut here]";
         chat.push_back({"assistant", round});
         chat.push_back({"tool", result});
+        if (searches >= max_calls) {
+            chat.push_back({"user", "That was the last tool call this reply can make. Answer now with what you have."});
+        }
     }
 
     usage.stop_reason = stop_reason;

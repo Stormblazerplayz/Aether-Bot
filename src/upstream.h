@@ -16,6 +16,7 @@
 namespace aether {
 
 class LocalEngine;
+class ToolBox;
 
 struct UpstreamError {
     std::string kind;
@@ -69,6 +70,10 @@ public:
         const std::function<bool()>& cancelled, Usage& usage)>;
     void set_local_route(LocalRoute route) { local_route_ = std::move(route); }
 
+    // The tools a Claude API model may use (see tools.h). Without it, or with every tool off, a
+    // reply is plain text as before.
+    void set_tools(std::shared_ptr<ToolBox> tools) { tools_ = std::move(tools); }
+
     // Streams a reply. body is the request without "stream". on_text receives each piece and
     // returns false to stop. cancelled() is checked between reads and while waiting to retry.
     // Returns nothing on success (or when stopped).
@@ -81,8 +86,15 @@ public:
 
 private:
     ApiEndpoint endpoint_;
+    // One request to the Messages API. On success, blocks holds the reply's content blocks (text and
+    // tool_use) for a following round.
+    std::optional<UpstreamError> stream_once(const std::string& api_key, const Json& body,
+                                             const std::function<bool(const std::string&)>& on_text,
+                                             const std::function<bool()>& cancelled, Usage& usage, Json& blocks) const;
+
     std::shared_ptr<LocalEngine> local_;
     LocalRoute local_route_;
+    std::shared_ptr<ToolBox> tools_;
 };
 
 }  // namespace aether

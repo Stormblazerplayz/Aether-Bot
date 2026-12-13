@@ -111,7 +111,40 @@ GgufHeader read_gguf_header(std::istream& in) {
     }
     for (uint64_t i = 0; i < kvs; i++) {
         uint32_t type = 0;
-        if (!skip_string(in) || !read_value(in, type) || !skip_value(in, type, 0)) {
+        uint64_t key_len = 0;
+        std::string key;
+        if (!read_value(in, key_len) || key_len > kMaxName) {
+            out.error = "the file's key/value table is damaged";
+            return out;
+        }
+        if (key_len == 20) {  // "general.architecture"
+            key.resize(20);
+            if (!read_bytes(in, key.data(), 20)) {
+                out.error = "the file's key/value table is damaged";
+                return out;
+            }
+        } else if (!skip_bytes(in, key_len)) {
+            out.error = "the file's key/value table is damaged";
+            return out;
+        }
+        if (!read_value(in, type)) {
+            out.error = "the file's key/value table is damaged";
+            return out;
+        }
+        if (key == "general.architecture" && type == kString) {
+            uint64_t len = 0;
+            if (!read_value(in, len) || len > 256) {
+                out.error = "the file's key/value table is damaged";
+                return out;
+            }
+            out.arch.resize(static_cast<size_t>(len));
+            if (len && !read_bytes(in, out.arch.data(), static_cast<size_t>(len))) {
+                out.error = "the file's key/value table is damaged";
+                return out;
+            }
+            continue;
+        }
+        if (!skip_value(in, type, 0)) {
             out.error = "the file's key/value table is damaged";
             return out;
         }
@@ -139,10 +172,21 @@ GgufHeader read_gguf_header(std::istream& in) {
     return out;
 }
 
-std::optional<uint32_t> unreadable_tensor_type(const std::filesystem::path& file) {
+bool tide_runs_architecture(const std::string& arch) {
+    return arch == "llama" || arch == "qwen2" || arch == "qwen3" || arch == "qwen2moe" || arch == "qwen3moe";
+}
+
+namespace {
+
+struct Inspected {
+    std::optional<uint32_t> bad;
+    std::string arch;
+};
+
+Inspected inspect(const std::filesystem::path& file) {
     using Key = std::tuple<std::string, uintmax_t, long long>;
     static std::mutex lock;
-    static std::map<Key, std::optional<uint32_t>> cache;
+    static std::map<Key, Inspected> cache;
 
     std::error_code size_ec;
     std::error_code time_ec;
@@ -156,18 +200,21 @@ std::optional<uint32_t> unreadable_tensor_type(const std::filesystem::path& file
         if (found != cache.end()) return found->second;
     }
 
-    std::optional<uint32_t> answer;
+    Inspected answer;
     std::ifstream in(file, std::ios::binary);
     if (!in) {
-        answer = kHeaderDamaged;
+        answer.bad = kHeaderDamaged;
     } else {
         GgufHeader header = read_gguf_header(in);
+        answer.arch = header.arch;
         if (!header.ok) {
-            answer = kHeaderDamaged;
+            answer.bad = kHeaderDamaged;
+        } else if (!tide_runs_architecture(header.arch)) {
+            answer.bad = kUnsupportedArch;
         } else {
             for (uint32_t t : header.types) {
                 if (!tide_reads_tensor_type(t)) {
-                    answer = t;
+                    answer.bad = t;
                     break;
                 }
             }
@@ -177,5 +224,11 @@ std::optional<uint32_t> unreadable_tensor_type(const std::filesystem::path& file
     cache[key] = answer;
     return answer;
 }
+
+}  // namespace
+
+std::optional<uint32_t> unreadable_tensor_type(const std::filesystem::path& file) { return inspect(file).bad; }
+
+std::string gguf_architecture(const std::filesystem::path& file) { return inspect(file).arch; }
 
 }  // namespace aether

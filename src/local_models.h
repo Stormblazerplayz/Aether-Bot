@@ -58,6 +58,7 @@ struct OllamaPiece {
     std::string done_reason; // "stop", "length", ... once done
     long long prompt_tokens = -1;
     long long output_tokens = -1;
+    Json tool_calls = Json::array();  // [{function:{name, arguments}}] when the model asks for tools
 };
 
 // False if the line is not a JSON object.

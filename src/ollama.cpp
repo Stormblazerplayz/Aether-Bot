@@ -93,58 +93,117 @@ std::optional<std::vector<std::string>> ollama_list(std::string& error) {
 
 std::optional<UpstreamError> ollama_stream(const std::string& ollama_name, const Json& request,
                                            const std::function<bool(const std::string&)>& on_text,
-                                           const std::function<bool()>& cancelled, Usage& usage) {
-    const std::string body = ollama_chat_body(request, ollama_name).dump();
-    Call call;
-    if (!call.open("POST", "/api/chat", body, 1000, 600000)) return kNotRunning;
+                                           const std::function<bool()>& cancelled, Usage& usage, ToolBox* tools) {
+    Json body = ollama_chat_body(request, ollama_name);
+    std::vector<ToolSpec> specs = tools ? tools->enabled_tools() : std::vector<ToolSpec>{};
+    if (!specs.empty()) body.set("tools", openai_tools(specs));
+    int calls_made = 0;
+    long long prompt_total = -1, output_total = 0;
 
-    if (call.status != 200) {
-        std::string text;
-        while (text.size() < 65536) {
-            int n = call.read(text);
-            if (n <= 0) break;
+    for (int round = 0;; ++round) {
+        Call call;
+        if (!call.open("POST", "/api/chat", body.dump(), 1000, 600000)) return kNotRunning;
+
+        if (call.status != 200) {
+            std::string text;
+            while (text.size() < 65536) {
+                int n = call.read(text);
+                if (n <= 0) break;
+            }
+            std::string message = "Ollama could not run this model.";
+            Json j;
+            if (Json::parse(text, j) && j.get_str("error").size()) message = j.get_str("error");
+            // A model without tool support: ask again without tools.
+            if (body.find("tools") && message.find("does not support tools") != std::string::npos) {
+                body.erase("tools");
+                --round;
+                continue;
+            }
+            return UpstreamError{"model", message};
         }
-        std::string message = "Ollama could not run this model.";
-        Json j;
-        if (Json::parse(text, j) && j.get_str("error").size()) message = j.get_str("error");
-        return UpstreamError{"model", message};
-    }
 
-    std::string pending;
-    bool stopped = false;
-    std::optional<UpstreamError> failure;
-    while (!stopped && !failure) {
-        if (cancelled && cancelled()) {
+        std::string pending;
+        std::string said;  // this round's words, for the next round's history
+        Json asked = Json::array();
+        bool stopped = false;
+        std::optional<UpstreamError> failure;
+        while (!stopped && !failure) {
+            if (cancelled && cancelled()) {
+                usage.stop_reason = "stopped";
+                return std::nullopt;
+            }
+            std::string chunk;
+            int n = call.read(chunk);
+            if (n < 0) return UpstreamError{"network", "Lost the connection to Ollama. Try again."};
+            if (n == 0) break;
+            split_lines(pending, chunk, [&](const std::string& line) {
+                if (stopped || failure) return;
+                OllamaPiece piece;
+                if (!parse_ollama_line(line, piece)) return;
+                if (!piece.error.empty()) {
+                    failure = UpstreamError{"model", piece.error};
+                    return;
+                }
+                for (const Json& c : piece.tool_calls.items()) asked.push(c);
+                if (!piece.text.empty()) {
+                    said += piece.text;
+                    if (!on_text(piece.text)) {
+                        stopped = true;
+                        usage.stop_reason = "stopped";
+                        return;
+                    }
+                }
+                if (piece.done) {
+                    usage.stop_reason = piece.done_reason == "length" ? "max_tokens" : "end_turn";
+                    if (prompt_total < 0) prompt_total = piece.prompt_tokens;
+                    if (piece.output_tokens > 0) output_total += piece.output_tokens;
+                }
+            });
+        }
+        if (failure) return failure;
+        if (stopped) {
             usage.stop_reason = "stopped";
             return std::nullopt;
         }
-        std::string chunk;
-        int n = call.read(chunk);
-        if (n < 0) return UpstreamError{"network", "Lost the connection to Ollama. Try again."};
-        if (n == 0) break;
-        split_lines(pending, chunk, [&](const std::string& line) {
-            if (stopped || failure) return;
-            OllamaPiece piece;
-            if (!parse_ollama_line(line, piece)) return;
-            if (!piece.error.empty()) {
-                failure = UpstreamError{"model", piece.error};
-                return;
+        usage.input_tokens = prompt_total;
+        usage.output_tokens = output_total;
+        if (asked.size() == 0 || !tools || calls_made >= ToolBox::kMaxCallsPerReply) return std::nullopt;
+
+        // Run what the model asked for, tell the reader, and let the model read the results.
+        Json assistant = Json::object();
+        assistant.set("role", "assistant");
+        assistant.set("content", said);
+        assistant.set("tool_calls", asked);
+        body.find("messages")->push(std::move(assistant));
+        for (const Json& c : asked.items()) {
+            const std::string name = c.at("function").get_str("name");
+            Json args = c.at("function").at("arguments");
+            if (args.is_string()) {
+                Json parsed;
+                args = Json::parse(args.str(), parsed) && parsed.is_object() ? parsed : Json::object();
             }
-            if (!piece.text.empty() && !on_text(piece.text)) {
-                stopped = true;
+            if (!args.is_object()) args = Json::object();
+            ToolResult result{false, "Only " + std::to_string(ToolBox::kMaxCallsPerReply) +
+                                         " tool calls fit in one reply. Answer with what you have."};
+            if (calls_made < ToolBox::kMaxCallsPerReply) {
+                ++calls_made;
+                if (!on_text("\n\n_" + ToolBox::note(name, args) + "._\n\n")) {
+                    usage.stop_reason = "stopped";
+                    return std::nullopt;
+                }
+                result = tools->run(name, args);
+            }
+            if (cancelled && cancelled()) {
                 usage.stop_reason = "stopped";
-                return;
+                return std::nullopt;
             }
-            if (piece.done) {
-                usage.stop_reason = piece.done_reason == "length" ? "max_tokens" : "end_turn";
-                usage.input_tokens = piece.prompt_tokens;
-                usage.output_tokens = piece.output_tokens;
-            }
-        });
+            Json tool = Json::object();
+            tool.set("role", "tool");
+            tool.set("tool_name", name);
+            tool.set("content", result.ok ? result.text : "Error: " + result.text);
+            body.find("messages")->push(std::move(tool));
+        }
     }
-    if (failure) return failure;
-    if (stopped) usage.stop_reason = "stopped";
-    return std::nullopt;
 }
 
 }  // namespace aether
