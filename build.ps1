@@ -21,7 +21,7 @@ if ($Test) {
         & (Join-Path $build "Release\$suite.exe") | Out-Host
         if ($LASTEXITCODE) { throw "C++ tests failed: $suite" }
     }
-    node --test (Join-Path $root 'tests\test_markdown.js') | Out-Host
+    node --test (Join-Path $root 'tests\test_markdown.js') (Join-Path $root 'tests\test_ui.js') | Out-Host
     if ($LASTEXITCODE) { throw 'Node tests failed' }
     $env:AETHER_EXE = Join-Path $build 'Release\Aether.exe'
     python -m unittest discover -s (Join-Path $root 'tests') -t $root -v | Out-Host
