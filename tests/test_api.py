@@ -876,6 +876,23 @@ class WorkTests(unittest.TestCase):
         self.assertTrue(replies[0]["text"].startswith("Step 1: wrote part 1"))
         self.assertIn("- Step 1: finished part 1", self.step_calls("Timer goal planets")[1]["text"])
 
+    def test_the_timer_ends_a_silent_step(self):
+        # The model says nothing at all (thinking, or stuck): the timer must still end the run on time.
+        fake.rearm()
+        try:
+            started = time.time()
+            self.start("[hold] Silent goal", seconds=3)
+            wait_for(lambda: len(self.step_calls("Silent goal")) >= 1, 10, "the first step to be asked for")
+            done = wait_for(lambda: (lambda w: w if not w["active"] else None)(self.work()), 10, "the timer to end it")
+            self.assertEqual(done["status"], "finished")
+            self.assertEqual(done["reason"], "Time is up.")
+            self.assertLess(time.time() - started, 3 + 2.5)
+            self.assertEqual(done["steps"], 0)
+        finally:
+            fake.release()
+        time.sleep(1)
+        self.assertEqual(len(self.step_calls("Silent goal")), 1, "a step ran after the timer ended")
+
     def test_stop_ends_it_at_once(self):
         self.start("[slow-work] Stop goal", minutes=0)
         wait_for(lambda: self.work()["inStep"] and len(self.work()["live"]) > 20, 15, "a step to be writing")

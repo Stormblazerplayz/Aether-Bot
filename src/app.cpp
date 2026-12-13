@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <thread>
 
 #include "claude_cli.h"
 #include "claude_plan.h"
@@ -620,21 +621,50 @@ void App::work_loop() {
             work_live_.clear();
             if (!work_.active || work_quit_ || work_epoch_ != epoch) turn.cancel->store(true);  // stopped meanwhile
         }
-        std::string final_type, error_kind, error_message;
-        run_turn(store_, active_, upstream_, turn, [&](const Json& event) {
-            const std::string t = event.get_str("t");
-            if (t == "delta") {
-                std::lock_guard<std::mutex> guard(work_lock_);
-                if (work_live_.size() < 2 * 1024 * 1024) work_live_ += event.get_str("text");
-                // The timer ends the run on time: a long step is cut, not waited for.
-                if (work::time_is_up(work_, now_ms())) turn.cancel->store(true);
-            } else if (t == "done" || t == "stopped" || t == "error") {
-                final_type = t;
-                error_kind = event.get_str("kind");
-                error_message = event.get_str("message");
+        // The timer also ends a step while the model is silent (thinking, loading, or stuck),
+        // when no piece arrives to check it on: run_turn notices the cancel within 50 ms.
+        bool step_over = false;
+        struct StepEnd {  // ends the watchdog even if run_turn throws
+            App* app;
+            bool& over;
+            std::thread& thread;
+            ~StepEnd() {
+                {
+                    std::lock_guard<std::mutex> guard(app->work_lock_);
+                    over = true;
+                }
+                app->work_wake_.notify_all();
+                if (thread.joinable()) thread.join();
             }
-            return true;
+        };
+        std::thread watchdog([&] {
+            std::unique_lock<std::mutex> guard(work_lock_);
+            while (!step_over) {
+                if (work::time_is_up(work_, now_ms())) {
+                    turn.cancel->store(true);
+                    return;
+                }
+                work_wake_.wait_for(guard, std::chrono::milliseconds(200));
+            }
         });
+        std::string final_type, error_kind, error_message;
+        {
+            StepEnd step_end{this, step_over, watchdog};  // in place: a moved copy would end the watchdog at once
+            run_turn(store_, active_, upstream_, turn, [&](const Json& event) {
+                const std::string t = event.get_str("t");
+                if (t == "delta") {
+                    std::lock_guard<std::mutex> guard(work_lock_);
+                    if (work_live_.size() < 2 * 1024 * 1024) work_live_ += event.get_str("text");
+                    // The timer ends the run on time: a long step is cut, not waited for.
+                    if (work::time_is_up(work_, now_ms())) turn.cancel->store(true);
+                } else if (t == "done" || t == "stopped" || t == "error") {
+                    final_type = t;
+                    error_kind = event.get_str("kind");
+                    error_message = event.get_str("message");
+                }
+                return true;
+            });
+        }  // the watchdog has stopped before the step's result is read
 
         // 3. What came of it.
         bool keep_going = true;
