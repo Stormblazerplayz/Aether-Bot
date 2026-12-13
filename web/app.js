@@ -384,7 +384,7 @@
       copy.addEventListener('click', () => copyText(message.text, copy));
       foot.appendChild(copy);
     }
-    if (isLast) {
+    if (isLast && !workActive()) {  // a work run's steps are not redone by hand
       const again = el('button', 'act', 'Regenerate');
       again.type = 'button';
       again.disabled = state.busy;
@@ -451,7 +451,16 @@
     const wasNear = thread.hidden || nearBottom();
     const top = thread.scrollTop;
     // A hidden message (the hello's request) is kept in the chat for the model, never shown.
-    const messages = state.chat ? state.chat.messages.filter((m) => !m.hidden) : [];
+    const all = state.chat ? state.chat.messages : [];
+    // A reply to a hidden work-mode prompt is one step of a work run: it is marked so it reads as Aether's own work.
+    const workStep = new Map();
+    all.forEach((m, index) => {
+      if (!m.hidden || m.role !== 'user') return;
+      const match = /^\[Work mode, step (\d+)\]/.exec(m.text || '');
+      const next = all[index + 1];
+      if (match && next && next.role === 'assistant') workStep.set(next, Number(match[1]));
+    });
+    const messages = all.filter((m) => !m.hidden);
     const empty = messages.length === 0;
     $('#empty').hidden = !empty;
     thread.hidden = empty;
@@ -461,7 +470,16 @@
     const inner = el('div', 'thread-inner');
     let lastAssistant = -1;
     messages.forEach((m, index) => { if (m.role === 'assistant') lastAssistant = index; });
-    messages.forEach((m, index) => inner.appendChild(messageNode(m, index === lastAssistant, bot)));
+    messages.forEach((m, index) => {
+      const node = messageNode(m, index === lastAssistant, bot);
+      if (workStep.has(m)) {
+        node.classList.add('work-step');
+        const body = node.querySelector('.reply-body');
+        if (body) body.prepend(el('span', 'work-tag', 'Work step ' + workStep.get(m)));
+      }
+      inner.appendChild(node);
+    });
+    if (work.data && work.data.inStep) inner.appendChild(workLiveNode(bot));
     thread.appendChild(inner);
     if (keepPosition && !wasNear) thread.scrollTop = top;
     else keepScrolled(true);
@@ -470,7 +488,8 @@
   // ---- opening, creating and deleting
   function refuseWhileBusy() {
     if (state.busy) toast('Wait for the reply to finish, or press Stop first.');
-    return state.busy;
+    else if (workActive()) toast('Aether is working. Press Stop on the work bar first.');
+    return state.busy || workActive();
   }
 
   // Aether has one chat. Its hello is fixed text saved by Aether itself, so it needs no model and cannot come out
@@ -667,6 +686,10 @@
 
   async function send() {
     if (state.busy) return;
+    if (workActive()) {
+      await sayToWork();
+      return;
+    }
     const input = $('#input');
     const text = input.value.trim();
     if (state.pending.some((p) => p.uploading)) {
@@ -706,6 +729,7 @@
 
   async function regenerate() {
     if (state.busy || !state.chat) return;
+    if (refuseWhileBusy()) return;
     const messages = state.chat.messages;
     if (!messages.length || messages[messages.length - 1].role !== 'assistant') return;
     if (!canChat()) {
@@ -844,6 +868,8 @@
   function openSettings(message) {
     $('#settings').hidden = false;
     loadConnectors();
+    loadTools();
+    loadMemoryBudget();
     $('#key-input').value = '';
     if (message) {
       setNote('#key-msg', message, 'err');
@@ -1096,7 +1122,8 @@
     if (!wide.matches) $('#app').classList.remove('side-open');
   }
 
-  const anyModalOpen = () => !$('#settings').hidden || !$('#bot-editor').hidden || !$('#confirm').hidden;
+  const anyModalOpen = () => !$('#settings').hidden || !$('#bot-editor').hidden || !$('#confirm').hidden
+    || !$('#work-modal').hidden || !$('#welcome').hidden;
 
   function hasFiles(event) {
     return Array.from((event.dataTransfer && event.dataTransfer.types) || []).indexOf('Files') !== -1;
@@ -1128,6 +1155,11 @@
   }
 
   async function setModel(value) {
+    if (workActive()) {
+      toast('Aether is working with this model. Press Stop on the work bar to change it.');
+      setChrome();
+      return;
+    }
     if (!state.chat) {
       state.draftModel = value;
       saveDraftModel(value);
@@ -1148,6 +1180,16 @@
 
   function bindEvents() {
     $('#clear-chat').addEventListener('click', clearChat);
+    $('#export-chat').addEventListener('click', exportChat);
+    $('#work-folder-save').addEventListener('click', saveWorkFolder);
+    $('#work-folder').addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        saveWorkFolder();
+      }
+    });
+    $('#mem-budget').addEventListener('change', (event) => saveMemoryBudget(event.target.value));
+    bindWork();
     $('#head-bot').addEventListener('click', () => openBotEditor(currentBot()));
     $('#btn-sidebar').addEventListener('click', toggleSidebar);
     $('#btn-settings').addEventListener('click', () => openSettings());
@@ -1261,10 +1303,12 @@
     // Escape closes the thing on top.
     document.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
-      if (!$('#welcome').hidden) {
-        return; // the welcome is a full-screen step: only Next, Back or Skip move it
-      } else if (!$('#confirm').hidden) {
+      if (!$('#confirm').hidden) {
         $('#confirm-cancel').click();
+      } else if (!$('#welcome').hidden) {
+        return; // the welcome is a full-screen step: only Next, Back or Skip move it
+      } else if (!$('#work-modal').hidden) {
+        closeWorkModal();
       } else if (!$('#bot-editor').hidden) {
         closeBotEditor();
       } else if (!$('#settings').hidden) {
@@ -1291,15 +1335,18 @@
       text: 'Choose a model here. Models on this PC need no key. To use Claude, '
         + 'paste your Anthropic key in Settings, where it is encrypted for your Windows account.',
       control: 'model' },
-    { title: 'Web search',
-      text: 'A model on this PC can search the web when a question needs fresh facts. '
-        + 'Only the search words leave this PC.' },
+    { title: 'Tools',
+      text: 'Aether can use tools while it answers: search the web, read a page, do maths, keep notes and a to-do list, '
+        + 'and read files in its work folder. Writing files and running commands change things on this PC, so they stay '
+        + 'off until you switch them on. Tick the ones you want; Settings has the same list.',
+      control: 'tools' },
     { title: 'Connectors',
       text: 'Connectors are apps and servers of your own that Aether can use. '
         + 'You add them later in Settings, under Connectors. The welcome stays until you press Done or Skip.' },
     { title: 'The blue dot',
       text: 'The blue dot at the top of the window shows what Aether is doing. It waves while a reply is being '
-        + 'written and rests when Aether is ready.' },
+        + 'written and rests when Aether is ready. For a big job, press the circle-arrow button next to the message box: '
+        + 'Aether then keeps working on its own until the timer ends or you press Stop.' },
   ];
   let welcomePage = 0;
   let welcomeGreetAfter = false;
@@ -1332,7 +1379,9 @@
     const control = page.control || '';
     $('#welcome-control').hidden = !control;
     $('#welcome-model-wrap').hidden = control !== 'model';
+    $('#welcome-tools').hidden = control !== 'tools';
     if (control === 'model') fillWelcomeModels();
+    if (control === 'tools') loadTools();
     const dots = WELCOME_PAGES.map((_, i) => el('span', 'welcome-dot' + (i === welcomePage ? ' on' : '')));
     $('#welcome-dots').replaceChildren(...dots);
   }
@@ -1386,6 +1435,457 @@
     }
     welcomePage = Math.min(WELCOME_PAGES.length - 1, Math.max(0, welcomePage + delta));
     renderWelcome();
+  }
+
+  // ---- tools: the switches Settings and the welcome share
+  const TOOLS_RISKY_TEXT = {
+    write_file: 'Let Aether write and change files in its work folder? It cannot reach anything outside that folder.',
+    run_command: 'Let Aether run commands on this PC? They run hidden, in its work folder, and are stopped after a time limit. '
+      + 'A command can change anything your Windows account can, so only switch this on when you trust the model.',
+  };
+  let toolsData = null;
+
+  function toolItem(tool) {
+    const row = el('li');
+    const label = el('label', 'tool');
+    const box = el('input');
+    box.type = 'checkbox';
+    box.checked = !!tool.on;
+    box.dataset.tool = tool.name;
+    const text = el('span', 'tool-text');
+    text.append(el('strong', '', tool.label), el('span', '', tool.about));
+    label.append(box, text);
+    if (tool.risky) label.appendChild(el('span', 'tool-tag', 'Changes things'));
+    box.addEventListener('change', () => switchTool(tool, box));
+    row.appendChild(label);
+    return row;
+  }
+
+  function renderTools() {
+    const tools = (toolsData && toolsData.tools) || [];
+    for (const sel of ['#tool-list', '#welcome-tools']) {
+      const list = $(sel);
+      if (!tools.length) {
+        list.replaceChildren(el('li', 'muted small', 'The tool list could not be loaded. Close this and try again.'));
+      } else {
+        list.replaceChildren(...tools.map(toolItem));
+      }
+    }
+    const folder = $('#work-folder');
+    if (toolsData && document.activeElement !== folder) {
+      folder.value = toolsData.workFolder || '';
+      folder.placeholder = toolsData.defaultWorkFolder || '';
+    }
+  }
+
+  async function loadTools() {
+    try {
+      toolsData = await api('/api/tools');
+      setNote('#tools-msg', '');
+    } catch (err) {
+      toolsData = null;
+      setNote('#tools-msg', err.message, 'err');
+    }
+    renderTools();
+    return toolsData;
+  }
+
+  async function switchTool(tool, box) {
+    const on = box.checked;
+    if (on && tool.risky) {
+      const ok = await confirmBox(TOOLS_RISKY_TEXT[tool.name] || 'Switch on ' + tool.label + '?', 'Switch on');
+      if (!ok) {
+        box.checked = false;
+        return;
+      }
+    }
+    try {
+      toolsData = await api('/api/tools', 'POST', { on: { [tool.name]: on } });
+      setNote('#tools-msg', tool.label + (on ? ' is on.' : ' is off.'), 'ok');
+    } catch (err) {
+      box.checked = !on;
+      setNote('#tools-msg', err.message, 'err');
+      toast(err.message);
+    }
+    renderTools();
+  }
+
+  async function saveWorkFolder() {
+    const value = $('#work-folder').value.trim();
+    try {
+      toolsData = await api('/api/tools', 'POST', { workFolder: value });
+      setNote('#tools-msg', value ? 'Saved. The file and command tools now work in that folder.'
+        : 'Back to the default folder.', 'ok');
+      $('#work-folder').blur();
+      renderTools();
+    } catch (err) {
+      setNote('#tools-msg', err.message, 'err');
+    }
+  }
+
+  // ---- memory budget for models on this PC
+  async function loadMemoryBudget() {
+    try {
+      const data = await api('/api/settings');
+      $('#mem-budget').value = String(data.memoryBudgetMb);
+      setNote('#mem-msg', '');
+    } catch (err) {
+      setNote('#mem-msg', err.message, 'err');
+    }
+  }
+
+  async function saveMemoryBudget(value) {
+    try {
+      const data = await api('/api/settings', 'POST', { memoryBudgetMb: Number(value) });
+      $('#mem-budget').value = String(data.memoryBudgetMb);
+      setNote('#mem-msg', 'Saved. The next reply from a model on this PC uses it.', 'ok');
+    } catch (err) {
+      setNote('#mem-msg', err.message, 'err');
+      loadMemoryBudget();
+    }
+  }
+
+  // ---- save a copy of the chat as a Markdown file
+  function chatAsMarkdown(chat) {
+    const bot = currentBot();
+    const lines = ['# ' + (chat.title || 'Aether chat'), '', 'Saved from Aether on ' + new Date().toLocaleString() + '.', ''];
+    for (const m of chat.messages) {
+      if (m.hidden) continue;
+      lines.push(m.role === 'user' ? '## You' : '## ' + bot.name, '');
+      if (m.attachments && m.attachments.length) {
+        lines.push('(' + m.attachments.length + (m.attachments.length === 1 ? ' image)' : ' images)'), '');
+      }
+      if (m.text) lines.push(m.text, '');
+      if (m.error) lines.push('> Error: ' + m.error, '');
+      if (m.stopped) lines.push('_Stopped._', '');
+    }
+    return lines.join('\n');
+  }
+
+  function exportChat() {
+    const chat = state.chat;
+    if (!chat || !chat.messages.some((m) => !m.hidden)) {
+      toast('There is nothing in the chat to save yet.');
+      return;
+    }
+    const blob = new Blob([chatAsMarkdown(chat)], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = el('a');
+    const day = new Date().toISOString().slice(0, 10);
+    link.href = url;
+    link.download = 'aether-chat-' + day + '.md';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    toast('Saved a copy to your Downloads folder.');
+  }
+
+  // ---- work mode: Aether keeps working on a goal, step after step, until the timer ends or Stop
+  const WORK_TIME_KEY = 'aether.work.minutes';
+  const WORK_CLOSED_KEY = 'aether.work.closed';
+  const WORK_TIMES = [[15, '15 min'], [30, '30 min'], [60, '1 hour'], [120, '2 hours'], [240, '4 hours'], [480, '8 hours'],
+    [0, 'Until I stop it']];
+  const WORK_TITLES = {
+    working: 'Working', stopped: 'Stopped', finished: 'Time is up', stuck: 'Stuck', failed: 'Stopped by an error',
+  };
+  const work = { data: null, offset: 0, poll: 0, tick: 0, steps: -1, inStep: false, minutes: 60, live: null };
+
+  function workActive() {
+    return !!(work.data && work.data.active);
+  }
+
+  function clockText(ms) {
+    const total = Math.max(0, Math.floor(ms / 1000));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const sec = total % 60;
+    const two = (n) => String(n).padStart(2, '0');
+    return h ? h + ':' + two(m) + ':' + two(sec) : m + ':' + two(sec);
+  }
+
+  function savedWorkMinutes() {
+    try {
+      const value = Number(localStorage.getItem(WORK_TIME_KEY));
+      if (WORK_TIMES.some((t) => t[0] === value) && localStorage.getItem(WORK_TIME_KEY) !== null) return value;
+    } catch (err) {
+      // Storage is off: the default is used.
+    }
+    return 60;
+  }
+
+  function renderWorkTimes() {
+    const box = $('#work-times');
+    box.replaceChildren(...WORK_TIMES.map(([minutes, label]) => {
+      const chip = el('button', 'time-chip', label);
+      chip.type = 'button';
+      chip.setAttribute('role', 'radio');
+      chip.setAttribute('aria-checked', String(minutes === work.minutes));
+      chip.addEventListener('click', () => {
+        work.minutes = minutes;
+        renderWorkTimes();
+      });
+      return chip;
+    }));
+  }
+
+  async function openWorkModal(goal) {
+    if (state.busy) {
+      toast('Wait for the reply to finish, or press Stop first.');
+      return;
+    }
+    if (workActive()) {
+      toast('Aether is already working. The bar above the message box shows how it is going.');
+      return;
+    }
+    if (!canChat()) {
+      if (!keylessModels().length) toast(NO_MODEL_HELP);
+      else openSettings('Add your API key, or pick a model on this PC, before Aether can work.');
+      return;
+    }
+    const typed = $('#input').value.trim();
+    $('#work-goal-input').value = goal || typed || (work.data && work.data.goal) || '';
+    work.minutes = savedWorkMinutes();
+    renderWorkTimes();
+    setNote('#work-msg', '');
+    $('#work-tools-line').textContent = 'Checking which tools are on...';
+    $('#work-modal').hidden = false;
+    setTimeout(() => $('#work-goal-input').focus(), 30);
+    const data = await loadTools();
+    const on = data ? data.tools.filter((t) => t.on).map((t) => t.label) : [];
+    $('#work-tools-line').textContent = on.length
+      ? 'Tools it can use: ' + on.join(', ') + '. Change them in Settings.'
+      : 'No tools are on, so Aether can only think and write. Switch some on in Settings.';
+  }
+
+  function closeWorkModal() {
+    $('#work-modal').hidden = true;
+  }
+
+  async function startWork() {
+    const goal = $('#work-goal-input').value.trim();
+    if (!goal) {
+      setNote('#work-msg', 'Say what Aether should work on.', 'err');
+      $('#work-goal-input').focus();
+      return;
+    }
+    const button = $('#work-start');
+    button.disabled = true;
+    try {
+      const data = await api('/api/work/start', 'POST', { goal, minutes: work.minutes });
+      try {
+        localStorage.setItem(WORK_TIME_KEY, String(work.minutes));
+        localStorage.removeItem(WORK_CLOSED_KEY);
+      } catch (err) {
+        // Storage is off: nothing to remember.
+      }
+      if ($('#input').value.trim() === goal) {
+        $('#input').value = '';
+        autosize();
+      }
+      closeWorkModal();
+      applyWork(data);
+      toast(work.minutes ? 'Aether is working. It stops by itself when the time is up.' : 'Aether is working until you press Stop.');
+    } catch (err) {
+      setNote('#work-msg', err.message, 'err');
+      if (err.code === 'no_key') openSettings('Add your API key, or pick a model on this PC, before Aether can work.');
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function stopWork() {
+    $('#work-stop').disabled = true;
+    try {
+      applyWork(await api('/api/work/stop', 'POST', {}));
+      if (window.AetherOrb) window.AetherOrb.stop();
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      $('#work-stop').disabled = false;
+    }
+  }
+
+  async function extendWork(minutes) {
+    try {
+      applyWork(await api('/api/work/extend', 'POST', { minutes }));
+      toast(minutes ? 'Added ' + minutes + ' minutes.' : 'No time limit now. Aether works until you press Stop.');
+    } catch (err) {
+      toast(err.message);
+    }
+  }
+
+  async function sayToWork() {
+    const input = $('#input');
+    const text = input.value.trim();
+    if (!text) return;
+    if (state.pending.length) {
+      toast('Images cannot be sent while Aether is working. Stop it first, or send text only.');
+      return;
+    }
+    try {
+      applyWork(await api('/api/work/say', 'POST', { text }));
+      input.value = '';
+      autosize();
+      toast('Sent. Aether reads it at the start of its next step.');
+    } catch (err) {
+      toast(err.message);
+      if (err.code === 'not_working') {
+        await pollWork();
+      }
+    }
+  }
+
+  function closeWorkBar() {
+    try {
+      if (work.data) localStorage.setItem(WORK_CLOSED_KEY, String(work.data.startedAt));
+    } catch (err) {
+      // Storage is off: the bar just closes for now.
+    }
+    $('#work-bar').hidden = true;
+  }
+
+  function closedRun() {
+    try {
+      return work.data && localStorage.getItem(WORK_CLOSED_KEY) === String(work.data.startedAt);
+    } catch (err) {
+      return false;
+    }
+  }
+
+  // The step being written right now, shown live at the bottom of the chat like any reply.
+  function workLiveNode(bot) {
+    const node = pendingNode(bot);
+    node.wrap.classList.add('work-step', 'work-live');
+    const text = (work.data && work.data.live) || '';
+    node.body.prepend(el('span', 'work-tag', 'Work step ' + ((work.data && work.data.steps) + 1)));
+    if (text) {
+      const dots = node.body.querySelector('.typing');
+      if (dots) dots.remove();
+      const md = el('div', 'md streaming');
+      md.innerHTML = L.renderMarkdown(text);
+      node.body.appendChild(md);
+    }
+    return node.wrap;
+  }
+
+  function updateLive() {
+    const inner = document.querySelector('#thread .thread-inner');
+    const old = document.querySelector('#thread .work-live');
+    if (!inner || !work.data || !work.data.inStep) {
+      if (old) old.remove();
+      return;
+    }
+    const follow = nearBottom();
+    const node = workLiveNode(currentBot());
+    if (old) old.replaceWith(node);
+    else inner.appendChild(node);
+    if (follow) keepScrolled(true);
+  }
+
+  function renderWorkBar() {
+    const data = work.data;
+    const bar = $('#work-bar');
+    const show = !!data && !!WORK_TITLES[data.status] && data.status !== 'idle' && (data.active || !closedRun());
+    bar.hidden = !show;
+    document.body.classList.toggle('working', workActive());
+    $('#btn-work').classList.toggle('on', workActive());
+    $('#hint-text').textContent = workActive()
+      ? 'Aether is working. What you send now is read at its next step.'
+      : 'Enter sends, Shift+Enter starts a new line';
+    if (!show) return;
+    const active = data.active;
+    bar.className = 'work-bar glass ' + data.status + (active ? '' : ' ended');
+    $('#work-title').textContent = WORK_TITLES[data.status] || 'Working';
+    const steps = data.steps === 1 ? '1 step' : data.steps + ' steps';
+    $('#work-steps').textContent = (data.endsAt ? '' : 'no time limit · ') + steps + ' done';
+    $('#work-goal').textContent = data.goal;
+    $('#work-goal').title = data.goal;
+    const last = data.notes && data.notes.length ? data.notes[data.notes.length - 1].summary : '';
+    let line = '';
+    if (!active) line = data.reason || '';
+    else if (data.queued && data.queued.length) line = data.queued.length + ' message' + (data.queued.length === 1 ? '' : 's') + ' from you waiting for the next step';
+    else if (last) line = 'Last step: ' + last;
+    else line = data.inStep ? 'Writing the first step...' : 'Starting...';
+    $('#work-last').textContent = line;
+    $('#work-last').title = line;
+    $('#work-more').hidden = !active || !data.endsAt;
+    $('#work-nolimit').hidden = !active || !data.endsAt;
+    $('#work-stop').hidden = !active;
+    $('#work-again').hidden = active;
+    $('#work-close').hidden = active;
+    tickWork();
+  }
+
+  function tickWork() {
+    const data = work.data;
+    if (!data) return;
+    const now = Date.now() + work.offset;
+    const clock = $('#work-clock');
+    if (!data.active) {
+      clock.textContent = data.steps ? 'Ran ' + clockText(Math.max(0, (data.endedAt || now) - data.startedAt)) : '';
+      clock.setAttribute('aria-label', 'How long it ran');
+    } else if (data.endsAt) {
+      clock.textContent = clockText(data.endsAt - now);
+      clock.setAttribute('aria-label', 'Time left');
+    } else {
+      clock.textContent = clockText(now - data.startedAt);
+      clock.setAttribute('aria-label', 'Time it has worked');
+    }
+  }
+
+  function applyWork(data) {
+    if (!data) return;
+    const was = work.data;
+    work.offset = data.now ? data.now - Date.now() : 0;
+    if (was && was.active && !data.active) data.endedAt = data.now;
+    else if (was && !was.active && !data.active && was.startedAt === data.startedAt) data.endedAt = was.endedAt;
+    work.data = data;
+    const stepsChanged = data.steps !== work.steps || (!!data.inStep) !== work.inStep || data.active !== (was && was.active);
+    work.steps = data.steps;
+    work.inStep = !!data.inStep;
+    renderWorkBar();
+    if (data.inStep && window.AetherOrb) window.AetherOrb.pulse();
+    document.body.classList.toggle('thinking', state.busy || !!data.inStep);
+    if (stepsChanged && state.chat) refreshChat(state.chat.id);
+    else updateLive();
+    schedulePoll();
+  }
+
+  function schedulePoll() {
+    clearTimeout(work.poll);
+    if (workActive()) work.poll = setTimeout(pollWork, 1000);
+    clearInterval(work.tick);
+    if (workActive()) work.tick = setInterval(tickWork, 500);
+  }
+
+  async function pollWork() {
+    try {
+      applyWork(await api('/api/work'));
+    } catch (err) {
+      // Aether may be busy or restarting: try again shortly while a run is on.
+      clearTimeout(work.poll);
+      if (workActive()) work.poll = setTimeout(pollWork, 3000);
+    }
+  }
+
+  function bindWork() {
+    $('#btn-work').addEventListener('click', () => openWorkModal());
+    $('#work-start').addEventListener('click', startWork);
+    $('#work-stop').addEventListener('click', stopWork);
+    $('#work-more').addEventListener('click', () => extendWork(30));
+    $('#work-nolimit').addEventListener('click', () => extendWork(0));
+    $('#work-close').addEventListener('click', closeWorkBar);
+    $('#work-again').addEventListener('click', () => openWorkModal(work.data && work.data.goal));
+    $('#work-modal').addEventListener('click', (event) => {
+      if (event.target.closest('[data-close]')) closeWorkModal();
+    });
+    $('#work-goal-input').addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+        event.preventDefault();
+        startWork();
+      }
+    });
   }
 
   // ---- vibe to music: after Aether sits idle, the dot swells with the sound this PC is playing.
@@ -1513,6 +2013,7 @@
       // The welcome comes first; the hello follows when it closes.
       if (firstRun) welcomeGreetAfter = true;
       else await greetNewChat();
+      await pollWork();
     } catch (err) {
       updateKeyStatus();
       $('#key-status .txt').textContent = err.message;

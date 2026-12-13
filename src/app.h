@@ -37,6 +37,7 @@ struct Assets {
     std::string app_js;
     std::string lib_js;
     std::string lightning;  // the Lightning instructions
+    std::string orb_js;     // the blue dot's waves
 };
 
 class App {

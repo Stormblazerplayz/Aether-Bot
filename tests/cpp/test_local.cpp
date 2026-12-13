@@ -104,7 +104,19 @@ static void test_search_parsing() {
     CHECK(format_hits({}, 100) == "No results.");
 }
 
+// The context fit: 10 messages of 100 tokens each, plus 50 for the system message.
+static void test_drop() {
+    auto count = [](size_t dropped) { return static_cast<size_t>(50 + (10 - dropped) * 100); };
+    CHECK(messages_to_drop(10, count, 1050) == 0);   // all fit
+    CHECK(messages_to_drop(10, count, 1049) == 1);   // one too many
+    CHECK(messages_to_drop(10, count, 551) == 5);
+    CHECK(messages_to_drop(10, count, 150) == 9);    // only the newest message is left
+    CHECK(messages_to_drop(10, count, 149) == -1);   // even the newest alone is too long
+    CHECK(messages_to_drop(1, count, 10) == -1);
+}
+
 int main() {
+    test_drop();
     test_messages();
     test_safe_to_emit();
     test_tool_call();

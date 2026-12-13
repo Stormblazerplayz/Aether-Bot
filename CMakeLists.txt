@@ -26,6 +26,7 @@ set(AETHER_EMBEDDED
   ${CMAKE_CURRENT_SOURCE_DIR}/web/styles.css
   ${CMAKE_CURRENT_SOURCE_DIR}/web/app.js
   ${CMAKE_CURRENT_SOURCE_DIR}/web/lib.js
+  ${CMAKE_CURRENT_SOURCE_DIR}/web/orb.js
   ${CMAKE_CURRENT_SOURCE_DIR}/presets/lightning.txt
   ${CMAKE_CURRENT_SOURCE_DIR}/third_party/WebView2Loader.dll
   ${CMAKE_CURRENT_SOURCE_DIR}/res/aether.ico)
@@ -54,13 +55,22 @@ target_link_libraries(aether_model_tests PRIVATE aether_core)
 add_executable(aether_history_tests tests/cpp/test_history.cpp)
 target_link_libraries(aether_history_tests PRIVATE aether_core)
 
-# The GGUF header reader: which number formats a model file uses, from an in-memory file.
+# Vibe to music: the loudness meter that makes the blue dot swell with the sound this PC plays.
 add_executable(aether_vibe_tests tests/cpp/test_vibe.cpp)
 target_link_libraries(aether_vibe_tests PRIVATE aether_core)
 
+# The GGUF header reader: which number formats and model type a file uses, from an in-memory file.
 add_executable(aether_gguf_tests tests/cpp/test_gguf_types.cpp)
 target_link_libraries(aether_gguf_tests PRIVATE aether_core)
 
 # The Claude plan route (Claude Code on this PC): the prompt, the command line and the lines it prints.
 add_executable(aether_plan_tests tests/cpp/test_claude_plan.cpp)
 target_link_libraries(aether_plan_tests PRIVATE aether_core)
+
+# The tools: calculator, the work-folder fence, fetchable addresses, switches, notes, to-dos, files.
+add_executable(aether_tools_tests tests/cpp/test_tools.cpp)
+target_link_libraries(aether_tools_tests PRIVATE aether_core)
+
+# Work mode: saved state, timer, restart, step prompts, the repeat check.
+add_executable(aether_work_tests tests/cpp/test_work.cpp)
+target_link_libraries(aether_work_tests PRIVATE aether_core)

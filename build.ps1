@@ -13,10 +13,14 @@ cmake --build $build --config Release --parallel | Out-Host
 if ($LASTEXITCODE) { throw 'build failed' }
 
 if ($Test) {
-    & (Join-Path $build 'Release\aether_tests.exe') | Out-Host
-    if ($LASTEXITCODE) { throw 'C++ unit tests failed' }
-    & (Join-Path $build 'Release\aether_plan_tests.exe') | Out-Host
-    if ($LASTEXITCODE) { throw 'Claude plan tests failed' }
+    # Every C++ test program, so none is built and then never run.
+    $suites = 'aether_tests', 'aether_local_tests', 'aether_model_tests', 'aether_history_tests', 'aether_vibe_tests',
+              'aether_gguf_tests', 'aether_plan_tests', 'aether_tools_tests', 'aether_work_tests'
+    foreach ($suite in $suites) {
+        "== $suite" | Out-Host
+        & (Join-Path $build "Release\$suite.exe") | Out-Host
+        if ($LASTEXITCODE) { throw "C++ tests failed: $suite" }
+    }
     node --test (Join-Path $root 'tests\test_markdown.js') | Out-Host
     if ($LASTEXITCODE) { throw 'Node tests failed' }
     $env:AETHER_EXE = Join-Path $build 'Release\Aether.exe'

@@ -1,7 +1,14 @@
 #include "util.h"
 
+#ifdef _WIN32
 #include <windows.h>
 #include <bcrypt.h>
+#else
+// Elsewhere (the Linux test runs) the same functions use the standard library.
+#include <chrono>
+#include <cstdlib>
+#include <ctime>
+#endif
 
 #include <algorithm>
 #include <cstdio>
@@ -10,6 +17,7 @@
 
 namespace aether {
 
+#ifdef _WIN32
 std::wstring widen(std::string_view utf8) {
     if (utf8.empty()) return {};
     int n = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
@@ -25,6 +33,22 @@ std::string narrow(std::wstring_view wide) {
     WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), out.data(), n, nullptr, nullptr);
     return out;
 }
+#else
+std::wstring widen(std::string_view utf8) {
+    std::wstring out;
+    for (size_t i = 0; i < utf8.size();) {
+        uint32_t cp = utf8_next(utf8, i);
+        out.push_back(static_cast<wchar_t>(cp == 0xFFFFFFFFu ? 0xFFFD : cp));
+    }
+    return out;
+}
+
+std::string narrow(std::wstring_view wide) {
+    std::string out;
+    for (wchar_t c : wide) utf8_append(out, static_cast<uint32_t>(c));
+    return out;
+}
+#endif
 
 // Decodes one code point. Returns 0xFFFFFFFF for a bad sequence (and advances by one byte).
 uint32_t utf8_next(std::string_view s, size_t& i) {
@@ -172,10 +196,16 @@ bool is_hex_id(std::string_view s) {
 
 std::string random_bytes(size_t count) {
     std::string out(count, '\0');
+#ifndef _WIN32
+    std::ifstream rng("/dev/urandom", std::ios::binary);
+    if (!rng.read(out.data(), static_cast<std::streamsize>(count))) throw std::runtime_error("random generator failed");
+    return out;
+#else
     NTSTATUS status = BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(out.data()), static_cast<ULONG>(count),
                                       BCRYPT_USE_SYSTEM_PREFERRED_RNG);
     if (status < 0) throw std::runtime_error("random generator failed");
     return out;
+#endif
 }
 
 std::string new_id() {
@@ -200,12 +230,24 @@ std::string new_token() {
 }
 
 std::string now_iso() {
+#ifndef _WIN32
+    auto now = std::chrono::system_clock::now();
+    std::time_t secs = std::chrono::system_clock::to_time_t(now);
+    long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 1000;
+    std::tm u{};
+    gmtime_r(&secs, &u);
+    char out[96];
+    std::snprintf(out, sizeof out, "%04d-%02d-%02dT%02d:%02d:%02d.%03lld+00:00", u.tm_year + 1900, u.tm_mon + 1,
+                  u.tm_mday, u.tm_hour, u.tm_min, u.tm_sec, ms);
+    return out;
+#else
     SYSTEMTIME t;
     GetSystemTime(&t);
     char buf[40];
     std::snprintf(buf, sizeof buf, "%04u-%02u-%02uT%02u:%02u:%02u.%03u+00:00", t.wYear, t.wMonth, t.wDay, t.wHour,
                   t.wMinute, t.wSecond, t.wMilliseconds);
     return buf;
+#endif
 }
 
 static const char kB64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -287,6 +329,21 @@ void write_file_atomic(const std::filesystem::path& path, std::string_view data)
     std::filesystem::create_directories(path.parent_path());
     std::filesystem::path tmp = path;
     tmp += L".tmp";
+#ifndef _WIN32
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        out.write(data.data(), static_cast<std::streamsize>(data.size()));
+        out.flush();
+        if (!out) {
+            std::error_code ec;
+            std::filesystem::remove(tmp, ec);
+            throw std::runtime_error("cannot write a file");
+        }
+    }
+    std::error_code ec;
+    std::filesystem::rename(tmp, path, ec);
+    if (ec) throw std::runtime_error("cannot replace a file");
+#else
     HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) throw std::runtime_error("cannot create a temporary file");
     size_t done = 0;
@@ -311,6 +368,7 @@ void write_file_atomic(const std::filesystem::path& path, std::string_view data)
     }
     DeleteFileW(tmp.c_str());
     throw std::runtime_error("cannot replace a file");
+#endif
 }
 
 bool constant_time_equals(std::string_view a, std::string_view b) {
@@ -321,12 +379,17 @@ bool constant_time_equals(std::string_view a, std::string_view b) {
 }
 
 std::string env_var(const wchar_t* name) {
+#ifndef _WIN32
+    const char* v = std::getenv(narrow(name).c_str());
+    return v ? std::string(v) : std::string();
+#else
     DWORD n = GetEnvironmentVariableW(name, nullptr, 0);
     if (n == 0) return {};
     std::wstring value(n, L'\0');
     DWORD got = GetEnvironmentVariableW(name, value.data(), n);
     value.resize(got);
     return narrow(value);
+#endif
 }
 
 }  // namespace aether

@@ -500,6 +500,8 @@ void App::work_loop() {
             if (t == "delta") {
                 std::lock_guard<std::mutex> guard(work_lock_);
                 if (work_live_.size() < 2 * 1024 * 1024) work_live_ += event.get_str("text");
+                // The timer ends the run on time: a long step is cut, not waited for.
+                if (work::time_is_up(work_, now_ms())) turn.cancel->store(true);
             } else if (t == "done" || t == "stopped" || t == "error") {
                 final_type = t;
                 error_kind = event.get_str("kind");
@@ -631,6 +633,7 @@ void App::handle(const HttpRequest& req, HttpResponse& res) {
                 if (name == "styles.css") res.send(200, "text/css; charset=utf-8", assets_.styles_css);
                 else if (name == "app.js") res.send(200, "application/javascript; charset=utf-8", assets_.app_js);
                 else if (name == "lib.js") res.send(200, "application/javascript; charset=utf-8", assets_.lib_js);
+                else if (name == "orb.js") res.send(200, "application/javascript; charset=utf-8", assets_.orb_js);
                 else not_found(res);
             } else if (path.rfind("/api/", 0) == 0) {
                 if (!allowed(req, res, true)) return;
