@@ -423,3 +423,12 @@ body.vibing .pulse-dot::after { animation-duration: 2.2s; }
 /* The orb's ripples (web/orb.js) draw outside the water, one ring each time a streamed word arrives. */
 .orb-ripple { fill: none; stroke-width: 1.1; pointer-events: none; }
 .orb-splash { fill: #bfe0ff; pointer-events: none; }
+
+/* No framed bar across the top: the title, the orb and the model picker sit on the window itself, and the chat
+   gets the room. The picker keeps a faint outline so it still reads as a control. */
+.topbar {
+  background: none; border: 0; box-shadow: none; border-radius: 0; backdrop-filter: none;
+  padding: 12px 16px 2px;
+}
+.topbar .pick { background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.08); }
+
