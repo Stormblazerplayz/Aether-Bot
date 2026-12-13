@@ -1,9 +1,11 @@
 #include "app.h"
 
 #include <algorithm>
+#include <ctime>
 #include <stdexcept>
 #include <thread>
 
+#include "brief.h"
 #include "claude_cli.h"
 #include "claude_plan.h"
 #include "config.h"
@@ -239,6 +241,9 @@ Json App::settings_json() {
     Json out = Json::object();
     out.set("memoryBudgetMb", static_cast<long long>(memory_budget_mb()));
     out.set("defaultMemoryBudgetMb", static_cast<long long>(config::kLocalMemoryBudgetMb));
+    Json brief_fields = brief::to_json(brief_settings());
+    brief_fields.erase("lastDate");  // the page does not need it
+    out.set("morningBrief", std::move(brief_fields));
     return out;
 }
 
@@ -258,7 +263,130 @@ void App::update_settings(HttpResponse& res, const Json& body) {
             return send_error(res, 500, "The setting could not be saved on this PC.", "storage");
         }
     }
+    if (const Json* v = body.find("morningBrief")) {
+        if (!v->is_object()) return send_error(res, 400, "The morning brief setting is not right.", "bad_request");
+        brief::Settings next = brief_settings();  // keeps lastDate
+        if (const Json* e = v->find("enabled")) {
+            if (!e->is_bool()) return send_error(res, 400, "Turn the morning brief on or off.", "bad_request");
+            next.enabled = e->boolean();
+        }
+        if (const Json* h = v->find("hour")) {
+            if (!h->is_number() || h->integer(-1) < 0 || h->integer(-1) > 23) {
+                return send_error(res, 400, "The hour must be 0 to 23.", "bad_request");
+            }
+            next.hour = static_cast<int>(h->integer());
+        }
+        if (const Json* m = v->find("minute")) {
+            if (!m->is_number() || m->integer(-1) < 0 || m->integer(-1) > 59) {
+                return send_error(res, 400, "The minute must be 0 to 59.", "bad_request");
+            }
+            next.minute = static_cast<int>(m->integer());
+        }
+        std::lock_guard<std::mutex> guard(settings_lock_);
+        std::string text;
+        Json j;
+        if (!read_file(store_.root() / "settings.json", text) || !Json::parse(text, j) || !j.is_object()) j = Json::object();
+        j.set("morningBrief", brief::to_json(next));
+        try {
+            write_file_atomic(store_.root() / "settings.json", j.dump());
+        } catch (const std::exception&) {
+            return send_error(res, 500, "The setting could not be saved on this PC.", "storage");
+        }
+    }
     send_json(res, 200, settings_json());
+}
+
+brief::Settings App::brief_settings() {
+    std::lock_guard<std::mutex> guard(settings_lock_);
+    std::string text;
+    Json j;
+    if (read_file(store_.root() / "settings.json", text) && Json::parse(text, j) && j.is_object()) {
+        return brief::from_json(j.at("morningBrief"));
+    }
+    return brief::Settings();
+}
+
+brief::WorkLine App::brief_work_line() {
+    std::lock_guard<std::mutex> guard(work_lock_);
+    brief::WorkLine line;
+    line.present = !work_.goal.empty() && work_.status != "idle";
+    line.active = work_.active;
+    line.goal = work_.goal;
+    line.status = work_.status;
+    line.steps = work_.steps;
+    return line;
+}
+
+void App::brief_check() {
+    brief::Settings s = brief_settings();
+    // Local time, read once for this check.
+    const std::time_t t = std::time(nullptr);
+    std::tm tm{};
+#ifdef _WIN32
+    localtime_s(&tm, &t);
+#else
+    localtime_r(&t, &tm);
+#endif
+    brief::LocalTime now;
+    now.year = tm.tm_year + 1900;
+    now.month = tm.tm_mon + 1;
+    now.day = tm.tm_mday;
+    now.hour = tm.tm_hour;
+    now.minute = tm.tm_min;
+    now.weekday = tm.tm_wday;
+
+    {
+        std::lock_guard<std::mutex> guard(brief_lock_);
+        if (brief_day_ == brief::day_key(now)) return;  // already written today in this run
+    }
+    if (!brief::due(s, now)) return;
+
+    const std::string text = brief::compose(now, brief_work_line());
+    try {
+        store_.main_chat();  // makes sure the main chat exists
+        store_.mutate_chat(config::kMainChatId, [&](Json& c) {
+            Json m = Json::object();
+            m.set("id", new_id());
+            m.set("role", "assistant");
+            m.set("text", text);
+            m.set("ts", now_iso());
+            c.find("messages")->push(std::move(m));
+        });
+    } catch (const std::exception&) {
+        return;  // not written; the next check tries again
+    }
+
+    {
+        std::lock_guard<std::mutex> guard(brief_lock_);
+        brief_day_ = brief::day_key(now);
+    }
+    // Remember the day in settings.json too, so a restart the same day does not write it twice.
+    std::lock_guard<std::mutex> guard(settings_lock_);
+    std::string saved;
+    Json j;
+    if (!read_file(store_.root() / "settings.json", saved) || !Json::parse(saved, j) || !j.is_object()) j = Json::object();
+    brief::Settings next = brief::from_json(j.at("morningBrief"));
+    next.last_date = brief::day_key(now);
+    j.set("morningBrief", brief::to_json(next));
+    try {
+        write_file_atomic(store_.root() / "settings.json", j.dump());
+    } catch (const std::exception&) {
+        // The brief is already in the chat; the in-memory day still stops a second one this run.
+    }
+}
+
+void App::brief_loop() {
+    std::unique_lock<std::mutex> guard(brief_lock_);
+    while (!brief_quit_) {
+        guard.unlock();
+        try {
+            brief_check();
+        } catch (const std::exception&) {
+            // Never let a bad check end the loop; the next check runs in 30 seconds.
+        }
+        guard.lock();
+        brief_wake_.wait_for(guard, std::chrono::seconds(30), [this] { return brief_quit_; });
+    }
 }
 
 namespace {
@@ -277,6 +405,12 @@ bool fatal_work_error(const std::string& kind) {
 }  // namespace
 
 App::~App() {
+    {
+        std::lock_guard<std::mutex> guard(brief_lock_);
+        brief_quit_ = true;
+    }
+    brief_wake_.notify_all();
+    if (brief_thread_.joinable()) brief_thread_.join();
     {
         std::lock_guard<std::mutex> guard(work_lock_);
         work_quit_ = true;
@@ -718,6 +852,13 @@ bool App::start(std::string& error) {
     std::string port = std::to_string(server_.port());
     hosts_ = {"127.0.0.1:" + port, "localhost:" + port};
     origins_ = {"http://127.0.0.1:" + port, "http://localhost:" + port};
+
+    // The morning brief: one loop thread, which does nothing until the time comes.
+    {
+        std::lock_guard<std::mutex> guard(brief_lock_);
+        brief_quit_ = false;
+    }
+    brief_thread_ = std::thread([this] { brief_loop(); });
 
     // Work that was going when Aether closed (or crashed) carries on, unless its timer ran out meanwhile.
     std::string saved;
