@@ -23,6 +23,8 @@ if ($Test) {
     }
     node --test (Join-Path $root 'tests\test_markdown.js') | Out-Host
     if ($LASTEXITCODE) { throw 'Node tests failed' }
+    node --test (Join-Path $root 'tests\test_sounds.js') | Out-Host
+    if ($LASTEXITCODE) { throw 'Sound tests failed' }
     $env:AETHER_EXE = Join-Path $build 'Release\Aether.exe'
     python -m unittest discover -s (Join-Path $root 'tests') -t $root -v | Out-Host
     if ($LASTEXITCODE) { throw 'API tests failed' }

@@ -110,6 +110,11 @@
   }
 
   // ---- small helpers
+  // Plays one of Aether's made sounds (web/sounds.js). A missing sound file or audio device never stops the app.
+  function playSound(name) {
+    if (window.AetherSounds) window.AetherSounds.play(name);
+  }
+
   function toast(message) {
     const node = $('#toast');
     node.textContent = message;
@@ -608,9 +613,11 @@
       scheduleRender(turn);
     } else if (event.t === 'done' || event.t === 'stopped') {
       turn.done = true;
+      if (event.t === 'done') playSound('receive');
     } else if (event.t === 'error') {
       turn.done = true;
       if (window.AetherOrb) window.AetherOrb.flash('error');
+      playSound('error');
       showTurnError(turn, event.kind, event.message);
     }
   }
@@ -698,6 +705,7 @@
     }
     const attachments = state.pending.filter((p) => p.id);
     if (!text && !attachments.length) return;
+    playSound('send');
     if (!canChat()) {
       if (!keylessModels().length) toast(NO_MODEL_HELP);
       else openSettings('Add your API key to start chatting.');
@@ -1418,6 +1426,7 @@
     renderWelcome();
     $('#welcome').hidden = false;
     $('#welcome-next').focus();
+    playSound('welcome');
   }
 
   // Only Done (the last page) saves the "Don't show again" choice; Skip just closes it for now, so it comes back next
@@ -1689,6 +1698,7 @@
       }
       closeWorkModal();
       applyWork(data);
+      playSound('timerStart');
       toast(work.minutes ? 'Aether is working. It stops by itself when the time is up.' : 'Aether is working until you press Stop.');
     } catch (err) {
       setNote('#work-msg', err.message, 'err');
@@ -1844,6 +1854,8 @@
     else if (was && !was.active && !data.active && was.startedAt === data.startedAt) data.endedAt = was.endedAt;
     work.data = data;
     const stepsChanged = data.steps !== work.steps || (!!data.inStep) !== work.inStep || data.active !== (was && was.active);
+    if (was && was.active && !data.active) playSound('timerStop');
+    else if (was && was.active && data.active && data.steps > (work.steps || 0)) playSound('tool');
     work.steps = data.steps;
     work.inStep = !!data.inStep;
     renderWorkBar();
@@ -1931,6 +1943,8 @@
   function setHearState(data) {
     hear.state = data.state;
     hear.seconds = data.seconds || 0;
+    // This PC's own sound is what Aether listens to then, so Aether's tones stay silent to keep them out of it.
+    if (window.AetherSounds) window.AetherSounds.setQuiet(hear.state === 'recording' && hearSource() === 'system');
     renderHearHint();
     if (hear.state === 'recording' && window.AetherOrb && data.level) window.AetherOrb.setLevel(Math.min(1, data.level * 6));
   }
@@ -1941,6 +1955,7 @@
       const data = await api('/api/hear/start', 'POST', { source: hearSource(), auto: !!auto });
       hear.id = data.id;
       setHearState(data);
+      if (hearSource() !== 'system') playSound('listen');
       pollHearing();
       return true;
     } catch (err) {
@@ -2178,9 +2193,36 @@
     setInterval(vibeCheck, 1000);
   }
 
+  // Sounds: an on/off switch and a volume slider, saved on this PC. Moving the slider plays a short preview.
+  function bindSounds() {
+    const S = window.AetherSounds;
+    if (!S) return;
+    const on = $('#sound-on');
+    const volume = $('#sound-volume');
+    const label = $('#sound-volume-value');
+    const show = () => {
+      on.checked = S.on;
+      volume.value = String(S.volume);
+      label.textContent = S.volume + '%';
+      volume.disabled = !S.on;
+    };
+    show();
+    on.addEventListener('change', () => {
+      S.setOn(on.checked);
+      show();
+      if (on.checked) playSound('send');
+    });
+    volume.addEventListener('input', () => {
+      S.setVolume(Number(volume.value));
+      label.textContent = S.volume + '%';
+    });
+    volume.addEventListener('change', () => playSound('send'));
+  }
+
   async function init() {
     bindEvents();
     bindVibe();
+    bindSounds();
     try {
       const info = await api('/api/state');
       state.hasKey = info.hasKey;
