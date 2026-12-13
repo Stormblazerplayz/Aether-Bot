@@ -16,10 +16,10 @@ add_subdirectory(engine)
 
 add_library(aether_core STATIC
   src/app.cpp src/connectors.cpp src/http.cpp src/json.cpp src/local_engine.cpp src/local_models.cpp
-  src/messages.cpp src/ollama.cpp src/search.cpp src/store.cpp src/turn.cpp src/upstream.cpp src/util.cpp
-  src/vault.cpp)
+  src/gguf_types.cpp src/history.cpp src/messages.cpp src/ollama.cpp src/search.cpp src/store.cpp src/turn.cpp src/upstream.cpp
+  src/util.cpp src/vault.cpp src/vibe.cpp src/loopback.cpp)
 target_include_directories(aether_core PUBLIC src)
-target_link_libraries(aether_core PUBLIC tide_engine ws2_32 winhttp bcrypt crypt32)
+target_link_libraries(aether_core PUBLIC tide_engine ws2_32 winhttp bcrypt crypt32 ole32)
 
 set(AETHER_EMBEDDED
   ${CMAKE_CURRENT_SOURCE_DIR}/web/index.html
@@ -46,3 +46,14 @@ target_link_libraries(aether_local_tests PRIVATE aether_core)
 # The models on this PC: GGUF files and Ollama names, their ids and the requests sent to Ollama.
 add_executable(aether_model_tests tests/cpp/test_models.cpp)
 target_link_libraries(aether_model_tests PRIVATE aether_core)
+
+# The history cut: the newest messages that fit, starting with the person's.
+add_executable(aether_history_tests tests/cpp/test_history.cpp)
+target_link_libraries(aether_history_tests PRIVATE aether_core)
+
+# The GGUF header reader: which number formats a model file uses, from an in-memory file.
+add_executable(aether_vibe_tests tests/cpp/test_vibe.cpp)
+target_link_libraries(aether_vibe_tests PRIVATE aether_core)
+
+add_executable(aether_gguf_tests tests/cpp/test_gguf_types.cpp)
+target_link_libraries(aether_gguf_tests PRIVATE aether_core)

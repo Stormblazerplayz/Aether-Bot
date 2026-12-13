@@ -170,24 +170,15 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .pulse-dot { position: relative; display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; }
 .pulse-dot svg { width: 56px; height: 56px; stroke: none; fill: none; overflow: visible; }
 .pulse-base { fill: #0b1d33; stroke: rgba(143, 194, 255, 0.45); stroke-width: 1.2; }
-.wave path { fill: url(#pulse-fill); }
-.wave-back path { fill-opacity: 0.55; }
-.wave-front path { fill-opacity: 0.9; }
-.wave { animation: ocean-drift 7s linear infinite; }
-.wave-front { animation-duration: 10s; animation-direction: reverse; }
 .pulse-shine { fill: rgba(255, 255, 255, 0.55); }
 .pulse-dot::after {
   content: ""; position: absolute; inset: -5px; border-radius: 50%; pointer-events: none;
   border: 1px solid rgba(77, 141, 255, 0.2); opacity: 0.4; animation: ring 4.5s ease-out infinite;
 }
-@keyframes ocean-drift { from { transform: translateX(0); } to { transform: translateX(-48px); } }
 @keyframes ring { 0% { transform: scale(0.92); opacity: 0.6; } 100% { transform: scale(1.22); opacity: 0; } }
-body.thinking .wave { animation-duration: 2.6s; }
-body.thinking .wave-front { animation-duration: 3.4s; }
-body.thinking .pulse-dot { box-shadow: 0 0 8px rgba(77, 141, 255, 0.2); }
 body.thinking .pulse-dot::after { animation-duration: 1.6s; }
 @media (prefers-reduced-motion: reduce) {
-  .wave, .pulse-dot::after { animation: none; }
+  .pulse-dot::after { animation: none; }
 }
 .head-bot { padding: 0; border: 0; background: transparent; border-radius: 50%; flex-shrink: 0; display: grid; }
 .head-bot .avatar { width: 32px; height: 32px; }
@@ -388,3 +379,56 @@ textarea#input::placeholder { color: var(--muted); }
 .connector-text span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .small-btn { padding: 4px 10px; font-size: 12.5px; }
 .connector-form { margin-top: 8px; }
+
+/* First-run welcome: a few short pages, reopened from Settings. */
+/* A full-window step: nothing behind it can be reached, and a click on the dimmed part does nothing. */
+.welcome-screen { background: radial-gradient(120% 90% at 50% 0%, #0b2433 0%, #050b16 70%); -webkit-backdrop-filter: none; backdrop-filter: none; z-index: 90; }
+.welcome-card { width: min(480px, 100%); padding: 28px 28px 22px; border: 0; background: transparent; animation: none; }
+.welcome-head { display: flex; align-items: center; min-height: 22px; }
+.welcome-body { padding: 18px 0 0; min-height: 150px; }
+.welcome-title { margin: 0 0 8px; font-size: 22px; font-weight: 650; letter-spacing: -0.01em; }
+.welcome-text { margin: 0; font-size: 15px; line-height: 1.55; color: var(--ink2); }
+.welcome-dots { display: flex; justify-content: center; gap: 8px; padding: 10px 0 6px; }
+.welcome-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line); transition: background 0.2s ease, transform 0.2s ease; }
+.welcome-dot.on { background: var(--blue); transform: scale(1.25); }
+.welcome-foot { justify-content: space-between; flex-wrap: wrap; gap: 8px; padding-top: 14px; }
+.welcome-nav { display: flex; gap: 10px; }
+.welcome-control { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.welcome-model { display: block; width: 100%; }
+.welcome-model select { width: 100%; }
+.welcome-skip { background: none; border: 0; padding: 6px 4px; font: inherit; font-size: 12.5px; color: var(--muted); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.welcome-skip:hover { color: var(--ink2); }
+.welcome-check { display: inline-flex; align-items: center; gap: 6px; margin-top: 16px; font-size: 12.5px; color: var(--muted); cursor: pointer; }
+.welcome-check input { margin: 0; accent-color: var(--blue); }
+
+/* The title bar: long names are cut short, never drawn under the blue dot in the middle. */
+.topbar > * { min-width: 0; }
+.top-left { overflow: hidden; }
+.top-left .head-text, .top-left .chat-title, .top-left .head-sub { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.top-controls { min-width: 0; max-width: 100%; }
+.top-controls select, .top-controls .pick { max-width: 100%; min-width: 0; text-overflow: ellipsis; }
+.topbar .pulse { justify-self: center; position: relative; z-index: 1; }
+.top-controls .pick-wrap { min-width: 0; max-width: min(280px, 100%); overflow: hidden; }
+.top-controls .pick-wrap select.pick { width: 100%; }
+
+/* Vibe to music: after Aether sits idle, the dot swells with the sound this PC plays (--vibe, 0 to 1). */
+.pulse-dot { transform: scale(calc(1 + var(--vibe, 0) * 0.14)); transition: transform 60ms linear, box-shadow 90ms linear; }
+body.vibing .pulse-dot::after { animation-duration: 2.2s; }
+.vibe-idle { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.vibe-idle select { min-width: 140px; }
+@media (prefers-reduced-motion: reduce) {
+  body.vibing .pulse-dot { transform: none; }
+}
+
+/* The orb's ripples (web/orb.js) draw outside the water, one ring each time a streamed word arrives. */
+.orb-ripple { fill: none; stroke-width: 1.1; pointer-events: none; }
+.orb-splash { fill: #bfe0ff; pointer-events: none; }
+
+/* No framed bar across the top: the title, the orb and the model picker sit on the window itself, and the chat
+   gets the room. The picker keeps a faint outline so it still reads as a control. */
+.topbar {
+  background: none; border: 0; box-shadow: none; border-radius: 0; backdrop-filter: none;
+  padding: 12px 16px 2px;
+}
+.topbar .pick { background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.08); }
+

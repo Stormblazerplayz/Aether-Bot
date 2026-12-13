@@ -3,6 +3,7 @@
 // network: the HTTP calls to Ollama live in ollama.cpp.
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -20,11 +21,14 @@ struct LocalModel {
     std::string file;   // gguf only: the file name inside the folder
     std::string folder;  // gguf only: the folder the file is in (UTF-8)
     std::string ollama_name;  // ollama only: the name Ollama knows it by
+    bool readable = true;     // false when Tide cannot read this file's number format (or its header)
+    uint32_t unreadable_type = 0;  // the format that blocks it, or kHeaderDamaged
 };
 
 // Every .gguf file directly inside dir, sorted by name. Files whose names are not plain ASCII
 // (or that are too long) are skipped. A missing folder gives an empty list.
-std::vector<LocalModel> scan_gguf_models(const std::filesystem::path& dir);
+// id_prefix, when set, goes before the file name in the id ("org/repo/file.gguf").
+std::vector<LocalModel> scan_gguf_models(const std::filesystem::path& dir, const std::string& id_prefix = "");
 
 // The folders to look in for GGUF files: the models folder first, then the folders listed in
 // model-folders.txt (one per line, # for comments), then the default Nimbus and NotchAssistant

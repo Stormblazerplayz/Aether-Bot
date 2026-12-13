@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "config.h"
+#include "history.h"
 #include "util.h"
 
 namespace aether {
@@ -76,11 +77,14 @@ Json Store::bots() {
         for (const Json& item : saved.at("bots").items()) {
             if (!is_hex_id(item.get_str("id"))) continue;
             has_lightning = has_lightning || item.get_str("id") == config::kLightningBotId;
-            list.push(tidy_bot(item));
+            Json bot = tidy_bot(item);
+            // The built-in bot was called Lightning; a saved roster from before the rename moves to Aether.
+            if (bot.get_str("id") == config::kLightningBotId && bot.get_str("name") == "Lightning") bot.set("name", "Aether");
+            list.push(std::move(bot));
         }
     }
     if (!has_lightning) {
-        list.items().insert(list.items().begin(), new_bot(config::kLightningBotId, "Lightning", "aqua",
+        list.items().insert(list.items().begin(), new_bot(config::kLightningBotId, "Aether", "aqua",
                                                           config::kDefaultModel, "lightning", Json()));
     }
     if (!parsed) {
@@ -254,6 +258,137 @@ void Store::delete_upload(const std::string& id) {
         std::error_code ec;
         fs::remove(*p, ec);
     }
+}
+
+}  // namespace aether
+
+namespace aether {
+
+bool Store::say_hello(const std::string& id, const std::string& hidden_text, const std::string& hello_text) {
+    bool added = false;
+    mutate_chat(id, [&](Json& c) {
+        std::vector<Json>& messages = c.find("messages")->items();
+        if (!messages.empty() || c.at("helloed").truthy()) return;
+        const std::string stamp = now_iso();
+        Json hidden = Json::object();
+        hidden.set("id", new_id());
+        hidden.set("role", "user");
+        hidden.set("text", hidden_text);
+        hidden.set("attachments", Json::array());
+        hidden.set("ts", stamp);
+        hidden.set("hidden", Json(true));
+        messages.push_back(std::move(hidden));
+        Json reply = Json::object();
+        reply.set("id", new_id());
+        reply.set("role", "assistant");
+        reply.set("text", hello_text);
+        reply.set("ts", stamp);
+        messages.push_back(std::move(reply));
+        c.set("helloed", Json(true));
+        added = true;
+    });
+    return added;
+}
+
+namespace {
+
+// A file-name-safe version of a time stamp ("2026-12-12T22:36:46.123Z" -> "2026-12-12T22-36-46.123Z").
+std::string file_stamp() {
+    std::string s = now_iso();
+    for (char& c : s) {
+        if (c == ':') c = '-';
+    }
+    return s;
+}
+
+}  // namespace
+
+Json Store::main_chat() {
+    std::lock_guard<std::recursive_mutex> guard(lock_);
+    Json chat;
+    bool exists = true;
+    try {
+        chat = get_chat(config::kMainChatId);
+    } catch (const NotFound&) {
+        exists = false;
+    }
+    if (!exists) {
+        const std::string stamp = now_iso();
+        chat = Json::object();
+        chat.set("id", config::kMainChatId);
+        chat.set("botId", config::kLightningBotId);
+        chat.set("title", "Aether");
+        chat.set("model", "");
+        chat.set("created", stamp);
+        chat.set("updated", stamp);
+        chat.set("messages", Json::array());
+        chat.set("helloed", Json(false));
+        chat.set("merged", Json(false));
+        write_chat(chat);
+    }
+    if (chat.at("merged").truthy()) {
+        // Chats merged by an earlier build still carry the old hellos and error messages. This runs once.
+        const Json* cleaned = chat.find("cleaned");
+        if (cleaned && cleaned->truthy()) return chat;
+        std::error_code ec;
+        const fs::path backup = root_ / ("backup-chat-before-cleanup-" + file_stamp());
+        fs::create_directories(backup, ec);
+        fs::copy_file(root_ / "chats" / (std::string(config::kMainChatId) + ".json"), backup / "chat.json",
+                      fs::copy_options::overwrite_existing, ec);
+        if (ec) return chat;  // no backup, no change: the next launch tries again
+        Json cleaned_messages = without_old_noise(chat.at("messages"));
+        chat.set("helloed", Json(cleaned_messages.size() > 0));
+        chat.set("messages", std::move(cleaned_messages));
+        chat.set("cleaned", Json(true));
+        write_chat(chat);
+        return chat;
+    }
+
+    // The one-time merge: every older chat's messages join this chat, sorted by time. Each old file is copied first.
+    struct Row {
+        std::string ts;
+        Json message;
+    };
+    std::vector<Row> rows;
+    for (const Json& m : chat.at("messages").items()) rows.push_back({m.get_str("ts"), m});
+    const fs::path backup = root_ / ("backup-chats-" + file_stamp());
+    bool copied = false;
+    std::error_code ec;
+    for (const auto& entry : fs::directory_iterator(root_ / "chats", ec)) {
+        if (entry.path().extension() != L".json" || entry.path().stem() == fs::path(config::kMainChatId)) continue;
+        Json old;
+        if (!load_json(entry.path(), old) || !old.is_object()) continue;
+        const Json* messages = old.find("messages");
+        if (!messages || !messages->is_array() || messages->size() == 0) continue;
+        if (!copied) {
+            fs::create_directories(backup, ec);
+            copied = true;
+        }
+        fs::copy_file(entry.path(), backup / entry.path().filename(), fs::copy_options::overwrite_existing, ec);
+        for (const Json& m : messages->items()) rows.push_back({m.get_str("ts"), m});
+    }
+    std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.ts < b.ts; });
+    Json all = Json::array();
+    for (const Row& r : rows) all.push(r.message);
+    Json merged = without_old_noise(all);
+    chat.set("helloed", Json(merged.size() > 0));  // a chat that has spoken has had its hello
+    chat.set("cleaned", Json(true));
+    chat.set("messages", std::move(merged));
+    chat.set("merged", Json(true));
+    write_chat(chat);
+    return chat;
+}
+
+Json Store::clear_main_chat() {
+    std::lock_guard<std::recursive_mutex> guard(lock_);
+    Json chat = main_chat();
+    const fs::path dir = root_ / "archive";
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    write_file_atomic(dir / ("chat-" + file_stamp() + ".json"), chat.dump());
+    chat.set("messages", Json::array());
+    write_chat(chat);
+    return chat;
 }
 
 }  // namespace aether

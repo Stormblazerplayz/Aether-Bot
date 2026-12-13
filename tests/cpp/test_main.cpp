@@ -11,6 +11,7 @@
 #include "json.h"
 #include "messages.h"
 #include "store.h"
+#include "history.h"
 #include "upstream.h"
 #include "util.h"
 #include "vault.h"
@@ -230,7 +231,7 @@ static void test_bots(const fs::path& dir) {
     Store store(dir);
     Json roster = store.bots();
     CHECK(roster.size() == 2);
-    CHECK(roster.items()[0].get_str("name") == "Lightning" && roster.items()[0].get_str("builtin") == "lightning");
+    CHECK(roster.items()[0].get_str("name") == "Aether" && roster.items()[0].get_str("builtin") == "lightning");
     CHECK(roster.items()[0].get_str("id") == config::kLightningBotId);
     CHECK(roster.items()[0].at("instructions").is_null());
     CHECK(roster.items()[1].get_str("builtin") == "claude");
@@ -420,6 +421,93 @@ static void test_connectors(const fs::path& dir) {
     }
 }
 
+// A new chat's hello: fixed text, saved once, as a hidden line and the bot's reply.
+static void test_hello(const fs::path& dir) {
+    Store store(dir);
+    Json chat = store.create_chat(config::kLightningBotId, config::kDefaultModel);
+    const std::string id = chat.get_str("id");
+    CHECK(store.say_hello(id, config::kHelloHiddenText, config::kHelloText));
+    Json saved = store.get_chat(id);
+    CHECK(saved.at("messages").size() == 2);
+    CHECK(saved.at("messages").items()[0].get_str("role") == "user");
+    CHECK(saved.at("messages").items()[0].get_str("text") == config::kHelloHiddenText);
+    CHECK(saved.at("messages").items()[0].at("hidden").truthy());
+    CHECK(saved.at("messages").items()[1].get_str("role") == "assistant");
+    CHECK(saved.at("messages").items()[1].get_str("text") == config::kHelloText);
+    CHECK(!saved.at("messages").items()[1].at("hidden").truthy());
+    CHECK(saved.get_str("title") == kNewChatTitle);  // the hello does not name the chat
+
+    // A second hello is refused and nothing is added.
+    CHECK(!store.say_hello(id, config::kHelloHiddenText, config::kHelloText));
+    CHECK(store.get_chat(id).at("messages").size() == 2);
+
+    // A chat that does not exist is reported as missing.
+    bool missing = false;
+    try {
+        store.say_hello("0123456789abcdef0123456789abcdef", config::kHelloHiddenText, config::kHelloText);
+    } catch (const NotFound&) {
+        missing = true;
+    }
+    CHECK(missing);
+}
+
+// The one chat: old chats merge into it once, in time order; a backup is kept; clearing archives first.
+static void test_main_chat(const fs::path& dir) {
+    Store store(dir);
+    Json a = store.create_chat(config::kLightningBotId, config::kDefaultModel);
+    Json b = store.create_chat(config::kClaudeBotId, config::kDefaultModel);
+    store.mutate_chat(b.get_str("id"), [](Json& c) {
+        Json m = Json::object();
+        m.set("id", new_id());
+        m.set("role", "assistant");
+        m.set("text", "second");
+        m.set("ts", "2026-12-02T10:00:00.000Z");
+        m.set("attachments", Json::array());
+        c.find("messages")->push(std::move(m));
+    });
+    store.mutate_chat(a.get_str("id"), [](Json& c) {
+        Json m = Json::object();
+        m.set("id", new_id());
+        m.set("role", "user");
+        m.set("text", "first");
+        m.set("ts", "2026-12-01T10:00:00.000Z");
+        m.set("attachments", Json::array());
+        c.find("messages")->push(std::move(m));
+    });
+
+    Json main = store.main_chat();
+    CHECK(main.get_str("id") == config::kMainChatId);
+    CHECK(main.at("messages").size() == 2);
+    CHECK(main.at("messages").size() == 2 && main.at("messages").items()[0].get_str("text") == "first");
+    CHECK(main.at("messages").size() == 2 && main.at("messages").items()[1].get_str("text") == "second");
+    CHECK(main.at("helloed").truthy());  // a chat that has spoken has had its hello
+
+    // The merge happens once: a second look does not add the messages again.
+    CHECK(store.main_chat().at("messages").size() == 2);
+
+    // A backup copy of the old chats is kept beside them.
+    bool backup = false;
+    std::error_code ec;
+    for (const auto& entry : fs::directory_iterator(dir, ec)) {
+        if (entry.path().filename().string().rfind("backup-chats-", 0) == 0) backup = true;
+    }
+    CHECK(backup);
+
+    // The hello is not said again once the chat has messages.
+    CHECK(!store.say_hello(config::kMainChatId, config::kHelloHiddenText, config::kHelloText));
+
+    // Clearing empties the chat, keeps its messages in archive/, and the old chat files are still there.
+    Json cleared = store.clear_main_chat();
+    CHECK(cleared.at("messages").size() == 0);
+    bool archived = false;
+    for (const auto& entry : fs::directory_iterator(dir / "archive", ec)) {
+        if (entry.path().extension() == L".json") archived = true;
+    }
+    CHECK(archived);
+    CHECK(!store.say_hello(config::kMainChatId, config::kHelloHiddenText, config::kHelloText));
+    CHECK(store.get_chat(a.get_str("id")).at("messages").size() == 1);
+}
+
 int main() {
     test_json();
     test_util();
@@ -429,6 +517,18 @@ int main() {
     {
         fs::path dir = fs::temp_directory_path() / ("aether-conn-" + new_id());
         test_connectors(dir);
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+    }
+    {
+        fs::path dir = fs::temp_directory_path() / ("aether-hello-" + new_id());
+        test_hello(dir);
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+    }
+    {
+        fs::path dir = fs::temp_directory_path() / ("aether-main-" + new_id());
+        test_main_chat(dir);
         std::error_code ec;
         fs::remove_all(dir, ec);
     }

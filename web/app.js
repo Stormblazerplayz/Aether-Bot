@@ -132,7 +132,7 @@
   function botById(id) {
     return state.bots.find((b) => b.id === id) ||
       state.bots.find((b) => b.id === LIGHTNING_ID) ||
-      { id: LIGHTNING_ID, name: 'Lightning', color: 'aqua', model: '', builtin: 'lightning' };
+      { id: LIGHTNING_ID, name: 'Aether', color: 'aqua', model: '', builtin: 'lightning' };
   }
 
   function currentBot() {
@@ -170,6 +170,8 @@
     if (!models.length) models.push(['', 'No model on this PC yet']);
     fillSelect($('#model-select'), models);
     fillSelect($('#bot-model'), models);
+    markUnsupported($('#model-select'));
+    markUnsupported($('#bot-model'));
   }
 
   function usesThisPc(model) {
@@ -178,7 +180,15 @@
 
   // The models on this PC, in the order the server lists them.
   function localModels() {
-    return state.models.filter((m) => usesThisPc(m.id));
+    return state.models.filter((m) => usesThisPc(m.id) && m.supported !== false);
+  }
+
+  // A model Tide cannot read yet stays in the list, greyed out with its note, and cannot be chosen.
+  function markUnsupported(select) {
+    for (const option of select.options) {
+      const model = state.models.find((m) => m.id === option.value);
+      option.disabled = !!model && model.supported === false;
+    }
   }
 
   // The model the next message will use: this chat's, else the one picked on the clean page, else
@@ -261,77 +271,22 @@
     });
   }
 
-  // ---- sidebar: bots and their chats
-  function renderBots() {
-    const list = $('#bot-list');
-    const active = currentBot().id;
-    list.textContent = '';
-    for (const bot of state.bots) {
-      const working = state.busy && state.busyBotId === bot.id;
-      const item = el('div', 'bot-item' + (bot.id === active ? ' active' : '') + (working ? ' working' : ''));
-      item.tabIndex = 0;
-      item.setAttribute('role', 'button');
-      item.setAttribute('aria-pressed', bot.id === active ? 'true' : 'false');
-      item.dataset.id = bot.id;
-      item.title = working ? bot.name + ' is answering' : bot.name;
-      const edit = el('button', 'bot-edit');
-      edit.type = 'button';
-      edit.title = 'Edit bot';
-      edit.setAttribute('aria-label', 'Edit bot: ' + bot.name);
-      edit.innerHTML = ICON_EDIT;
-      item.append(avatar(bot), el('span', 'bot-name', bot.name), edit);
-      item.addEventListener('click', () => selectBot(bot.id));
-      item.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter' && event.target === item) selectBot(bot.id);
-      });
-      edit.addEventListener('click', (event) => {
-        event.stopPropagation();
-        openBotEditor(bot);
-      });
-      list.appendChild(item);
+  // Aether keeps one chat. Its saved copy is fetched here and everything else reads from state.chat.
+  async function loadMainChat() {
+    let chat = await api('/api/chat');
+    // A chat with no model yet takes the model picked for new chats, or the one this PC can run.
+    if (!chat.model) {
+      const pick = activeModel();
+      if (pick) chat = await api('/api/chats/' + chat.id + '/update', 'POST', { model: pick });
     }
-  }
-
-  function renderChats() {
-    const list = $('#chat-list');
-    const query = $('#search').value.trim().toLowerCase();
-    const bot = currentBot();
-    const rows = state.chats.filter((c) => chatBotId(c) === bot.id &&
-      (!query || String(c.title || '').toLowerCase().indexOf(query) !== -1));
-    list.textContent = '';
-    if (!rows.length) {
-      list.appendChild(el('div', 'chat-empty', query ? 'No chats match.' : 'No chats with ' + bot.name + ' yet.'));
-      return;
-    }
-    for (const chat of rows) {
-      const item = el('div', 'chat-item' + (chat.id === state.chatId ? ' active' : ''));
-      item.tabIndex = 0;
-      item.setAttribute('role', 'button');
-      item.dataset.id = chat.id;
-      const title = el('span', 'ci-title', chat.title || 'New chat');
-      title.title = chat.title || 'New chat';
-      const del = el('button', 'ci-del');
-      del.type = 'button';
-      del.title = 'Delete chat';
-      del.setAttribute('aria-label', 'Delete chat: ' + (chat.title || 'New chat'));
-      del.innerHTML = ICON_TRASH;
-      item.append(title, del);
-      item.addEventListener('click', () => openChat(chat.id));
-      item.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter' && event.target === item) openChat(chat.id);
-      });
-      del.addEventListener('click', (event) => {
-        event.stopPropagation();
-        deleteChat(chat);
-      });
-      list.appendChild(item);
-    }
-  }
-
-  async function loadChats() {
-    const data = await api('/api/chats');
-    state.chats = data.chats;
-    renderChats();
+    state.chat = chat;
+    state.chatId = chat.id;
+    state.botId = chatBotId(chat);
+    state.chats = [chat];
+    clearPending();
+    setChrome();
+    renderThread(false);
+    return chat;
   }
 
   // Everything around the thread: header, empty state and sidebar highlight.
@@ -351,8 +306,6 @@
     $('#hero-title').textContent = title;
     $('#hero-sub').textContent = 'Chat with ' + bot.name + ' on this PC.';
     renderSuggestions(bot);
-    renderBots();
-    renderChats();
   }
 
   function renderSuggestions(bot) {
@@ -481,7 +434,8 @@
     const thread = $('#thread');
     const wasNear = thread.hidden || nearBottom();
     const top = thread.scrollTop;
-    const messages = state.chat ? state.chat.messages : [];
+    // A hidden message (the hello's request) is kept in the chat for the model, never shown.
+    const messages = state.chat ? state.chat.messages.filter((m) => !m.hidden) : [];
     const empty = messages.length === 0;
     $('#empty').hidden = !empty;
     thread.hidden = empty;
@@ -503,79 +457,33 @@
     return state.busy;
   }
 
-  async function openChat(id) {
-    if (refuseWhileBusy()) return;
+  // Aether has one chat. Its hello is fixed text saved by Aether itself, so it needs no model and cannot come out
+  // differently. A chat that has messages, or has said hello before, is left alone.
+  async function greetNewChat() {
+    if (state.busy || !state.chat || state.chat.messages.length) return;
     try {
-      const chat = await api('/api/chats/' + id);
+      await api('/api/chats/' + state.chat.id + '/hello', 'POST', {});
+    } catch (err) {
+      if (err.status !== 409) toast(err.message);
+    }
+    await refreshChat(state.chat.id);
+  }
+
+  // Clears the one chat. Its messages are moved to an archive file first, so nothing is lost.
+  async function clearChat() {
+    if (refuseWhileBusy()) return;
+    const ok = await confirmBox('Clear this chat? Every message moves to an archive file on this PC. Nothing is deleted.', 'Clear chat');
+    if (!ok) return;
+    try {
+      const chat = await api('/api/chat/clear', 'POST', {});
       state.chat = chat;
-      state.chatId = id;
+      state.chatId = chat.id;
       state.botId = chatBotId(chat);
       clearPending();
       setChrome();
       renderThread(false);
-      closeSidebarOnNarrow();
-      $('#input').focus();
-    } catch (err) {
-      toast(err.message);
-      await loadChats().catch(() => {});
-    }
-  }
-
-  function showEmpty(botId) {
-    state.chat = null;
-    state.chatId = null;
-    state.botId = botId;
-    clearPending();
-    setChrome();
-    renderThread(false);
-  }
-
-  async function selectBot(id) {
-    if (id === currentBot().id) {
-      closeSidebarOnNarrow();
-      return;
-    }
-    if (refuseWhileBusy()) return;
-    const newest = state.chats.find((c) => chatBotId(c) === id);
-    if (newest) {
-      await openChat(newest.id);
-    } else {
-      showEmpty(id);
-      closeSidebarOnNarrow();
-      $('#input').focus();
-    }
-  }
-
-  // "New chat" is a clean page. The chat is saved with its first message, so empty
-  // chats never pile up.
-  function startNewChat() {
-    if (refuseWhileBusy()) return;
-    if (state.chat) showEmpty(currentBot().id);
-    closeSidebarOnNarrow();
-    $('#input').focus();
-  }
-
-  async function createChat() {
-    const bot = currentBot();
-    const body = { botId: bot.id };
-    const model = activeModel();
-    // A model picked here, or a model on this PC, is sent with the new chat; a bot's own Claude model is not.
-    if (state.draftModel || usesThisPc(model)) body.model = model;
-    const chat = await api('/api/chats', 'POST', body);
-    state.chat = chat;
-    state.chatId = chat.id;
-    state.botId = bot.id;
-    await loadChats();
-    setChrome();
-  }
-
-  async function deleteChat(chat) {
-    const ok = await confirmBox('Delete "' + (chat.title || 'New chat') + '"? Its messages and images are removed from this PC.', 'Delete');
-    if (!ok) return;
-    try {
-      await api('/api/chats/' + chat.id + '/delete', 'POST', {});
-      if (state.chatId === chat.id) showEmpty(chatBotId(chat));
-      await loadChats();
+      closeSettings();
+      toast('Chat cleared. The old messages are in the archive folder.');
     } catch (err) {
       toast(err.message);
     }
@@ -592,7 +500,6 @@
     } catch (err) {
       // Keep what is on screen; the next action reloads it.
     }
-    await loadChats().catch(() => {});
   }
 
   // ---- streaming a reply
@@ -662,11 +569,13 @@
       turn.assistantId = event.assistantId;
     } else if (event.t === 'delta') {
       turn.text += event.text;
+      if (window.AetherOrb) window.AetherOrb.pulse();
       scheduleRender(turn);
     } else if (event.t === 'done' || event.t === 'stopped') {
       turn.done = true;
     } else if (event.t === 'error') {
       turn.done = true;
+      if (window.AetherOrb) window.AetherOrb.flash('error');
       showTurnError(turn, event.kind, event.message);
     }
   }
@@ -685,7 +594,6 @@
       pulse.setAttribute('aria-label', busy ? 'Aether is working' : 'Aether is ready');
       pulse.title = busy ? 'Aether is working' : 'Aether is ready';
     }
-    renderBots();
   }
 
   async function runTurn(turn, payload) {
@@ -758,7 +666,7 @@
     }
     const snapshot = state.pending.slice();
     try {
-      if (!state.chat) await createChat();
+      if (!state.chat) await loadMainChat();
     } catch (err) {
       toast(err.message);
       return;
@@ -795,6 +703,7 @@
   }
 
   async function stopReply() {
+    if (window.AetherOrb) window.AetherOrb.stop();
     if (!state.chat) return;
     try {
       await api('/api/chats/' + state.chat.id + '/stop', 'POST', {});
@@ -1076,8 +985,6 @@
         const created = await api('/api/bots', 'POST', body);
         state.bots.push(created);
         closeBotEditor();
-        if (!state.busy) showEmpty(created.id);
-        else renderBots();
         toast(created.name + ' is ready.');
       }
     } catch (err) {
@@ -1094,7 +1001,6 @@
       'Its ' + (count === 1 ? 'chat is' : count + ' chats are') + ' removed from this PC too.';
     const ok = await confirmBox('Delete the bot "' + bot.name + '"? ' + what, 'Delete bot');
     if (!ok) return;
-    const showing = currentBot().id === bot.id;
     try {
       await api('/api/bots/' + bot.id + '/delete', 'POST', {});
     } catch (err) {
@@ -1103,13 +1009,6 @@
     }
     state.bots = state.bots.filter((b) => b.id !== bot.id);
     closeBotEditor();
-    if (showing) showEmpty(LIGHTNING_ID);
-    await loadChats().catch(() => {});
-    if (showing) {
-      const newest = state.chats.find((c) => chatBotId(c) === LIGHTNING_ID);
-      if (newest) await openChat(newest.id);
-    }
-    renderBots();
     toast('Deleted ' + bot.name + '.');
   }
 
@@ -1145,7 +1044,6 @@
           state.chat.title = updated.title;
           title.textContent = updated.title;
         }
-        await loadChats();
       } catch (err) {
         if (state.chat && state.chat.id === chatId) title.textContent = before;
         toast(err.message);
@@ -1233,12 +1131,19 @@
   }
 
   function bindEvents() {
-    $('#new-chat').addEventListener('click', startNewChat);
-    $('#new-bot').addEventListener('click', () => openBotEditor(null));
+    $('#clear-chat').addEventListener('click', clearChat);
     $('#head-bot').addEventListener('click', () => openBotEditor(currentBot()));
-    $('#search').addEventListener('input', renderChats);
     $('#btn-sidebar').addEventListener('click', toggleSidebar);
     $('#btn-settings').addEventListener('click', () => openSettings());
+    $('#welcome-next').addEventListener('click', () => welcomeStep(1));
+    $('#welcome-back').addEventListener('click', () => welcomeStep(-1));
+    $('#welcome-skip').addEventListener('click', () => closeWelcome(false));
+    $('#welcome-model').addEventListener('change', (event) => chooseWelcomeModel(event.target.value));
+
+    $('#welcome-reopen').addEventListener('click', () => {
+      closeSettings();
+      openWelcome();
+    });
     $('#connector-form').addEventListener('submit', async (event) => {
       event.preventDefault();
       setNote('#conn-msg', '');
@@ -1340,7 +1245,9 @@
     // Escape closes the thing on top.
     document.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
-      if (!$('#confirm').hidden) {
+      if (!$('#welcome').hidden) {
+        return; // the welcome is a full-screen step: only Next, Back or Skip move it
+      } else if (!$('#confirm').hidden) {
         $('#confirm-cancel').click();
       } else if (!$('#bot-editor').hidden) {
         closeBotEditor();
@@ -1358,8 +1265,217 @@
     });
   }
 
+  // ---- the first-run welcome: a few short pages, reopened from Settings
+  const WELCOME_KEY = 'aether.welcome.hidden';
+  const WELCOME_PAGES = [
+    { title: 'What Aether is',
+      text: 'Aether is a chat app for this PC. Your chats, bots and key are saved on this computer. '
+        + 'Each new chat opens with a hello from the bot, so you can start talking right away.' },
+    { title: 'Pick a model',
+      text: 'Choose a model here. Models on this PC need no key. To use Claude, '
+        + 'paste your Anthropic key in Settings, where it is encrypted for your Windows account.',
+      control: 'model' },
+    { title: 'Web search',
+      text: 'A model on this PC can search the web when a question needs fresh facts. '
+        + 'Only the search words leave this PC.' },
+    { title: 'Connectors',
+      text: 'Connectors are apps and servers of your own that Aether can use. '
+        + 'You add them later in Settings, under Connectors. The welcome stays until you press Done or Skip.' },
+    { title: 'The blue dot',
+      text: 'The blue dot at the top of the window shows what Aether is doing. It waves while a reply is being '
+        + 'written and rests when Aether is ready.' },
+  ];
+  let welcomePage = 0;
+  let welcomeGreetAfter = false;
+
+  function welcomeHidden() {
+    try {
+      return localStorage.getItem(WELCOME_KEY) === '1';
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function setWelcomeHidden(on) {
+    try {
+      localStorage.setItem(WELCOME_KEY, on ? '1' : '0');
+    } catch (err) {
+      // Storage is off: the welcome simply shows again next time.
+    }
+  }
+
+  function renderWelcome() {
+    const page = WELCOME_PAGES[welcomePage];
+    const last = welcomePage === WELCOME_PAGES.length - 1;
+    $('#welcome-count').textContent = 'Step ' + (welcomePage + 1) + ' of ' + WELCOME_PAGES.length;
+    $('#welcome-page-title').textContent = page.title;
+    $('#welcome-page-text').textContent = page.text;
+    $('#welcome-back').disabled = welcomePage === 0;
+    $('#welcome-next').textContent = last ? 'Done' : 'Next';
+    $('#welcome-never-wrap').hidden = !last;  // the "don't show again" choice is only offered on the last page
+    const control = page.control || '';
+    $('#welcome-control').hidden = !control;
+    $('#welcome-model-wrap').hidden = control !== 'model';
+    if (control === 'model') fillWelcomeModels();
+    const dots = WELCOME_PAGES.map((_, i) => el('span', 'welcome-dot' + (i === welcomePage ? ' on' : '')));
+    $('#welcome-dots').replaceChildren(...dots);
+  }
+
+  // The model picker inside the welcome: the same list as the composer's, local models first. Choosing one saves it
+  // the same way the composer does, so the first chat uses it.
+  function fillWelcomeModels() {
+    const select = $('#welcome-model');
+    const pairs = state.models.map((m) => [m.id, m.label + (m.note ? ' · ' + m.note : '')]);
+    if (!pairs.length) pairs.push(['', 'No model on this PC yet']);
+    fillSelect(select, pairs);
+    markUnsupported(select);
+    const current = state.draftModel || (localModels()[0] || {}).id || '';
+    select.value = current;
+  }
+
+  async function chooseWelcomeModel(value) {
+    if (!value) return;
+    await setModel(value);
+    // The welcome's pick is also the model for the next chat, so it is saved even though the one chat already exists.
+    state.draftModel = value;
+    saveDraftModel(value);
+    if (!state.chat) $('#model-select').value = value;
+    updateKeyStatus();
+  }
+
+  function openWelcome() {
+    welcomePage = 0;
+    $('#welcome-never').checked = welcomeHidden();
+    renderWelcome();
+    $('#welcome').hidden = false;
+    $('#welcome-next').focus();
+  }
+
+  // Only Done (the last page) saves the "Don't show again" choice; Skip just closes it for now, so it comes back next
+  // launch. A first chat that waited for the welcome greets once it closes.
+  function closeWelcome(save) {
+    if ($('#welcome').hidden) return;
+    $('#welcome').hidden = true;
+    if (save) setWelcomeHidden($('#welcome-never').checked);
+    if (welcomeGreetAfter) {
+      welcomeGreetAfter = false;
+      greetNewChat();
+    }
+  }
+
+  function welcomeStep(delta) {
+    if (delta > 0 && welcomePage === WELCOME_PAGES.length - 1) {
+      closeWelcome(true);
+      return;
+    }
+    welcomePage = Math.min(WELCOME_PAGES.length - 1, Math.max(0, welcomePage + delta));
+    renderWelcome();
+  }
+
+  // ---- vibe to music: after Aether sits idle, the dot swells with the sound this PC is playing.
+  const VIBE_KEY = 'aether.vibe';
+  const VIBE_IDLE_KEY = 'aether.vibe.idle';
+  const VIBE_IDLE_CHOICES = [10, 30, 60, 120];
+  const vibe = { on: false, idleSince: Date.now(), timer: null, poll: null };
+
+  function vibeEnabled() {
+    try {
+      return localStorage.getItem(VIBE_KEY) !== '0';
+    } catch (err) {
+      return true;
+    }
+  }
+
+  function vibeIdleSeconds() {
+    let value = 30;
+    try {
+      value = Number(localStorage.getItem(VIBE_IDLE_KEY)) || 30;
+    } catch (err) {
+      value = 30;
+    }
+    return VIBE_IDLE_CHOICES.includes(value) ? value : 30;
+  }
+
+  function setVibeLevel(level) {
+    if (window.AetherOrb) window.AetherOrb.setLevel(level);
+    document.documentElement.style.setProperty('--vibe', String(Math.min(1, Math.max(0, level))));
+  }
+
+  function stopVibe() {
+    vibe.on = false;
+    clearTimeout(vibe.poll);
+    vibe.poll = null;
+    document.body.classList.remove('vibing');
+    setVibeLevel(0);
+  }
+
+  // Asks for the PC's loudness about 25 times a second, only while vibing. A failed read counts as silence.
+  async function vibeTick() {
+    vibe.poll = null;
+    if (!vibe.on) return;
+    let level = 0;
+    try {
+      const data = await api('/api/audio-level');
+      level = data && data.active ? Number(data.level) || 0 : 0;
+    } catch (err) {
+      level = 0;
+    }
+    if (!vibe.on) return;
+    setVibeLevel(level);
+    vibe.poll = setTimeout(vibeTick, 40);
+  }
+
+  function startVibe() {
+    vibe.on = true;
+    document.body.classList.add('vibing');
+    vibeTick();
+  }
+
+  function noteActivity() {
+    vibe.idleSince = Date.now();
+    if (vibe.on) stopVibe();
+  }
+
+  // Once a second: vibe when the idle time has passed and nothing else is going on. Never while Aether is answering,
+  // while a window is open, or while the window is hidden.
+  function vibeCheck() {
+    const idle = (Date.now() - vibe.idleSince) / 1000;
+    const modalOpen = !!document.querySelector('.modal:not([hidden])');
+    const want = vibeEnabled() && !document.hidden && !state.busy && !modalOpen && idle >= vibeIdleSeconds();
+    if (want && !vibe.on) startVibe();
+    else if (!want && vibe.on) stopVibe();
+  }
+
+  function bindVibe() {
+    ['pointermove', 'pointerdown', 'keydown', 'wheel', 'touchstart'].forEach((name) =>
+      window.addEventListener(name, noteActivity, { capture: true, passive: true }));
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) stopVibe();
+    });
+    $('#vibe-on').checked = vibeEnabled();
+    $('#vibe-idle').value = String(vibeIdleSeconds());
+    $('#vibe-on').addEventListener('change', (event) => {
+      try {
+        localStorage.setItem(VIBE_KEY, event.target.checked ? '1' : '0');
+      } catch (err) {
+        // Storage can be off; the choice then lasts for this launch only.
+      }
+      if (!event.target.checked) stopVibe();
+    });
+    $('#vibe-idle').addEventListener('change', (event) => {
+      try {
+        localStorage.setItem(VIBE_IDLE_KEY, event.target.value);
+      } catch (err) {
+        // Storage can be off; the choice then lasts for this launch only.
+      }
+      noteActivity();
+    });
+    setInterval(vibeCheck, 1000);
+  }
+
   async function init() {
     bindEvents();
+    bindVibe();
     try {
       const info = await api('/api/state');
       state.hasKey = info.hasKey;
@@ -1372,12 +1488,15 @@
       fillModels();
       renderSwatches();
       updateKeyStatus();
-      await loadChats();
-      if (state.chats.length) {
-        await openChat(state.chats[0].id);
-      } else {
-        showEmpty(LIGHTNING_ID);
-      }
+      // The message box never keeps text from an earlier launch: the browser can restore a stale line on reload.
+      $('#input').value = '';
+      autosize();
+      await loadMainChat();
+      const firstRun = !welcomeHidden();
+      if (firstRun) openWelcome();
+      // The welcome comes first; the hello follows when it closes.
+      if (firstRun) welcomeGreetAfter = true;
+      else await greetNewChat();
     } catch (err) {
       updateKeyStatus();
       $('#key-status .txt').textContent = err.message;

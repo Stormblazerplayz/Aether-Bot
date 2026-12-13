@@ -8,6 +8,9 @@
 #include "messages.h"
 #include "ollama.h"
 #include "search.h"
+#include "gguf_types.h"
+#include "history.h"
+#include "loopback.h"
 #include "util.h"
 
 namespace aether {
@@ -56,7 +59,7 @@ bool parse_item_route(const std::string& path, std::string_view prefix, std::ini
 }
 
 bool parse_chat_route(const std::string& path, std::string& id, std::string& action) {
-    return parse_item_route(path, "/api/chats/", {"update", "delete", "stop", "messages"}, id, action);
+    return parse_item_route(path, "/api/chats/", {"update", "delete", "stop", "messages", "hello"}, id, action);
 }
 
 std::string with_unix_newlines(std::string_view text) {
@@ -142,6 +145,13 @@ std::optional<UpstreamError> App::route_local(const Json& body, const std::funct
         if (m.id == id) found = m;
     }
     if (!found) return UpstreamError{"local", "That model is not on this PC any more. Pick another in the model list."};
+    if (!found->readable) {
+        // Tide cannot run this file's number format yet, so the reply says what to do instead of a raw engine message.
+        if (found->unreadable_type == kHeaderDamaged) {
+            return UpstreamError{"local", "This model file is damaged. Pick another model in the list."};
+        }
+        return UpstreamError{"local", "This model uses a number format Aether cannot read yet. Pick another model in the list."};
+    }
     if (!found->ollama_name.empty()) return ollama_stream(found->ollama_name, body, on_text, cancelled, usage);
 
     std::shared_ptr<LocalEngine> engine;
@@ -273,6 +283,7 @@ Json App::state() {
         model.set("id", m.id);
         model.set("label", m.label);
         model.set("note", m.note);
+        model.set("supported", m.readable);
         models.push(std::move(model));
     }
     if (has_key) {
@@ -310,6 +321,16 @@ void App::api_get(const HttpRequest& req, HttpResponse& res) {
     const std::string& path = req.path;
     if (path == "/api/state") return send_json(res, 200, state());
     if (path == "/api/connectors") return send_json(res, 200, connectors_.list());
+    if (path == "/api/chat") return send_json(res, 200, store_.main_chat());
+    if (path == "/api/audio-level") {
+        // How loud this PC is playing right now, 0 to 1. Only a number: nothing is recorded.
+        SystemLevel& sound = SystemLevel::instance();
+        const float level = sound.level();
+        Json body = Json::object();
+        body.set("level", Json(static_cast<double>(level)));
+        body.set("active", Json(sound.active()));
+        return send_json(res, 200, body);
+    }
     if (path == "/api/chats") {
         Json body = Json::object();
         body.set("chats", store_.list_chats());
@@ -340,6 +361,7 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
     if (path == "/api/connectors") return add_connector(res, body);
     if (path == "/api/connectors/remove") return remove_connector(res, body);
     if (path == "/api/chats") return create_chat(res, body);
+    if (path == "/api/chat/clear") return clear_chat(res);
     if (path == "/api/uploads") return upload(res, body);
     std::string id, action;
     if (parse_chat_route(path, id, action) && !action.empty()) return chat_action(res, id, action, body);
@@ -347,6 +369,14 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
         return bot_action(res, id, action, body);
     }
     not_found(res);
+}
+
+void App::clear_chat(HttpResponse& res) {
+    try {
+        send_json(res, 200, store_.clear_main_chat());
+    } catch (const std::exception&) {
+        send_error(res, 500, "The chat could not be cleared. Nothing was deleted.", "storage");
+    }
 }
 
 void App::add_connector(HttpResponse& res, const Json& body) {
@@ -491,6 +521,16 @@ void App::chat_action(HttpResponse& res, const std::string& chat_id, const std::
         run_turn(store_, active_, upstream_, turn,
                  [&](const Json& event) { return res.write(event.dump() + "\n"); });
         return;
+    }
+    if (action == "hello") {
+        bool added = false;
+        try {
+            added = store_.say_hello(chat_id, config::kHelloHiddenText, config::kHelloText);
+        } catch (const NotFound&) {
+            return send_error(res, 404, "That chat is gone.", "not_found");
+        }
+        if (!added) return send_error(res, 409, "This chat already has messages.", "has_messages");
+        return send_json(res, 200, store_.get_chat(chat_id));
     }
     if (action == "update") {
         Json patch = Json::object();

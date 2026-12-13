@@ -328,7 +328,7 @@ class ChatTests(ServerCase):
         self.assertEqual([m["id"] for m in state["models"]],
                          ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"])
         self.assertEqual([(b["id"], b["name"], b["builtin"]) for b in state["bots"][:2]],
-                         [(LIGHTNING_ID, "Lightning", "lightning"), (CLAUDE_ID, "Claude", "claude")])
+                         [(LIGHTNING_ID, "Aether", "lightning"), (CLAUDE_ID, "Claude", "claude")])
         self.assertIsNone(state["bots"][0]["instructions"])
         self.assertEqual(state["bots"][0]["defaultInstructions"], lightning_text())
         self.assertEqual(state["bots"][1]["defaultInstructions"], "")
@@ -444,7 +444,7 @@ class BotTests(ServerCase):
         again = Server(data=self.app.data)
         try:
             names = [b["name"] for b in again.get("/api/state")[1]["bots"]]
-            self.assertEqual(names[:2], ["Lightning", "Claude"])
+            self.assertEqual(names[:2], ["Aether", "Claude"])
             self.assertIn("Lasting", names)
         finally:
             again.close()
