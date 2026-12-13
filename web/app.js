@@ -178,6 +178,20 @@
     return typeof model === 'string' && model.indexOf('local:') === 0;
   }
 
+  // A Claude model run by Claude Code on this PC, with the user's own plan: no API key needed.
+  function usesClaudePlan(model) {
+    return typeof model === 'string' && model.indexOf('claude-plan:') === 0;
+  }
+
+  // Models that work without the saved API key: on this PC, or through the user's Claude plan.
+  function needsNoKey(model) {
+    return usesThisPc(model) || usesClaudePlan(model);
+  }
+
+  function keylessModels() {
+    return state.models.filter((m) => needsNoKey(m.id));
+  }
+
   // The models on this PC, in the order the server lists them.
   function localModels() {
     return state.models.filter((m) => usesThisPc(m.id) && m.supported !== false);
@@ -198,7 +212,7 @@
     if (state.draftModel) return state.draftModel;
     const bot = currentBot();
     const own = bot && bot.model ? bot.model : '';
-    if (!state.hasKey && !usesThisPc(own) && localModels().length) return localModels()[0].id;
+    if (!state.hasKey && !needsNoKey(own) && keylessModels().length) return keylessModels()[0].id;
     return own;
   }
 
@@ -206,18 +220,20 @@
   const NO_MODEL_HELP = 'No model on this PC yet. Drop a .gguf file into %LOCALAPPDATA%\\Aether\\models, ' +
     'or install Ollama and pull a model, then reopen this page.';
 
-  // Claude needs the saved key; a model on this PC does not.
+  // Claude API models need the saved key; a model on this PC or through the Claude plan does not.
   function canChat() {
-    return state.hasKey || usesThisPc(activeModel());
+    return state.hasKey || needsNoKey(activeModel());
   }
 
   function updateKeyStatus() {
     const box = $('#key-status');
     const model = activeModel();
     const local = usesThisPc(model);
-    box.classList.toggle('ok', local || state.hasKey);
+    const plan = usesClaudePlan(model);
+    box.classList.toggle('ok', local || plan || state.hasKey);
     let text = 'No API key yet';
     if (local) text = 'On this PC: ' + modelLabel(model);
+    else if (plan) text = 'Your Claude plan: ' + modelLabel(model);
     else if (!state.hasKey && !localModels().length) text = 'No model on this PC yet';
     else if (state.keyError) text = 'Key needs saving again';
     else if (state.hasKey) text = 'Key saved on this PC';
@@ -660,7 +676,7 @@
     const attachments = state.pending.filter((p) => p.id);
     if (!text && !attachments.length) return;
     if (!canChat()) {
-      if (!localModels().length) toast(NO_MODEL_HELP);
+      if (!keylessModels().length) toast(NO_MODEL_HELP);
       else openSettings('Add your API key to start chatting.');
       return;
     }
@@ -693,7 +709,7 @@
     const messages = state.chat.messages;
     if (!messages.length || messages[messages.length - 1].role !== 'assistant') return;
     if (!canChat()) {
-      if (!localModels().length) toast(NO_MODEL_HELP);
+      if (!keylessModels().length) toast(NO_MODEL_HELP);
       else openSettings('Add your API key to start chatting.');
       return;
     }
@@ -1108,7 +1124,7 @@
     }
     const kept = state.models.some((m) => m.id === saved);
     // Nothing saved yet: the first model on this PC is the default, never a Claude model.
-    state.draftModel = kept ? saved : (localModels()[0] || { id: '' }).id;
+    state.draftModel = kept ? saved : (localModels()[0] || keylessModels()[0] || { id: '' }).id;
   }
 
   async function setModel(value) {

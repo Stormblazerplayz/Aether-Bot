@@ -61,8 +61,9 @@ public:
     void use_local(std::shared_ptr<LocalEngine> engine) { local_ = std::move(engine); }
     bool is_local() const { return local_ != nullptr; }
 
-    // Chooses the backend for a model on this PC (an id from config::is_local_model_id). The app
-    // sets it; a request for any other model still goes to Claude.
+    // Chooses the backend for a model on this PC (an id from config::is_local_model_id) or a Claude
+    // plan model (config::is_plan_model_id). The app sets it; a request for any other model still goes
+    // to Claude.
     using LocalRoute = std::function<std::optional<UpstreamError>(
         const Json& body, const std::function<bool(const std::string&)>& on_text,
         const std::function<bool()>& cancelled, Usage& usage)>;

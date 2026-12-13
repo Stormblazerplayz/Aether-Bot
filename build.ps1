@@ -15,6 +15,8 @@ if ($LASTEXITCODE) { throw 'build failed' }
 if ($Test) {
     & (Join-Path $build 'Release\aether_tests.exe') | Out-Host
     if ($LASTEXITCODE) { throw 'C++ unit tests failed' }
+    & (Join-Path $build 'Release\aether_plan_tests.exe') | Out-Host
+    if ($LASTEXITCODE) { throw 'Claude plan tests failed' }
     node --test (Join-Path $root 'tests\test_markdown.js') | Out-Host
     if ($LASTEXITCODE) { throw 'Node tests failed' }
     $env:AETHER_EXE = Join-Path $build 'Release\Aether.exe'
