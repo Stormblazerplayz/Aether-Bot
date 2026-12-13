@@ -15,6 +15,10 @@ namespace aether {
 // The names of the models Ollama has. Nothing (and error set) if Ollama is not running.
 std::optional<std::vector<std::string>> ollama_list(std::string& error);
 
+// Asks a hearing model (LFM3 Omni) to write down a WAV clip. Returns the words ("" when nobody spoke), or
+// nothing with error set. Waits up to two minutes: the first use also loads the model.
+std::optional<std::string> ollama_transcribe(const std::string& model, const std::string& wav, std::string& error);
+
 // Streams a reply from Ollama for a Messages API body. on_text gets each piece and returns false
 // to stop; cancelled() is checked between reads. Same contract as Upstream::stream.
 // With tools, the model may ask for them; each call runs through tools->run and the model reads the

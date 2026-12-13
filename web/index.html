@@ -57,6 +57,7 @@
         </span>
       </div>
       <div class="top-controls">
+        <button id="listen-pill" class="listen-pill" type="button" title="Aether is listening. Click to stop." hidden><span class="rec-dot" aria-hidden="true"></span>Listening</button>
         <label class="pick-wrap"><span class="sr">Model</span><select id="model-select" class="pick"></select></label>
       </div>
     </header>
@@ -99,6 +100,9 @@
           </button>
           <button id="btn-work" class="icon-btn" type="button" aria-label="Keep working on a goal" title="Keep working on a goal">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v4.5h-4.5"/><path d="M12 8v4l2.5 2"/></svg>
+          </button>
+          <button id="btn-hear" class="icon-btn hear-btn" type="button" aria-label="Hear: speak to Aether" title="Hear: speak to Aether">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg>
           </button>
           <input id="file-input" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
           <textarea id="input" rows="1" placeholder="Message" aria-label="Message" autocomplete="off"></textarea>
@@ -182,6 +186,19 @@
         </select>
       </div>
       <p id="mem-msg" class="note" role="status"></p>
+    </section>
+    <section class="modal-sec" id="hearing-sec">
+      <h3>Hearing</h3>
+      <p class="muted">Press the microphone next to the message box and talk: Aether writes down what you say and sends it. It hears with LFM3 Omni through Ollama on this PC. The sound stays in memory and is never saved or sent anywhere else.</p>
+      <div class="field-row">
+        <label class="field-label inline" for="hear-source">Listen to</label>
+        <select id="hear-source" class="pick" aria-label="What Aether listens to">
+          <option value="mic">The microphone</option>
+          <option value="system">This PC's sound (a video, a call)</option>
+        </select>
+      </div>
+      <label class="welcome-check"><input id="hear-always" type="checkbox"> Always listening: send whatever is said, without pressing anything</label>
+      <p id="hear-msg" class="note" role="status"></p>
     </section>
     <section class="modal-sec">
       <h3>Vibe to music</h3>

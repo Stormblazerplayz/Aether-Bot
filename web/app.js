@@ -870,6 +870,8 @@
     loadConnectors();
     loadTools();
     loadMemoryBudget();
+    $('#hear-source').value = hearSource();
+    $('#hear-always').checked = hear.always;
     $('#key-input').value = '';
     if (message) {
       setNote('#key-msg', message, 'err');
@@ -1190,6 +1192,7 @@
     });
     $('#mem-budget').addEventListener('change', (event) => saveMemoryBudget(event.target.value));
     bindWork();
+    bindHearing();
     $('#head-bot').addEventListener('click', () => openBotEditor(currentBot()));
     $('#btn-sidebar').addEventListener('click', toggleSidebar);
     $('#btn-settings').addEventListener('click', () => openSettings());
@@ -1790,9 +1793,7 @@
     bar.hidden = !show;
     document.body.classList.toggle('working', workActive());
     $('#btn-work').classList.toggle('on', workActive());
-    $('#hint-text').textContent = workActive()
-      ? 'Aether is working. What you send now is read at its next step.'
-      : 'Enter sends, Shift+Enter starts a new line';
+    renderHearHint();
     if (!show) return;
     const active = data.active;
     bar.className = 'work-bar glass ' + data.status + (active ? '' : ' ended');
@@ -1886,6 +1887,193 @@
         startWork();
       }
     });
+  }
+
+  // ---- hearing: the mic button records a clip, LFM3 Omni (in Ollama) writes it down, the words are sent
+  const HEAR_SOURCE_KEY = 'aether.hear.source';
+  const HEAR_ALWAYS_KEY = 'aether.hear.always';
+  const hear = { state: 'idle', id: 0, poll: 0, always: false, seconds: 0, waitTimer: 0, failures: 0 };
+
+  function hearSource() {
+    try {
+      return localStorage.getItem(HEAR_SOURCE_KEY) === 'system' ? 'system' : 'mic';
+    } catch (err) {
+      return 'mic';
+    }
+  }
+
+  function renderHearHint() {
+    const button = $('#btn-hear');
+    const rec = hear.state === 'recording';
+    const writing = hear.state === 'transcribing';
+    button.classList.toggle('rec', rec);
+    button.classList.toggle('busy', writing);
+    button.title = rec ? 'Stop and send what Aether heard' : writing ? 'Writing down what was said...' : 'Hear: speak to Aether';
+    button.setAttribute('aria-label', button.title);
+    $('#listen-pill').hidden = !hear.always;
+    const hint = $('#hint-text');
+    if (rec || writing) {
+      const what = hearSource() === 'system' ? "this PC's sound" : 'you';
+      hint.textContent = rec
+        ? 'Listening to ' + what + '... ' + clockText(hear.seconds * 1000)
+          + (hear.always ? '' : ' · press the microphone again to send')
+        : 'Writing down what was said...';
+      hint.classList.add('hear-live');
+    } else {
+      hint.textContent = workActive()
+        ? 'Aether is working. What you send now is read at its next step.'
+        : 'Enter sends, Shift+Enter starts a new line';
+      hint.classList.remove('hear-live');
+    }
+  }
+
+  function setHearState(data) {
+    hear.state = data.state;
+    hear.seconds = data.seconds || 0;
+    renderHearHint();
+    if (hear.state === 'recording' && window.AetherOrb && data.level) window.AetherOrb.setLevel(Math.min(1, data.level * 6));
+  }
+
+  async function startHearing(auto) {
+    if (hear.state === 'recording' || hear.state === 'transcribing') return false;
+    try {
+      const data = await api('/api/hear/start', 'POST', { source: hearSource(), auto: !!auto });
+      hear.id = data.id;
+      setHearState(data);
+      pollHearing();
+      return true;
+    } catch (err) {
+      hear.state = 'idle';
+      renderHearHint();
+      if (hear.always) setAlwaysListening(false);
+      setNote('#hear-msg', err.message, 'err');
+      toast(err.message);
+      return false;
+    }
+  }
+
+  async function stopHearing(keep) {
+    try {
+      setHearState(await api(keep ? '/api/hear/stop' : '/api/hear/cancel', 'POST', {}));
+      if (keep) pollHearing();
+    } catch (err) {
+      toast(err.message);
+    }
+  }
+
+  function pollHearing() {
+    clearTimeout(hear.poll);
+    hear.poll = setTimeout(async () => {
+      let data;
+      try {
+        data = await api('/api/hear');
+      } catch (err) {
+        hear.poll = setTimeout(pollHearing, 1000);
+        return;
+      }
+      setHearState(data);
+      if (data.state === 'recording' || data.state === 'transcribing') {
+        pollHearing();
+      } else if (data.id === hear.id && (data.state === 'done' || data.state === 'error')) {
+        hear.id = -1;  // this clip is handled
+        await heard(data);
+      }
+    }, hear.state === 'recording' ? 150 : 300);
+  }
+
+  // What came of one clip: the words go out as the user's message (or to the work run).
+  async function heard(data) {
+    if (window.AetherOrb) window.AetherOrb.setLevel(0);
+    if (data.state === 'error') {
+      hear.failures += 1;
+      setNote('#hear-msg', data.error, 'err');
+      toast(data.error);
+      if (hear.always && hear.failures >= 3) setAlwaysListening(false);
+      else nextListen();
+      return;
+    }
+    hear.failures = 0;
+    const words = (data.text || '').trim();
+    if (!words) {
+      if (!hear.always) toast('Aether heard no words.');
+      nextListen();
+      return;
+    }
+    const input = $('#input');
+    const typed = input.value.trim();
+    input.value = typed ? typed + ' ' + words : words;
+    autosize();
+    if (state.busy) {
+      toast('Heard you. Your words are in the message box; they go out when the reply is done.');
+      nextListen();
+      return;
+    }
+    await send();
+    nextListen();
+  }
+
+  // Always listening: the next clip starts once Aether is not answering, so it never talks over itself.
+  function nextListen() {
+    clearTimeout(hear.waitTimer);
+    if (!hear.always) return;
+    if (state.busy || hear.state === 'recording' || hear.state === 'transcribing') {
+      hear.waitTimer = setTimeout(nextListen, 700);
+      return;
+    }
+    hear.waitTimer = setTimeout(() => {
+      if (hear.always && !state.busy) startHearing(true);
+      else nextListen();
+    }, 400);
+  }
+
+  function setAlwaysListening(on) {
+    hear.always = on;
+    $('#hear-always').checked = on;
+    try {
+      localStorage.setItem(HEAR_ALWAYS_KEY, on ? '1' : '0');
+    } catch (err) {
+      // Storage is off: it stays on for this session only.
+    }
+    renderHearHint();
+    if (on) {
+      setNote('#hear-msg', 'Always listening is on. The red Listening sign at the top turns it off.', 'ok');
+      nextListen();
+    } else {
+      clearTimeout(hear.waitTimer);
+      if (hear.state === 'recording') stopHearing(false);
+      setNote('#hear-msg', '');
+    }
+  }
+
+  function bindHearing() {
+    $('#btn-hear').addEventListener('click', () => {
+      if (hear.state === 'recording') stopHearing(true);
+      else if (hear.state !== 'transcribing') startHearing(false);
+    });
+    $('#listen-pill').addEventListener('click', () => {
+      setAlwaysListening(false);
+      toast('Always listening is off.');
+    });
+    $('#hear-always').addEventListener('change', (event) => setAlwaysListening(event.target.checked));
+    $('#hear-source').addEventListener('change', (event) => {
+      try {
+        localStorage.setItem(HEAR_SOURCE_KEY, event.target.value);
+      } catch (err) {
+        // Storage is off: the choice lasts for this session.
+      }
+      setNote('#hear-msg', event.target.value === 'system'
+        ? "Aether now listens to this PC's sound." : 'Aether now listens to the microphone.', 'ok');
+    });
+    // Always listening is remembered: left on, it starts again (with its sign showing) when Aether opens.
+    let saved = false;
+    try {
+      saved = localStorage.getItem(HEAR_ALWAYS_KEY) === '1';
+    } catch (err) {
+      saved = false;
+    }
+    hear.always = saved;
+    renderHearHint();
+    if (saved) setTimeout(nextListen, 1500);
   }
 
   // ---- vibe to music: after Aether sits idle, the dot swells with the sound this PC is playing.

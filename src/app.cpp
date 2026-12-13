@@ -283,6 +283,132 @@ App::~App() {
     work_wake_.notify_all();
     active_.cancel_all();
     if (work_thread_.joinable()) work_thread_.join();
+    ears_.stop();
+    std::vector<std::thread> threads;
+    {
+        std::lock_guard<std::mutex> guard(hear_lock_);
+        hear_state_ = "idle";  // a write-down still running drops its words
+        threads.swap(hear_retired_);
+        if (hear_thread_.joinable()) threads.push_back(std::move(hear_thread_));
+    }
+    for (std::thread& t : threads) t.join();
+}
+
+std::string App::ears_model(std::string& error) {
+    auto names = ollama_list(error);
+    if (!names) {
+        error = "Aether hears with LFM3 Omni in Ollama, and Ollama is not running. Start Ollama, then try again.";
+        return {};
+    }
+    std::string model = hearing::pick_ears_model(*names);
+    if (model.empty()) error = "Aether hears with LFM3 Omni, and Ollama does not have it yet. Run: ollama pull lfm3-omni";
+    return model;
+}
+
+Json App::hear_json() {
+    std::lock_guard<std::mutex> guard(hear_lock_);
+    hearing::ClipStatus st = ears_.status();
+    // A recording that ended by itself (the speaker stopped, or the minute ran out) is written down now.
+    if (hear_state_ == "recording" && !st.recording) hear_finish_locked(true);
+    Json j = Json::object();
+    j.set("state", hear_state_);
+    j.set("id", hear_id_);
+    j.set("source", hear_source_);
+    j.set("seconds", hear_state_ == "recording" ? st.seconds : hear_seconds_);
+    j.set("level", hear_state_ == "recording" ? static_cast<double>(st.level) : 0.0);
+    j.set("heardSpeech", st.heard_speech);
+    j.set("text", hear_text_);
+    j.set("error", hear_error_);
+    j.set("model", hear_model_);
+    j.set("maxSeconds", static_cast<long long>(hearing::kMaxSeconds));
+    return j;
+}
+
+void App::hear_start(HttpResponse& res, const Json& body) {
+    const std::string source = body.get_str("source").empty() ? "mic" : body.get_str("source");
+    if (source != "mic" && source != "system") return send_error(res, 400, "Choose the microphone or this PC's sound.", "bad_request");
+    const bool auto_stop = body.at("auto").boolean(false);
+    {
+        std::lock_guard<std::mutex> guard(hear_lock_);
+        if (hear_state_ == "recording" || hear_state_ == "transcribing") {
+            return send_error(res, 409, "Aether is already listening.", "busy");
+        }
+    }
+    std::string error;
+    std::string model = ears_model(error);  // asked outside the lock: Ollama may take a moment
+    if (model.empty()) return send_error(res, 412, error, "no_ears");
+    {
+        std::lock_guard<std::mutex> guard(hear_lock_);
+        if (hear_state_ == "recording" || hear_state_ == "transcribing") {
+            return send_error(res, 409, "Aether is already listening.", "busy");
+        }
+        if (!ears_.start(source, auto_stop, error)) return send_error(res, 503, error, "no_sound");
+        hear_state_ = "recording";
+        hear_source_ = source;
+        hear_model_ = model;
+        hear_text_.clear();
+        hear_error_.clear();
+        hear_seconds_ = 0.0;
+        ++hear_id_;
+    }
+    send_json(res, 200, hear_json());
+}
+
+void App::hear_finish_locked(bool keep) {
+    std::vector<int16_t> clip = ears_.stop();
+    hear_seconds_ = static_cast<double>(clip.size()) / hearing::kRate;
+    if (!keep) {
+        hear_state_ = "idle";
+        return;
+    }
+    // Too short or too quiet to hold words: no need to ask the model.
+    if (clip.size() < static_cast<size_t>(hearing::kRate * 3 / 10) || hearing::rms(clip.data(), clip.size()) < 0.003f) {
+        hear_state_ = "done";
+        hear_text_.clear();
+        return;
+    }
+    hear_state_ = "transcribing";
+    // An earlier write-down may still be finishing (one that was cancelled): it is kept, not waited for here.
+    if (hear_thread_.joinable()) {
+        if (hear_done_ && hear_done_->load()) hear_thread_.join();  // finished: returns at once
+        else hear_retired_.push_back(std::move(hear_thread_));
+    }
+    auto done = std::make_shared<std::atomic<bool>>(false);
+    hear_done_ = done;
+    const long long id = hear_id_;
+    const std::string model = hear_model_;
+    hear_thread_ = std::thread([this, id, model, done, clip = std::move(clip)]() mutable {
+        struct MarkDone {
+            std::shared_ptr<std::atomic<bool>> flag;
+            ~MarkDone() { flag->store(true); }  // after the lock below is released
+        } mark{done};
+        std::string error;
+        std::string wav = hearing::wav_bytes(clip);
+        clip.clear();
+        clip.shrink_to_fit();
+        auto words = ollama_transcribe(model, wav, error);
+        std::lock_guard<std::mutex> guard(hear_lock_);
+        if (hear_id_ != id || hear_state_ != "transcribing") return;  // cancelled meanwhile
+        if (words) {
+            hear_state_ = "done";
+            hear_text_ = *words;
+        } else {
+            hear_state_ = "error";
+            hear_error_ = error;
+        }
+    });
+}
+
+void App::hear_stop(HttpResponse& res, bool keep) {
+    {
+        std::lock_guard<std::mutex> guard(hear_lock_);
+        if (hear_state_ == "recording") {
+            hear_finish_locked(keep);
+        } else if (!keep && hear_state_ == "transcribing") {
+            hear_state_ = "idle";  // the words that come back are dropped
+        }
+    }
+    send_json(res, 200, hear_json());
 }
 
 void App::work_save_locked() {
@@ -735,6 +861,7 @@ void App::api_get(const HttpRequest& req, HttpResponse& res) {
     if (path == "/api/tools") return send_json(res, 200, tools_->settings());
     if (path == "/api/settings") return send_json(res, 200, settings_json());
     if (path == "/api/work") return send_json(res, 200, work_json());
+    if (path == "/api/hear") return send_json(res, 200, hear_json());
     if (path == "/api/chat") return send_json(res, 200, store_.main_chat());
     if (path == "/api/audio-level") {
         // How loud this PC is playing right now, 0 to 1. Only a number: nothing is recorded.
@@ -786,6 +913,9 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
     if (path == "/api/work/stop") return work_stop(res);
     if (path == "/api/work/say") return work_say(res, body);
     if (path == "/api/work/extend") return work_extend(res, body);
+    if (path == "/api/hear/start") return hear_start(res, body);
+    if (path == "/api/hear/stop") return hear_stop(res, true);
+    if (path == "/api/hear/cancel") return hear_stop(res, false);
     if (path == "/api/chats") return create_chat(res, body);
     if (path == "/api/chat/clear") return clear_chat(res);
     if (path == "/api/uploads") return upload(res, body);

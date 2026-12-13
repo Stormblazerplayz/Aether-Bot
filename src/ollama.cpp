@@ -5,6 +5,7 @@
 
 #include <algorithm>
 
+#include "hearing.h"
 #include "local_models.h"
 #include "util.h"
 
@@ -89,6 +90,28 @@ std::optional<std::vector<std::string>> ollama_list(std::string& error) {
         return std::nullopt;
     }
     return parse_ollama_tags(text);
+}
+
+std::optional<std::string> ollama_transcribe(const std::string& model, const std::string& wav, std::string& error) {
+    Call call;
+    if (!call.open("POST", "/api/chat", hearing::transcribe_body(model, wav).dump(), 500, 120000)) {
+        error = kNotRunning.message;
+        return std::nullopt;
+    }
+    std::string text;
+    while (text.size() < kMaxListBytes) {
+        int n = call.read(text);
+        if (n < 0) {
+            error = "Ollama stopped answering while it listened.";
+            return std::nullopt;
+        }
+        if (n == 0) break;
+    }
+    if (call.status == 404) {
+        error = "Ollama does not have " + model + " any more. Run: ollama pull lfm3-omni";
+        return std::nullopt;
+    }
+    return hearing::parse_transcript(text, error);
 }
 
 std::optional<UpstreamError> ollama_stream(const std::string& ollama_name, const Json& request,

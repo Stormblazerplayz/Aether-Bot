@@ -38,7 +38,23 @@ const TOOLS = [
 ];
 
 function startApi(port) {
-  const log = { toolPosts: [], settingsPosts: [], says: [], starts: [], stops: 0, extends: [] };
+  const log = { toolPosts: [], settingsPosts: [], says: [], starts: [], stops: 0, extends: [], sent: [], hears: [], noEars: false };
+  let hearing = { state: 'idle', id: 0, source: '', seconds: 0, text: '', error: '', auto: false, startedAt: 0, words: 0 };
+  function hearTick() {
+    if (hearing.state === 'recording') {
+      hearing.seconds = (Date.now() - hearing.startedAt) / 1000;
+      if (hearing.auto && hearing.seconds > 0.8) hearDone();
+    }
+    if (hearing.state === 'transcribing' && Date.now() - hearing.doneAt > 300) {
+      hearing.words += 1;
+      hearing.state = 'done';
+      hearing.text = 'Hello from the ' + (hearing.source === 'system' ? 'speakers' : 'microphone') + ' ' + hearing.words;
+    }
+  }
+  function hearDone() {
+    hearing.state = 'transcribing';
+    hearing.doneAt = Date.now();
+  }
   const tools = TOOLS.map(([name, label, risky, on]) => ({ name, label, about: label + ' for Aether.', risky, on }));
   const stamp = new Date().toISOString();
   const chat = { id: MAIN, botId: LIGHTNING, model: CLAUDE, title: 'Aether', helloed: true, createdAt: stamp, updatedAt: stamp,
@@ -132,6 +148,27 @@ function startApi(port) {
         log.settingsPosts.push(data);
         settings.memoryBudgetMb = data.memoryBudgetMb;
         return json(200, settings);
+      }
+      if (p === '/api/hear' || p.startsWith('/api/hear/')) {
+        hearTick();
+        const view = () => ({ state: hearing.state, id: hearing.id, source: hearing.source, seconds: hearing.seconds,
+          level: hearing.state === 'recording' ? 0.05 : 0, text: hearing.text, error: hearing.error, model: 'lfm3-omni:latest' });
+        if (p === '/api/hear/start') {
+          log.hears.push(data);
+          if (log.noEars) return json(412, { error: 'Aether hears with LFM3 Omni, and Ollama does not have it yet. Run: ollama pull lfm3-omni', code: 'no_ears' });
+          if (hearing.state === 'recording' || hearing.state === 'transcribing') return json(409, { error: 'Aether is already listening.', code: 'busy' });
+          hearing = Object.assign(hearing, { state: 'recording', id: hearing.id + 1, source: data.source, auto: data.auto, startedAt: Date.now(), text: '', error: '' });
+        }
+        if (p === '/api/hear/stop' && hearing.state === 'recording') hearDone();
+        if (p === '/api/hear/cancel') hearing.state = 'idle';
+        return json(200, view());
+      }
+      if (p === '/api/chats/' + MAIN + '/messages') {
+        log.sent.push(data.text);
+        chat.messages.push({ id: 'u' + chat.messages.length, role: 'user', text: data.text || '', attachments: [] });
+        chat.messages.push({ id: 'r' + chat.messages.length, role: 'assistant', text: 'Got it.' });
+        res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8' });
+        return res.end(['{"t":"start","assistantId":"r"}', '{"t":"delta","text":"Got it."}', '{"t":"done"}'].join('\n') + '\n');
       }
       if (p === '/api/work' && req.method === 'GET') return json(200, workJson());
       if (p === '/api/work/start') {
@@ -236,6 +273,49 @@ function startApi(port) {
     check('Save a copy downloads a Markdown file', /^aether-chat-\d{4}-\d{2}-\d{2}\.md$/.test(download.suggestedFilename()), download.suggestedFilename());
     check('the copy holds the chat', saved.includes('## You') && saved.includes('Hi there') && saved.includes('Hello! What should we build?'));
     await page.click('#settings [data-close]');
+
+    // ---- hearing: one press to listen, one to send
+    await page.click('#btn-hear');
+    await page.waitForFunction(() => document.querySelector('#btn-hear').classList.contains('rec'));
+    check('the mic starts listening to the microphone', log.hears[0].source === 'mic' && log.hears[0].auto === false, log.hears);
+    check('the hint shows it is listening', (await text('#hint-text')).startsWith('Listening to you'));
+    await page.waitForTimeout(400);
+    await page.click('#btn-hear');
+    await page.waitForFunction(() => document.body.innerText.includes('Hello from the microphone 1'), null, { timeout: 5000 });
+    await page.waitForFunction(() => !document.querySelector('#btn-hear').classList.contains('rec')
+      && !document.querySelector('#btn-hear').classList.contains('busy'));
+    check('what was heard is sent as my message', log.sent[0] === 'Hello from the microphone 1', log.sent);
+    check('the hint is back to normal after hearing', (await text('#hint-text')).startsWith('Enter sends'));
+    check('the message box is empty after sending', (await page.inputValue('#input')) === '');
+
+    // Settings: listen to this PC's sound, always listening
+    await page.click('#btn-settings');
+    await page.selectOption('#hear-source', 'system');
+    check('the sound source is remembered', (await page.evaluate(() => localStorage.getItem('aether.hear.source'))) === 'system');
+    check('always listening starts off', !(await page.isChecked('#hear-always')));
+    await page.check('#hear-always');
+    await page.click('#settings [data-close]');
+    check('the Listening sign shows', await visible('#listen-pill'));
+    await page.waitForFunction(() => document.body.innerText.includes('Hello from the speakers 2'), null, { timeout: 8000 });
+    await page.waitForFunction(() => document.body.innerText.includes('Hello from the speakers 3'), null, { timeout: 8000 });
+    check('always listening keeps sending on its own', log.sent.includes('Hello from the speakers 2') && log.sent.includes('Hello from the speakers 3'), log.sent);
+    check('it listens to the PC sound and stops by itself', log.hears.slice(1).every((h) => h.source === 'system' && h.auto === true), log.hears);
+    await page.screenshot({ path: path.join(SHOTS, 'hearing-always.png') });
+    await page.click('#listen-pill');
+    check('the Listening sign turns it off', !(await visible('#listen-pill')));
+    await page.waitForTimeout(1500);
+    const heardCount = log.hears.length;
+    await page.waitForTimeout(1500);
+    check('nothing more is heard once it is off', log.hears.length === heardCount, [heardCount, log.hears.length]);
+    check('the off choice is remembered', (await page.evaluate(() => localStorage.getItem('aether.hear.always'))) === '0');
+
+    // No hearing model: the button explains what to do.
+    log.noEars = true;
+    await page.click('#btn-hear');
+    await page.waitForFunction(() => document.querySelector('#toast').textContent.includes('ollama pull lfm3-omni'));
+    check('without LFM3 Omni the mic says how to get it', !(await page.$('#btn-hear.rec')));
+    log.noEars = false;
+    await page.evaluate(() => localStorage.setItem('aether.hear.source', 'mic'));
 
     // ---- the work dialog
     await page.fill('#input', 'Write a guide to the planets');

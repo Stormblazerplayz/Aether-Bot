@@ -5,6 +5,7 @@
 // cannot read it, and cross-site requests are refused.
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <thread>
@@ -18,6 +19,7 @@
 #include <string>
 
 #include "connectors.h"
+#include "hearing.h"
 #include "http.h"
 #include "json.h"
 #include "local_engine.h"
@@ -81,6 +83,12 @@ private:
     void work_loop();
     bool work_wait(long long ms);  // false when work stopped or Aether is closing meanwhile
     void work_end_locked(const std::string& status, const std::string& reason);
+    // Hearing (see hearing.h): one clip at a time, written down by LFM3 Omni in Ollama.
+    Json hear_json();
+    void hear_start(HttpResponse& res, const Json& body);
+    void hear_stop(HttpResponse& res, bool keep);
+    void hear_finish_locked(bool keep);  // the recording ended: write it down in the background (or drop it)
+    std::string ears_model(std::string& error);  // the Ollama name of the hearing model, looked up when asked
 
     Json settings_json();                 // GET /api/settings
     void update_settings(HttpResponse& res, const Json& body);
@@ -121,6 +129,17 @@ private:
     bool work_in_step_ = false;     // a step's reply is being written now
     std::string work_live_;         // that reply so far
     long long work_epoch_ = 0;      // counts starts, so a loop from an earlier start never acts on a later one
+
+    std::mutex hear_lock_;
+    hearing::Recorder ears_;
+    std::string hear_state_ = "idle";  // idle, recording, transcribing, done, error
+    std::string hear_source_;
+    std::string hear_text_, hear_error_, hear_model_;
+    long long hear_id_ = 0;            // counts clips, so the page knows a result is new
+    double hear_seconds_ = 0.0;        // of the clip being written down
+    std::thread hear_thread_;
+    std::shared_ptr<std::atomic<bool>> hear_done_;  // set by hear_thread_ as its very last step
+    std::vector<std::thread> hear_retired_;  // earlier write-downs, joined when Aether closes, never under the lock
 };
 
 }  // namespace aether
