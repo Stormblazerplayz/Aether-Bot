@@ -324,7 +324,7 @@ async function main() {
       md.scripts === 0 && !md.injected && md.links.every((h) => /^https:/.test(h)), md);
     check('the reply shows its token count', /output tokens/.test(md.tokens), md.tokens);
     const titled = await page.eval('document.querySelector("#chat-title").textContent');
-    check('the chat is titled from its first message (the suggestion)', titled.startsWith('Plan a small app'), titled);
+    check('the one chat is headed "Aether"', titled === 'Aether', titled);
     await page.eval('navigator.clipboard.writeText = (t) => { window.__copied = t; return Promise.resolve(); }');
     await page.eval('[...document.querySelectorAll("#thread .copy-code")].pop().click()');
     await page.waitFor('window.__copied');
@@ -371,6 +371,9 @@ async function main() {
       ', {headers: {"X-Aether-Token": document.querySelector("meta[name=aether-token]").content}}).then(r => r.json())');
     await page.eval('(() => { const s = document.querySelector("#model-select"); s.value = "claude-opus-5-5";' +
       ' s.dispatchEvent(new Event("change")); })()');
+    // The change is saved first; its toast would otherwise replace the one the next step waits for.
+    await page.waitFor('document.querySelector("#toast").textContent.includes("This chat now uses Opus")');
+    await page.waitFor('document.querySelector("#toast").hidden', 8000);
 
     const attach = async (file) => {
       const dom = await page.send('DOM.getDocument', {});
