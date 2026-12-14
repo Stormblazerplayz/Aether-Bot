@@ -252,7 +252,7 @@ async function main() {
     await page.waitFor('document.querySelector("#key-status .txt").textContent !== "Checking key"', 20000);
     check('first run: empty state for Lightning',
       await page.eval('document.querySelector("#hero-title").textContent === "What should we build?"'));
-    check('no key yet', await page.eval('document.querySelector("#key-status .txt").textContent === "No API key yet"'));
+    check('no key and no model yet', await page.eval('document.querySelector("#key-status .txt").textContent === "No model on this PC yet"'));
     await page.layout('first run');
     await page.shot('01-first-run');
 
@@ -261,7 +261,7 @@ async function main() {
     await page.enter();
     await page.waitFor('!document.querySelector("#settings").hidden');
     check('sending without a key opens Settings and keeps the text', await page.eval(
-      'document.querySelector("#key-msg").textContent.includes("Add your API key") && document.querySelector("#input").value.startsWith("Plan")'));
+      'document.querySelector("#key-msg").textContent.includes("Add your API key") && document.querySelector("#key-msg").textContent.includes("Drop a .gguf file") && document.querySelector("#input").value.startsWith("Plan")'));
     await page.type('#key-input', 'sk-ant-test-ui-probe-0123456789abcdef');
     await page.click('#key-save');
     await page.waitFor('document.querySelector("#key-msg").textContent === "Key saved on this PC."');

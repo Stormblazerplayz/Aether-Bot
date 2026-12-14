@@ -199,7 +199,7 @@ async function runScenario(name, scenario, port, run) {
     await page.click('#btn-send');
     await page.waitForTimeout(400);
     const text = await page.evaluate(() => document.body.innerText);
-    check('B: sending shows how to add a model', text.includes('Drop a .gguf file'), text.slice(0, 200));
+    check('B: sending opens Settings with both ways in: the key and a model', text.includes('Add your API key') && text.includes('Drop a .gguf file'), text.slice(0, 300));
     check('B: nothing was sent', log.messages.length === 0, log.messages);
     await page.screenshot({ path: path.join(SHOTS, 'picker-3-no-model.png') });
   });

@@ -216,8 +216,8 @@
     return own;
   }
 
-  // What to tell someone who has no model to chat with yet.
-  const NO_MODEL_HELP = 'No model on this PC yet. Drop a .gguf file into %LOCALAPPDATA%\\Aether\\models, ' +
+  // What to tell someone who has no key and no model to chat with yet: the key is the quick way in.
+  const NO_KEY_HELP = 'Add your API key to start chatting. No key? Drop a .gguf file into %LOCALAPPDATA%\\Aether\\models, ' +
     'or install Ollama and pull a model, then reopen this page.';
 
   // Claude API models need the saved key; a model on this PC or through the Claude plan does not.
@@ -699,8 +699,7 @@
     const attachments = state.pending.filter((p) => p.id);
     if (!text && !attachments.length) return;
     if (!canChat()) {
-      if (!keylessModels().length) toast(NO_MODEL_HELP);
-      else openSettings('Add your API key to start chatting.');
+      openSettings(keylessModels().length ? 'Add your API key to start chatting.' : NO_KEY_HELP);
       return;
     }
     const snapshot = state.pending.slice();
@@ -733,8 +732,7 @@
     const messages = state.chat.messages;
     if (!messages.length || messages[messages.length - 1].role !== 'assistant') return;
     if (!canChat()) {
-      if (!keylessModels().length) toast(NO_MODEL_HELP);
-      else openSettings('Add your API key to start chatting.');
+      openSettings(keylessModels().length ? 'Add your API key to start chatting.' : NO_KEY_HELP);
       return;
     }
     messages.pop();
@@ -1643,8 +1641,7 @@
       return;
     }
     if (!canChat()) {
-      if (!keylessModels().length) toast(NO_MODEL_HELP);
-      else openSettings('Add your API key, or pick a model on this PC, before Aether can work.');
+      openSettings(keylessModels().length ? 'Add your API key, or pick a model on this PC, before Aether can work.' : NO_KEY_HELP);
       return;
     }
     const typed = $('#input').value.trim();
