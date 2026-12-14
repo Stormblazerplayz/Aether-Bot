@@ -78,6 +78,21 @@ static void test_paths() {
     CHECK(!path_inside(root, "/etc/passwd", error));
     CHECK(!path_inside(root, "C:\\Windows\\win.ini", error));
     CHECK(!path_inside(root, "C:file.txt", error));
+
+    // A folder link inside the work folder that leads out of it: a file that does not exist yet must not be
+    // made through it. (Skipped where this account may not make links.)
+    fs::path home = fs::temp_directory_path() / "aether-tools-fence";
+    std::error_code ec;
+    fs::remove_all(home, ec);
+    fs::create_directories(home / "work" / "real", ec);
+    fs::create_directories(home / "outside", ec);
+    fs::create_directory_symlink(home / "outside", home / "work" / "link", ec);
+    if (!ec) {
+        CHECK(!path_inside(home / "work", "link/new.txt", error));
+        CHECK(!path_inside(home / "work", "link", error));
+        CHECK(path_inside(home / "work", "real/new.txt", error).has_value());
+    }
+    fs::remove_all(home, ec);
 }
 
 static void test_urls() {

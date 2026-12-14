@@ -457,16 +457,16 @@ std::optional<fs::path> path_inside(const fs::path& folder, const std::string& g
         error = "Paths cannot leave the work folder.";
         return std::nullopt;
     }
+    // Also for a file that does not exist yet: a folder link inside the work folder must not let a new file
+    // be made outside it (weakly_canonical follows the links of the part that exists).
     std::error_code ec;
-    if (fs::exists(full, ec)) {
-        fs::path real = fs::weakly_canonical(full, ec);
-        fs::path real_base = fs::weakly_canonical(base, ec);
-        if (!ec) {
-            auto m = std::mismatch(real_base.begin(), real_base.end(), real.begin(), real.end());
-            if (m.first != real_base.end() && !m.first->empty()) {
-                error = "That path leads outside the work folder.";
-                return std::nullopt;
-            }
+    fs::path real = fs::weakly_canonical(full, ec);
+    fs::path real_base = fs::weakly_canonical(base, ec);
+    if (!ec) {
+        auto m = std::mismatch(real_base.begin(), real_base.end(), real.begin(), real.end());
+        if (m.first != real_base.end() && !m.first->empty()) {
+            error = "That path leads outside the work folder.";
+            return std::nullopt;
         }
     }
     return full;
