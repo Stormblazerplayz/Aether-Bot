@@ -253,6 +253,12 @@ async function main() {
     check('first run: empty state for Lightning',
       await page.eval('document.querySelector("#hero-title").textContent === "What should we build?"'));
     check('no key and no model yet', await page.eval('document.querySelector("#key-status .txt").textContent === "No model on this PC yet"'));
+    // A new data folder opens with the welcome on top of everything; it is looked at, then skipped.
+    check('first run: the welcome is shown', await page.eval('!document.querySelector("#welcome").hidden'));
+    await page.layout('welcome');
+    await page.shot('01a-welcome');
+    await page.click('#welcome-skip');
+    check('Skip for now closes the welcome', await page.eval('document.querySelector("#welcome").hidden'));
     await page.layout('first run');
     await page.shot('01-first-run');
 
