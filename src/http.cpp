@@ -35,9 +35,14 @@ const char* reason(int status) {
     }
 }
 
+// A reply is sent in pieces of at most 16 KB. On some Windows PCs a loopback send of more than 64 KB at once is
+// lost about a third of the time while several connections are busy (the page waits for app.js for ever; the
+// browser then reports a reset). Pieces of 16 KB or less were never lost in 432 tries on such a PC.
+constexpr size_t kSendPiece = 16 * 1024;
+
 bool send_all(SOCKET s, std::string_view data) {
     while (!data.empty()) {
-        int chunk = static_cast<int>(std::min<size_t>(data.size(), 1 << 20));
+        int chunk = static_cast<int>(std::min<size_t>(data.size(), kSendPiece));
         int n = ::send(s, data.data(), chunk, 0);
         if (n <= 0) return false;
         data.remove_prefix(static_cast<size_t>(n));
