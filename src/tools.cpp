@@ -311,27 +311,63 @@ struct Calc {
     }
 };
 
+// One part of a number address the way a resolver reads it: decimal, octal (leading 0) or hex (0x).
+bool address_part(const std::string& part, unsigned long long& out) {
+    if (part.empty() || part.size() > 12) return false;
+    int base = 10;
+    size_t from = 0;
+    if (part.size() > 1 && part[0] == '0' && (part[1] == 'x' || part[1] == 'X')) {
+        base = 16;
+        from = 2;
+        if (part.size() == 2) return false;
+    } else if (part.size() > 1 && part[0] == '0') {
+        base = 8;
+        from = 1;
+    }
+    unsigned long long v = 0;
+    for (size_t i = from; i < part.size(); ++i) {
+        int d = std::isdigit(static_cast<unsigned char>(part[i])) ? part[i] - '0'
+                : std::isxdigit(static_cast<unsigned char>(part[i])) ? std::tolower(part[i]) - 'a' + 10
+                                                                     : 99;
+        if (d >= base) return false;
+        v = v * static_cast<unsigned>(base) + static_cast<unsigned>(d);
+    }
+    out = v;
+    return true;
+}
+
 bool is_private_host(const std::string& host) {
     std::string h = lower(host);
+    while (!h.empty() && h.back() == '.') h.pop_back();  // "localhost." is localhost
     if (h.empty() || h == "localhost" || h.find('[') != std::string::npos || h.find(':') != std::string::npos) return true;
     if (h.size() > 6 && (h.compare(h.size() - 6, 6, ".local") == 0)) return true;
     if (h.size() > 10 && (h.compare(h.size() - 10, 10, ".localhost") == 0)) return true;
     if (h.size() > 9 && h.compare(h.size() - 9, 9, ".internal") == 0) return true;
     if (h.find('.') == std::string::npos) return true;  // a bare name is a machine on the local network
-    // A dotted IPv4 address: refuse this PC, private ranges and link-local.
-    int parts[4];
-    int n = 0;
+    // A name whose last part starts with a digit is a number address (no real top-level name does), and a
+    // resolver reads short forms such as 127.1, 10.1 and 0x7f.0.0.1 as one. Work out which address it is.
+    std::string last = h.substr(h.rfind('.') + 1);
+    if (last.empty() || !std::isdigit(static_cast<unsigned char>(last[0]))) return false;  // a public name
+    std::vector<unsigned long long> parts;
     size_t i = 0;
-    while (n < 4 && i <= h.size()) {
+    for (;;) {
         size_t dot = h.find('.', i);
-        std::string part = h.substr(i, dot == std::string::npos ? std::string::npos : dot - i);
-        if (part.empty() || part.size() > 3 || !std::all_of(part.begin(), part.end(), ::isdigit)) return false;
-        parts[n++] = std::atoi(part.c_str());
+        unsigned long long v = 0;
+        if (!address_part(h.substr(i, dot == std::string::npos ? std::string::npos : dot - i), v)) return true;
+        parts.push_back(v);
         if (dot == std::string::npos) break;
         i = dot + 1;
     }
-    if (n != 4) return false;  // not a number address: a public name
-    const int a = parts[0], b = parts[1];
+    if (parts.size() > 4) return true;
+    unsigned long long value = 0;
+    for (size_t k = 0; k + 1 < parts.size(); ++k) {
+        if (parts[k] > 255) return true;
+        value |= parts[k] << (8 * (3 - k));
+    }
+    const unsigned long long room = 1ULL << (8 * (5 - parts.size()));  // what the last part may hold
+    if (parts.back() >= room) return true;
+    value |= parts.back();
+    const unsigned a = static_cast<unsigned>(value >> 24), b = static_cast<unsigned>((value >> 16) & 255);
     return a == 0 || a == 10 || a == 127 || (a == 169 && b == 254) || (a == 172 && b >= 16 && b <= 31) ||
            (a == 192 && b == 168) || (a == 100 && b >= 64 && b <= 127) || a >= 224;
 }

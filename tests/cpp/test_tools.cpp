@@ -96,6 +96,19 @@ static void test_urls() {
     CHECK(!fetchable_url("http://user:pw@example.com/", error));
     CHECK(!fetchable_url("http://[::1]/", error));
     CHECK(!fetchable_url("example.com", error));
+    // Short and odd spellings of this PC and of home addresses are refused too.
+    CHECK(!fetchable_url("http://127.1/", error));
+    CHECK(!fetchable_url("http://localhost./", error));
+    CHECK(!fetchable_url("http://0x7f.0.0.1/", error));
+    CHECK(!fetchable_url("http://0177.0.0.1/", error));
+    CHECK(!fetchable_url("http://10.1/", error));
+    CHECK(!fetchable_url("http://192.168.1/", error));
+    CHECK(!fetchable_url("http://127.0.0.1./", error));
+    CHECK(!fetchable_url("http://1.2.3.4.5/", error));
+    CHECK(!fetchable_url("http://999.1.1.1/", error));
+    CHECK(fetchable_url("http://8.8.8.8/", error));
+    CHECK(fetchable_url("http://example.com./", error));
+    CHECK(fetchable_url("http://93.184.216.34/", error));
 }
 
 static void test_page_text() {
