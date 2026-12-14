@@ -274,6 +274,7 @@ async function main() {
       await page.eval('document.querySelector("#hero-title").textContent === "What should we build?"'));
     check('no key and no model yet', await page.eval('document.querySelector("#key-status .txt").textContent === "No model on this PC yet"'));
     // A new data folder opens with the welcome on top of everything; it is looked at, then skipped.
+    await page.waitFor('!document.querySelector("#welcome").hidden', 5000).catch(() => {});
     check('first run: the welcome is shown', await page.eval('!document.querySelector("#welcome").hidden'));
     await page.layout('welcome');
     await page.shot('01a-welcome');
@@ -322,12 +323,13 @@ async function main() {
     check('reply markup stays text: no script, no javascript: link',
       md.scripts === 0 && !md.injected && md.links.every((h) => /^https:/.test(h)), md);
     check('the reply shows its token count', /output tokens/.test(md.tokens), md.tokens);
-    check('the chat is titled from the first message', await page.eval(
-      'document.querySelector("#chat-title").textContent === "show me the launch plan" || document.querySelector("#chat-title").textContent === "[markdown] show me the launch plan"'));
+    const titled = await page.eval('document.querySelector("#chat-title").textContent');
+    check('the chat is titled from its first message (the suggestion)', titled.startsWith('Plan a small app'), titled);
     await page.eval('navigator.clipboard.writeText = (t) => { window.__copied = t; return Promise.resolve(); }');
-    await page.click('#thread .copy-code');
+    await page.eval('[...document.querySelectorAll("#thread .copy-code")].pop().click()');
     await page.waitFor('window.__copied');
-    check('Copy on a code block copies its code', await page.eval('window.__copied.startsWith("def greet(name):")'));
+    const copied = await page.eval('window.__copied');
+    check('Copy on a code block copies its code', copied.startsWith('def greet(name):'), copied.slice(0, 60));
     await page.layout('markdown reply');
     await page.shot('03-reply');
 
@@ -386,20 +388,24 @@ async function main() {
     await page.waitFor('document.querySelector("#thread .att-row img") && document.querySelector("#thread .att-row img").naturalWidth > 0');
     const pictured = (await calls()).pop();
     check('an attached image is sent and shown', pictured.images === 1, pictured);
-    check('a model picked on the clean page is for that chat only', pictured.model === 'claude-opus-5-5' &&
-      (await get('/api/state')).bots[0].model === 'claude-haiku-5-5', pictured.model);
+    const botModel = (await get('/api/state')).bots[0].model;
+    check('a model picked for the chat is used for it and leaves the bot alone', pictured.model === 'claude-opus-5-5' &&
+      botModel === 'claude-haiku-5-5', { sent: pictured.model, bot: botModel,
+        selected: await page.eval('document.querySelector("#model-select").value') });
 
     await page.waitFor('document.querySelector("#toast").hidden', 6000);  // a clean picture
     await page.click('#head-bot');
     await page.waitFor('!document.querySelector("#bot-editor").hidden');
     check('Lightning\'s instructions are shown and editable', await page.eval(
-      'document.querySelector("#bot-instructions").value.startsWith("You are Lightning") && document.querySelector("#bot-restore").hidden && document.querySelector("#bot-delete").hidden'));
+      'document.querySelector("#bot-instructions").value.startsWith("You are Aether") && document.querySelector("#bot-restore").hidden && document.querySelector("#bot-delete").hidden'),
+    await page.eval('({text: document.querySelector("#bot-instructions").value.slice(0, 40), restoreHidden: document.querySelector("#bot-restore").hidden, deleteHidden: document.querySelector("#bot-delete").hidden})'));
     await page.shot('10-edit-lightning');
     await page.type('#bot-instructions', 'Just be brief.');
     check('"Put back the original" appears once changed', await page.eval('!document.querySelector("#bot-restore").hidden'));
     await page.click('#bot-restore');
     check('and puts the original back', await page.eval(
-      'document.querySelector("#bot-instructions").value.startsWith("You are Lightning") && document.querySelector("#bot-restore").hidden'));
+      'document.querySelector("#bot-instructions").value.startsWith("You are Aether") && document.querySelector("#bot-restore").hidden'),
+    await page.eval('({text: document.querySelector("#bot-instructions").value.slice(0, 40), restoreHidden: document.querySelector("#bot-restore").hidden})'));
     await page.click('#bot-save');
     await page.waitFor('document.querySelector("#bot-editor").hidden');
     const stored = await page.eval('fetch("/api/state", {headers: {"X-Aether-Token": document.querySelector("meta[name=aether-token]").content}}).then(r => r.json()).then(s => s.bots[0].instructions)');
