@@ -117,11 +117,18 @@ class Page {
 
   async waitFor(expression, ms = 8000) {
     const end = Date.now() + ms;
+    let lastError = null;
     while (Date.now() < end) {
-      if (await this.eval('!!(' + expression + ')')) return true;
+      // A page that is still loading has no elements yet: that is "not yet", not a failure.
+      try {
+        if (await this.eval('!!(' + expression + ')')) return true;
+        lastError = null;
+      } catch (err) {
+        lastError = err;
+      }
       await sleep(60);
     }
-    throw new Error('waited too long for ' + expression);
+    throw new Error('waited too long for ' + expression + (lastError ? ' (' + lastError.message + ')' : ''));
   }
 
   click(selector) {
