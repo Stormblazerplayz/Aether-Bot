@@ -83,6 +83,17 @@ function startApi(webPort, scenario) {
         return res.end(text);
       }
       if (req.headers['x-aether-token'] !== TOKEN) return json(403, { error: { message: 'no token' } });
+      // The real server lists Claude's models after the models on this PC, and only while a key is saved.
+      if (url.pathname === '/api/key' && req.method === 'POST') {
+        state.hasKey = true;
+        state.models = [...scenario.models, ...CLAUDE_MODELS];
+        return json(200, { ok: true });
+      }
+      if (url.pathname === '/api/key/clear' && req.method === 'POST') {
+        state.hasKey = false;
+        state.models = scenario.models;
+        return json(200, { ok: true });
+      }
       if (url.pathname === '/api/state' && req.method === 'GET') return json(200, state);
       if (url.pathname === '/api/chat' && req.method === 'GET') return json(200, chats.get(MAIN));
       if (url.pathname === '/api/chats' && req.method === 'GET') return json(200, { chats: [...chats.values()] });
@@ -213,6 +224,27 @@ async function runScenario(name, scenario, port, run) {
     await page.waitForTimeout(150);
     const status = await page.textContent('#key-status .txt');
     check('C: picking Claude shows the saved key', status === 'Key saved on this PC', status);
+  });
+
+  // D. No model on this PC and no key; the key is saved from Settings: Claude's models appear at once, without a restart.
+  await runScenario('D key saved later', { hasKey: false, models: [] }, 18768, async (page) => {
+    check('D: the picker starts with no model', (await page.$$eval('#model-select option', (os) => os.map((o) => o.value))).join() === '');
+    await page.click('#btn-settings');
+    await page.fill('#key-input', 'sk-ant-test-picker-0123456789abcdef');
+    await page.click('#key-save');
+    await page.waitForFunction(() => document.querySelector('#key-msg').textContent === 'Key saved on this PC.');
+    const saved = await page.$$eval('#model-select option', (os) => os.map((o) => o.value));
+    check('D: after saving the key the picker lists Claude', saved.includes(CLAUDE) && saved.includes('claude-sonnet-5-5'), saved);
+    check('D: and shows the bot\'s model', (await page.inputValue('#model-select')) === CLAUDE);
+    check('D: the status shows the saved key', (await page.textContent('#key-status .txt')) === 'Key saved on this PC');
+    await page.selectOption('#model-select', 'claude-sonnet-5-5');
+    await page.waitForFunction(() => document.querySelector('#toast').textContent.includes('Sonnet'));
+    check('D: a Claude model can be picked', (await page.inputValue('#model-select')) === 'claude-sonnet-5-5');
+    await page.click('#key-forget');
+    await page.click('#confirm-ok');
+    await page.waitForFunction(() => document.querySelector('#key-msg').textContent === 'The key was forgotten.');
+    check('D: forgetting the key takes Claude out of the picker again',
+      (await page.$$eval('#model-select option', (os) => os.map((o) => o.value))).every((v) => !v.startsWith('claude-')));
   });
 
   const failed = results.filter((r) => !r.ok).length;

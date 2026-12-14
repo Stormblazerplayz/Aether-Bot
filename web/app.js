@@ -887,6 +887,19 @@
     $('#input').focus();
   }
 
+  // The server lists Claude's models only while a key is saved, so the list is read again after the key changes.
+  async function refreshModels() {
+    try {
+      const info = await api('/api/state');
+      state.models = info.models;
+      fillModels();
+      setChrome();
+      updateKeyStatus();
+    } catch (err) {
+      // The list is read again at the next launch.
+    }
+  }
+
   async function saveKey() {
     const input = $('#key-input');
     const key = input.value.trim();
@@ -901,6 +914,7 @@
       state.hasKey = true;
       state.keyError = null;
       updateKeyStatus();
+      await refreshModels();
       setNote('#key-msg', 'Key saved on this PC.', 'ok');
     } catch (err) {
       setNote('#key-msg', err.message, 'err');
@@ -925,6 +939,7 @@
       state.hasKey = false;
       state.keyError = null;
       updateKeyStatus();
+      await refreshModels();
       setNote('#key-msg', 'The key was forgotten.', 'ok');
     } catch (err) {
       setNote('#key-msg', err.message, 'err');
