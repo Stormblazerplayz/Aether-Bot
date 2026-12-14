@@ -256,7 +256,20 @@ async function main() {
     let page = app.page;
     // The first page waits for /api/state, so give a slow PC up to 20 s before calling it a failure.
     // The first page waits for /api/state, so give a slow PC up to 20 s before calling it a failure.
-    await page.waitFor('document.querySelector("#key-status .txt").textContent !== "Checking key"', 20000);
+    try {
+      await page.waitFor('document.querySelector("#key-status .txt").textContent !== "Checking key"', 20000);
+    } catch (err) {
+      // Say what the page looked like, so a stall at start-up can be told from a slow PC.
+      const seen = await Promise.race([
+        page.eval(`(async () => {
+          const token = (document.querySelector('meta[name="aether-token"]') || {}).content || '';
+          const got = await fetch('/api/state', { headers: { 'X-Aether-Token': token } }).then((r) => 'HTTP ' + r.status, (e) => 'fetch failed: ' + e);
+          return JSON.stringify({ ready: document.readyState, scripts: document.scripts.length, status: (document.querySelector('#key-status .txt') || {}).textContent, state: got });
+        })()`),
+        sleep(8000).then(() => 'the page did not answer in 8 s'),
+      ]).catch((e) => String(e));
+      throw new Error(err.message + ' | page: ' + seen + ' | errors: ' + JSON.stringify(page.errors.slice(0, 5)));
+    }
     check('first run: empty state for Lightning',
       await page.eval('document.querySelector("#hero-title").textContent === "What should we build?"'));
     check('no key and no model yet', await page.eval('document.querySelector("#key-status .txt").textContent === "No model on this PC yet"'));
