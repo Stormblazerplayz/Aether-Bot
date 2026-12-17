@@ -190,7 +190,7 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
       await page.click('#welcome-next');
     }
     check('1: the five pages are in order',
-      titles.join('|') === 'What Aether is|Pick a model|Tools|Connectors' &&
+      titles.join('|') === 'What Aether is|Pick a model|About you|Connectors' &&
       (await page.textContent('#welcome-page-title')) === 'The blue dot', titles);
     check('1: the last page says Done', (await page.textContent('#welcome-next')) === 'Done');
     check('1: the "don\'t show again" box is offered on the last page', await visible(page, '#welcome-never'));

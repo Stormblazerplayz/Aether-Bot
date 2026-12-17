@@ -1,4 +1,5 @@
 #include "messages.h"
+#include <filesystem>
 
 #include <deque>
 #include <set>
@@ -197,6 +198,68 @@ std::string bot_instructions(const Json& bot, std::string_view lightning) {
     const Json& own = bot.at("instructions");
     if (own.is_string()) return trim(own.str());
     return bot.get_str("builtin") == "lightning" ? trim(lightning) : std::string();
+}
+
+
+namespace {
+
+// Text from the answers: control characters out, spaces collapsed, at most max_chars characters.
+std::string profile_text(const std::string& raw, size_t max_chars) {
+    std::string kept;
+    for (unsigned char c : raw) {
+        if (c >= 0x20 && c != 0x7f) kept.push_back(static_cast<char>(c));
+    }
+    return utf8_prefix(collapse_spaces(trim(kept)), max_chars);
+}
+
+}  // namespace
+
+bool clean_profile(const Json& in, Json& out, std::string& error) {
+    if (!in.is_object()) {
+        error = "The profile is not right.";
+        return false;
+    }
+    const std::string style = in.get_str("style");
+    if (!style.empty() && style != "short" && style != "detailed" && style != "casual") {
+        error = "Pick short, detailed or casual replies.";
+        return false;
+    }
+    out = Json::object();
+    out.set("name", profile_text(in.get_str("name"), 40));
+    out.set("use", profile_text(in.get_str("use"), 80));
+    out.set("style", style);
+    return true;
+}
+
+Json saved_profile(const std::filesystem::path& settings_file) {
+    std::string text;
+    Json settings;
+    if (!read_file(settings_file, text) || !Json::parse(text, settings) || !settings.is_object()) return Json();
+    const Json* profile = settings.find("profile");
+    return profile && profile->is_object() ? *profile : Json();
+}
+
+std::string profile_instructions(const Json& profile) {
+    if (!profile.is_object()) return std::string();
+    const std::string name = profile.get_str("name");
+    const std::string use = profile.get_str("use");
+    const std::string style = profile.get_str("style");
+    std::string text;
+    if (!name.empty()) text += "The person you are talking to is called " + name + ". ";
+    if (!use.empty()) text += "They mainly use Aether for: " + use + ". ";
+    if (style == "short") text += "They like short, plain replies. Keep answers brief.";
+    else if (style == "detailed") text += "They like detailed replies. Explain the steps and the reasons.";
+    else if (style == "casual") text += "They like a casual, friendly tone.";
+    return trim(text);
+}
+
+std::string greeting_text(const Json& profile, std::string_view hello) {
+    if (!profile.is_object() || profile.get_str("name").empty()) return std::string(hello);
+    std::string text = "Hi " + profile.get_str("name") + ", I am Aether. ";
+    if (!profile.get_str("use").empty()) {
+        text += "You mostly use me for " + profile.get_str("use") + ", so that is where I will start. ";
+    }
+    return text + "Just tell me what you need.";
 }
 
 }  // namespace aether

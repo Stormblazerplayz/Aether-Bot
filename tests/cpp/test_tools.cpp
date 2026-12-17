@@ -147,19 +147,23 @@ static void test_page_text() {
 
 static void test_toolbox(const fs::path& dir) {
     ToolBox box(dir);
-    // Defaults: safe tools on, the two that change things off.
+    // Defaults: every tool is on, Write files and Run commands included (the person can switch them off in Settings).
     CHECK(box.enabled("web_search"));
     CHECK(box.enabled("calculator"));
     CHECK(box.enabled("notes"));
     CHECK(box.enabled("read_file"));
-    CHECK(!box.enabled("write_file"));
-    CHECK(!box.enabled("run_command"));
+    CHECK(box.enabled("write_file"));
+    CHECK(box.enabled("run_command"));
     CHECK(all_tools().size() == 10);
     Json s = box.settings();
     CHECK(s.at("tools").size() == 10);
     CHECK(box.work_folder() == dir / "work");
 
     // A switched-off tool is refused and never runs.
+    Json off = Json::object();
+    off.set("write_file", false);
+    off.set("run_command", false);
+    box.update(args({{"on", off}}));
     bool ran = false;
     box.set_command([&](const std::string&, const fs::path&, int, std::string&) {
         ran = true;

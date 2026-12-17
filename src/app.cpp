@@ -248,6 +248,7 @@ Json App::settings_json() {
     Json brief_fields = brief::to_json(brief_settings());
     brief_fields.erase("lastDate");  // the page does not need it
     out.set("morningBrief", std::move(brief_fields));
+    out.set("profile", saved_profile(store_.root() / "settings.json"));
     return out;
 }
 
@@ -261,6 +262,21 @@ void App::update_settings(HttpResponse& res, const Json& body) {
         Json j;
         if (!read_file(store_.root() / "settings.json", text) || !Json::parse(text, j) || !j.is_object()) j = Json::object();
         j.set("memoryBudgetMb", v->integer());
+        try {
+            write_file_atomic(store_.root() / "settings.json", j.dump());
+        } catch (const std::exception&) {
+            return send_error(res, 500, "The setting could not be saved on this PC.", "storage");
+        }
+    }
+    if (const Json* v = body.find("profile")) {
+        Json clean;
+        std::string error;
+        if (!clean_profile(*v, clean, error)) return send_error(res, 400, error, "bad_request");
+        std::lock_guard<std::mutex> guard(settings_lock_);
+        std::string text;
+        Json j;
+        if (!read_file(store_.root() / "settings.json", text) || !Json::parse(text, j) || !j.is_object()) j = Json::object();
+        j.set("profile", std::move(clean));
         try {
             write_file_atomic(store_.root() / "settings.json", j.dump());
         } catch (const std::exception&) {
@@ -1263,7 +1279,8 @@ void App::chat_action(HttpResponse& res, const std::string& chat_id, const std::
     if (action == "hello") {
         bool added = false;
         try {
-            added = store_.say_hello(chat_id, config::kHelloHiddenText, config::kHelloText);
+            added = store_.say_hello(chat_id, config::kHelloHiddenText,
+                                     greeting_text(saved_profile(store_.root() / "settings.json"), config::kHelloText));
         } catch (const NotFound&) {
             return send_error(res, 404, "That chat is gone.", "not_found");
         }
