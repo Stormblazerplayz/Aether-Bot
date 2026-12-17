@@ -1564,6 +1564,14 @@ void App::test_key(HttpResponse& res, const Json& body) {
     send_json(res, 200, ok);
 }
 
+// The model of a voice session: Haiku 5.5, through the Claude plan, or through the API key when the chat is using the key.
+std::string App::voice_model(const std::string& main_model) {
+    const bool has_key = get_key().has_value();
+    const bool main_on_plan = config::is_plan_model_id(main_model);
+    if (has_key && !main_on_plan) return "claude-haiku-5-5";
+    return std::string(config::kPlanPrefix) + "claude-haiku-5-5";
+}
+
 // The voice call's quick window tools. The page asks (it has Settings' switch and asks the person before a close);
 // this runs one small action. A screenshot is saved as an upload so the voice session can look at it.
 void App::pc_tool(HttpResponse& res, const Json& body) {
@@ -1689,7 +1697,7 @@ void App::chat_action(HttpResponse& res, const std::string& chat_id, const std::
                 }
             }
             if (voice_id.empty()) {
-                voice_id = store_.create_chat(config::kLightningBotId, main.get_str("model")).get_str("id");
+                voice_id = store_.create_chat(config::kLightningBotId, voice_model(main.get_str("model"))).get_str("id");
                 created = true;
                 store_.mutate_chat(voice_id, [&](Json& c) {
                     c.set("voiceFor", chat_id);
@@ -1699,10 +1707,9 @@ void App::chat_action(HttpResponse& res, const std::string& chat_id, const std::
                     c.set("title", "Voice call");
                 });
                 store_.mutate_chat(chat_id, [&](Json& c) { c.set("voiceChatId", voice_id); });
-            } else if (config::is_model(main.get_str("model")) || config::is_local_model_id(main.get_str("model")) ||
-                       config::is_plan_model_id(main.get_str("model"))) {
-                // The voice session follows the model picked for the chat.
-                store_.mutate_chat(voice_id, [&](Json& c) { c.set("model", main.get_str("model")); });
+            } else {
+                // The voice session always runs on Haiku 5.5, whatever the chat uses.
+                store_.mutate_chat(voice_id, [&](Json& c) { c.set("model", voice_model(main.get_str("model"))); });
             }
             Json out = Json::object();
             out.set("id", voice_id);

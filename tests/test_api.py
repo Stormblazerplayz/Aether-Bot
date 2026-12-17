@@ -329,10 +329,13 @@ class ChatTests(ServerCase):
         app.ask(main, "hello main")
         self.assertGreater(len(fake.calls[before]["tools"]), 3)
         self.assertNotIn("voice call", fake.calls[before]["system"] or "")
-        # The voice session follows the model picked for the chat.
+        # The voice session always runs on Haiku 5.5, whatever model the chat uses.
         self.assertEqual(app.post("/api/chats/%s/update" % main, {"model": "claude-sonnet-5-5"})[0], 200)
         app.post("/api/chats/%s/voice" % main)
-        self.assertEqual(app.chat(voice_id)["model"], "claude-sonnet-5-5")
+        self.assertEqual(app.chat(voice_id)["model"], "claude-haiku-5-5")  # with an API key and the key's model
+        self.assertEqual(app.post("/api/chats/%s/update" % main, {"model": "claude-plan:claude-opus-5-5"})[0], 200)
+        app.post("/api/chats/%s/voice" % main)
+        self.assertEqual(app.chat(voice_id)["model"], "claude-plan:claude-haiku-5-5")  # on the Claude plan, Haiku on the plan
         # Deleting the chat takes its voice session with it.
         self.assertEqual(app.post("/api/chats/%s/delete" % main)[0], 200)
         self.assertEqual(app.get("/api/chats/" + voice_id)[0], 404)
