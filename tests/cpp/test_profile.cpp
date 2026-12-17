@@ -96,6 +96,13 @@ int main() {
         CHECK(b.reaction == "thumbsup" && b.silent && b.text.empty());
         const ReplyDirectives c = parse_reply_directives("  [[ NO_REPLY ]]\n");
         CHECK(c.silent && c.reaction.empty() && c.text.empty());
+        const ReplyDirectives m = parse_reply_directives("Let me think.[[model:Opus]]");
+        CHECK(m.model == "opus" && m.text == "Let me think.");
+        CHECK(switch_model_id("claude-sonnet-5-5", "opus") == "claude-opus-5-5");
+        CHECK(switch_model_id("claude-plan:claude-sonnet-5-5", "haiku") == "claude-plan:claude-haiku-5-5");
+        CHECK(switch_model_id("claude-opus-5-5", "opus").empty());
+        CHECK(switch_model_id("local:something", "opus").empty());
+        CHECK(claude_model_label("claude-plan:claude-opus-5-5") == "Opus 5.5");
         const ReplyDirectives d = parse_reply_directives("[[react:skull]] Hello");
         CHECK(d.reaction.empty() && d.text == "Hello");  // an unknown emoji is dropped, the words stay
         const ReplyDirectives e = parse_reply_directives("Use [[wiki links]] like this. Array[[1]] stays.");

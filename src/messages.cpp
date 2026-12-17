@@ -302,6 +302,12 @@ ReplyDirectives parse_reply_directives(const std::string& text) {
                     i = close + 2;
                     continue;
                 }
+                if (inner.compare(0, 6, "model:") == 0) {
+                    const std::string name = inner.substr(6);
+                    if (name == "haiku" || name == "sonnet" || name == "opus" || name == "fable") out.model = name;
+                    i = close + 2;
+                    continue;
+                }
                 if (inner.compare(0, 6, "react:") == 0) {
                     const std::string name = inner.substr(6);
                     for (const char* n : names) {
@@ -325,13 +331,46 @@ ReplyDirectives parse_reply_directives(const std::string& text) {
     return out;
 }
 
-std::string reply_directive_instructions() {
-    return "You may react to the person's latest message, or choose to say nothing. To react, put [[react:NAME]] on its "
-           "own at the start of your reply, where NAME is one of: smile, think, laugh, heart, wow, sad, thumbsup, "
-           "sleepy. It shows as a small hand-drawn emoji on their message. Use it only when it fits, not on every "
-           "message. If a reaction is enough, or the message needs no answer (a thanks, an okay, a goodbye), reply with "
-           "just [[no_reply]] (you can put a [[react:NAME]] before it) and nothing else: no bubble is shown. "
-           "Always answer questions and requests.";
+std::string claude_model_label(const std::string& id) {
+    std::string bare = id;
+    const std::string prefix = config::kPlanPrefix;
+    if (bare.compare(0, prefix.size(), prefix) == 0) bare = bare.substr(prefix.size());
+    for (const config::Model& m : config::kModels) {
+        if (bare == m.id) return m.label;
+    }
+    return std::string();
+}
+
+std::string switch_model_id(const std::string& current, const std::string& name) {
+    if (name.empty() || claude_model_label(current).empty()) return std::string();
+    std::string target;
+    for (const config::Model& m : config::kModels) {
+        const std::string id = m.id;
+        if (id.find("-" + name + "-") != std::string::npos) target = id;
+    }
+    if (target.empty()) return std::string();
+    if (config::is_plan_model_id(current)) target = std::string(config::kPlanPrefix) + target;
+    return target == current ? std::string() : target;
+}
+
+std::string reply_directive_instructions(const std::string& current_model_label) {
+    std::string text =
+        "You may react to the person's latest message, or choose to say nothing. To react, put [[react:NAME]] on its "
+        "own at the start of your reply, where NAME is one of: smile, think, laugh, heart, wow, sad, thumbsup, "
+        "sleepy. It shows as a small hand-drawn emoji on their message. Use it only when it fits, not on every "
+        "message. If a reaction is enough, or the message needs no answer (a thanks, an okay, a goodbye), reply with "
+        "just [[no_reply]] (you can put a [[react:NAME]] before it) and nothing else: no bubble is shown. "
+        "Always answer questions and requests.";
+    if (!current_model_label.empty()) {
+        text += "\n\nYou are running on " + current_model_label +
+                ". You may switch your own model for the rest of this chat by putting [[model:NAME]] in your reply, "
+                "where NAME is haiku (fastest, for small talk and quick answers), sonnet (balanced), opus (most "
+                "capable, for hard tasks) or fable (latest). It takes effect from the next message, and the person "
+                "sees a small note about it. Switch only when it clearly helps, for example a bigger model before a "
+                "hard task or a faster one after it, and never switch back and forth in a row. Answer the current "
+                "message normally as well.";
+    }
+    return text;
 }
 
 std::string hello_prompt(const Json& profile) {

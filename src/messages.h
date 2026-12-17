@@ -61,10 +61,17 @@ struct ReplyDirectives {
     std::string text;
     std::string reaction;  // one of the known emoji names, or empty
     bool silent = false;
+    std::string model;     // haiku, sonnet, opus or fable when it asked to switch, or empty
 };
 ReplyDirectives parse_reply_directives(const std::string& text);
 
+// The model id a chat should use after the model asked for haiku, sonnet, opus or fable: a Claude plan chat stays on
+// the plan, an API chat stays on the API, and a model on this PC is never switched. Empty when nothing should change.
+std::string switch_model_id(const std::string& current, const std::string& name);
+// "Opus 5.5" for a Claude model id (plan or API), empty for any other.
+std::string claude_model_label(const std::string& id);
+
 // The paragraph that tells the model about those two directives (chat only, not the voice call).
-std::string reply_directive_instructions();
+std::string reply_directive_instructions(const std::string& current_model_label = std::string());
 
 }  // namespace aether

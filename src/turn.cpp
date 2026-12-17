@@ -172,7 +172,7 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
         request.set("aetherToolsOnly", std::move(only));
     }
     if (!voice) {
-        const std::string directives = reply_directive_instructions();
+        const std::string directives = reply_directive_instructions(claude_model_label(model));
         system = system.empty() ? directives : system + "\n\n" + directives;
     }
     const std::string about = profile_instructions(saved_profile(store.root() / "settings.json"));
@@ -278,6 +278,7 @@ void run_turn(Store& store, ActiveStreams& active, const Upstream& upstream, con
 
     // The reply may hold [[react:NAME]] or [[no_reply]]: they are taken out of the text and acted on.
     std::string reaction;
+    std::string switch_to;
     bool silent = false;
     if (!stopped && !error) {
         const ReplyDirectives found = parse_reply_directives(text);
@@ -286,6 +287,7 @@ void run_turn(Store& store, ActiveStreams& active, const Upstream& upstream, con
             silent = found.silent || (found.text.empty() && !found.reaction.empty());
             text = found.text;
         }
+        if (!found.model.empty() && !turn.request.find("aetherToolsOnly")) switch_to = switch_model_id(turn.model, found.model);
     }
 
     Json message = Json::object();
@@ -318,6 +320,16 @@ void run_turn(Store& store, ActiveStreams& active, const Upstream& upstream, con
                 }
             }
             if (!silent) all.push_back(message);
+            if (!switch_to.empty()) {
+                c.set("model", switch_to);
+                Json note = Json::object();
+                note.set("id", new_id());
+                note.set("role", "user");
+                note.set("note", true);
+                note.set("text", "Aether switched to " + claude_model_label(switch_to));
+                note.set("ts", now_iso());
+                all.push_back(std::move(note));
+            }
         });
     } catch (const NotFound&) {
         // The chat was deleted while the reply was being written.
@@ -341,6 +353,7 @@ void run_turn(Store& store, ActiveStreams& active, const Upstream& upstream, con
         last.set("usage", message.at("usage"));
         if (!reaction.empty()) last.set("reaction", reaction);
         if (silent) last.set("silent", Json(true));
+        if (!switch_to.empty()) last.set("model", switch_to);
     }
     send(last);
 }
