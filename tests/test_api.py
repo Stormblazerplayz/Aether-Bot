@@ -335,6 +335,49 @@ class ChatTests(ServerCase):
         second = json.loads(path.read_text(encoding="utf-8"))["updated"]
         self.assertGreater(second, first, "status.json did not refresh without a page")
 
+    def test_agent_threads_and_permissions(self):
+        app = self.app
+        status, board = app.get("/api/agent")
+        self.assertEqual(status, 200)
+        self.assertEqual(board["threads"], [])
+        self.assertEqual(board["permissions"]["delete"], "ask")
+        self.assertEqual(board["needsYou"], 0)
+        # Bad input is refused.
+        self.assertEqual(app.post("/api/agent/threads", {"goal": "", "model": "claude-haiku-5-5"})[0], 400)
+        self.assertEqual(app.post("/api/agent/threads", {"goal": "x", "model": "gpt-9"})[0], 400)
+        self.assertEqual(app.post("/api/agent/nonsense", {})[0], 404)
+        # Create, switch the model, message silently.
+        status, board = app.post("/api/agent/threads", {"goal": "Watch my notes", "model": "claude-haiku-5-5"})
+        self.assertEqual(status, 200)
+        tid = board["result"]
+        self.assertEqual(board["threads"][0]["title"], "Watch my notes")
+        status, board = app.post("/api/agent/model", {"id": tid, "model": "claude-sonnet-5-5"})
+        self.assertEqual(board["threads"][0]["model"], "claude-sonnet-5-5")
+        status, board = app.post("/api/agent/message", {"id": tid, "text": "check Friday"})
+        self.assertEqual(board["threads"][0]["inbox"][0]["text"], "check Friday")
+        self.assertEqual(board["needsYou"], 0)  # a silent message never asks for the person
+        # A new thread is due at once.
+        deadline = time.time() + 12
+        while time.time() < deadline:
+            board = app.get("/api/agent")[1]
+            if board["due"] == [tid]:
+                break
+            time.sleep(0.3)
+        self.assertEqual(board["due"], [tid])
+        # Delete asks first; the thread is still there; approving archives it.
+        status, board = app.post("/api/agent/delete", {"id": tid})
+        self.assertTrue(board["asked"])
+        self.assertEqual(len(board["threads"]), 1)
+        self.assertEqual(board["needsYou"], 1)
+        pid = board["result"]
+        status, board = app.post("/api/agent/resolve", {"id": pid, "approve": True})
+        self.assertEqual(board["threads"], [])
+        self.assertEqual(len(board["archived"]), 1)
+        self.assertEqual(board["needsYou"], 0)
+        # The board is saved on disk and survives the page.
+        saved = json.loads((app.data / "agent.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(saved["archived"]), 1)
+
     def test_state_lists_models_and_bots(self):
         state = self.app.get("/api/state")[1]
         self.assertEqual([m["id"] for m in state["models"]],

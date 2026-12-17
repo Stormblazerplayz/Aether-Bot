@@ -28,6 +28,7 @@
 #include "store.h"
 #include "tools.h"
 #include "turn.h"
+#include "agent.h"
 #include "status.h"
 #include "upstream.h"
 #include "vault.h"
@@ -107,6 +108,16 @@ private:
     std::thread status_thread_;            // writes status.json every few seconds, whatever page is showing
     bool status_quit_ = false;
     void write_status_file();
+    // The agent board: threads Aether starts and manages (agent.h). One loop thread picks the threads due for a step.
+    agent::Board agent_board_;
+    std::mutex agent_lock_;
+    std::condition_variable agent_wake_;
+    std::thread agent_thread_;
+    bool agent_quit_ = false;
+    std::vector<std::string> agent_due_;   // the threads the loop found due on its last tick
+    Json agent_json();
+    void agent_save_locked();
+    void agent_post(HttpResponse& res, const std::string& path, const Json& body);
     bool brief_quit_ = false;             // Aether is closing
     std::string brief_day_;               // the day a brief was last written this run ("YYYY-MM-DD")
     int memory_budget_mb();               // RAM cap for a model on this PC, from settings.json

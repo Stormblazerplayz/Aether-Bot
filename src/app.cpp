@@ -429,6 +429,12 @@ bool fatal_work_error(const std::string& kind) {
 
 App::~App() {
     {
+        std::lock_guard<std::mutex> guard(agent_lock_);
+        agent_quit_ = true;
+    }
+    agent_wake_.notify_all();
+    if (agent_thread_.joinable()) agent_thread_.join();
+    {
         std::lock_guard<std::mutex> guard(status_lock_);
         status_quit_ = true;
     }
@@ -894,6 +900,23 @@ bool App::start(std::string& error) {
         std::lock_guard<std::mutex> guard(status_lock_);
         status_quit_ = false;
     }
+    // The agent loop: loads agent.json, then every 5 seconds finds the threads due for a step. (Running the steps with a
+    // model is the next piece; until then the due list is only shown, never acted on.)
+    {
+        std::string saved;
+        Json j;
+        std::lock_guard<std::mutex> guard(agent_lock_);
+        agent_quit_ = false;
+        if (read_file(store_.root() / "agent.json", saved) && Json::parse(saved, j)) agent_board_ = agent::from_json(j);
+    }
+    agent_thread_ = std::thread([this] {
+        std::unique_lock<std::mutex> lock(agent_lock_);
+        while (!agent_quit_) {
+            agent_due_ = agent::due(agent_board_, static_cast<long long>(now_ms()));
+            agent_wake_.wait_for(lock, std::chrono::seconds(5), [this] { return agent_quit_; });
+        }
+    });
+
     status_thread_ = std::thread([this] {
         std::unique_lock<std::mutex> lock(status_lock_);
         while (!status_quit_) {
@@ -1077,6 +1100,57 @@ void App::write_status_file() {
     }
 }
 
+Json App::agent_json() {
+    std::lock_guard<std::mutex> guard(agent_lock_);
+    Json out = agent::to_json(agent_board_);
+    Json due = Json::array();
+    for (const std::string& id : agent_due_) due.push(id);
+    out.set("due", std::move(due));
+    out.set("needsYou", static_cast<long long>(agent_board_.pending.size()));  // the only thing that may reach out
+    return out;
+}
+
+void App::agent_save_locked() {
+    write_file_atomic(store_.root() / "agent.json", agent::to_json(agent_board_).dump());
+}
+
+// POST /api/agent/<what>: threads (create), model, message, delete, status, permission, resolve.
+void App::agent_post(HttpResponse& res, const std::string& path, const Json& body) {
+    const agent::ModelCheck valid = [](const std::string& m) { return config::is_model(m); };
+    const long long now = static_cast<long long>(now_ms());
+    agent::Result r;
+    {
+        std::lock_guard<std::mutex> guard(agent_lock_);
+        const std::string what = path.substr(std::string("/api/agent/").size());
+        if (what == "threads") r = agent::create_thread(agent_board_, body.get_str("goal"), body.get_str("model"), now, valid);
+        else if (what == "model") r = agent::set_model(agent_board_, body.get_str("id"), body.get_str("model"), now, valid);
+        else if (what == "message") r = agent::message(agent_board_, body.get_str("id"), body.get_str("from", "you"), body.get_str("text"), now);
+        else if (what == "delete") r = agent::remove(agent_board_, body.get_str("id"), now);
+        else if (what == "status") r = agent::set_status(agent_board_, body.get_str("id"), body.get_str("status"), now);
+        else if (what == "resolve") r = agent::resolve(agent_board_, body.get_str("id"), body.at("approve").boolean(false), body.at("always").boolean(false), now, valid);
+        else if (what == "permission") {
+            if (!agent::set_permission(agent_board_, body.get_str("action"), body.get_str("value"))) {
+                return send_error(res, 400, "Pick an action and allow or ask.", "bad_request");
+            }
+            r.ok = true;
+        } else {
+            return send_error(res, 404, "Not found.", "not_found");
+        }
+        if (r.ok || r.asked) {
+            try {
+                agent_save_locked();
+            } catch (const std::exception& e) {
+                return send_error(res, 500, std::string("The thread list could not be saved: ") + e.what(), "save_failed");
+            }
+        }
+    }
+    if (!r.ok && !r.asked) return send_error(res, 400, r.error, "bad_request");
+    Json out = agent_json();
+    out.set("result", r.id);
+    out.set("asked", r.asked);
+    send_json(res, 200, out);
+}
+
 Json App::bot_view(const Json& bot) const {
     Json out = bot;
     out.set("defaultInstructions",
@@ -1091,6 +1165,7 @@ void App::api_get(const HttpRequest& req, HttpResponse& res) {
     if (path == "/api/tools") return send_json(res, 200, tools_->settings());
     if (path == "/api/settings") return send_json(res, 200, settings_json());
     if (path == "/api/work") return send_json(res, 200, work_json());
+    if (path == "/api/agent") return send_json(res, 200, agent_json());
     if (path == "/api/hear") return send_json(res, 200, hear_json());
     if (path == "/api/chat") return send_json(res, 200, store_.main_chat());
     if (path == "/api/audio-level") {
@@ -1139,6 +1214,7 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
         }
     }
     if (path == "/api/settings") return update_settings(res, body);
+    if (path.rfind("/api/agent/", 0) == 0) return agent_post(res, path, body);
     if (path == "/api/work/start") return work_start(res, body);
     if (path == "/api/work/stop") return work_stop(res);
     if (path == "/api/work/say") return work_say(res, body);

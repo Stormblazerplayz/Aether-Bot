@@ -1,0 +1,99 @@
+// The agent board: threads Aether can start, switch the model of, message silently and delete, plus the permission
+// table that says which of those it may do on its own. This is the pure part (no threads, no files, no clock of its
+// own), so it is tested on its own. App (app.cpp) saves it to agent.json and runs the loop that picks due threads.
+//
+// Rules: delete never destroys anything (the thread moves to `archived`), a model must be a real model id, sizes are
+// capped, and an action whose permission is "ask" becomes a pending request instead of happening. A pending request
+// is the only thing that may ever reach out to the user.
+#pragma once
+
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "json.h"
+
+namespace aether::agent {
+
+inline constexpr size_t kMaxActive = 12;         // active or paused threads at once
+inline constexpr size_t kMaxArchived = 200;      // archived threads kept
+inline constexpr size_t kMaxInbox = 50;          // messages kept per thread
+inline constexpr size_t kMaxPending = 20;        // unanswered requests kept
+inline constexpr size_t kMaxText = 4000;         // goal and message length
+inline constexpr size_t kMaxNotes = 12;          // step notes kept per thread
+inline constexpr size_t kMaxDue = 2;             // threads stepped in one tick
+inline constexpr long long kStepGapMs = 60000;   // least time between two steps of one thread
+
+struct Message {
+    long long at_ms = 0;
+    std::string from;   // "aether", "you" or a thread name
+    std::string text;
+    bool read = false;
+};
+
+struct Thread {
+    std::string id;
+    std::string title;
+    std::string goal;
+    std::string model;
+    std::string status = "active";  // active, paused, done, archived
+    long long created_ms = 0;
+    long long updated_ms = 0;
+    long long last_step_ms = 0;
+    int steps = 0;
+    std::vector<Message> inbox;
+    std::vector<std::string> notes;  // newest last
+};
+
+struct Pending {
+    std::string id;
+    std::string action;     // create, model, message, delete
+    std::string thread_id;  // empty for create
+    std::string detail;     // words for the person: what and why
+    std::string goal;       // create: the goal to start
+    std::string model;      // create or model: the model asked for
+    long long at_ms = 0;
+};
+
+struct Board {
+    std::vector<Thread> threads;
+    std::vector<Thread> archived;
+    std::vector<Pending> pending;
+    // "allow" or "ask" per action. Missing means the default (delete asks, the rest allow).
+    std::vector<std::pair<std::string, std::string>> permissions;
+    int counter = 0;  // for ids
+};
+
+struct Result {
+    bool ok = false;
+    bool asked = false;       // the action is waiting for permission
+    std::string error;        // set when !ok && !asked
+    std::string id;           // the thread id, or the pending request id when asked
+};
+
+Json to_json(const Board& b);
+Board from_json(const Json& j);  // anything missing or damaged falls back to empty / defaults
+
+bool is_action(const std::string& action);
+std::string permission_of(const Board& b, const std::string& action);  // "allow" or "ask"
+bool set_permission(Board& b, const std::string& action, const std::string& value);
+
+using ModelCheck = std::function<bool(const std::string&)>;
+
+// Each returns ok, or asked with the pending id, or an error in words for the person.
+Result create_thread(Board& b, const std::string& goal, const std::string& model, long long now, const ModelCheck& valid);
+Result set_model(Board& b, const std::string& id, const std::string& model, long long now, const ModelCheck& valid);
+Result message(Board& b, const std::string& id, const std::string& from, const std::string& text, long long now);
+Result remove(Board& b, const std::string& id, long long now);  // moves to archived
+Result set_status(Board& b, const std::string& id, const std::string& status, long long now);  // pause, resume, done
+
+// Answers a pending request: approve runs it (always: and stops asking for that action); deny drops it.
+Result resolve(Board& b, const std::string& pending_id, bool approve, bool always, long long now, const ModelCheck& valid);
+
+// Active threads due for a step: at most kMaxDue, longest-waiting first.
+std::vector<std::string> due(const Board& b, long long now);
+void record_step(Board& b, const std::string& id, const std::string& note, long long now);
+
+const Thread* find(const Board& b, const std::string& id);
+
+}  // namespace aether::agent
