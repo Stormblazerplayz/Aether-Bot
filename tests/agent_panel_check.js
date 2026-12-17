@@ -17,7 +17,7 @@ const SHOTS = path.resolve(at > 0 ? process.argv[at + 1] : path.join(ROOT, 'scre
 const TOKEN = 'test-token';
 const LIGHTNING = '00000000000000000000000000000001';
 const MAIN = '00000000000000000000000000000003';
-const CLAUDE = 'claude-haiku-5-5';
+const CLAUDE = 'claude-plan:claude-sonnet-5-5';
 
 const results = [];
 function check(name, ok, detail) {
@@ -37,6 +37,7 @@ function startApi(port) {
     ],
     pending: [],
   };
+  let greeted = false;
   const view = () => Object.assign({}, board, { due: [], needsYou: board.pending.length });
   const server = http.createServer((req, res) => {
     let body = '';
@@ -60,11 +61,18 @@ function startApi(port) {
       const data = body ? JSON.parse(body) : {};
       const p = url.pathname;
       if (p === '/api/state') {
-        return json(200, { version: '1.0.0', hasKey: true, keyError: null, colors: ['aqua'],
-          models: [{ id: CLAUDE, label: 'Haiku 5.5', note: 'fastest' }],
-          bots: [{ id: LIGHTNING, name: 'Aether', color: 'aqua', model: CLAUDE, builtin: 'lightning', instructions: '' }] });
+        return json(200, { version: '1.0.0', hasKey: false, keyError: null, colors: ['aqua'],
+          models: [['haiku', 'Haiku 5.5'], ['sonnet', 'Sonnet 5.5'], ['opus', 'Opus 5.5']].map(([k, label]) => ({ id: 'claude-plan:claude-' + k + '-5-5', label, note: 'Your Claude plan, through Claude Code on this PC' })),
+          bots: [{ id: LIGHTNING, name: 'Aether', color: 'aqua', model: 'claude-haiku-5-5', builtin: 'lightning', instructions: '' }] });
       }
-      if (p === '/api/chat' || p === '/api/chats/' + MAIN) return json(200, { id: MAIN, botId: LIGHTNING, model: CLAUDE, title: 'Aether', messages: [], helloed: true });
+      const mainChat = () => ({ id: MAIN, botId: LIGHTNING, model: CLAUDE, title: 'Aether', messages: greeted ? [{ id: 'h1', role: 'assistant', text: 'Hi Storm, I am Aether. Tell me what you need.' }] : [], helloed: greeted });
+      if (p === '/api/chats/' + MAIN + '/update') return json(200, mainChat());
+      if (p === '/api/chats/' + MAIN + '/hello') {
+        if (greeted) return json(409, { error: 'This chat already has messages.', code: 'has_messages' });
+        greeted = true;
+        return json(200, mainChat());
+      }
+      if (p === '/api/chat' || p === '/api/chats/' + MAIN) return json(200, mainChat());
       if (p === '/api/chats/c1') return json(200, { id: 'c1', messages: [{ role: 'user', hidden: true, text: 'step prompt' }, { role: 'assistant', text: 'Step 1: read 12 notes.' }, { role: 'assistant', text: 'Step 2: wrote the summary.' }] });
       if (p === '/api/connectors') return json(200, { connectors: [] });
       if (p === '/api/tools') return json(200, { tools: [], workFolder: '', defaultWorkFolder: 'C:\\Aether\\work' });
@@ -109,6 +117,8 @@ function startApi(port) {
     check('no request: no badge', await page.locator('#threads-badge').isHidden());
     // the Tasks panel on the right shows the same board
     await page.waitForSelector('.task-row');
+    check('the hello note is gone and there is no error toast', await page.locator('#toast').isHidden() && (await page.locator('.msg.assistant').first().innerText()).includes('Hi Storm'));
+    check('the model is the Claude plan Sonnet', (await page.locator('#model-select option:checked').innerText()).includes('Sonnet 5.5'));
     check('panel is open on a wide window', await page.locator('#tasks').isVisible());
     check('Important lists the running thread', (await page.locator('.task-row .task-title').allInnerTexts()).some((t) => t.startsWith('Summarise my notes')));
     check('Can wait group is there and starts closed', (await page.locator('.tasks-group-head').allInnerTexts()).some((t) => t.includes('Can wait') && t.includes('1')) && !(await page.locator('.task-title', { hasText: 'Watch the build' }).count()));

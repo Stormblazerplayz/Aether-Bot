@@ -123,6 +123,7 @@
     if (typeof m.id === 'string' && m.id.indexOf('local:') === 0) {
       return clean.name + ' · Local' + (clean.quant ? ' · ' + clean.quant : '');
     }
+    if (typeof m.id === 'string' && m.id.indexOf('claude-plan:') === 0) return m.label + ' · Claude plan';
     return m.label + (m.note ? ' · ' + m.note : '');
   }
 
@@ -494,6 +495,9 @@
     } catch (err) {
       if (err.status !== 409) toast(err.message);
     }
+    // The "saying hello" note is done: take it down so it never sits on top of the hello.
+    const note = $('#toast');
+    if (note && note.textContent.indexOf('Aether is saying hello') === 0) note.hidden = true;
     await refreshChat(state.chat.id);
   }
 

@@ -20,6 +20,7 @@ const TOKEN = 'test-token';
 const LIGHTNING = '00000000000000000000000000000001';
 const MAIN = '00000000000000000000000000000003';
 const CLAUDE = 'claude-haiku-5-5';
+const PLAN_SONNET = 'claude-plan:claude-sonnet-5-5';
 
 const results = [];
 function check(name, ok, detail) {
@@ -32,6 +33,8 @@ function startApi(port) {
   const board = { running: true, permissions: {}, threads: [], archived: [], pending: [] };
   let clip = 0;
   const messages = [];
+  let chatModel = CLAUDE;
+  const replyTo = (text) => (/two plus two/.test(text) ? 'Two plus two is four. Easy!' : 'Hi, I am here. What do you need?');
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => (body += c));
@@ -50,19 +53,28 @@ function startApi(port) {
       if (req.headers['x-aether-token'] !== TOKEN) return json(403, { error: 'no token' });
       const data = body ? JSON.parse(body) : {};
       const p = url.pathname;
-      const chat = () => ({ id: MAIN, botId: LIGHTNING, model: CLAUDE, title: 'Aether', messages: messages.slice(), helloed: true });
+      const chat = () => ({ id: MAIN, botId: LIGHTNING, model: chatModel, title: 'Aether', messages: messages.slice(), helloed: messages.length > 0 });
       if (p === '/api/state') {
-        return json(200, { version: '1.0.0', hasKey: true, keyError: null, colors: ['aqua'],
-          models: [{ id: CLAUDE, label: 'Haiku 5.5', note: 'fastest' }],
+        // No saved key, Claude Code on the PC: the Claude plan's models are what the page can use.
+        return json(200, { version: '1.0.0', hasKey: false, keyError: null, colors: ['aqua'],
+          models: [['haiku', 'Haiku 5.5'], ['sonnet', 'Sonnet 5.5'], ['opus', 'Opus 5.5']].map(([k, label]) => ({ id: 'claude-plan:claude-' + k + '-5-5', label, note: 'Your Claude plan, through Claude Code on this PC' })),
           bots: [{ id: LIGHTNING, name: 'Aether', color: 'aqua', model: CLAUDE, builtin: 'lightning', instructions: '' }] });
       }
       if (p === '/api/chat' || p === '/api/chats/' + MAIN) return json(200, chat());
+      if (p === '/api/chats/' + MAIN + '/update') { if (data.model) chatModel = data.model; return json(200, chat()); }
+      if (p === '/api/chats/' + MAIN + '/hello') {
+        if (messages.length) return json(409, { error: 'This chat already has messages.', code: 'has_messages' });
+        log.hellos = (log.hellos || 0) + 1;
+        messages.push({ id: 'h1', role: 'assistant', text: 'Hi Storm, I am Aether. Tell me what you need.' });
+        return json(200, chat());
+      }
       if (p === '/api/chats/' + MAIN + '/messages') {
         log.messages.push(data.text);
         messages.push({ id: 'u' + messages.length, role: 'user', text: data.text, attachments: [] });
-        messages.push({ id: 'a' + messages.length, role: 'assistant', text: 'Two plus two is four. Easy!' });
+        messages.push({ id: 'a' + messages.length, role: 'assistant', text: replyTo(data.text) });
         res.writeHead(200, { 'content-type': 'application/x-ndjson' });
-        for (const e of [{ t: 'start', assistantId: 'a1' }, { t: 'delta', text: 'Two plus two is four. ' }, { t: 'delta', text: 'Easy!' }, { t: 'done' }]) res.write(JSON.stringify(e) + '\n');
+        const answer = replyTo(data.text);
+        for (const e of [{ t: 'start', assistantId: 'a1' }, { t: 'delta', text: answer.slice(0, 12) }, { t: 'delta', text: answer.slice(12) }, { t: 'done' }]) res.write(JSON.stringify(e) + '\n');
         return res.end();
       }
       if (p === '/api/hear/start') { log.hearStarts += 1; clip += 1; return json(200, { id: clip, state: 'recording', seconds: 0, level: 0 }); }
@@ -148,6 +160,9 @@ const STUBS = () => {
   try {
     await page.goto('http://127.0.0.1:' + port + '/');
     await page.waitForSelector('#btn-call');
+    check('with no key the page starts on the Claude plan\'s Sonnet', (await page.locator('#model-select').evaluate((el) => el.value)) === PLAN_SONNET && (await page.locator('#model-select option:checked').innerText()).includes('Sonnet 5.5'), await page.locator('#model-select').evaluate((el) => el.value));
+    await page.waitForFunction(() => document.querySelector('#thread .msg'));
+    check('Aether said hello once, with no error toast', log.hellos === 1 && !(await page.locator('#toast').innerText().catch(() => '')).includes('unknown'));
     check('call button sits next to the mic', await page.evaluate(() => document.querySelector('#btn-hear').nextElementSibling.id === 'btn-call'));
     check('no End call pill before a call', await page.locator('#call-pill').isHidden());
 
@@ -171,6 +186,7 @@ const STUBS = () => {
     check('what was heard is sent as the message', log.messages[0] === 'what is two plus two', log.messages);
     check('the reply is spoken', (await page.evaluate(() => window.__spoken.join(' '))).includes('Two plus two is four'));
     check('the pill shows speaking', await page.locator('#call-pill.speaking').count() === 1);
+    await page.mouse.move(700, 500);
     await page.screenshot({ path: path.join(SHOTS, 'call-live.png') });
     const startsBefore = log.hearStarts;
     await page.waitForFunction((n) => !document.querySelector('#call-pill').classList.contains('speaking'), startsBefore, { timeout: 8000 });
