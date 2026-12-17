@@ -118,6 +118,13 @@ std::vector<ToolSpec> make_tools() {
                              {"timeout_s", prop("integer", "Seconds before it is stopped")}},
                             {"command"}),
                  true});
+    t.push_back({"zoom_join", "Join Zoom meetings", "Open a Zoom invitation link in the Zoom app on this PC, as the person who is signed in there.",
+                 "Join a Zoom meeting from its invitation link by opening it in the Zoom app on this PC. It joins as the "
+                 "person signed in to Zoom, not as a separate bot. Only use it when the user asks you to join a meeting "
+                 "and gives the link.",
+                 obj_schema({{"link", prop("string", "The invitation link, such as https://zoom.us/j/123456789?pwd=abc")}},
+                            {"link"}),
+                 true});
     return t;
 }
 
@@ -398,6 +405,58 @@ const ToolSpec* find_tool_spec(const std::string& name) {
 }
 
 // ---- pure helpers
+
+std::optional<std::string> zoom_join_url(const std::string& raw, std::string& error) {
+    const std::string link = trim(raw);
+    const char* bad = "That is not a Zoom meeting link. It looks like https://zoom.us/j/123456789?pwd=...";
+    size_t scheme = link.find("://");
+    if (link.size() > 600 || scheme == std::string::npos || (link.compare(0, scheme, "https") != 0)) {
+        error = bad;
+        return std::nullopt;
+    }
+    size_t host_end = link.find_first_of("/?#", scheme + 3);
+    std::string host = link.substr(scheme + 3, host_end == std::string::npos ? std::string::npos : host_end - scheme - 3);
+    for (char& c : host) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    auto ends = [&](const std::string& tail) { return host.size() >= tail.size() && host.compare(host.size() - tail.size(), tail.size(), tail) == 0; };
+    bool zoom_host = host == "zoom.us" || ends(".zoom.us") || host == "zoomgov.com" || ends(".zoomgov.com");
+    for (unsigned char c : host)
+        if (!(std::isalnum(c) || c == '.' || c == '-')) zoom_host = false;  // no user@, no port, no odd characters
+    if (!zoom_host || host_end == std::string::npos || link[host_end] != '/') {
+        error = bad;
+        return std::nullopt;
+    }
+    std::string rest = link.substr(host_end + 1);
+    std::string query;
+    size_t q = rest.find_first_of("?#");
+    if (q != std::string::npos) {
+        if (rest[q] == '?') query = rest.substr(q + 1, rest.find('#', q) == std::string::npos ? std::string::npos : rest.find('#', q) - q - 1);
+        rest = rest.substr(0, q);
+    }
+    // /j/<id>  (also /wc/join/<id> and /s/<id>)
+    std::string id;
+    size_t last = rest.find_last_of('/');
+    std::string tail = last == std::string::npos ? rest : rest.substr(last + 1);
+    std::string head = last == std::string::npos ? "" : rest.substr(0, last);
+    if (head == "j" || head == "wc/join" || head == "s") id = tail;
+    if (id.size() < 9 || id.size() > 11 || id.find_first_not_of("0123456789") != std::string::npos) {
+        error = bad;
+        return std::nullopt;
+    }
+    std::string pwd;
+    for (size_t pos = 0; pos <= query.size();) {
+        size_t amp = query.find('&', pos);
+        std::string pair = query.substr(pos, amp == std::string::npos ? std::string::npos : amp - pos);
+        if (pair.rfind("pwd=", 0) == 0) pwd = pair.substr(4);
+        if (amp == std::string::npos) break;
+        pos = amp + 1;
+    }
+    for (unsigned char c : pwd)
+        if (!(std::isalnum(c) || c == '.' || c == '-' || c == '_')) {
+            error = "That link's password has odd characters. Open the invitation in Zoom yourself.";
+            return std::nullopt;
+        }
+    return "zoommtg://" + host + "/join?action=join&confno=" + id + (pwd.empty() ? "" : "&pwd=" + pwd);
+}
 
 std::optional<double> calculate(const std::string& expression, std::string& error) {
     if (expression.size() > 500) {
@@ -697,7 +756,8 @@ bool ToolBox::enabled(const std::string& name) const {
     std::lock_guard<std::mutex> guard(lock_);
     load_locked();
     const Json& v = on_.at(name);
-    return v.is_bool() ? v.boolean(false) : true;  // every tool is on until the person switches it off
+    // Every tool is on until the person switches it off, except the one that opens another program.
+    return v.is_bool() ? v.boolean(false) : name != "zoom_join";
 }
 
 std::vector<ToolSpec> ToolBox::enabled_tools() const {
@@ -806,6 +866,7 @@ std::string ToolBox::note(const std::string& name, const Json& a) {
     if (name == "read_file") return "Read the file " + q(a.get_str("path"));
     if (name == "write_file") return (a.at("append").boolean(false) ? "Added to " : "Wrote ") + q(a.get_str("path"));
     if (name == "run_command") return "Ran " + q(a.get_str("command"));
+    if (name == "zoom_join") return "Opened a Zoom meeting";
     if (name.rfind("mcp__", 0) == 0) {
         // mcp__<connector>__<tool>
         size_t cut = name.find("__", 5);
@@ -861,6 +922,11 @@ ToolResult ToolBox::run(const std::string& name, const Json& args) {
             r = run_read_file(args);
         } else if (name == "write_file") {
             r = run_write_file(args);
+        } else if (name == "zoom_join") {
+            auto url = zoom_join_url(args.get_str("link"), error);
+            if (!url) return {false, error};
+            r = open_ && open_(*url, error) ? ToolResult{true, "Zoom was asked to join the meeting. The person may need to press Join or allow the microphone in the Zoom window."}
+                                           : ToolResult{false, "Zoom could not be opened: " + error};
         } else if (name == "run_command") {
             std::string command = trim(args.get_str("command"));
             if (command.empty() || command.size() > 4000) return {false, "Give a command of 1 to 4000 characters."};

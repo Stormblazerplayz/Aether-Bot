@@ -121,6 +121,7 @@ App::App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream
     hub_->set_token_source([this](const std::string& id) { return connector_token(id); });
     hub_->set_asker([this](const mcp::Ask& ask, bool& always) { return ask_person(ask, always); });
     tools_->set_extra(hub_);
+    tools_->set_open(open_external_url);
     hub_->refresh();  // the connectors that were left on start again, in the background
     tools_->set_agent([this](const Json& args) { return agent_tool(args); });
     upstream_.set_local_route([this](const Json& body, const std::function<bool(const std::string&)>& on_text,
@@ -1424,6 +1425,16 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
     if (path == "/api/bots") return create_bot(res, body);
     if (path == "/api/connectors") return add_connector(res, body);
     if (path == "/api/connectors/remove") return remove_connector(res, body);
+    if (path == "/api/zoom/join") {
+        // The person pressed "Open in Zoom": same fence as the tool, but no switch needed.
+        std::string error;
+        auto url = zoom_join_url(body.get_str("link"), error);
+        if (!url) return send_error(res, 400, error, "bad_request");
+        if (!open_external_url(*url, error)) return send_error(res, 500, "Zoom could not be opened: " + error + ".", "unavailable");
+        Json ok = Json::object();
+        ok.set("opened", true);
+        return send_json(res, 200, ok);
+    }
     if (path.rfind("/api/connectors/", 0) == 0) return connector_action(res, path.substr(16), body);
     if (path == "/api/tools") {
         try {

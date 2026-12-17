@@ -1455,6 +1455,16 @@
         setNote('#conn-msg', err.message, 'err');
       }
     });
+    $('#zoom-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      setNote('#zoom-msg', '');
+      try {
+        await api('/api/zoom/join', 'POST', { link: $('#zoom-link').value });
+        setNote('#zoom-msg', 'Asked Zoom to join. Press Join in the Zoom window if it asks.', 'ok');
+      } catch (err) {
+        setNote('#zoom-msg', err.message, 'err');
+      }
+    });
     $('#chat-title').addEventListener('dblclick', renameTitle);
     $('#model-select').addEventListener('change', (event) => setModel(event.target.value));
 
@@ -1847,6 +1857,7 @@
 
   // ---- tools: the switches Settings and the welcome share
   const TOOLS_RISKY_TEXT = {
+    zoom_join: 'Let Aether open Zoom meetings from links you give it? It joins as you, through the Zoom app on this PC, and Zoom may turn your microphone on.',
     write_file: 'Let Aether write and change files in its work folder? It cannot reach anything outside that folder.',
     run_command: 'Let Aether run commands on this PC? They run hidden, in its work folder, and are stopped after a time limit. '
       + 'A command can change anything your Windows account can, so only switch this on when you trust the model.',

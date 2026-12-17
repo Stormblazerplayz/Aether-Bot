@@ -232,6 +232,16 @@
       </details>
       <p id="conn-msg" class="note" role="status"></p>
     </section>
+    <section class="modal-sec" id="zoom-sec">
+      <h3>Zoom meetings</h3>
+      <p class="muted">Paste a Zoom invitation link and Aether opens it in the Zoom app on this PC, as the person signed in there. Aether does not get a Zoom account of its own, and it never signs in for you. While you are in the meeting, Aether can listen through the sound it hears from this PC (see Hearing below).</p>
+      <form id="zoom-form" class="field-row" autocomplete="off">
+        <input id="zoom-link" type="text" maxlength="600" placeholder="https://zoom.us/j/123456789?pwd=..." aria-label="Zoom invitation link">
+        <button class="btn" type="submit">Open in Zoom</button>
+      </form>
+      <p class="muted small">You can also ask Aether in the chat to join a meeting once you switch on <strong>Join Zoom meetings</strong> under Tools.</p>
+      <p id="zoom-msg" class="note" role="status"></p>
+    </section>
     <section class="modal-sec" id="tools-sec">
       <h3>Tools</h3>
       <p class="muted">What Aether may use while it answers. Each one works with every model. Everything is on. The two marked "Changes things" can write files and run commands on this PC, so switch them off if you would rather not allow that.</p>

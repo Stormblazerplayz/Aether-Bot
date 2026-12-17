@@ -84,6 +84,11 @@ function startApi(port) {
         model.reads += 1;
         return json(200, view());
       }
+      if (p === '/api/zoom/join') {
+        model.posts.push({ p, data });
+        if (!/^https:\/\/([a-z0-9-]+\.)?zoom\.us\/j\/\d{9,11}/.test(data.link || '')) return json(400, { error: 'That is not a Zoom meeting link.', code: 'bad_request' });
+        return json(200, { opened: true });
+      }
       if (p === '/api/connectors/asks') return json(200, { asks: model.asks });
       if (p.startsWith('/api/connectors')) {
         model.posts.push({ p, data });
@@ -225,9 +230,22 @@ function startApi(port) {
     const refused = model.posts.filter((q) => q.p === '/api/connectors/answer').pop();
     check('Don\'t allow posts a no', refused.data.allow === false && refused.data.always === false);
 
-    // remove
+    // Zoom
     await page.click('#btn-settings');
-    await page.waitForSelector('#connectors-sec');
+    await page.waitForSelector('#zoom-sec');
+    await page.locator('#zoom-sec').scrollIntoViewIfNeeded();
+    await page.fill('#zoom-link', 'https://evil.com/x');
+    await page.click('#zoom-form button');
+    await page.waitForFunction(() => document.querySelector('#zoom-msg').textContent.includes('not a Zoom'));
+    check('a link that is not Zoom shows the refusal', (await page.locator('#zoom-msg').getAttribute('class')).includes('err'));
+    await page.fill('#zoom-link', 'https://zoom.us/j/123456789?pwd=abc');
+    await page.click('#zoom-form button');
+    await page.waitForFunction(() => document.querySelector('#zoom-msg').textContent.includes('Asked Zoom'));
+    check('a Zoom link posts and says it asked Zoom', model.posts.some((q) => q.p === '/api/zoom/join' && q.data.link.includes('123456789')));
+    await page.screenshot({ path: path.join(SHOTS, 'zoom-section.png'), clip: await page.locator('#zoom-sec').boundingBox() });
+
+    // remove
+    await page.locator('#connectors-sec').scrollIntoViewIfNeeded();
     await page.locator('.connector').nth(1).locator('button', { hasText: 'Remove' }).click();
     await page.waitForSelector('#confirm:not([hidden])');
     check('Remove asks first', (await page.locator('#confirm-text').innerText()).includes('Zoom notes'));

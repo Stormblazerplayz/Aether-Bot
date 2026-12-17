@@ -154,9 +154,10 @@ static void test_toolbox(const fs::path& dir) {
     CHECK(box.enabled("read_file"));
     CHECK(box.enabled("write_file"));
     CHECK(box.enabled("run_command"));
-    CHECK(all_tools().size() == 11);
+    CHECK(!box.enabled("zoom_join"));  // opens another program: off until switched on
+    CHECK(all_tools().size() == 12);
     Json s = box.settings();
-    CHECK(s.at("tools").size() == 11);
+    CHECK(s.at("tools").size() == 12);
     CHECK(box.work_folder() == dir / "work");
 
     // A switched-off tool is refused and never runs.
@@ -323,6 +324,44 @@ static void test_toolbox(const fs::path& dir) {
     CHECK(ToolBox::note("run_command", args({{"command", Json("dir")}})) == "Ran \"dir\"");
 }
 
+static void test_zoom(const fs::path& dir) {
+    std::string e;
+    auto ok = [&](const std::string& link) { return zoom_join_url(link, e); };
+    CHECK(ok("https://zoom.us/j/123456789") == std::optional<std::string>("zoommtg://zoom.us/join?action=join&confno=123456789"));
+    CHECK(ok("  https://us05web.zoom.us/j/84012345678?pwd=AbC123.x-y_z&from=addon ") ==
+          std::optional<std::string>("zoommtg://us05web.zoom.us/join?action=join&confno=84012345678&pwd=AbC123.x-y_z"));
+    CHECK(ok("https://ZOOM.US/wc/join/123456789?pwd=a#frag") == std::optional<std::string>("zoommtg://zoom.us/join?action=join&confno=123456789&pwd=a"));
+    CHECK(ok("https://company.zoomgov.com/j/1234567890").has_value());
+    for (const char* bad : {"http://zoom.us/j/123456789", "https://evil.com/j/123456789", "https://zoom.us.evil.com/j/123456789",
+                            "https://evilzoom.us/j/123456789", "https://user@zoom.us/j/123456789", "https://zoom.us:444/j/123456789",
+                            "https://zoom.us/j/12345", "https://zoom.us/j/12345678901234", "https://zoom.us/j/12345abc9",
+                            "https://zoom.us/x/123456789", "https://zoom.us", "zoommtg://zoom.us/join?confno=123456789",
+                            "https://zoom.us/j/123456789?pwd=a%26b", "", "hello"}) {
+        CHECK(!ok(bad).has_value());
+    }
+    // the tool: off by default, asks Zoom to open the converted address, and refuses other addresses
+    ToolBox box(dir);
+    std::vector<std::string> opened;
+    box.set_open([&](const std::string& url, std::string&) { opened.push_back(url); return true; });
+    Json link = Json::object();
+    link.set("link", "https://zoom.us/j/123456789?pwd=abc");
+    CHECK(!box.run("zoom_join", link).ok && opened.empty());  // off
+    Json on = Json::object();
+    on.set("zoom_join", true);
+    Json patch = Json::object();
+    patch.set("on", on);
+    box.update(patch);
+    ToolResult r = box.run("zoom_join", link);
+    CHECK(r.ok && opened.size() == 1 && opened[0] == "zoommtg://zoom.us/join?action=join&confno=123456789&pwd=abc");
+    Json other = Json::object();
+    other.set("link", "https://evil.com/j/123456789");
+    CHECK(!box.run("zoom_join", other).ok && opened.size() == 1);
+    box.set_open([](const std::string&, std::string& error) { error = "no zoom"; return false; });
+    r = box.run("zoom_join", link);
+    CHECK(!r.ok && has(r.text, "no zoom"));
+    CHECK(ToolBox::note("zoom_join", link) == "Opened a Zoom meeting");
+}
+
 int main() {
     test_calculator();
     test_paths();
@@ -334,6 +373,9 @@ int main() {
     fs::remove_all(dir, ec);
     fs::create_directories(dir);
     test_toolbox(dir);
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    test_zoom(dir);
     fs::remove_all(dir, ec);
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

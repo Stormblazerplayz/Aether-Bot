@@ -82,6 +82,9 @@ public:
     void set_command(CommandFn fn) { command_ = std::move(fn); }
     // The threads tool: App answers it from the agent board.
     using AgentFn = std::function<ToolResult(const Json& arguments)>;
+    // Opens an address in another program (the zoom_join tool). Injected so tests open nothing.
+    using OpenFn = std::function<bool(const std::string& url, std::string& error)>;
+    void set_open(OpenFn fn) { open_ = std::move(fn); }
     void set_agent(AgentFn fn) { agent_ = std::move(fn); }
     void set_extra(std::shared_ptr<ExtraTools> extra) { extra_ = std::move(extra); }
 
@@ -108,6 +111,7 @@ private:
     FetchFn fetch_;
     CommandFn command_;
     AgentFn agent_;
+    OpenFn open_;
     std::shared_ptr<ExtraTools> extra_;
     std::function<std::pair<long long, int>()> clock_;
 };
@@ -138,6 +142,14 @@ std::string clip_result(const std::string& text, size_t max_chars);
 Json anthropic_tools(const std::vector<ToolSpec>& tools);    // [{name, description, input_schema}]
 Json openai_tools(const std::vector<ToolSpec>& tools);       // [{type:function, function:{...}}] (Ollama)
 std::string tide_tool_json(const ToolSpec& tool);            // one tool, as Tide's chat template wants it
+
+// A Zoom invitation link (https://<name>.zoom.us/j/<id>?pwd=...) as the address that makes the Zoom app on this PC
+// join that meeting: zoommtg://<host>/join?action=join&confno=<id>&pwd=<pwd>. Nothing (and error set) for any
+// other address, so only Zoom meetings can be opened this way.
+std::optional<std::string> zoom_join_url(const std::string& link, std::string& error);
+
+// Opens an address with the program Windows has for it (the zoommtg:// scheme: the Zoom app). Windows only.
+bool open_external_url(const std::string& url, std::string& error);
 
 // The real network and shell calls (Windows; elsewhere they say they are not available).
 std::optional<std::string> fetch_page(const std::string& url, std::string& error);
