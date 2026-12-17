@@ -370,13 +370,14 @@ class ChatTests(ServerCase):
         self.assertEqual(len(board["threads"]), 1)
         self.assertEqual(board["needsYou"], 1)
         pid = board["result"]
+        archived_before = len(app.get("/api/agent")[1]["archived"])
         status, board = app.post("/api/agent/resolve", {"id": pid, "approve": True})
         self.assertEqual(board["threads"], [])
-        self.assertEqual(len(board["archived"]), 1)
+        self.assertEqual(len(board["archived"]), archived_before + 1)
         self.assertEqual(board["needsYou"], 0)
         # The board is saved on disk and survives the page.
         saved = json.loads((app.data / "agent.json").read_text(encoding="utf-8"))
-        self.assertEqual(len(saved["archived"]), 1)
+        self.assertEqual(len(saved["archived"]), archived_before + 1)
 
     def test_agent_steps_run_only_when_switched_on(self):
         app = self.app
@@ -411,6 +412,9 @@ class ChatTests(ServerCase):
         time.sleep(7)
         again = [t for t in app.get("/api/agent")[1]["threads"] if t["id"] == tid][0]
         self.assertEqual(again["steps"], steps)
+        # Leave the board empty for the next test (approve the delete request once; the rule itself is unchanged).
+        pid = app.post("/api/agent/delete", {"id": tid})[1]["result"]
+        self.assertEqual(app.post("/api/agent/resolve", {"id": pid, "approve": True})[1]["threads"], [])
 
     def test_state_lists_models_and_bots(self):
         state = self.app.get("/api/state")[1]
@@ -817,13 +821,14 @@ class ToolTests(ServerCase):
     def test_tool_switches(self):
         app = self.app
         states = self.tool_states()
-        self.assertEqual(len(states), 10)
-        self.assertEqual([n for n, on in states.items() if not on], ["write_file", "run_command"])
-        status, body = app.post("/api/tools", {"on": {"run_command": True, "notes": False}})
+        self.assertEqual(len(states), 11)
+        self.assertEqual([n for n, on in states.items() if not on], [])  # everything is on by default
+        status, body = app.post("/api/tools", {"on": {"run_command": False, "notes": False}})
         self.assertEqual(status, 200)
         states = self.tool_states()
-        self.assertTrue(states["run_command"])
+        self.assertFalse(states["run_command"])
         self.assertFalse(states["notes"])
+        app.post("/api/tools", {"on": {"run_command": True, "notes": True}})
         for bad in [{"on": {"teleport": True}}, {"on": {"notes": "yes"}}, {"on": []},
                     {"workFolder": "relative\\folder"}, {"workFolder": str(temp_root / "missing-folder")}, {"workFolder": 5}]:
             status, body = app.post("/api/tools", bad)
@@ -858,6 +863,8 @@ class ToolTests(ServerCase):
 
     def test_claude_uses_a_tool(self):
         app = self.app
+        app.post("/api/tools", {"on": {"run_command": False}})
+        self.addCleanup(app.post, "/api/tools", {"on": {"run_command": True}})
         chat = app.new_chat()
         before = len(fake.calls)
         events = app.ask(chat, "[tool-calc] what is six times seven?")
@@ -869,7 +876,7 @@ class ToolTests(ServerCase):
         calls = fake.calls[before:]
         self.assertEqual(len(calls), 2)
         self.assertIn("calculator", calls[0]["tools"])
-        self.assertNotIn("run_command", calls[0]["tools"])  # off by default, so never offered
+        self.assertNotIn("run_command", calls[0]["tools"])  # switched off, so never offered
         self.assertEqual(calls[1]["toolResults"], ["42"])
         self.assertIn("Tool said: 42.", app.chat(chat)["messages"][-1]["text"])
 
@@ -959,10 +966,11 @@ class WorkTests(unittest.TestCase):
         # The chat holds every step: hidden prompts (never shown) and the replies.
         messages = self.app.get("/api/chat")[1]["messages"]
         prompts = [m for m in messages if m.get("hidden")]
-        replies = [m for m in messages if m["role"] == "assistant"]
+        # The morning brief may land in this chat when the test runs in the brief hour; it is not a work step.
+        replies = [m for m in messages if m["role"] == "assistant" and not m["text"].startswith("Good morning.")]
         self.assertEqual(len(prompts), calls)
         self.assertTrue(all(p["text"].startswith("[Work mode, step") for p in prompts))
-        self.assertTrue(replies[0]["text"].startswith("Step 1: wrote part 1"))
+        self.assertTrue(replies[0]["text"].startswith("Step 1: wrote part 1"), replies[0]["text"][:200])
         self.assertIn("- Step 1: finished part 1", self.step_calls("Timer goal planets")[1]["text"])
 
     def test_the_timer_ends_a_silent_step(self):
