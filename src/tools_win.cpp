@@ -7,6 +7,8 @@
 #include "util.h"
 
 #ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <winhttp.h>
 #endif
@@ -58,6 +60,36 @@ std::string resolve(const std::string& base, const std::string& location) {
     return dir + location;
 }
 
+// A name that looks public can still resolve to this PC or the home network, so every address it resolves to is checked.
+// If the name does not resolve at all, the request fails on its own.
+bool resolves_public(const std::string& host, std::string& error) {
+    WSADATA wsa{};
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+        error = "the address could not be checked";
+        return false;
+    }
+    addrinfo hints{};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    addrinfo* list = nullptr;
+    bool public_only = true;
+    if (getaddrinfo(host.c_str(), "80", &hints, &list) == 0) {
+        for (addrinfo* p = list; p && public_only; p = p->ai_next) {
+            if (p->ai_family == AF_INET) {
+                const auto* sin = reinterpret_cast<const sockaddr_in*>(p->ai_addr);
+                if (resolved_address_private(4, reinterpret_cast<const unsigned char*>(&sin->sin_addr))) public_only = false;
+            } else if (p->ai_family == AF_INET6) {
+                const auto* s6 = reinterpret_cast<const sockaddr_in6*>(p->ai_addr);
+                if (resolved_address_private(6, reinterpret_cast<const unsigned char*>(&s6->sin6_addr))) public_only = false;
+            }
+        }
+        freeaddrinfo(list);
+    }
+    WSACleanup();
+    if (!public_only) error = "Pages on this PC or on a home network cannot be opened.";
+    return public_only;
+}
+
 }  // namespace
 
 std::optional<std::string> fetch_page(const std::string& start_url, std::string& error) {
@@ -85,6 +117,7 @@ std::optional<std::string> fetch_page(const std::string& start_url, std::string&
             error = "that address could not be read";
             return std::nullopt;
         }
+        if (!resolves_public(narrow(std::wstring(host, parts.dwHostNameLength)), error)) return std::nullopt;
         std::wstring target = std::wstring(path, parts.dwUrlPathLength) + std::wstring(extra, parts.dwExtraInfoLength);
         if (target.empty()) target = L"/";
         const bool secure = parts.nScheme == INTERNET_SCHEME_HTTPS;

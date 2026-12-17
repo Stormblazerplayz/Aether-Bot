@@ -112,6 +112,10 @@ std::optional<std::filesystem::path> path_inside(const std::filesystem::path& fo
 // Whether a URL may be fetched: http or https, with a host that is not this PC or a private network.
 bool fetchable_url(const std::string& url, std::string& error);
 
+// Whether one address a name resolved to (family 4: 4 bytes, family 6: 16 bytes) is this PC, a private network,
+// or a link-local address. Anything unknown counts as private.
+bool resolved_address_private(int family, const unsigned char* bytes);
+
 // The readable text of an HTML page (scripts, styles and tags removed, entities decoded), with the
 // title on the first line and links kept as "text (url)".
 std::string page_text(const std::string& html);

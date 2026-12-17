@@ -4,6 +4,7 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <ctime>
 #include <stdexcept>
 
@@ -373,6 +374,29 @@ bool is_private_host(const std::string& host) {
 }
 
 }  // namespace
+
+bool resolved_address_private(int family, const unsigned char* bytes) {
+    if (!bytes) return true;
+    if (family == 4) {
+        char text[16];
+        std::snprintf(text, sizeof text, "%u.%u.%u.%u", bytes[0], bytes[1], bytes[2], bytes[3]);
+        return is_private_host(text);
+    }
+    if (family != 6) return true;
+    bool zero_to_15 = true;  // :: (unspecified) and ::1 (loopback)
+    for (int i = 0; i < 15; ++i) {
+        if (bytes[i]) zero_to_15 = false;
+    }
+    if (zero_to_15 && bytes[15] <= 1) return true;
+    if (bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80) return true;  // fe80::/10 link-local
+    if ((bytes[0] & 0xfe) == 0xfc) return true;                      // fc00::/7 unique local
+    bool mapped = true;  // ::ffff:a.b.c.d, an IPv4 address written as IPv6
+    for (int i = 0; i < 10; ++i) {
+        if (bytes[i]) mapped = false;
+    }
+    if (mapped && bytes[10] == 0xff && bytes[11] == 0xff) return resolved_address_private(4, bytes + 12);
+    return false;
+}
 
 const std::vector<ToolSpec>& all_tools() {
     static const std::vector<ToolSpec> tools = make_tools();
