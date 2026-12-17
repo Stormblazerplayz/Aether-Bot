@@ -696,3 +696,8 @@ body::before { content: ""; position: fixed; inset: 0; pointer-events: none; z-i
 .agent-thread { max-width: 100%; box-sizing: border-box; }
 .agent-thread-title { flex: 1 1 auto; }
 .agent-actions .btn { flex: none; }
+
+.agent-steps { display: grid; gap: 6px; padding: 8px 10px; border-radius: 12px; background: rgba(4, 14, 20, 0.6); border: 1px dashed var(--line); max-height: 220px; overflow-y: auto; }
+.agent-steps[hidden] { display: none; }
+.agent-step { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ink2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-step + .agent-step { padding-top: 6px; border-top: 1px solid var(--line); }

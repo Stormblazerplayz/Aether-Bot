@@ -2496,7 +2496,7 @@
 
 
   // ---- threads: the board of background threads Aether manages, and the requests that need the person
-  const agent = { data: null, open: false, timer: 0, hadAsks: 0 };
+  const agent = { data: null, open: false, timer: 0, hadAsks: 0, openSteps: new Set() };
   const AGENT_ACTIONS = [
     ['create', 'Start a thread'],
     ['model', 'Switch a thread\'s model'],
@@ -2591,8 +2591,31 @@
     const del = el('button', 'btn danger small-btn', 'Delete');
     del.type = 'button';
     del.addEventListener('click', () => agentPost('delete', { id: t.id }));
-    actions.append(msg, send, toggle, del);
-    card.append(head, meta, note, actions);
+    // The thread's own chat: what it wrote in each step, newest last. Opened on demand and kept open across refreshes.
+    const steps = el('div', 'agent-steps');
+    steps.hidden = !agent.openSteps.has(t.id);
+    const look = el('button', 'btn ghost small-btn', 'Steps');
+    look.type = 'button';
+    look.disabled = !t.chatId;
+    look.title = t.chatId ? 'Show what this thread wrote' : 'No steps yet';
+    const fill = async () => {
+      try {
+        const chat = await api('/api/chats/' + t.chatId);
+        const said = (chat.messages || []).filter((m) => m.role === 'assistant' && !m.hidden && m.text).slice(-6);
+        steps.replaceChildren(...(said.length ? said.map((m, i) => el('p', 'agent-step', m.text.length > 600 ? m.text.slice(0, 600) + '…' : m.text)) : [el('p', 'agent-step muted', 'Nothing written yet.')]));
+      } catch (err) {
+        steps.replaceChildren(el('p', 'agent-step muted', 'Could not load the steps.'));
+      }
+    };
+    look.addEventListener('click', () => {
+      if (agent.openSteps.has(t.id)) agent.openSteps.delete(t.id);
+      else agent.openSteps.add(t.id);
+      steps.hidden = !agent.openSteps.has(t.id);
+      if (!steps.hidden) fill();
+    });
+    if (!steps.hidden) fill();
+    actions.append(msg, send, look, toggle, del);
+    card.append(head, meta, note, actions, steps);
     return card;
   }
 
@@ -2622,9 +2645,10 @@
   function openAgent() {
     agent.open = true;
     $('#agent-modal').hidden = false;
-    fillSelect($('#agent-model'), state.models.map((m) => [m.id, modelText(m)]));
-    markUnsupported($('#agent-model'));
-    $('#agent-model').value = state.draftModel || (state.models[0] || {}).id || '';
+    // A model that cannot load on this PC is left out: a thread could never take a step with it.
+    const usable = state.models.filter((m) => m.supported !== false);
+    fillSelect($('#agent-model'), usable.map((m) => [m.id, modelText(m)]));
+    $('#agent-model').value = usable.some((m) => m.id === state.draftModel) ? state.draftModel : (usable[0] || {}).id || '';
     setNote('#agent-msg', '');
     renderAgent();
     refreshAgent();

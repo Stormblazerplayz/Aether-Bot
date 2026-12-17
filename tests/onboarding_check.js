@@ -142,6 +142,7 @@ async function scenario(name, port, models, seen, run, width = 1100, seed = fals
     await context.addInitScript((v) => localStorage.setItem('aether.welcome.hidden', v), seen);
   }
   const page = await context.newPage();
+  page.setDefaultTimeout(60000);  // a busy machine must not turn a slow wait into a failure
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   try {

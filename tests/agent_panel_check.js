@@ -31,7 +31,7 @@ function startApi(port) {
     running: false,
     permissions: { create: 'allow', model: 'allow', message: 'allow', delete: 'ask' },
     threads: [
-      { id: 't1', title: 'Summarise my notes every day and keep one short summary file', goal: 'g', model: CLAUDE, status: 'active', steps: 3,
+      { id: 't1', title: 'Summarise my notes every day and keep one short summary file', goal: 'g', model: CLAUDE, status: 'active', steps: 3, chatId: 'c1',
         notes: ['Read 12 notes and wrote the summary.'] },
       { id: 't2', title: 'Watch the build', goal: 'g', model: CLAUDE, status: 'paused', steps: 0, notes: [] },
     ],
@@ -65,6 +65,7 @@ function startApi(port) {
           bots: [{ id: LIGHTNING, name: 'Aether', color: 'aqua', model: CLAUDE, builtin: 'lightning', instructions: '' }] });
       }
       if (p === '/api/chat' || p === '/api/chats/' + MAIN) return json(200, { id: MAIN, botId: LIGHTNING, model: CLAUDE, title: 'Aether', messages: [], helloed: true });
+      if (p === '/api/chats/c1') return json(200, { id: 'c1', messages: [{ role: 'user', hidden: true, text: 'step prompt' }, { role: 'assistant', text: 'Step 1: read 12 notes.' }, { role: 'assistant', text: 'Step 2: wrote the summary.' }] });
       if (p === '/api/connectors') return json(200, { connectors: [] });
       if (p === '/api/tools') return json(200, { tools: [], workFolder: '', defaultWorkFolder: 'C:\\Aether\\work' });
       if (p === '/api/settings') return json(200, { profile: {} });
@@ -115,6 +116,13 @@ function startApi(port) {
       const c = document.querySelector('.agent-thread'); const t = c.querySelector('.agent-thread-title');
       return t.getBoundingClientRect().right <= c.getBoundingClientRect().right;
     }));
+    // the Steps view shows what the thread wrote, and thread 2 (no chat yet) has it switched off
+    check('Steps is off without a chat', await page.locator('.agent-thread').nth(1).getByRole('button', { name: 'Steps' }).isDisabled());
+    check('steps hidden at first', await page.locator('.agent-thread').first().locator('.agent-steps').isHidden());
+    await page.locator('.agent-thread').first().getByRole('button', { name: 'Steps' }).click();
+    await page.waitForFunction(() => document.querySelectorAll('.agent-step').length === 2);
+    check('Steps shows what the thread wrote, not the hidden prompt', (await page.locator('.agent-step').allInnerTexts()).join('|') === 'Step 1: read 12 notes.|Step 2: wrote the summary.');
+    await page.waitForTimeout(300);
     // start a thread
     await page.click('#agent-start');
     check('empty goal is refused', (await page.locator('#agent-msg').innerText()).includes('Write what'));
