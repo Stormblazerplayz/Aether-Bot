@@ -37,7 +37,7 @@ function startApi(port) {
   let clip = 0;
   const messages = [];
   let chatModel = CLAUDE;
-  const replyTo = (text) => (/two plus two/.test(text) ? 'Two plus two is four. Easy!' : 'Hi, I am here. What do you need?');
+  const replyTo = (text) => (/two plus two/.test(text) ? 'Two plus two is four. Easy!' : /notes/.test(text) ? 'You have two notes: Shopping list and Ideas.' : 'Hi, I am here. What do you need?');
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => (body += c));
@@ -221,7 +221,7 @@ const STUBS = () => {
     check('the pill says End call and the call button hides', (await page.locator('#call-pill').innerText()).includes('End call') && await page.locator('#btn-call').isHidden());
     check('the call icon sits on both sides of the End call text', (await page.locator('#call-pill > *').evaluateAll((n) => n.map((x) => x.classList.contains('call-ico') ? 'i' : x.className)).then((a) => a.join(',') === 'call-ico,call-text,call-ico' || a.join(',') === 'i,call-text,i')));
     check('call start sound', (await sfxLog()).includes('callStart'));
-    check('the call screen shows', await page.locator('#call-screen').isVisible());
+    check('the call strip shows, and there is no big call panel or face above the message box', await page.locator('#call-strip').isVisible() && (await page.locator('#call-screen').count()) === 0);
     await page.waitForFunction(() => window.__spoken.length > 0, null, { timeout: 15000 });
     check('what was heard goes to the voice session, not the main chat', log.voiceMessages[0] === 'what is two plus two' && log.messages.length === 0, [log.voiceMessages, log.messages]);
     check('the voice session was asked for once', log.voiceCalls === 1);
@@ -240,7 +240,7 @@ const STUBS = () => {
     check('the main chat gets exactly what was said, not the voice session\'s words', log.messages[0] === 'Please open my notes, and read them  to me.', log.messages);
     check('the voice session saw the same words', log.voiceMessages[1] === 'Please open my notes, and read them  to me.', log.voiceMessages);
     check('the acknowledgement is spoken', (await page.evaluate(() => window.__spoken.join(' '))).includes('On it, one moment.'));
-    await page.waitForFunction(() => window.__spoken.join(' ').includes('Hi, I am here'), null, { timeout: 15000 });
+    await page.waitForFunction(() => window.__spoken.join(' ').includes('You have two notes'), null, { timeout: 15000 });
     check('the main reply is read out when it finishes', true);
     check('the same voice session was used for both', log.voiceCalls === 1);
     await page.mouse.move(700, 500);
@@ -261,7 +261,7 @@ const STUBS = () => {
     // ending the call
     await page.click('#call-pill');
     check('End call hides the pill and brings the button back', await page.locator('#call-pill').isHidden() && await page.locator('#btn-call').isVisible());
-    check('End call clears the screen', await page.locator('#call-screen').isHidden());
+    check('End call hides the strip and the middle dot comes back', await page.locator('#call-strip').isHidden() && await page.locator('#pulse').isVisible());
     await page.waitForFunction(() => window.__notesDone || true);
     check('Aether was told the call ended, with its length', /^Voice call ended \(\d+:\d\d\)$/.test(log.notes[1] || ''), log.notes);
     check('End call stops listening and speaking', log.hearCancels >= 1 && (await page.evaluate(() => window.__cancels)) >= 1);

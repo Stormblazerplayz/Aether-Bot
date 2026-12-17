@@ -3030,7 +3030,6 @@
     $('#call-pill').classList.toggle('speaking', call.speaking);
     $('#call-pill').title = call.on ? (call.speaking ? 'Aether is speaking. Click to end the call.' : 'Aether is listening. Click to end the call.') : '';
     $('#listen-pill').hidden = !hear.always || call.on;
-    $('#call-screen').hidden = !call.on;
   }
 
   function stopSpeaking() {
@@ -3082,6 +3081,19 @@
   function callCaption(you, aether) {
     if (you !== undefined) $('#call-you').textContent = you;
     if (aether !== undefined) $('#call-aether').textContent = aether;
+    renderCallSub();
+  }
+
+  // The strip's second line: the last words said (Aether's if it spoke last), else the clock.
+  function renderCallSub() {
+    const sub = $('#cs-sub');
+    if (!sub) return;
+    const you = $('#call-you').textContent;
+    const aether = $('#call-aether').textContent;
+    const sec = Math.max(0, Math.floor((Date.now() - (call.startedAt || Date.now())) / 1000));
+    const text = aether ? 'Aether: ' + aether : you ? 'You: ' + you : callLength(sec) + (call.speaking ? ' \u00b7 speaking' : ' \u00b7 listening');
+    sub.textContent = text;
+    sub.title = text;
   }
 
   async function ensureVoiceSession() {
@@ -3363,8 +3375,7 @@
   }
 
   function renderCallClock() {
-    const sec = Math.max(0, Math.floor((Date.now() - (call.startedAt || Date.now())) / 1000));
-    $('#cs-sub').textContent = callLength(sec) + (call.speaking ? ' \u00b7 speaking' : ' \u00b7 listening');
+    renderCallSub();
   }
 
   function callLength(sec) {

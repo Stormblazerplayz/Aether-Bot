@@ -818,3 +818,8 @@ body.in-call .topbar .pulse { display: none; }
 
 .call-emoji:empty { display: none; }
 .cs-wave i:nth-child(4n+1) { height: 9px; } .cs-wave i:nth-child(4n+2) { height: 16px; } .cs-wave i:nth-child(4n+3) { height: 11px; } .cs-wave i:nth-child(4n) { height: 20px; }
+
+.call-strip .call-emoji { width: 40px; height: 40px; margin: 0 -2px 0 -4px; }
+.call-strip .call-emoji:empty { display: none; }
+.cs-sub { max-width: 240px; }
+.thread { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 22px); mask-image: linear-gradient(to bottom, transparent 0, #000 22px); }
