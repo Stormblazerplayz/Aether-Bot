@@ -190,7 +190,7 @@ std::optional<UpstreamError> ollama_stream(const std::string& ollama_name, const
         }
         usage.input_tokens = prompt_total;
         usage.output_tokens = output_total;
-        if (asked.size() == 0 || !tools || calls_made >= ToolBox::kMaxCallsPerReply) return std::nullopt;
+        if (asked.size() == 0 || !tools || calls_made >= (tools ? tools->max_calls() : ToolBox::kMaxCallsPerReply)) return std::nullopt;
 
         // Run what the model asked for, tell the reader, and let the model read the results.
         Json assistant = Json::object();
@@ -206,9 +206,9 @@ std::optional<UpstreamError> ollama_stream(const std::string& ollama_name, const
                 args = Json::parse(args.str(), parsed) && parsed.is_object() ? parsed : Json::object();
             }
             if (!args.is_object()) args = Json::object();
-            ToolResult result{false, "Only " + std::to_string(ToolBox::kMaxCallsPerReply) +
+            ToolResult result{false, "Only " + std::to_string((tools ? tools->max_calls() : ToolBox::kMaxCallsPerReply)) +
                                          " tool calls fit in one reply. Answer with what you have."};
-            if (calls_made < ToolBox::kMaxCallsPerReply) {
+            if (calls_made < (tools ? tools->max_calls() : ToolBox::kMaxCallsPerReply)) {
                 ++calls_made;
                 if (!on_text("\n\n_" + ToolBox::note(name, args) + "._\n\n")) {
                     usage.stop_reason = "stopped";

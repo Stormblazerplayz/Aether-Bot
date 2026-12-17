@@ -112,6 +112,7 @@ App::App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream
       assets_(std::move(assets)),
       token_(new_token()) {
     upstream_.set_tools(tools_);
+    tools_->set_interactive(env_var(L"AETHER_NO_ASK").empty());  // risky tools ask first (tests may turn this off)
     upstream_.set_local_route([this](const Json& body, const std::function<bool(const std::string&)>& on_text,
                                      const std::function<bool()>& cancelled, Usage& usage) {
         return route_local(body, on_text, cancelled, usage);
@@ -201,6 +202,14 @@ std::optional<UpstreamError> App::route_local(const Json& body, const std::funct
     }
     const std::vector<LocalEngine::AgentTool> tools = tide_tools();
     return engine->stream(body, on_text, cancelled, usage, &tools);
+}
+
+// One-shot agent mode: the model is told to plan, do, check and fix without waiting for the user.
+void App::add_agent_prompt(Turn& turn) {
+    if (tools_->enabled_tools().empty()) return;
+    const std::string extra = tools_->agent_prompt();
+    if (extra.empty()) return;
+    turn.request.set("system", turn.request.get_str("system") + extra);
 }
 
 std::vector<LocalEngine::AgentTool> App::tide_tools() {
@@ -517,6 +526,7 @@ void App::work_stop(HttpResponse& res) {
     }
     // The step being written stops now too; what it wrote so far is kept, marked Stopped.
     if (in_step) active_.cancel(config::kMainChatId);
+    tools_->deny_all_pending();
     send_json(res, 200, work_json());
 }
 
@@ -606,6 +616,7 @@ void App::work_loop() {
             store_.main_chat();
             turn = start_turn(store_, active_, [this] { return get_key(); }, assets_.lightning, config::kMainChatId,
                               body, true);
+            add_agent_prompt(turn);
         } catch (const TurnError& e) {
             if (e.code == "busy") {  // the user's own message is being answered: wait for it
                 if (!work_wait(1000)) break;
@@ -893,6 +904,7 @@ void App::api_get(const HttpRequest& req, HttpResponse& res) {
     if (path == "/api/state") return send_json(res, 200, state());
     if (path == "/api/connectors") return send_json(res, 200, connectors_.list());
     if (path == "/api/tools") return send_json(res, 200, tools_->settings());
+    if (path == "/api/approvals") return send_json(res, 200, tools_->pending_approvals());
     if (path == "/api/settings") return send_json(res, 200, settings_json());
     if (path == "/api/work") return send_json(res, 200, work_json());
     if (path == "/api/hear") return send_json(res, 200, hear_json());
@@ -935,6 +947,10 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
     if (path == "/api/bots") return create_bot(res, body);
     if (path == "/api/connectors") return add_connector(res, body);
     if (path == "/api/connectors/remove") return remove_connector(res, body);
+    if (path == "/api/approvals/answer") {
+        const bool found = tools_->answer_approval(body.get_str("id"), body.get_str("decision"));
+        return send_json(res, 200, ok_json(found));
+    }
     if (path == "/api/tools") {
         try {
             return send_json(res, 200, tools_->update(body));
@@ -1110,6 +1126,7 @@ void App::chat_action(HttpResponse& res, const std::string& chat_id, const std::
         Turn turn;
         try {
             turn = start_turn(store_, active_, [this] { return get_key(); }, assets_.lightning, chat_id, body);
+            add_agent_prompt(turn);
         } catch (const TurnError& e) {
             return send_error(res, e.status, e.message, e.code);
         }
@@ -1149,6 +1166,7 @@ void App::chat_action(HttpResponse& res, const std::string& chat_id, const std::
         store_.delete_chat(chat_id);
         return send_json(res, 200, ok_json(true));
     }
+    tools_->deny_all_pending();  // a question waiting for the user counts as "no"
     send_json(res, 200, ok_json(active_.cancel(chat_id)));  // stop
 }
 

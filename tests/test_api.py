@@ -728,8 +728,8 @@ class ToolTests(ServerCase):
     def test_tool_switches(self):
         app = self.app
         states = self.tool_states()
-        self.assertEqual(len(states), 10)
-        self.assertEqual([n for n, on in states.items() if not on], ["write_file", "run_command"])
+        self.assertEqual(len(states), 13)
+        self.assertEqual([n for n, on in states.items() if not on], ["write_file", "edit_file", "run_command"])
         status, body = app.post("/api/tools", {"on": {"run_command": True, "notes": False}})
         self.assertEqual(status, 200)
         states = self.tool_states()
