@@ -1478,8 +1478,38 @@
     return row;
   }
 
+  function agentOption(key, title, about, on) {
+    const row = el('li');
+    const label = el('label', 'tool');
+    const box = el('input');
+    box.type = 'checkbox';
+    box.checked = !!on;
+    box.dataset.opt = key;
+    const text = el('span', 'tool-text');
+    text.append(el('strong', '', title), el('span', '', about));
+    label.append(box, text);
+    box.addEventListener('change', async () => {
+      try {
+        toolsData = await api('/api/tools', 'POST', { [key]: box.checked });
+        setNote('#tools-msg', title + (box.checked ? ' is on.' : ' is off.'), 'ok');
+      } catch (err) {
+        box.checked = !box.checked;
+        setNote('#tools-msg', err.message, 'err');
+      }
+      renderTools();
+    });
+    row.appendChild(label);
+    return row;
+  }
+
   function renderTools() {
     const tools = (toolsData && toolsData.tools) || [];
+    const opts = $('#agent-opts');
+    if (opts && toolsData) {
+      opts.replaceChildren(
+        agentOption('agent', 'One-shot mode', 'One message finishes the whole job: Aether plans, does it, checks it and fixes what failed, using up to 60 tool calls in a reply.', toolsData.agent),
+        agentOption('ask', 'Ask before it changes things', 'Writing or editing a file and running a command wait for your Allow. Risky commands ask every time.', toolsData.ask));
+    }
     for (const sel of ['#tool-list', '#welcome-tools']) {
       const list = $(sel);
       if (!tools.length) {
@@ -1493,6 +1523,57 @@
       folder.value = toolsData.workFolder || '';
       folder.placeholder = toolsData.defaultWorkFolder || '';
     }
+  }
+
+  // ---- permission questions from risky tools
+  let approvalTimer = null;
+  let approvalKey = '';
+
+  function renderApprovals(list) {
+    const box = $('#approvals');
+    const key = JSON.stringify(list.map((a) => a.id));
+    if (key === approvalKey) return;
+    approvalKey = key;
+    box.hidden = !list.length;
+    box.replaceChildren(...list.map((a) => {
+      const card = el('div', 'approval' + (a.danger ? ' danger' : ''));
+      const head = el('div', 'approval-head');
+      head.append(el('strong', '', 'Aether wants to: ' + a.summary));
+      head.append(el('span', 'tool-tag', a.danger ? 'Risky - asks every time' : a.label));
+      card.appendChild(head);
+      if (a.detail) card.appendChild(el('pre', '', a.detail));
+      const actions = el('div', 'approval-actions');
+      const answer = async (decision) => {
+        try { await api('/api/approvals/answer', 'POST', { id: a.id, decision }); } catch (e) { /* the question may have timed out */ }
+        pollApprovals();
+      };
+      const allow = el('button', 'btn slim', 'Allow once');
+      allow.type = 'button';
+      allow.dataset.decision = 'once';
+      allow.addEventListener('click', () => answer('once'));
+      actions.appendChild(allow);
+      if (!a.danger) {
+        const always = el('button', 'btn ghost slim', 'Always allow ' + a.label.toLowerCase());
+        always.type = 'button';
+        always.dataset.decision = 'always';
+        always.addEventListener('click', () => answer('always'));
+        actions.appendChild(always);
+      }
+      const deny = el('button', 'btn danger slim', 'Deny');
+      deny.type = 'button';
+      deny.dataset.decision = 'deny';
+      deny.addEventListener('click', () => answer('deny'));
+      actions.appendChild(deny);
+      card.appendChild(actions);
+      return card;
+    }));
+  }
+
+  async function pollApprovals() {
+    if (!(state.busy || workActive() || approvalKey !== '[]')) return;
+    try {
+      renderApprovals(await api('/api/approvals'));
+    } catch (err) { /* try again on the next tick */ }
   }
 
   async function loadTools() {
@@ -2188,6 +2269,7 @@
       noteActivity();
     });
     setInterval(vibeCheck, 1000);
+    setInterval(pollApprovals, 800);
   }
 
   async function init() {

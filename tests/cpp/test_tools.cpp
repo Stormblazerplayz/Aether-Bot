@@ -3,11 +3,14 @@
 // the file tools, in a temporary folder. The network and the shell are stand-ins. Runs on any system.
 #include <cstdio>
 #include <filesystem>
+#include <chrono>
 #include <fstream>
 #include <string>
+#include <thread>
 
 #include "json.h"
 #include "tools.h"
+#include "util.h"
 
 using namespace aether;
 namespace fs = std::filesystem;
@@ -154,9 +157,9 @@ static void test_toolbox(const fs::path& dir) {
     CHECK(box.enabled("read_file"));
     CHECK(!box.enabled("write_file"));
     CHECK(!box.enabled("run_command"));
-    CHECK(all_tools().size() == 10);
+    CHECK(all_tools().size() == 13);
     Json s = box.settings();
-    CHECK(s.at("tools").size() == 10);
+    CHECK(s.at("tools").size() == 13);
     CHECK(box.work_folder() == dir / "work");
 
     // A switched-off tool is refused and never runs.
@@ -184,9 +187,9 @@ static void test_toolbox(const fs::path& dir) {
     std::vector<ToolSpec> list = again.enabled_tools();
     bool has_search = false;
     for (const ToolSpec& t : list) has_search = has_search || t.name == "web_search";
-    CHECK(!has_search && list.size() == 9);
-    CHECK(anthropic_tools(list).size() == 9);
-    CHECK(openai_tools(list).size() == 9);
+    CHECK(!has_search && list.size() == 11);
+    CHECK(anthropic_tools(list).size() == 11);
+    CHECK(openai_tools(list).size() == 11);
     CHECK(openai_tools(list).items()[0].get_str("type") == "function");
 
     // Bad switches are refused and change nothing.
@@ -294,7 +297,114 @@ static void test_toolbox(const fs::path& dir) {
 
     // The chat notes.
     CHECK(ToolBox::note("web_search", args({{"query", Json("moon")}})) == "Searched the web for \"moon\"");
-    CHECK(ToolBox::note("run_command", args({{"command", Json("dir")}})) == "Ran \"dir\"");
+    CHECK(ToolBox::note("run_command", args({{"command", Json("dir")}})) == "Command: \"dir\"");
+}
+
+static void test_agent(const fs::path& dir) {
+    ToolBox box(dir);
+    Json on = Json::object();
+    on.set("write_file", true);
+    on.set("edit_file", true);
+    on.set("run_command", true);
+    box.update(args({{"on", on}}));
+    box.set_command([](const std::string& c, const fs::path&, int, std::string&) -> std::optional<std::string> { return "ran " + c; });
+
+    // New tools exist; edit_file is risky, search_files and plan are not.
+    CHECK(find_tool_spec("edit_file") && find_tool_spec("edit_file")->risky);
+    CHECK(find_tool_spec("search_files") && !find_tool_spec("search_files")->risky);
+    CHECK(find_tool_spec("plan") && !find_tool_spec("plan")->risky);
+
+    // edit_file: exact, once, keeps an old copy, handles \r\n files, refuses wrong or repeated text.
+    CHECK(box.run("write_file", args({{"path", "a.txt"}, {"content", "one\ntwo\nthree\ntwo\n"}})).ok);
+    ToolResult e = box.run("edit_file", args({{"path", "a.txt"}, {"old_text", "one"}, {"new_text", "ONE"}}));
+    CHECK(e.ok && has(e.text, ".aether-undo"));
+    CHECK(box.run("read_file", args({{"path", "a.txt"}})).text.find("ONE") != std::string::npos);
+    CHECK(!box.run("edit_file", args({{"path", "a.txt"}, {"old_text", "two"}, {"new_text", "2"}})).ok);  // twice
+    CHECK(box.run("edit_file", args({{"path", "a.txt"}, {"old_text", "two"}, {"new_text", "2"}, {"replace_all", true}})).ok);
+    CHECK(!box.run("edit_file", args({{"path", "a.txt"}, {"old_text", "nope"}, {"new_text", "x"}})).ok);
+    CHECK(!box.run("edit_file", args({{"path", "../a.txt"}, {"old_text", "a"}, {"new_text", "b"}})).ok);
+    CHECK(!box.run("edit_file", args({{"path", "missing.txt"}, {"old_text", "a"}, {"new_text", "b"}})).ok);
+    CHECK(box.run("write_file", args({{"path", "crlf.txt"}, {"content", "a\r\nb\r\nc\r\n"}})).ok);
+    CHECK(box.run("edit_file", args({{"path", "crlf.txt"}, {"old_text", "a\nb"}, {"new_text", "x\ny"}})).ok);
+    std::string crlf;
+    read_file(box.work_folder() / "crlf.txt", crlf);
+    CHECK(crlf == "x\r\ny\r\nc\r\n");
+    size_t kept = 0;
+    for (const auto& f : fs::directory_iterator(box.work_folder() / ".aether-undo")) kept += f.path().filename().string().find("crlf.txt") != std::string::npos;
+    CHECK(kept == 1);  // the old copy of crlf.txt is really there
+
+    // search_files: case-insensitive, file:line, glob and sub-folder filters, skips the undo folder.
+    CHECK(box.run("write_file", args({{"path", "src/m.cpp"}, {"content", "int Main() {}\n// TODO later\n"}})).ok);
+    CHECK(box.run("write_file", args({{"path", "src/n.js"}, {"content", "// todo js\n"}})).ok);
+    ToolResult s = box.run("search_files", args({{"query", "todo"}}));
+    CHECK(s.ok && (has(s.text, "src\\m.cpp:2") || has(s.text, "src/m.cpp:2")));
+    CHECK(has(s.text, "n.js:1"));
+    ToolResult g = box.run("search_files", args({{"query", "todo"}, {"glob", "*.cpp"}}));
+    CHECK(g.ok && has(g.text, "m.cpp") && !has(g.text, "n.js"));
+    CHECK(has(box.run("search_files", args({{"query", "zzzz-nothing"}})).text, "No matches"));
+    CHECK(!has(box.run("search_files", args({{"query", "ONE"}})).text, ".aether-undo"));
+    CHECK(!box.run("search_files", args({{"query", "x"}, {"path", ".."}})).ok);
+
+    // plan
+    CHECK(box.run("plan", args({{"text", "1. [ ] a\n2. [ ] b"}})).ok);
+    CHECK(has(ToolBox::note("plan", args({{"text", "1. [x] a\n2. [ ] b"}})), "Plan: 1. [x] a 2. [ ] b"));
+    CHECK(!box.run("plan", args({{"text", ""}})).ok);
+
+    // agent mode: off by default, bigger call limit and a prompt when on.
+    CHECK(!box.agent_mode() && box.max_calls() == ToolBox::kMaxCallsPerReply && box.agent_prompt().empty());
+    box.update(args({{"agent", true}}));
+    CHECK(box.agent_mode() && box.max_calls() == ToolBox::kMaxCallsAgent && has(box.agent_prompt(), "ONE-SHOT"));
+    CHECK(has(box.agent_prompt(), "PLAN") && has(box.agent_prompt(), "CHECK") && has(box.agent_prompt(), "FIX"));
+    CHECK(ToolBox(dir).agent_mode());  // kept in tools.json
+    CHECK(!box.update(args({{"agent", false}})).at("agent").boolean(true));
+    bool refused = false;
+    try { box.update(args({{"agent", "yes"}})); } catch (const std::invalid_argument&) { refused = true; }
+    CHECK(refused);
+    CHECK(box.ask_before_risky());
+
+    // dangerous commands
+    CHECK(dangerous_command("git push origin main") && dangerous_command("RMDIR /S /Q C:\\x") &&
+          dangerous_command("npm install left-pad") && dangerous_command("shutdown /s"));
+    CHECK(!dangerous_command("cmake --build build") && !dangerous_command("dir") && !dangerous_command("node test.js"));
+
+    // permission prompts: only when the app is interactive. A call waits for the answer.
+    CHECK(box.run("run_command", args({{"command", "echo hi"}})).ok);  // not interactive: no question
+    box.set_interactive(true);
+    auto ask = [&](const char* tool, Json a, const char* decision) {
+        ToolResult result;
+        std::thread t([&] { result = box.run(tool, a); });
+        std::string id;
+        for (int i = 0; i < 400 && id.empty(); ++i) {
+            Json list = box.pending_approvals();
+            if (list.size()) id = list.items()[0].get_str("id");
+            else std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        CHECK(!id.empty());
+        if (!id.empty()) CHECK(box.answer_approval(id, decision));
+        t.join();
+        return result;
+    };
+    ToolResult denied = ask("run_command", args({{"command", "echo no"}}), "deny");
+    CHECK(!denied.ok && has(denied.text, "said no"));
+    CHECK(ask("run_command", args({{"command", "echo yes"}}), "once").ok);
+    CHECK(box.pending_approvals().size() == 0);
+    CHECK(!box.answer_approval("nope", "once") && !box.answer_approval("x", "maybe"));
+    CHECK(ask("write_file", args({{"path", "ask.txt"}, {"content", "hi"}}), "always").ok);
+    CHECK(box.run("write_file", args({{"path", "ask2.txt"}, {"content", "hi"}})).ok);  // "always" kept: no question
+    // a dangerous command still asks after "always", and "always" is not offered for it
+    CHECK(ask("run_command", args({{"command", "git push"}}), "once").ok);
+    ToolResult again = ask("run_command", args({{"command", "git push"}}), "deny");
+    CHECK(!again.ok);
+    // Stop denies a waiting question
+    ToolResult stopped;
+    std::thread t([&] { stopped = box.run("run_command", args({{"command", "echo later"}})); });
+    for (int i = 0; i < 400 && box.pending_approvals().size() == 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    box.deny_all_pending();
+    t.join();
+    CHECK(!stopped.ok);
+    // with "ask" off nothing is asked
+    box.update(args({{"ask", false}}));
+    CHECK(box.run("run_command", args({{"command", "git push"}})).ok);
 }
 
 int main() {
@@ -308,6 +418,9 @@ int main() {
     fs::remove_all(dir, ec);
     fs::create_directories(dir);
     test_toolbox(dir);
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    test_agent(dir);
     fs::remove_all(dir, ec);
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

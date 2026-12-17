@@ -447,6 +447,16 @@ body.vibing .pulse-dot::after { animation-duration: 2.2s; }
 .field-label { display: block; margin-top: 14px; font-size: 13px; color: var(--ink2); }
 .modal-sec select.pick { padding: 8px 12px; border-radius: 12px; background: #0e1f29; border: 1px solid var(--line); color: var(--ink); }
 
+/* permission questions for risky tools */
+.approvals { width: min(820px, 100%); display: grid; gap: 8px; margin-bottom: 8px; }
+.approvals[hidden] { display: none; }
+.approval { padding: 12px 14px; border-radius: 18px; border: 1px solid rgba(255, 207, 112, 0.5); background: rgba(40, 32, 12, 0.82); backdrop-filter: blur(14px); animation: rise 0.22s ease-out; }
+.approval.danger { border-color: rgba(255, 122, 138, 0.6); background: rgba(48, 16, 22, 0.86); }
+.approval-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-size: 14.5px; }
+.approval-head .tool-tag { margin-left: auto; }
+.approval pre { margin: 8px 0 0; max-height: 140px; overflow: auto; padding: 8px 10px; border-radius: 10px; background: rgba(0, 0, 0, 0.35); font-size: 12.5px; white-space: pre-wrap; word-break: break-word; }
+.approval-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+
 /* work mode: the bar over the composer while Aether keeps working */
 .work-bar { width: min(820px, 100%); padding: 10px 12px; border-radius: 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; animation: rise 0.22s ease-out; border-color: rgba(77, 141, 255, 0.35); }
 .work-main { flex: 1 1 320px; min-width: 0; display: flex; align-items: center; gap: 12px; }

@@ -240,9 +240,10 @@ std::optional<UpstreamError> Upstream::stream(const std::string& api_key, Json b
             if (block.get_str("type") != "tool_use") continue;
             const std::string name = block.get_str("name");
             const Json& input = block.at("input");
-            ToolResult result{false, "Only " + std::to_string(ToolBox::kMaxCallsPerReply) +
+            const int max_calls = tools_->max_calls();
+            ToolResult result{false, "Only " + std::to_string(max_calls) +
                                          " tool calls fit in one reply. Answer with what you have now."};
-            if (calls < ToolBox::kMaxCallsPerReply) {
+            if (calls < max_calls) {
                 ++calls;
                 if (!on_text("\n\n_" + ToolBox::note(name, input) + "._\n\n")) {
                     usage.stop_reason = "stopped";

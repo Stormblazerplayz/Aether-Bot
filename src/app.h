@@ -93,6 +93,7 @@ private:
     Json settings_json();                 // GET /api/settings
     void update_settings(HttpResponse& res, const Json& body);
     int memory_budget_mb();               // RAM cap for a model on this PC, from settings.json
+    void add_agent_prompt(Turn& turn);  // adds the one-shot agent rules to the system prompt when that mode is on
     std::vector<LocalEngine::AgentTool> tide_tools();  // the tools that are on, for Tide
     std::optional<UpstreamError> route_local(const Json& body, const std::function<bool(const std::string&)>& on_text,
                                              const std::function<bool()>& cancelled, Usage& usage);

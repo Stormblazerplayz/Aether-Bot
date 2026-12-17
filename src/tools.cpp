@@ -90,6 +90,19 @@ std::vector<ToolSpec> make_tools() {
                              {"from_line", prop("integer", "The first line to read, counted from 1")}},
                             {"path"}),
                  false});
+    t.push_back({"search_files", "Search files", "Find text inside the files of the work folder (read only).",
+                 "Search the text files in the work folder (and its sub-folders) for some words, ignoring capitals. "
+                 "Returns file:line: text for each match. Use it to find where something is before you read or edit.",
+                 obj_schema({{"query", prop("string", "The words to look for")},
+                             {"path", prop("string", "A sub-folder to search, relative to the work folder (default: all)")},
+                             {"glob", prop("string", "Only file names like this, such as *.cpp or *.js")}},
+                            {"query"}),
+                 false});
+    t.push_back({"plan", "Plan", "Lets Aether write down its steps and tick them off while it works.",
+                 "Write or update your plan for the job: a short numbered list, with [x] before steps that are done "
+                 "and [ ] before steps still to do. Start a bigger job by calling this once, and call it again as "
+                 "steps finish. It keeps you on track and shows the user what is happening.",
+                 obj_schema({{"text", prop("string", "The plan, one step per line")}}, {"text"}), false});
     t.push_back({"write_file", "Write files", "Create and change files in the work folder.",
                  "Create or overwrite a text file in the work folder, or add to its end with append true. Folders "
                  "are made as needed.",
@@ -97,6 +110,16 @@ std::vector<ToolSpec> make_tools() {
                              {"content", prop("string", "The text to write")},
                              {"append", prop("boolean", "Add to the end instead of replacing the file")}},
                             {"path", "content"}),
+                 true});
+    t.push_back({"edit_file", "Edit files", "Change part of a file in the work folder (the old copy is kept).",
+                 "Change a text file by replacing old_text with new_text. old_text must match the file exactly "
+                 "(including spaces and line breaks) and be found exactly once, unless replace_all is true. Read the "
+                 "file first. Prefer this to rewriting a whole file.",
+                 obj_schema({{"path", prop("string", "The file, relative to the work folder")},
+                             {"old_text", prop("string", "The exact text to replace")},
+                             {"new_text", prop("string", "The text to put there")},
+                             {"replace_all", prop("boolean", "Replace every match instead of requiring one")}},
+                            {"path", "old_text", "new_text"}),
                  true});
     t.push_back({"run_command", "Run commands", "Run commands on this PC (cmd.exe, in the work folder, no window).",
                  "Run one command in Windows cmd.exe, in the work folder, and read what it prints. Use it to build, "
@@ -667,6 +690,8 @@ void ToolBox::load_locked() const {
     if (read_file(dir_ / "tools.json", text) && Json::parse(text, j) && j.is_object()) {
         if (j.at("on").is_object()) on_ = j.at("on");
         folder_ = j.get_str("workFolder");
+        agent_ = j.at("agent").boolean(false);
+        ask_ = j.at("ask").boolean(true);
     }
 }
 
@@ -674,6 +699,8 @@ void ToolBox::save_locked() const {
     Json j = Json::object();
     j.set("on", on_);
     j.set("workFolder", folder_);
+    j.set("agent", agent_);
+    j.set("ask", ask_);
     write_file_atomic(dir_ / "tools.json", j.dump());
 }
 
@@ -713,6 +740,8 @@ Json ToolBox::settings() const {
     }
     Json out = Json::object();
     out.set("tools", std::move(list));
+    out.set("agent", agent_mode());
+    out.set("ask", ask_before_risky());
     out.set("workFolder", path_text(work_folder()));
     out.set("defaultWorkFolder", path_text(dir_ / "work"));
     return out;
@@ -745,8 +774,19 @@ Json ToolBox::update(const Json& patch) {
             }
             next_folder = folder;
         }
+        bool next_agent = agent_, next_ask = ask_;
+        if (const Json* a = patch.find("agent")) {
+            if (!a->is_bool()) throw std::invalid_argument("The agent switch must be true or false.");
+            next_agent = a->boolean(false);
+        }
+        if (const Json* a = patch.find("ask")) {
+            if (!a->is_bool()) throw std::invalid_argument("The ask switch must be true or false.");
+            next_ask = a->boolean(true);
+        }
         on_ = next_on;
         folder_ = next_folder;
+        agent_ = next_agent;
+        ask_ = next_ask;
         try {
             save_locked();
         } catch (const std::exception&) {
@@ -780,7 +820,12 @@ std::string ToolBox::note(const std::string& name, const Json& a) {
     if (name == "list_files") return "Listed the files in " + q(a.get_str("path").empty() ? "the work folder" : a.get_str("path"));
     if (name == "read_file") return "Read the file " + q(a.get_str("path"));
     if (name == "write_file") return (a.at("append").boolean(false) ? "Added to " : "Wrote ") + q(a.get_str("path"));
-    if (name == "run_command") return "Ran " + q(a.get_str("command"));
+    if (name == "edit_file") return "Edited the file " + q(a.get_str("path"));
+    if (name == "search_files") return "Searched the files for " + q(a.get_str("query"));
+    if (name == "plan") {
+        return "Plan: " + utf8_prefix(collapse_spaces(a.get_str("text")), 300);
+    }
+    if (name == "run_command") return "Command: " + q(a.get_str("command"));
     return "Used the " + name + " tool";
 }
 
@@ -816,10 +861,19 @@ ToolResult ToolBox::run(const std::string& name, const Json& args) {
         } else if (name == "read_file") {
             r = run_read_file(args);
         } else if (name == "write_file") {
+            if (!approved(*spec, args, r)) return r;
             r = run_write_file(args);
+        } else if (name == "edit_file") {
+            if (!approved(*spec, args, r)) return r;
+            r = run_edit_file(args);
+        } else if (name == "search_files") {
+            r = run_search_files(args);
+        } else if (name == "plan") {
+            r = run_plan(args);
         } else if (name == "run_command") {
             std::string command = trim(args.get_str("command"));
             if (command.empty() || command.size() > 4000) return {false, "Give a command of 1 to 4000 characters."};
+            if (!approved(*spec, args, r)) return r;
             long long t = args.at("timeout_s").integer(60);
             int timeout = static_cast<int>(std::clamp<long long>(t, 1, 600));
             fs::path folder = work_folder();
@@ -1054,9 +1108,298 @@ ToolResult ToolBox::run_write_file(const Json& args) {
         std::string old;
         if (read_file(*p, old)) data = old + data;
     }
+    back_up(*p);
     write_file_atomic(*p, data);
     return {true, std::string(append ? "Added to " : "Wrote ") + path_text(p->lexically_relative(root)) + " (" +
                       std::to_string(data.size()) + " bytes)."};
+}
+
+
+// ---- permission prompts, one-shot agent mode, and the new file tools
+
+bool ToolBox::agent_mode() const {
+    std::lock_guard<std::mutex> guard(lock_);
+    load_locked();
+    return agent_;
+}
+
+bool ToolBox::ask_before_risky() const {
+    std::lock_guard<std::mutex> guard(lock_);
+    load_locked();
+    return ask_;
+}
+
+std::string ToolBox::agent_prompt() const {
+    if (!agent_mode()) return "";
+    std::string tools;
+    for (const ToolSpec& t : enabled_tools()) tools += (tools.empty() ? "" : ", ") + t.name;
+    return "\n\nONE-SHOT AGENT MODE. The user gives you one message and expects the whole job finished, not a "
+           "first draft and not a list of questions. Work like this:\n"
+           "1. PLAN: for anything bigger than one step, call the plan tool first with a short numbered list.\n"
+           "2. DO: use your tools to do each step for real (look before you change things, then change them). "
+           "Do not describe what you would do; do it. Keep going through the steps without asking the user to "
+           "continue.\n"
+           "3. CHECK: after the work, test it for real (run it, read the file back, look at the output). "
+           "Do not say it works because it should.\n"
+           "4. FIX: if a check fails, find the cause, fix it and check again. Try a different approach "
+           "when the same one fails twice.\n"
+           "5. REPORT: finish with a short plain answer: what you did, what you checked and what the result was. "
+           "If something could not be done, say so plainly.\n"
+           "Ask the user only when the choice is really theirs. Some tools ask the user for permission before "
+           "they run; if a call is refused, do not try to get around it: choose another way or say what you "
+           "need. You can make up to " + std::to_string(kMaxCallsAgent) + " tool calls in one reply. "
+           "Tools you have: " + tools + ". Files live in the work folder only; old copies of changed files "
+           "are kept in its .aether-undo folder.";
+}
+
+bool dangerous_command(const std::string& command) {
+    std::string c;
+    for (char ch : command) c += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    c = collapse_spaces(c);
+    static const char* const bad[] = {
+        "rm -rf", "rm -r ", "rmdir /s", "rd /s", "del /s", "del /f", "del /q", "erase ", "format ", "diskpart",
+        "shutdown", "restart-computer", "stop-computer", "reg delete", "reg add", "bcdedit", "cipher /w",
+        "remove-item", "net user", "net localgroup", "taskkill", "stop-process", "git push", "git reset --hard",
+        "git clean", "git checkout --", "npm publish", "pip install", "npm install", "npm i ", "winget", "choco ",
+        "scoop ", "msiexec", "sc delete", "schtasks", "set-executionpolicy", "invoke-expression", "iex ",
+        "invoke-webrequest", "iwr ", "curl ", "wget ", "certutil", "bitsadmin", "-encodedcommand", " -enc ",
+        "icacls", "takeown", "mklink", "setx ", "netsh", "> c:\\", ">c:\\", ">> c:\\"};
+    for (const char* b : bad)
+        if (c.find(b) != std::string::npos) return true;
+    return false;
+}
+
+// Asks the user (the page shows Allow once / Always / Deny) and waits. True: go ahead. False: refusal says why.
+bool ToolBox::approved(const ToolSpec& spec, const Json& args, ToolResult& refusal) {
+    if (!spec.risky || !interactive_ || !ask_before_risky()) return true;
+    std::string summary, detail;
+    bool danger = false;
+    if (spec.name == "run_command") {
+        summary = "Run a command";
+        detail = utf8_prefix(args.get_str("command"), 600);
+        danger = dangerous_command(args.get_str("command"));
+    } else if (spec.name == "write_file") {
+        summary = std::string(args.at("append").boolean(false) ? "Add to the file " : "Write the file ") + args.get_str("path");
+        detail = utf8_prefix(args.get_str("content"), 400);
+    } else if (spec.name == "edit_file") {
+        summary = "Edit the file " + args.get_str("path");
+        detail = "Replace:\n" + utf8_prefix(args.get_str("old_text"), 250) + "\n\nWith:\n" + utf8_prefix(args.get_str("new_text"), 250);
+    } else {
+        summary = "Use " + spec.label;
+    }
+    auto p = std::make_shared<Pending>();
+    p->id = new_id().substr(0, 12);
+    p->tool = spec.name;
+    p->label = spec.label;
+    p->summary = summary;
+    p->detail = detail;
+    p->danger = danger;
+    std::unique_lock<std::mutex> guard(ask_lock_);
+    if (!danger && always_.count(spec.name)) return true;
+    pending_.push_back(p);
+    const bool answered = ask_wake_.wait_for(guard, std::chrono::seconds(kApprovalWaitSeconds), [&] { return p->decision != 0; });
+    pending_.erase(std::remove(pending_.begin(), pending_.end(), p), pending_.end());
+    if (!answered) p->decision = 3;
+    if (p->decision == 2 && !danger) always_.insert(spec.name);
+    if (p->decision == 1 || p->decision == 2) return true;
+    refusal = {false, "The user said no to this (" + summary + "), or did not answer in time. Do not repeat it. "
+                      "Choose another way, or say plainly what you need."};
+    return false;
+}
+
+Json ToolBox::pending_approvals() const {
+    std::lock_guard<std::mutex> guard(ask_lock_);
+    Json list = Json::array();
+    for (const auto& p : pending_) {
+        if (p->decision != 0) continue;
+        Json j = Json::object();
+        j.set("id", p->id);
+        j.set("tool", p->tool);
+        j.set("label", p->label);
+        j.set("summary", p->summary);
+        j.set("detail", p->detail);
+        j.set("danger", p->danger);
+        list.push(std::move(j));
+    }
+    return list;
+}
+
+bool ToolBox::answer_approval(const std::string& id, const std::string& decision) {
+    int d = decision == "once" ? 1 : decision == "always" ? 2 : decision == "deny" ? 3 : 0;
+    if (!d) return false;
+    std::lock_guard<std::mutex> guard(ask_lock_);
+    for (auto& p : pending_) {
+        if (p->id == id && p->decision == 0) {
+            p->decision = d;
+            ask_wake_.notify_all();
+            return true;
+        }
+    }
+    return false;
+}
+
+void ToolBox::deny_all_pending() {
+    std::lock_guard<std::mutex> guard(ask_lock_);
+    for (auto& p : pending_)
+        if (p->decision == 0) p->decision = 3;
+    ask_wake_.notify_all();
+}
+
+ToolResult ToolBox::run_plan(const Json& args) {
+    std::string text = trim(args.get_str("text"));
+    if (text.empty() || utf8_count(text) > 3000) return {false, "Give the plan as 1 to 3000 characters."};
+    {
+        std::lock_guard<std::mutex> guard(notes_lock_);
+        plan_ = text;
+    }
+    return {true, "Plan saved. Carry on with the next step that is not ticked."};
+}
+
+// Keeps the old copy of a file before it is changed, in .aether-undo inside the work folder.
+void ToolBox::back_up(const fs::path& file) {
+    std::error_code ec;
+    if (!fs::is_regular_file(file, ec) || fs::file_size(file, ec) > 8 * 1024 * 1024) return;
+    fs::path root = work_folder() / ".aether-undo";
+    fs::create_directories(root, ec);
+    int n;
+    {
+        std::lock_guard<std::mutex> guard(notes_lock_);
+        n = ++backups_;
+    }
+    std::string stamp = now_iso().substr(0, 19);
+    for (char& ch : stamp)
+        if (ch == ':') ch = '-';
+    fs::copy_file(file, root / from_utf8(stamp + "-" + std::to_string(n) + "-" + path_text(file.filename())),
+                  fs::copy_options::overwrite_existing, ec);
+}
+
+ToolResult ToolBox::run_edit_file(const Json& args) {
+    std::string error;
+    fs::path root = work_folder();
+    auto p = path_inside(root, args.get_str("path"), error);
+    if (!p) return {false, error};
+    const Json* oldt = args.find("old_text");
+    const Json* newt = args.find("new_text");
+    if (!oldt || !oldt->is_string() || oldt->str().empty()) return {false, "Give old_text, the exact text to replace."};
+    if (!newt || !newt->is_string()) return {false, "Give new_text, the text to put there (it may be empty)."};
+    std::string data;
+    if (!read_file(*p, data)) return {false, "There is no file \"" + args.get_str("path") + "\" in the work folder."};
+    // Files with Windows line endings: match the model's \n against \r\n too.
+    std::string needle = oldt->str(), repl = newt->str();
+    const bool crlf = data.find("\r\n") != std::string::npos;
+    auto normalize = [](std::string s) {
+        std::string o;
+        for (size_t i = 0; i < s.size(); ++i)
+            if (!(s[i] == '\r' && i + 1 < s.size() && s[i + 1] == '\n')) o += s[i];
+        return o;
+    };
+    std::string text = crlf ? normalize(data) : data;
+    needle = normalize(needle);
+    repl = normalize(repl);
+    size_t count = 0;
+    for (size_t at = text.find(needle); at != std::string::npos; at = text.find(needle, at + needle.size())) ++count;
+    if (count == 0) return {false, "old_text was not found. Read the file again and copy the text exactly, including spaces."};
+    const bool all = args.at("replace_all").boolean(false);
+    if (count > 1 && !all)
+        return {false, "old_text was found " + std::to_string(count) + " times. Add more around it so it is found once, or set replace_all."};
+    std::string out;
+    size_t from = 0;
+    for (size_t at = text.find(needle); at != std::string::npos; at = text.find(needle, from)) {
+        out.append(text, from, at - from);
+        out += repl;
+        from = at + needle.size();
+        if (!all) break;
+    }
+    out.append(text, from, std::string::npos);
+    if (crlf) {
+        std::string o;
+        for (char ch : out) {
+            if (ch == '\n') o += '\r';
+            o += ch;
+        }
+        out = std::move(o);
+    }
+    if (out.size() > 2 * 1024 * 1024) return {false, "The file would be over 2 MB."};
+    back_up(*p);
+    write_file_atomic(*p, out);
+    return {true, "Edited " + path_text(p->lexically_relative(root)) + " (" + std::to_string(all ? count : 1) +
+                      " change" + (all && count != 1 ? "s" : "") + "). The old copy is in .aether-undo."};
+}
+
+namespace {
+bool glob_match(const std::string& pat, const std::string& s, size_t pi = 0, size_t si = 0) {
+    while (pi < pat.size()) {
+        if (pat[pi] == '*') {
+            for (size_t k = si; k <= s.size(); ++k)
+                if (glob_match(pat, s, pi + 1, k)) return true;
+            return false;
+        }
+        if (si >= s.size()) return false;
+        if (pat[pi] != '?' && std::tolower(static_cast<unsigned char>(pat[pi])) != std::tolower(static_cast<unsigned char>(s[si]))) return false;
+        ++pi;
+        ++si;
+    }
+    return si == s.size();
+}
+}  // namespace
+
+ToolResult ToolBox::run_search_files(const Json& args) {
+    std::string error;
+    fs::path root = work_folder();
+    std::error_code ec;
+    fs::create_directories(root, ec);
+    std::string query = trim(args.get_str("query"));
+    if (query.empty() || utf8_count(query) > 200) return {false, "Give words to look for (1 to 200 characters)."};
+    auto base = path_inside(root, args.get_str("path"), error);
+    if (!base) return {false, error};
+    if (!fs::is_directory(*base, ec)) return {false, "There is no folder \"" + args.get_str("path") + "\" in the work folder."};
+    const std::string glob = trim(args.get_str("glob"));
+    auto lower = [](std::string s) {
+        for (char& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        return s;
+    };
+    const std::string needle = lower(query);
+    std::string out;
+    int matches = 0, files = 0;
+    bool truncated = false;
+    for (fs::recursive_directory_iterator it(*base, fs::directory_options::skip_permission_denied, ec), end;
+         !ec && it != end; it.increment(ec)) {
+        const std::string fname = path_text(it->path().filename());
+        if (it->is_directory(ec)) {
+            if (fname == ".aether-undo" || fname == ".git" || fname == "node_modules") it.disable_recursion_pending();
+            continue;
+        }
+        if (!it->is_regular_file(ec)) continue;
+        if (!glob.empty() && !glob_match(glob, fname)) continue;
+        if (++files > 5000) {
+            truncated = true;
+            break;
+        }
+        if (it->file_size(ec) > 1024 * 1024) continue;
+        std::string data;
+        if (!read_file(it->path(), data) || data.find('\0') != std::string::npos) continue;
+        int line_no = 0;
+        size_t pos = 0;
+        while (pos <= data.size()) {
+            size_t nl = data.find('\n', pos);
+            if (nl == std::string::npos) nl = data.size();
+            std::string line = data.substr(pos, nl - pos);
+            ++line_no;
+            if (lower(line).find(needle) != std::string::npos) {
+                out += path_text(it->path().lexically_relative(root)) + ":" + std::to_string(line_no) + ": " +
+                       utf8_prefix(trim(line), 160) + "\n";
+                if (++matches >= 100) {
+                    truncated = true;
+                    break;
+                }
+            }
+            pos = nl + 1;
+        }
+        if (matches >= 100) break;
+    }
+    if (matches == 0) return {true, "No matches for \"" + query + "\" in " + std::to_string(std::min(files, 5000)) + " files."};
+    if (truncated) out += "[more matches were left out; narrow the search]\n";
+    return {true, rtrim(out)};
 }
 
 }  // namespace aether

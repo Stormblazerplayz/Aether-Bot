@@ -19,6 +19,14 @@ and ears.
   date and time, notes, a to-do list, list files and read files in its work folder are on. Write
   files and run commands change things on this PC, so they are off until you switch them on. Every
   model route uses the same switches.
+- **One-shot mode** (Settings > Tools > One-shot agent). One message finishes a whole job: Aether
+  writes a plan, does each step with its tools (up to 60 calls in a reply), checks the result for real
+  (runs it, reads it back) and fixes what failed before it reports. New tools: **Edit files** (exact
+  replace, the old copy is kept in `.aether-undo` in the work folder), **Search files**, and **Plan**.
+  **Ask before it changes things** (on by default): writing, editing and running a command show a card
+  with what it wants to do and Allow once / Always allow / Deny. Risky commands (git push, installs,
+  deleting trees, shutdown, ...) ask every time and have no Always. Stop counts as Deny. Try the demo
+  with `node tests/oneshot_demo.js` (real Aether, scripted model, screenshots in `screenshots/oneshot`).
 - **Keep working.** The circle-arrow button next to the message box: give Aether a goal and a time
   (15 minutes to 8 hours, or until you stop it). It plans, uses its tools, checks and carries on,
   step after step, without waiting for you. The bar above the message box shows the countdown and

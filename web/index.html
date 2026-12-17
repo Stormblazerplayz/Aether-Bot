@@ -74,6 +74,7 @@
     <section id="thread" class="thread" aria-live="polite" hidden></section>
 
     <footer class="composer-wrap">
+      <div id="approvals" class="approvals" role="alertdialog" aria-live="assertive" aria-label="Aether asks permission" hidden></div>
       <div id="work-bar" class="work-bar glass" role="status" aria-live="polite" hidden>
         <div class="work-main">
           <span class="work-dot" aria-hidden="true"></span>
@@ -161,8 +162,10 @@
     </section>
     <section class="modal-sec" id="tools-sec">
       <h3>Tools</h3>
-      <p class="muted">What Aether may use while it answers. Each one works with every model. The two marked "Changes things" are off until you switch them on.</p>
+      <p class="muted">What Aether may use while it answers. Each one works with every model. The ones marked "Changes things" are off until you switch them on, and ask you before they act.</p>
       <ul id="tool-list" class="tool-list" aria-live="polite"></ul>
+      <h4 class="field-label">One-shot agent</h4>
+      <ul id="agent-opts" class="tool-list"></ul>
       <label class="field-label" for="work-folder">Work folder for the file and command tools</label>
       <div class="field-row">
         <input id="work-folder" type="text" maxlength="1000" spellcheck="false" autocomplete="off" aria-label="Work folder">
