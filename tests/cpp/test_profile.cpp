@@ -87,6 +87,22 @@ int main() {
     CHECK(!saved_profile(file).is_object());
     std::filesystem::remove_all(dir);
 
+    // Reply directives: [[react:NAME]] and [[no_reply]] come out of the text and are acted on.
+    {
+        const ReplyDirectives a = parse_reply_directives("[[react:heart]] Congrats on the new time!");
+        CHECK(a.reaction == "heart" && !a.silent && a.text == "Congrats on the new time!");
+        const ReplyDirectives b = parse_reply_directives("[[react:thumbsup]][[no_reply]]");
+        CHECK(b.reaction == "thumbsup" && b.silent && b.text.empty());
+        const ReplyDirectives c = parse_reply_directives("  [[ NO_REPLY ]]\n");
+        CHECK(c.silent && c.reaction.empty() && c.text.empty());
+        const ReplyDirectives d = parse_reply_directives("[[react:skull]] Hello");
+        CHECK(d.reaction.empty() && d.text == "Hello");  // an unknown emoji is dropped, the words stay
+        const ReplyDirectives e = parse_reply_directives("Use [[wiki links]] like this. Array[[1]] stays.");
+        CHECK(!e.silent && e.reaction.empty() && e.text == "Use [[wiki links]] like this. Array[[1]] stays.");
+        CHECK(parse_reply_directives("").text.empty());
+        CHECK(reply_directive_instructions().find("[[no_reply]]") != std::string::npos);
+    }
+
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

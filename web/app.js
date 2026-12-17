@@ -423,6 +423,20 @@
         wrap.appendChild(row);
       }
       if (message.text) wrap.appendChild(el('div', 'bubble', message.text));
+      if (message.reaction && L.voiceEmojis.includes(message.reaction)) {
+        // Aether reacted to this message: a small hand-drawn emoji on its corner.
+        wrap.classList.add('reacted');
+        const chip = el('span', 'react');
+        chip.title = 'Aether reacted';
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('viewBox', '-6 -6 132 132');
+        svg.setAttribute('class', 'emo-react');
+        svg.setAttribute('aria-hidden', 'true');
+        svg.dataset.emoji = message.reaction;
+        svg.innerHTML = drawEmoji(message.reaction, 1003);
+        chip.appendChild(svg);
+        wrap.appendChild(chip);
+      }
       return wrap;
     }
     const wrap = el('div', 'msg assistant');
@@ -614,12 +628,15 @@
     if (event.t === 'start') {
       turn.assistantId = event.assistantId;
     } else if (event.t === 'delta') {
-      turn.text += event.text;
-      typingTick();
+      turn.raw = (turn.raw || '') + event.text;
+      turn.text = L.stripReplyDirectives(turn.raw);
+      if (turn.text) typingTick();
       if (window.AetherOrb) window.AetherOrb.pulse();
       scheduleRender(turn);
     } else if (event.t === 'done' || event.t === 'stopped') {
       turn.done = true;
+      if (event.reaction) turn.reaction = event.reaction;
+      if (event.silent) turn.silent = true;
     } else if (event.t === 'error') {
       turn.done = true;
       turn.errored = true;
@@ -695,6 +712,7 @@
       setBusy(false);
       if (turn.errored) playSound('error');
       else if (turn.text) { playSound('receive'); speakReply(turn.text); }
+      else if (turn.reaction) playSound('toggle');
       await refreshChat(turn.chatId);
     }
   }

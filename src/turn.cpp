@@ -171,6 +171,10 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
         for (const Json& name : chat.at("toolsOnly").items()) only.push(name);
         request.set("aetherToolsOnly", std::move(only));
     }
+    if (!voice) {
+        const std::string directives = reply_directive_instructions();
+        system = system.empty() ? directives : system + "\n\n" + directives;
+    }
     const std::string about = profile_instructions(saved_profile(store.root() / "settings.json"));
     if (!about.empty()) system = system.empty() ? about : system + "\n\n" + about;
     if (!system.empty()) request.set("system", system);
@@ -272,6 +276,18 @@ void run_turn(Store& store, ActiveStreams& active, const Upstream& upstream, con
         }
     }
 
+    // The reply may hold [[react:NAME]] or [[no_reply]]: they are taken out of the text and acted on.
+    std::string reaction;
+    bool silent = false;
+    if (!stopped && !error) {
+        const ReplyDirectives found = parse_reply_directives(text);
+        if (found.silent || !found.reaction.empty() || found.text != text) {
+            reaction = found.reaction;
+            silent = found.silent || (found.text.empty() && !found.reaction.empty());
+            text = found.text;
+        }
+    }
+
     Json message = Json::object();
     message.set("id", turn.assistant_id);
     message.set("role", "assistant");
@@ -290,7 +306,19 @@ void run_turn(Store& store, ActiveStreams& active, const Upstream& upstream, con
         message.set("usage", std::move(u));
     }
     try {
-        store.mutate_chat(turn.chat_id, [&](Json& c) { c.find("messages")->push(message); });
+        store.mutate_chat(turn.chat_id, [&](Json& c) {
+            std::vector<Json>& all = c.find("messages")->items();
+            if (!reaction.empty()) {
+                // The emoji goes on the person's latest message (not on a call note).
+                for (size_t k = all.size(); k-- > 0;) {
+                    if (all[k].get_str("role") == "user" && !all[k].at("note").truthy()) {
+                        all[k].set("reaction", reaction);
+                        break;
+                    }
+                }
+            }
+            if (!silent) all.push_back(message);
+        });
     } catch (const NotFound&) {
         // The chat was deleted while the reply was being written.
     } catch (const std::exception&) {
@@ -311,6 +339,8 @@ void run_turn(Store& store, ActiveStreams& active, const Upstream& upstream, con
         last.set("t", "done");
         last.set("assistantId", turn.assistant_id);
         last.set("usage", message.at("usage"));
+        if (!reaction.empty()) last.set("reaction", reaction);
+        if (silent) last.set("silent", Json(true));
     }
     send(last);
 }

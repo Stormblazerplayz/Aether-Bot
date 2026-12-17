@@ -55,4 +55,16 @@ std::string clean_bot_name(std::string_view raw);
 // The system prompt a bot sends: its own instructions, or its built-in text.
 std::string bot_instructions(const Json& bot, std::string_view lightning);
 
+// What the model asked for with two small directives in its reply: [[react:NAME]] puts a hand-drawn emoji on the
+// person's message, and [[no_reply]] means it chose to say nothing. The text comes back without them.
+struct ReplyDirectives {
+    std::string text;
+    std::string reaction;  // one of the known emoji names, or empty
+    bool silent = false;
+};
+ReplyDirectives parse_reply_directives(const std::string& text);
+
+// The paragraph that tells the model about those two directives (chat only, not the voice call).
+std::string reply_directive_instructions();
+
 }  // namespace aether

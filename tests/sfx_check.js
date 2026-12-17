@@ -92,6 +92,18 @@ function startApi(port) {
         messages.push({ id: 'a' + messages.length, role: 'assistant', text: replyTo(data.text) });
         res.writeHead(200, { 'content-type': 'application/x-ndjson' });
         const answer = replyTo(data.text);
+        if (/\[react\]/.test(data.text)) {
+          messages[messages.length - 2].reaction = 'heart';
+          messages[messages.length - 1].text = 'Congrats on that!';
+          for (const e of [{ t: 'start', assistantId: 'a1' }, { t: 'delta', text: '[[react:he' }, { t: 'delta', text: 'art]] Congrats ' }, { t: 'delta', text: 'on that!' }, { t: 'done', reaction: 'heart' }]) res.write(JSON.stringify(e) + '\n');
+          return res.end();
+        }
+        if (/\[quiet\]/.test(data.text)) {
+          messages.pop();
+          messages[messages.length - 1].reaction = 'thumbsup';
+          for (const e of [{ t: 'start', assistantId: 'a1' }, { t: 'delta', text: '[[react:thumbsup]]' }, { t: 'delta', text: '[[no_' }, { t: 'delta', text: 'reply]]' }, { t: 'done', reaction: 'thumbsup', silent: true }]) res.write(JSON.stringify(e) + '\n');
+          return res.end();
+        }
         for (const e of [{ t: 'start', assistantId: 'a1' }, { t: 'delta', text: answer.slice(0, 12) }, { t: 'delta', text: answer.slice(12) }, { t: 'done' }]) res.write(JSON.stringify(e) + '\n');
         return res.end();
       }
@@ -254,6 +266,8 @@ const STUBS = () => {
       return { title: r('#chat-title'), strip: r('#call-strip'), model: r('.top-controls'), bar: r('.topbar'), pulse: getComputedStyle(document.querySelector('#pulse')).display, pill: document.querySelector('#call-strip #call-pill') !== null };
     });
     check('the call strip sits in the header between the title and the model', geo.strip.l >= geo.title.r - 1 && geo.strip.r <= geo.model.l + 1 && geo.strip.t >= geo.bar.t && geo.strip.b <= geo.bar.b, geo);
+    const subW = await page.evaluate(() => { const s = document.querySelector('#cs-sub'); return [s.clientWidth, s.scrollWidth, s.textContent.length]; });
+    check('the live words are not cut short (' + subW[2] + ' characters in ' + subW[0] + ' px)', subW[1] <= subW[0] + 1 && subW[2] >= 25, subW);
     check('the middle dot gives way to the strip, and End call lives in it', geo.pulse === 'none' && geo.pill);
     console.log('WAVE', JSON.stringify(await page.evaluate(() => { const w = document.querySelector('#cs-wave'); const b = w.getBoundingClientRect(); const i = w.querySelector('i').getBoundingClientRect(); return [b.width, b.height, i.width, i.height, getComputedStyle(w).display]; })));
     await page.screenshot({ path: path.join(SHOTS, 'call-strip.png') });
@@ -277,6 +291,23 @@ const STUBS = () => {
     board.threads[0].status = 'done';
     await page.waitForFunction(() => window.AetherSfxLog.includes('done'), null, { timeout: 9000 });
     check('a finished thread makes the done sound', true);
+
+    // Aether reacts to a message, and can choose to say nothing
+    await page.fill('#input', 'I won the match [react]');
+    await page.click('#btn-send');
+    await page.waitForSelector('.msg.user .react');
+    const textsAfterReact = await page.locator('.msg.assistant .md').allInnerTexts();
+    check('the model\'s reaction shows as a sketched emoji on the message', (await page.locator('.msg.user .react svg path').count()) >= 6 && (await page.locator('.msg.user .react svg').getAttribute('data-emoji')) === 'heart');
+    check('the directive never shows as text', textsAfterReact.every((x) => !x.includes('[[')) && textsAfterReact[textsAfterReact.length - 1] === 'Congrats on that!', textsAfterReact);
+    await page.screenshot({ path: path.join(SHOTS, 'reaction.png') });
+    const bubblesBefore = await page.locator('.msg.assistant').count();
+    const receivesBefore = (await sfxLog()).filter((n) => n === 'receive').length;
+    await page.fill('#input', 'ok thanks [quiet]');
+    await page.click('#btn-send');
+    await page.waitForFunction(() => document.querySelectorAll('.msg.user .react').length >= 2);
+    await page.waitForTimeout(300);
+    check('choosing not to reply leaves no empty bubble', (await page.locator('.msg.assistant').count()) === bubblesBefore && (await page.locator('.msg.assistant .md:empty').count()) === 0);
+    check('no receive sound plays for a silent turn', (await sfxLog()).filter((n) => n === 'receive').length === receivesBefore);
 
     // the mute switch
     await page.click('#btn-settings');

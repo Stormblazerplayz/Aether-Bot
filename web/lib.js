@@ -494,6 +494,13 @@
     return { main, emoji, speak };
   }
 
+  // [[react:NAME]] and [[no_reply]] are directives to the app, never text: drop them (and a half-written one at the end).
+  function stripReplyDirectives(text) {
+    let out = String(text || '').replace(/\[\[\s*(?:react\s*:\s*[a-z]+|no_?reply)\s*\]\]/gi, '');
+    out = out.replace(/\[\[[^\]]{0,40}$/, '').replace(/\[$/, '');
+    return out.replace(/^\s+/, '');
+  }
+
   // Talking over Aether: the call watches the microphone level while Aether speaks. Aether's own voice leaks into the
   // microphone, so the level it makes is learned from the recent past (the 90th percentile of the older readings), and
   // the person only counts as talking when the latest readings are clearly above that, several in a row. This is a level
@@ -516,5 +523,5 @@
     };
   }
 
-  return { createBargeGate, parseVoiceReply, voiceEmojis: VOICE_EMOJIS, escapeHtml, safeHref, renderMarkdown, createLineParser, cleanModelName, sfxSamples, wavBytes, sfxNames: SFX_NAMES, speechChunks };
+  return { stripReplyDirectives, createBargeGate, parseVoiceReply, voiceEmojis: VOICE_EMOJIS, escapeHtml, safeHref, renderMarkdown, createLineParser, cleanModelName, sfxSamples, wavBytes, sfxNames: SFX_NAMES, speechChunks };
 });

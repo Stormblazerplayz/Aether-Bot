@@ -275,6 +275,56 @@ std::string voice_instructions() {
            "smile, think, laugh, heart, wow, sad, thumbsup, sleepy. Use one only when it fits.";
 }
 
+ReplyDirectives parse_reply_directives(const std::string& text) {
+    static const char* const names[] = {"smile", "think", "laugh", "heart", "wow", "sad", "thumbsup", "sleepy"};
+    ReplyDirectives out;
+    size_t i = 0;
+    while (i < text.size()) {
+        if (text.compare(i, 2, "[[") == 0) {
+            const size_t close = text.find("]]", i + 2);
+            if (close != std::string::npos && close - i < 40) {
+                std::string inner;
+                for (size_t k = i + 2; k < close; ++k) {
+                    const char ch = text[k];
+                    if (ch != ' ') inner += static_cast<char>((ch >= 'A' && ch <= 'Z') ? ch + 32 : ch);
+                }
+                if (inner == "no_reply" || inner == "noreply") {
+                    out.silent = true;
+                    i = close + 2;
+                    continue;
+                }
+                if (inner.compare(0, 6, "react:") == 0) {
+                    const std::string name = inner.substr(6);
+                    for (const char* n : names) {
+                        if (name == n) out.reaction = name;
+                    }
+                    i = close + 2;
+                    continue;
+                }
+            }
+        }
+        out.text += text[i++];
+    }
+    // Trim the blanks the directives leave behind.
+    const size_t a = out.text.find_first_not_of(" \t\r\n");
+    if (a == std::string::npos) {
+        out.text.clear();
+    } else {
+        const size_t b = out.text.find_last_not_of(" \t\r\n");
+        out.text = out.text.substr(a, b - a + 1);
+    }
+    return out;
+}
+
+std::string reply_directive_instructions() {
+    return "You may react to the person's latest message, or choose to say nothing. To react, put [[react:NAME]] on its "
+           "own at the start of your reply, where NAME is one of: smile, think, laugh, heart, wow, sad, thumbsup, "
+           "sleepy. It shows as a small hand-drawn emoji on their message. Use it only when it fits, not on every "
+           "message. If a reaction is enough, or the message needs no answer (a thanks, an okay, a goodbye), reply with "
+           "just [[no_reply]] (you can put a [[react:NAME]] before it) and nothing else: no bubble is shown. "
+           "Always answer questions and requests.";
+}
+
 std::string hello_prompt(const Json& profile) {
     std::string text =
         "This is the very first time you meet this person, and you speak first. Introduce yourself as Aether in two or "

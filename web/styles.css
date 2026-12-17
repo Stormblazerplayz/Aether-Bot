@@ -823,3 +823,27 @@ body.in-call .topbar .pulse { display: none; }
 .call-strip .call-emoji:empty { display: none; }
 .cs-sub { max-width: 240px; }
 .thread { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 22px); mask-image: linear-gradient(to bottom, transparent 0, #000 22px); }
+
+/* Aether's reaction: a small hand-drawn emoji on the corner of the person's message. */
+.msg.user.reacted { position: relative; margin-bottom: 34px; }
+.msg.user .react { position: absolute; right: 14px; bottom: -34px; width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center;
+  background: #0b1c28; border: 1px solid rgba(170, 255, 240, 0.3); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4); animation: emojipop 0.5s cubic-bezier(0.3, 1.5, 0.5, 1) both; }
+.emo-react { width: 36px; height: 36px; color: #eaf7f3; overflow: visible; }
+.emo-react path, .emo-react circle { fill: none; stroke: currentColor; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+.emo-react .wash { stroke: none; opacity: 0.9; }
+.emo-react .thin { stroke-width: 2.4; opacity: 0.7; }
+@media (prefers-reduced-motion: reduce) { .msg.user .react { animation: none; } }
+
+.call-strip { container-type: inline-size; }
+.call-strip .cs-text { flex: 1 1 auto; min-width: 0; }
+.call-strip .cs-sub { max-width: none; }
+.call-strip .cs-wave { flex: 0 1 64px; min-width: 0; }
+.call-strip:has(.call-emoji:not(:empty)) .cs-planet { display: none; }
+.call-strip:has(.call-emoji:not(:empty)) .call-emoji { margin: 0 0 0 -2px; width: 38px; height: 38px; }
+/* A narrow strip (the Tasks panel is open): the words matter more than the wave and the title. */
+@container (max-width: 470px) {
+  .call-strip { gap: 10px; }
+  .cs-wave, .cs-text strong { display: none; }
+  .call-strip .call-pill { padding: 0 12px; gap: 7px; }
+  .cs-sub { font-size: 13px; color: var(--ink2); }
+}
