@@ -141,12 +141,18 @@ const STUBS = () => {
   }
   // The error sound is its tone twice: the second half matches the first.
   const er = L.sfxSamples('error', 44100);
-  const half = Math.round(0.43 * 44100);
+  const half = Math.round(0.42 * 44100);
   let diff = 0;
   for (let i = 0; i < 0.4 * 44100; i++) diff = Math.max(diff, Math.abs(er[i] - er[i + half]));
   check('the error sound repeats its tone twice', diff < 0.002, diff);
-  const quiet = er.slice(Math.round(0.405 * 44100), Math.round(0.43 * 44100));
-  check('a short gap (about 30 ms) sits between the two', Math.max(...quiet.map(Math.abs)) < 0.01);
+  const thr = 0.0022;  // 1% of the peak
+  let lastLoud = 0;
+  let nextLoud = -1;
+  for (let i = 0; i < er.length; i++) {
+    if (Math.abs(er[i]) > thr) { if (i < 0.41 * 44100) lastLoud = i; else if (nextLoud < 0) nextLoud = i; }
+  }
+  const quietMs = (nextLoud - lastLoud) / 44.1;
+  check('the two tones are close: quiet gap ' + quietMs.toFixed(0) + ' ms (about 20)', quietMs > 10 && quietMs < 30, quietMs);
   check('an unknown sound is empty', L.sfxSamples('nope').length === 0);
 
   // ---- what is read aloud

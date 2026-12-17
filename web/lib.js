@@ -364,14 +364,15 @@
 
   // ---- sounds: small original tones made from sine waves, no audio files. Each is short and quiet (peak 0.22 at most).
   const SFX_RATE = 44100;
-  // [start seconds, frequency Hz (or [from, to]), length seconds, level, brightness 0..1 (how much 2nd/3rd harmonic)]
+  // [start seconds, frequency Hz (or [from, to]), length seconds, level, brightness 0..1 (how much 2nd/3rd harmonic),
+  //  optional fade speed (default 5.2; smaller keeps the note louder until its end)]
   const SFX = {
     send: { notes: [[0, 587, 0.09, 1, 0.15], [0.055, 880, 0.14, 0.9, 0.2]] },
     receive: { notes: [[0, 784, 0.12, 0.9, 0.25], [0.07, 659, 0.2, 0.8, 0.2]] },
     done: { notes: [[0, 523, 0.18, 0.8, 0.3], [0.09, 659, 0.18, 0.8, 0.3], [0.18, 784, 0.34, 0.9, 0.35]] },
     ask: { notes: [[0, 659, 0.3, 0.9, 0.5], [0.17, 880, 0.42, 0.9, 0.5]] },
     // The error tone, played twice in a row.
-    error: { notes: [[0, [233, 196], 0.26, 0.9, 0.1], [0.1, [175, 147], 0.3, 0.7, 0.1], [0.43, [233, 196], 0.26, 0.9, 0.1], [0.53, [175, 147], 0.3, 0.7, 0.1]] },
+    error: { notes: [[0, [233, 196], 0.26, 0.9, 0.1, 3], [0.1, [175, 147], 0.3, 0.7, 0.1, 3], [0.42, [233, 196], 0.26, 0.9, 0.1, 3], [0.52, [175, 147], 0.3, 0.7, 0.1, 3]] },
     callStart: { notes: [[0, 523, 0.12, 0.8, 0.25], [0.1, 659, 0.12, 0.8, 0.25], [0.2, 880, 0.3, 0.9, 0.3]] },
     callEnd: { notes: [[0, 784, 0.12, 0.8, 0.25], [0.1, 587, 0.12, 0.8, 0.25], [0.2, 392, 0.3, 0.8, 0.25]] },
     toggle: { notes: [[0, 740, 0.07, 0.7, 0.1]] },
@@ -387,7 +388,7 @@
     let end = 0;
     for (const n of def.notes) end = Math.max(end, n[0] + n[2]);
     const out = new Float32Array(Math.ceil((end + 0.05) * sr));
-    for (const [start, freq, len, level, bright] of def.notes) {
+    for (const [start, freq, len, level, bright, decay] of def.notes) {
       const from = Array.isArray(freq) ? freq[0] : freq;
       const to = Array.isArray(freq) ? freq[1] : freq;
       const first = Math.floor(start * sr);
@@ -398,7 +399,7 @@
         const f = from + (to - from) * (i / count);
         phase += (2 * Math.PI * f) / sr;
         const rise = Math.min(1, t / 0.006);
-        const fade = Math.exp(-5.2 * (i / count)) * Math.min(1, (count - i) / (0.01 * sr));
+        const fade = Math.exp(-(decay || 5.2) * (i / count)) * Math.min(1, (count - i) / (0.01 * sr));
         const tone = Math.sin(phase) + bright * 0.5 * Math.sin(2 * phase) + bright * 0.25 * Math.sin(3 * phase);
         out[first + i] += tone * rise * fade * level * 0.5;
       }
