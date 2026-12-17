@@ -12,6 +12,7 @@ constexpr size_t kMaxConnectors = 30;
 constexpr size_t kMaxName = 40;
 constexpr size_t kMaxCommand = 260;
 constexpr size_t kMaxArgs = 1000;
+constexpr size_t kMaxUrl = 500;
 
 std::string trim_copy(const std::string& s) {
     size_t a = s.find_first_not_of(" \t\r\n");
@@ -60,18 +61,50 @@ Json Connectors::list() const {
     return out;
 }
 
-Json Connectors::add(const std::string& raw_name, const std::string& raw_command, const std::string& raw_args) {
-    std::string name = trim_copy(raw_name);
-    std::string command = trim_copy(raw_command);
-    std::string args = trim_copy(raw_args);
+Json Connectors::add(const std::string& name, const std::string& command, const std::string& args) {
+    Json fields = Json::object();
+    fields.set("name", name);
+    fields.set("type", "stdio");
+    fields.set("command", command);
+    fields.set("args", args);
+    return add(fields);
+}
+
+Json Connectors::add(const Json& fields) {
+    std::string name = trim_copy(fields.get_str("name"));
+    std::string type = fields.get_str("type", "stdio");
+    std::string command = trim_copy(fields.get_str("command"));
+    std::string args = trim_copy(fields.get_str("args"));
+    std::string url = trim_copy(fields.get_str("url"));
     if (name.empty() || name.size() > kMaxName || has_control_chars(name)) {
         throw std::invalid_argument("Give the server a name of up to 40 letters or numbers.");
     }
-    if (command.empty() || command.size() > kMaxCommand || has_control_chars(command)) {
-        throw std::invalid_argument("Give the command that starts the server, up to 260 characters.");
-    }
-    if (args.size() > kMaxArgs || has_control_chars(args)) {
-        throw std::invalid_argument("The arguments are too long.");
+    if (type != "stdio" && type != "http") throw std::invalid_argument("A server is either a program or a web address.");
+    if (type == "stdio") {
+        if (command.empty() || command.size() > kMaxCommand || has_control_chars(command)) {
+            throw std::invalid_argument("Give the command that starts the server, up to 260 characters.");
+        }
+        if (args.size() > kMaxArgs || has_control_chars(args)) {
+            throw std::invalid_argument("The arguments are too long.");
+        }
+        url.clear();
+    } else {
+        bool https = url.rfind("https://", 0) == 0;
+        bool http = url.rfind("http://", 0) == 0;
+        if ((!https && !http) || url.size() > kMaxUrl || has_control_chars(url) || url.find(' ') != std::string::npos ||
+            url.find('@') != std::string::npos) {
+            throw std::invalid_argument("Give the web address of the server, starting with https:// (no spaces, no name or password in it).");
+        }
+        if (http) {
+            // Plain http is for servers on this PC only: anything else could be read on the way.
+            size_t start = 7, end = url.find_first_of(":/?", start);
+            std::string host = url.substr(start, end == std::string::npos ? std::string::npos : end - start);
+            if (host != "localhost" && host != "127.0.0.1" && host != "[::1]") {
+                throw std::invalid_argument("Use an https:// address. Plain http:// only works for a server on this PC (localhost).");
+            }
+        }
+        command.clear();
+        args.clear();
     }
 
     std::lock_guard<std::mutex> guard(lock_);
@@ -80,12 +113,55 @@ Json Connectors::add(const std::string& raw_name, const std::string& raw_command
     Json item = Json::object();
     item.set("id", new_id());
     item.set("name", name);
+    item.set("type", type);
     item.set("command", command);
     item.set("args", args);
-    item.set("enabled", false);  // off until the user turns it on; starting servers comes in a later step
+    item.set("url", url);
+    item.set("hasToken", Json(type == "http" && fields.at("hasToken").boolean(false)));
+    item.set("enabled", false);  // off until the user turns it on
+    item.set("toolModes", Json::object());
     items_.push(item);
     save_locked();
     return item;
+}
+
+Json Connectors::get(const std::string& id) const {
+    std::lock_guard<std::mutex> guard(lock_);
+    for (const Json& it : items_.items()) {
+        if (it.get_str("id") == id) return it;
+    }
+    return Json();
+}
+
+void Connectors::set_enabled(const std::string& id, bool on) {
+    std::lock_guard<std::mutex> guard(lock_);
+    for (Json& it : items_.items()) {
+        if (it.get_str("id") == id) {
+            it.set("enabled", Json(on));
+            save_locked();
+            return;
+        }
+    }
+    throw std::invalid_argument("That connector is gone.");
+}
+
+void Connectors::set_tool_mode(const std::string& id, const std::string& tool, const std::string& mode) {
+    if (tool.empty() || tool.size() > 200) throw std::invalid_argument("That tool has no name.");
+    if (!mode.empty() && mode != "allow" && mode != "ask" && mode != "block") {
+        throw std::invalid_argument("A tool is allowed, asks first, or is blocked.");
+    }
+    std::lock_guard<std::mutex> guard(lock_);
+    for (Json& it : items_.items()) {
+        if (it.get_str("id") != id) continue;
+        Json modes = it.at("toolModes").is_object() ? it.at("toolModes") : Json::object();
+        if (mode.empty()) modes.erase(tool);
+        else modes.set(tool, mode);
+        if (modes.size() > 500) throw std::invalid_argument("That is too many tool settings.");
+        it.set("toolModes", modes);
+        save_locked();
+        return;
+    }
+    throw std::invalid_argument("That connector is gone.");
 }
 
 void Connectors::remove(const std::string& id) {

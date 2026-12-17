@@ -704,6 +704,9 @@ std::vector<ToolSpec> ToolBox::enabled_tools() const {
     std::vector<ToolSpec> out;
     for (const ToolSpec& t : all_tools())
         if (enabled(t.name)) out.push_back(t);
+    if (extra_) {
+        for (ToolSpec& t : extra_->list()) out.push_back(std::move(t));
+    }
     return out;
 }
 
@@ -803,10 +806,27 @@ std::string ToolBox::note(const std::string& name, const Json& a) {
     if (name == "read_file") return "Read the file " + q(a.get_str("path"));
     if (name == "write_file") return (a.at("append").boolean(false) ? "Added to " : "Wrote ") + q(a.get_str("path"));
     if (name == "run_command") return "Ran " + q(a.get_str("command"));
+    if (name.rfind("mcp__", 0) == 0) {
+        // mcp__<connector>__<tool>
+        size_t cut = name.find("__", 5);
+        if (cut != std::string::npos) return "Used " + name.substr(cut + 2) + " from " + name.substr(5, cut - 5);
+    }
     return "Used the " + name + " tool";
 }
 
 ToolResult ToolBox::run(const std::string& name, const Json& args) {
+    if (name.rfind("mcp__", 0) == 0) {
+        // A connector's tool: the hub checks the connector is on, the tool is not blocked, and asks the person if needed.
+        if (!extra_) return {false, "Connectors are not available here."};
+        if (!args.is_object()) return {false, "The arguments must be a JSON object."};
+        try {
+            ToolResult r = extra_->call(name, args);
+            r.text = clip_result(r.text, kMaxResultChars);
+            return r;
+        } catch (const std::exception&) {
+            return {false, "That connector tool failed on this PC."};
+        }
+    }
     const ToolSpec* spec = find_tool_spec(name);
     if (!spec) return {false, "There is no tool called " + name + "."};
     if (!enabled(name)) return {false, "The " + spec->label + " tool is switched off in Settings. Do without it."};

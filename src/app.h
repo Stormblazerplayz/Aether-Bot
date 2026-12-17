@@ -25,6 +25,7 @@
 #include "json.h"
 #include "local_engine.h"
 #include "local_models.h"
+#include "mcp.h"
 #include "store.h"
 #include "tools.h"
 #include "turn.h"
@@ -68,6 +69,10 @@ private:
     void create_bot(HttpResponse& res, const Json& body);
     void add_connector(HttpResponse& res, const Json& body);
     void remove_connector(HttpResponse& res, const Json& body);
+    void connector_action(HttpResponse& res, const std::string& what, const Json& body);
+    Json connector_asks();
+    bool ask_person(const mcp::Ask& ask, bool& always);  // blocks until the person answers (or 2 minutes pass)
+    std::string connector_token(const std::string& id);
     void bot_action(HttpResponse& res, const std::string& bot_id, const std::string& action, const Json& body);
     void create_chat(HttpResponse& res, const Json& body);
     void clear_chat(HttpResponse& res);
@@ -131,6 +136,17 @@ private:
     Store store_;
     std::shared_ptr<ToolBox> tools_;
     Connectors connectors_;
+    std::shared_ptr<mcp::Hub> hub_;  // the connectors' servers; its tools reach the model through tools_
+    struct PendingAsk {
+        std::string id;
+        mcp::Ask ask;
+        int answer = 0;  // 0 waiting, 1 allowed, 2 refused
+        bool always = false;
+    };
+    std::vector<PendingAsk> asks_;
+    std::mutex asks_lock_;
+    std::condition_variable asks_wake_;
+    bool asks_quit_ = false;
     KeyVault vault_;
     Upstream upstream_;
     Assets assets_;

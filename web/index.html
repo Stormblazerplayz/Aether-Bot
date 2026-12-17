@@ -191,20 +191,45 @@
     </section>
     <section class="modal-sec" id="connectors-sec">
       <h3>Connectors</h3>
-      <p class="muted">Apps and your own servers that Aether can use. A server stays off until connections are switched on in a later step.</p>
+      <p class="muted">Connect apps and servers of your own (MCP) so Aether can use their tools. A new connector starts off. A tool that could change something asks you first, every time, until you say always.</p>
       <ul id="connector-list" class="connector-list" aria-live="polite"></ul>
-      <form id="connector-form" class="connector-form" autocomplete="off">
-        <div class="field-row">
-          <input id="conn-name" type="text" maxlength="40" placeholder="Name, e.g. Notes" aria-label="Connector name">
-        </div>
-        <div class="field-row">
-          <input id="conn-command" type="text" maxlength="260" placeholder="Command, e.g. npx or C:\tools\server.exe" aria-label="Command that starts the server">
-        </div>
-        <div class="field-row">
-          <input id="conn-args" type="text" maxlength="1000" placeholder="Arguments (optional)" aria-label="Arguments">
-          <button class="btn ghost" type="submit">Add server</button>
-        </div>
-      </form>
+      <details id="conn-add" class="conn-add">
+        <summary>Add a connector</summary>
+        <form id="connector-form" class="connector-form" autocomplete="off">
+          <div class="seg" role="group" aria-label="Kind of connector">
+            <button id="conn-kind-stdio" class="seg-btn on" type="button" data-kind="stdio" aria-pressed="true">Program on this PC</button>
+            <button id="conn-kind-http" class="seg-btn" type="button" data-kind="http" aria-pressed="false">Web address</button>
+          </div>
+          <div class="field-row">
+            <input id="conn-name" type="text" maxlength="40" placeholder="Name, e.g. Notes" aria-label="Connector name">
+          </div>
+          <div id="conn-stdio-fields">
+            <div class="field-row">
+              <input id="conn-command" type="text" maxlength="260" placeholder="Command, e.g. npx or C:\tools\server.exe" aria-label="Command that starts the server">
+            </div>
+            <div class="field-row">
+              <input id="conn-args" type="text" maxlength="1000" placeholder="Arguments (optional), e.g. -y some-server" aria-label="Arguments">
+            </div>
+          </div>
+          <div id="conn-http-fields" hidden>
+            <div class="field-row">
+              <input id="conn-url" type="text" maxlength="500" placeholder="https://example.com/mcp" aria-label="Web address of the server">
+            </div>
+            <div class="field-row">
+              <input id="conn-token" type="password" maxlength="4000" placeholder="Token (optional). Kept encrypted on this PC." aria-label="Token">
+            </div>
+          </div>
+          <div class="field-row">
+            <button class="btn" type="submit">Add connector</button>
+            <span class="muted small">It stays off until you switch it on.</span>
+          </div>
+          <div class="conn-examples">
+            <span class="muted small">Examples (need Node.js; the first start downloads the server):</span>
+            <button type="button" class="btn ghost slim" data-example="files">Files in a folder</button>
+            <button type="button" class="btn ghost slim" data-example="memory">Memory</button>
+          </div>
+        </form>
+      </details>
       <p id="conn-msg" class="note" role="status"></p>
     </section>
     <section class="modal-sec" id="tools-sec">
@@ -455,6 +480,19 @@
       <button class="btn ghost" type="button" data-close>Cancel</button>
       <button id="bot-save" class="btn" type="button">Save</button>
     </footer>
+  </div>
+</div>
+
+<div id="conn-ask" class="modal" hidden>
+  <div class="modal-card small glass" role="alertdialog" aria-modal="true" aria-labelledby="conn-ask-title">
+    <h3 id="conn-ask-title">Let Aether use this tool?</h3>
+    <p id="conn-ask-text"></p>
+    <p id="conn-ask-args" class="muted small conn-ask-args"></p>
+    <div class="modal-foot">
+      <button id="conn-ask-no" class="btn ghost" type="button">Don't allow</button>
+      <button id="conn-ask-always" class="btn ghost" type="button">Always allow</button>
+      <button id="conn-ask-yes" class="btn" type="button">Allow once</button>
+    </div>
   </div>
 </div>
 

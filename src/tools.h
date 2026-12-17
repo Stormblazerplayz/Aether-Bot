@@ -11,6 +11,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -37,6 +38,14 @@ const ToolSpec* find_tool_spec(const std::string& name);
 struct ToolResult {
     bool ok = false;
     std::string text;
+};
+
+// Tools that come and go while the app runs (the tools of connected MCP servers). Their names start with "mcp__".
+class ExtraTools {
+public:
+    virtual ~ExtraTools() = default;
+    virtual std::vector<ToolSpec> list() = 0;                                        // the ones ready now
+    virtual ToolResult call(const std::string& name, const Json& arguments) = 0;    // may ask the person first
 };
 
 class ToolBox {
@@ -74,6 +83,7 @@ public:
     // The threads tool: App answers it from the agent board.
     using AgentFn = std::function<ToolResult(const Json& arguments)>;
     void set_agent(AgentFn fn) { agent_ = std::move(fn); }
+    void set_extra(std::shared_ptr<ExtraTools> extra) { extra_ = std::move(extra); }
 
     // Tests only: a clock for the time tool (seconds since 1970, and the minutes east of UTC).
     void set_clock(std::function<std::pair<long long, int>()> fn) { clock_ = std::move(fn); }
@@ -98,6 +108,7 @@ private:
     FetchFn fetch_;
     CommandFn command_;
     AgentFn agent_;
+    std::shared_ptr<ExtraTools> extra_;
     std::function<std::pair<long long, int>()> clock_;
 };
 

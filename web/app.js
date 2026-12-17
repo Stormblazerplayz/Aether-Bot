@@ -828,55 +828,208 @@
   }
 
   // ---- settings and the key
+  // ---- connectors (MCP servers): a list with a switch each, their tools, and the permission question
+  let connData = [];
+  const connOpen = new Set();  // connectors whose tool list is open, kept across redraws
+  let connTimer = null;
+  const CONN_STATE = {
+    off: 'Off',
+    starting: 'Starting…',
+    ready: 'Connected',
+    error: 'Could not start',
+  };
+
+  function connDetail(c) {
+    return c.type === 'http' ? c.url : [c.command, c.args].filter(Boolean).join(' ');
+  }
+
+  function toolRow(c, tool) {
+    const row = el('li', 'conn-tool');
+    const text = el('div', 'conn-tool-text');
+    const name = el('strong', '', tool.name);
+    if (tool.readOnly) name.appendChild(el('span', 'tool-tag ok', 'Only reads'));
+    text.append(name, el('span', 'muted small', tool.description || 'No description.'));
+    const pick = el('select', 'conn-mode');
+    pick.setAttribute('aria-label', 'What happens when Aether wants to use ' + tool.name);
+    for (const [value, label] of [['allow', 'Always allow'], ['ask', 'Ask first'], ['block', 'Blocked']]) {
+      const option = el('option', '', label);
+      option.value = value;
+      pick.appendChild(option);
+    }
+    pick.value = tool.mode;
+    pick.addEventListener('change', async () => {
+      try {
+        const data = await api('/api/connectors/tool', 'POST', { id: c.id, tool: tool.name, mode: pick.value });
+        renderConnectors(data.connectors);
+      } catch (err) {
+        pick.value = tool.mode;
+        setNote('#conn-msg', err.message, 'err');
+      }
+    });
+    row.append(text, pick);
+    return row;
+  }
+
+  function connItem(c) {
+    const li = el('li', 'connector' + (c.state === 'error' ? ' bad' : ''));
+    const top = el('div', 'connector-top');
+    const sw = el('input');
+    sw.type = 'checkbox';
+    sw.checked = !!c.enabled;
+    sw.className = 'conn-switch';
+    sw.setAttribute('aria-label', 'Switch ' + c.name + ' on or off');
+    sw.addEventListener('change', async () => {
+      sw.disabled = true;
+      try {
+        const data = await api('/api/connectors/enable', 'POST', { id: c.id, on: sw.checked });
+        renderConnectors(data.connectors);
+        if (sw.checked) scheduleConnRefresh();
+      } catch (err) {
+        sw.checked = !sw.checked;
+        sw.disabled = false;
+        setNote('#conn-msg', err.message, 'err');
+      }
+    });
+    const text = el('div', 'connector-text');
+    const title = el('strong', '', c.name);
+    title.appendChild(el('span', 'tool-tag', c.type === 'http' ? 'Web address' : 'Program'));
+    text.append(title, el('span', 'muted small', connDetail(c)));
+    const remove = el('button', 'btn ghost danger small-btn', 'Remove');
+    remove.type = 'button';
+    remove.addEventListener('click', async () => {
+      if (!(await confirmBox('Remove ' + c.name + '? Aether stops using it and forgets its token.', 'Remove'))) return;
+      try {
+        const data = await api('/api/connectors/remove', 'POST', { id: c.id });
+        connOpen.delete(c.id);
+        renderConnectors(data.connectors);
+        setNote('#conn-msg', 'Removed ' + c.name + '.');
+      } catch (err) {
+        setNote('#conn-msg', err.message, 'err');
+      }
+    });
+    top.append(sw, text, remove);
+    li.appendChild(top);
+
+    const status = el('p', 'conn-status ' + c.state);
+    const tools = c.tools || [];
+    let line = CONN_STATE[c.state] || c.state;
+    if (c.state === 'ready') line += (c.serverName ? ' to ' + c.serverName : '') + ' · ' + tools.length + (tools.length === 1 ? ' tool' : ' tools');
+    status.textContent = line;
+    li.appendChild(status);
+    if (c.state === 'error' && c.error) li.appendChild(el('p', 'note err small', c.error));
+
+    if (c.state === 'ready' && tools.length) {
+      const details = el('details', 'conn-tools');
+      details.open = connOpen.has(c.id);
+      details.addEventListener('toggle', () => {
+        if (details.open) connOpen.add(c.id);
+        else connOpen.delete(c.id);
+      });
+      details.appendChild(el('summary', '', 'Tools (' + tools.length + ')'));
+      const list = el('ul', 'conn-tool-list');
+      for (const t of tools) list.appendChild(toolRow(c, t));
+      details.appendChild(list);
+      li.appendChild(details);
+    }
+    return li;
+  }
+
   function renderConnectors(list) {
+    connData = list || [];
     const ul = $('#connector-list');
     ul.textContent = '';
-    if (!list.length) {
-      const empty = document.createElement('li');
-      empty.className = 'muted small';
-      empty.textContent = 'No servers added yet.';
-      ul.appendChild(empty);
-      return;
+    if (!connData.length) {
+      ul.appendChild(el('li', 'muted small', 'No connectors yet. Add one below.'));
+    } else {
+      for (const c of connData) ul.appendChild(connItem(c));
     }
-    for (const c of list) {
-      const li = document.createElement('li');
-      li.className = 'connector';
-      const text = document.createElement('div');
-      text.className = 'connector-text';
-      const name = document.createElement('strong');
-      name.textContent = c.name;
-      const cmd = document.createElement('span');
-      cmd.className = 'muted small';
-      cmd.textContent = [c.command, c.args].filter(Boolean).join(' ');
-      text.append(name, cmd);
-      const off = document.createElement('span');
-      off.className = 'muted small';
-      off.textContent = 'Off';
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'btn ghost danger small-btn';
-      remove.textContent = 'Remove';
-      remove.addEventListener('click', async () => {
-        try {
-          const data = await api('/api/connectors/remove', 'POST', { id: c.id });
-          renderConnectors(data.connectors);
-          setNote('#conn-msg', 'Removed ' + c.name + '.');
-        } catch (err) {
-          setNote('#conn-msg', err.message, 'err');
-        }
-      });
-      li.append(text, off, remove);
-      ul.appendChild(li);
-    }
+    startAskPolling();
   }
 
   async function loadConnectors() {
     try {
       const data = await api('/api/connectors');
       renderConnectors(data.connectors);
+      if (connData.some((c) => c.state === 'starting')) scheduleConnRefresh();
     } catch (err) {
       setNote('#conn-msg', err.message, 'err');
     }
+  }
+
+  // A server that is starting is looked at again until it is ready or has failed.
+  function scheduleConnRefresh() {
+    clearTimeout(connTimer);
+    connTimer = setTimeout(() => {
+      if (!$('#settings').hidden) loadConnectors();
+    }, 1200);
+  }
+
+  let askBusy = false;
+  let askTimer = null;
+  function startAskPolling() {
+    const wanted = connData.some((c) => c.enabled);
+    if (wanted && !askTimer) askTimer = setInterval(pollAsks, 1500);
+    if (!wanted && askTimer) {
+      clearInterval(askTimer);
+      askTimer = null;
+    }
+  }
+
+  async function pollAsks() {
+    if (askBusy || document.hidden) return;
+    let data;
+    try {
+      data = await api('/api/connectors/asks');
+    } catch (err) {
+      return;
+    }
+    const next = (data.asks || [])[0];
+    if (!next) return;
+    askBusy = true;
+    try {
+      const answer = await askConnector(next);
+      await api('/api/connectors/answer', 'POST', { id: next.id, allow: answer !== 'no', always: answer === 'always' });
+    } catch (err) {
+      // The question ran out of time before it was answered; nothing to do.
+    }
+    askBusy = false;
+  }
+
+  function askConnector(ask) {
+    return new Promise((resolve) => {
+      const modal = $('#conn-ask');
+      $('#conn-ask-text').textContent = 'Aether wants to use “' + ask.tool + '” from ' + ask.connector + '.';
+      $('#conn-ask-args').textContent = 'It would send: ' + ask.summary;
+      modal.hidden = false;
+      const finish = (value) => {
+        modal.hidden = true;
+        for (const id of ['yes', 'always', 'no']) $('#conn-ask-' + id).onclick = null;
+        resolve(value);
+      };
+      $('#conn-ask-yes').onclick = () => finish('yes');
+      $('#conn-ask-always').onclick = () => finish('always');
+      $('#conn-ask-no').onclick = () => finish('no');
+      $('#conn-ask-no').focus();
+    });
+  }
+
+  const CONN_EXAMPLES = {
+    files: { name: 'Files', command: 'npx', args: '-y @modelcontextprotocol/server-filesystem "C:\\Users"' },
+    memory: { name: 'Memory', command: 'npx', args: '-y @modelcontextprotocol/server-memory' },
+  };
+
+  function setConnKind(kind) {
+    for (const b of document.querySelectorAll('#connector-form .seg-btn')) {
+      const on = b.dataset.kind === kind;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    $('#conn-stdio-fields').hidden = kind !== 'stdio';
+    $('#conn-http-fields').hidden = kind !== 'http';
+  }
+
+  function connKind() {
+    return $('#conn-kind-http').classList.contains('on') ? 'http' : 'stdio';
   }
 
   function openSettings(message) {
@@ -1268,20 +1421,36 @@
       closeSettings();
       openWelcome();
     });
+    for (const b of document.querySelectorAll('#connector-form .seg-btn')) {
+      b.addEventListener('click', () => setConnKind(b.dataset.kind));
+    }
+    for (const b of document.querySelectorAll('#connector-form [data-example]')) {
+      b.addEventListener('click', () => {
+        const ex = CONN_EXAMPLES[b.dataset.example];
+        setConnKind('stdio');
+        $('#conn-name').value = ex.name;
+        $('#conn-command').value = ex.command;
+        $('#conn-args').value = ex.args;
+        setNote('#conn-msg', 'Check the folder in the arguments, then press Add connector.');
+      });
+    }
     $('#connector-form').addEventListener('submit', async (event) => {
       event.preventDefault();
       setNote('#conn-msg', '');
+      const kind = connKind();
       try {
-        await api('/api/connectors', 'POST', {
+        const added = await api('/api/connectors', 'POST', {
           name: $('#conn-name').value,
+          type: kind,
           command: $('#conn-command').value,
           args: $('#conn-args').value,
+          url: $('#conn-url').value,
+          token: $('#conn-token').value,
         });
-        $('#conn-name').value = '';
-        $('#conn-command').value = '';
-        $('#conn-args').value = '';
+        for (const id of ['name', 'command', 'args', 'url', 'token']) $('#conn-' + id).value = '';
+        connOpen.add(added.id);
         await loadConnectors();
-        setNote('#conn-msg', 'Added. It is off until you switch it on.');
+        setNote('#conn-msg', 'Added. Switch it on when you want Aether to use it.', 'ok');
       } catch (err) {
         setNote('#conn-msg', err.message, 'err');
       }
@@ -2591,6 +2760,7 @@
       // The welcome comes first; the hello follows when it closes.
       if (firstRun) welcomeGreetAfter = true;
       else await greetNewChat();
+      loadConnectors();  // servers that were left on are starting; this also begins listening for their questions
       await pollWork();
     } catch (err) {
       updateKeyStatus();
