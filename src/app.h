@@ -86,6 +86,7 @@ private:
     void status_loop();
     void publish_status(StatusWriter& writer);
     void stop_status();
+    void wake_status();  // publish now: a reply started or ended
     bool work_wait(long long ms);  // false when work stopped or Aether is closing meanwhile
     void work_end_locked(const std::string& status, const std::string& reason);
     // Hearing (see hearing.h): one clip at a time, written down by LFM3 Omni in Ollama.
@@ -124,6 +125,7 @@ private:
     ActiveStreams active_;
     std::thread status_thread_;           // keeps status.json current for Nimbus, about once a second
     bool status_quit_ = false;            // Aether is closing
+    bool status_kick_ = false;            // a reply started or ended: write status.json now
     std::string status_title_;            // the main chat's title as of the last idle moment
     std::mutex status_lock_;
     std::condition_variable status_wake_;

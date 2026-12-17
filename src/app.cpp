@@ -407,7 +407,8 @@ void App::status_loop() {
         guard.unlock();
         publish_status(writer);
         guard.lock();
-        status_wake_.wait_for(guard, std::chrono::seconds(1), [this] { return status_quit_; });
+        status_wake_.wait_for(guard, std::chrono::seconds(1), [this] { return status_quit_ || status_kick_; });
+        status_kick_ = false;
     }
 }
 
@@ -423,6 +424,14 @@ void App::publish_status(StatusWriter& writer) {
     } catch (const std::exception&) {
         // A status file that cannot be written must not break Aether.
     }
+}
+
+void App::wake_status() {
+    {
+        std::lock_guard<std::mutex> guard(status_lock_);
+        status_kick_ = true;
+    }
+    status_wake_.notify_all();
 }
 
 void App::stop_status() {
@@ -829,6 +838,7 @@ void App::work_loop() {
                 }
                 app->work_wake_.notify_all();
                 if (thread.joinable()) thread.join();
+                app->wake_status();
             }
         };
         std::thread watchdog([&] {
@@ -844,6 +854,7 @@ void App::work_loop() {
         std::string final_type, error_kind, error_message;
         {
             StepEnd step_end{this, step_over, watchdog};  // in place: a moved copy would end the watchdog at once
+            wake_status();
             run_turn(store_, active_, upstream_, turn, [&](const Json& event) {
                 const std::string t = event.get_str("t");
                 if (t == "delta") {
@@ -1314,8 +1325,10 @@ void App::chat_action(HttpResponse& res, const std::string& chat_id, const std::
         }
         // Run even if the page has already gone, so the turn is saved and the chat freed.
         res.start_stream("application/x-ndjson; charset=utf-8");
+        wake_status();
         run_turn(store_, active_, upstream_, turn,
                  [&](const Json& event) { return res.write(event.dump() + "\n"); });
+        wake_status();
         return;
     }
     if (action == "hello") {
