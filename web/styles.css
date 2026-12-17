@@ -639,3 +639,4 @@ body::before { content: ""; position: fixed; inset: 0; pointer-events: none; z-i
 .app:not(.side-closed) .sidebar { align-self: start; height: auto; min-height: 0; padding: 12px 6px; gap: 10px; border-radius: 30px; margin-top: 4px; }
 .sidebar .brand { padding: 0; }
 .side-foot { gap: 12px; }
+.planet:not(.on) .planet-name { opacity: var(--lab, 1); }

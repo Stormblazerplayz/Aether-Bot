@@ -1506,7 +1506,11 @@
       const node = planets[i];
       node.style.transform = 'translate(calc(-50% + ' + x.toFixed(1) + 'px), calc(-50% + ' + y.toFixed(1) + 'px)) scale(' + scale.toFixed(3) + ')';
       node.style.zIndex = String(depth > 0.5 ? 10 + Math.round(depth * 10) : Math.round(depth * 10));
-      node.style.opacity = String((0.35 + depth * 0.65).toFixed(3));
+      // A planet drifting past the held one at the front fades out of the way instead of covering it.
+      const gap = i === welcomePage ? 2 : Math.abs(shortestTurn(Math.PI / 2 - ang));
+      const clear = Math.min(1, gap / 0.9);
+      node.style.opacity = String(((0.35 + depth * 0.65) * (0.2 + 0.8 * clear)).toFixed(3));
+      node.style.setProperty('--lab', clear.toFixed(2));
       node.classList.toggle('on', i === welcomePage);
     }
   }
