@@ -485,6 +485,10 @@ body.vibing .pulse-dot::after { animation-duration: 2.2s; }
 .listen-pill { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; padding: 6px 12px; border-radius: 99px; font-size: 13px; color: #ffd6dc; background: rgba(255, 122, 138, 0.12); border: 1px solid rgba(255, 122, 138, 0.45); }
 .rec-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); animation: blink 1.2s steps(2, start) infinite; }
 .field-label.inline { margin: 0 4px 0 0; }
+/* morning brief: a small switch and a short time field, on one line */
+#brief-sec .field-row input[type="checkbox"] { flex: none; min-width: 0; width: 18px; height: 18px; padding: 0; accent-color: #4d8dff; }
+#brief-time { flex: none; min-width: 0; width: 130px; }
+#brief-sec .field-row .field-label.inline { margin-top: 0; }
 .hint .hear-live { color: #ffc8d0; }
 @media (prefers-reduced-motion: reduce) {
   .hear-btn.rec, .rec-dot { animation: none; }
