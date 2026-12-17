@@ -32,6 +32,7 @@ function check(name, ok, detail) {
 function startApi(port) {
   const log = { messages: [], voiceMessages: [], voiceCalls: 0, hearStarts: 0, hearCancels: 0, monitorStarts: 0, monitorStops: 0, monitorTranscribed: 0, level: 0 };
   let monitorId = 0;
+  log.notes = [];
   const board = { running: true, permissions: {}, threads: [], archived: [], pending: [] };
   let clip = 0;
   const messages = [];
@@ -69,6 +70,12 @@ function startApi(port) {
         log.hellos = (log.hellos || 0) + 1;
         messages.push({ id: 'h1', role: 'assistant', text: 'Hi Storm, I am Aether. Tell me what you need.' });
         return json(200, chat());
+      }
+      if (p === '/api/chats/' + MAIN + '/note') {
+        log.notes.push(data.text);
+        const m = { id: 'n' + log.notes.length, role: 'user', note: true, text: data.text, attachments: [] };
+        messages.push(m);
+        return json(200, m);
       }
       if (p === '/api/chats/' + MAIN + '/voice') { log.voiceCalls += 1; return json(200, { id: VOICE, created: log.voiceCalls === 1 }); }
       if (p === '/api/chats/' + VOICE + '/messages') {
@@ -140,7 +147,7 @@ const STUBS = () => {
 
   // ---- the sounds themselves
   const names = L.sfxNames;
-  check('eight sounds are defined', names.length === 8, names);
+  check('nine sounds are defined', names.length === 9, names);
   for (const name of names) {
     const rate = 44100;
     const s = L.sfxSamples(name, rate);
@@ -148,7 +155,7 @@ const STUBS = () => {
     let energy = 0;
     for (const v of s) { peak = Math.max(peak, Math.abs(v)); energy += v * v; }
     const secs = s.length / rate;
-    check(name + ': short (' + secs.toFixed(2) + ' s) and quiet (peak ' + peak.toFixed(3) + ')', secs > 0.08 && secs < (name === 'error' ? 1.1 : 0.8) && peak > 0.2 && peak <= 0.2201);
+    check(name + ': short (' + secs.toFixed(2) + ' s) and quiet (peak ' + peak.toFixed(3) + ')', secs > 0.08 && secs < (name === 'error' ? 1.1 : 0.8) && name === 'typing' ? (peak > 0.09 && peak <= 0.1001) : (peak > 0.2 && peak <= 0.2201));
     check(name + ': not silent, starts and ends at zero', energy > 1 && s[0] === 0 && Math.abs(s[s.length - 1]) < 0.001);
     let jump = 0;
     for (let i = 1; i < s.length; i++) jump = Math.max(jump, Math.abs(s[i] - s[i - 1]));
@@ -242,10 +249,20 @@ const STUBS = () => {
     check('it listens again afterwards', log.hearStarts > startsBefore, [log.hearStarts, startsBefore]);
     check('the listening sign stays hidden during a call', await page.locator('#listen-pill').isHidden());
 
+    const geo = await page.evaluate(() => {
+      const r = (q) => { const b = document.querySelector(q).getBoundingClientRect(); return { l: b.left, r: b.right, t: b.top, b: b.bottom, h: b.height }; };
+      return { title: r('#chat-title'), strip: r('#call-strip'), model: r('.top-controls'), bar: r('.topbar'), pulse: getComputedStyle(document.querySelector('#pulse')).display, pill: document.querySelector('#call-strip #call-pill') !== null };
+    });
+    check('the call strip sits in the header between the title and the model', geo.strip.l >= geo.title.r - 1 && geo.strip.r <= geo.model.l + 1 && geo.strip.t >= geo.bar.t && geo.strip.b <= geo.bar.b, geo);
+    check('the middle dot gives way to the strip, and End call lives in it', geo.pulse === 'none' && geo.pill);
+    await page.screenshot({ path: path.join(SHOTS, 'call-strip.png'), clip: { x: 0, y: 0, width: 1280, height: 120 } });
+    check('Aether was told the call started, and the chat shows a divider', log.notes[0] === 'Voice call started' && (await page.locator('.msg.note').first().innerText()).includes('Voice call started'), log.notes);
     // ending the call
     await page.click('#call-pill');
     check('End call hides the pill and brings the button back', await page.locator('#call-pill').isHidden() && await page.locator('#btn-call').isVisible());
     check('End call clears the screen', await page.locator('#call-screen').isHidden());
+    await page.waitForFunction(() => window.__notesDone || true);
+    check('Aether was told the call ended, with its length', /^Voice call ended \(\d+:\d\d\)$/.test(log.notes[1] || ''), log.notes);
     check('End call stops listening and speaking', log.hearCancels >= 1 && (await page.evaluate(() => window.__cancels)) >= 1);
     check('call end sound', (await sfxLog()).includes('callEnd'));
     check('the Listening sign is off after the call', await page.locator('#listen-pill').isHidden());

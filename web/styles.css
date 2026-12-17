@@ -782,3 +782,36 @@ body::before { content: ""; position: fixed; inset: 0; pointer-events: none; z-i
 .call-pill.speaking .call-ico { stroke: var(--green); animation-duration: 0.6s; }
 @media (prefers-reduced-motion: reduce) { .call-ico { animation: none; } }
 @keyframes callico { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }
+
+/* ---- the call strip: in the header, between the title and the model, instead of the middle dot ---- */
+body.in-call .topbar { grid-template-columns: auto minmax(0, 1fr) auto; }
+body.in-call .topbar .pulse { display: none; }
+.call-strip { display: flex; align-items: center; gap: 14px; height: 54px; padding: 0 8px 0 8px; margin: 0 6px; min-width: 0; max-width: 820px; width: 100%; justify-self: center;
+  border-radius: 27px; background: linear-gradient(90deg, rgba(24, 60, 74, 0.85), rgba(12, 26, 40, 0.85)); border: 1px solid rgba(93, 240, 209, 0.3); box-shadow: 0 8px 26px rgba(0, 0, 0, 0.3); }
+.call-strip[hidden] { display: none; }
+.cs-planet { position: relative; width: 38px; height: 38px; flex: none; }
+.cs-ball { position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(circle at 34% 30%, #d7fff6 0, #5df0d1 26%, #2bb7c9 58%, #2a6fd6 100%); box-shadow: 0 0 14px rgba(57, 229, 196, 0.4), inset -4px -5px 9px rgba(5, 30, 60, 0.45); }
+.cs-ring { position: absolute; inset: -4px; border-radius: 50%; border: 1.5px solid rgba(93, 240, 209, 0.45); opacity: 0.35; }
+.cs-ring.b { inset: -9px; opacity: 0.18; }
+.call-strip.speaking .cs-ring { animation: csRing 1.3s ease-out infinite; }
+.call-strip.speaking .cs-ring.b { animation-delay: 0.45s; }
+@keyframes csRing { 0% { transform: scale(0.85); opacity: 0.7; } 100% { transform: scale(1.18); opacity: 0; } }
+.cs-text { display: grid; line-height: 1.2; min-width: 0; white-space: nowrap; }
+.cs-text strong { font-size: 14px; }
+.cs-sub { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.cs-wave { display: flex; align-items: center; gap: 3px; height: 30px; flex: 1; min-width: 0; justify-content: center; overflow: hidden; }
+.cs-wave i { width: 3px; height: 5px; border-radius: 2px; background: linear-gradient(#7cf5a0, #39e5c4); opacity: 0.45; }
+.call-strip.speaking .cs-wave i { opacity: 1; animation: csWave 0.9s ease-in-out infinite; }
+.cs-wave i:nth-child(3n) { animation-delay: 0.15s; } .cs-wave i:nth-child(3n+1) { animation-delay: 0.3s; } .cs-wave i:nth-child(5n) { animation-delay: 0.5s; }
+@keyframes csWave { 0%, 100% { height: 5px; } 50% { height: 26px; } }
+.call-strip .call-pill { background: #e5484d; border-color: #e5484d; color: #fff; height: 40px; flex: none; box-shadow: 0 6px 16px rgba(229, 72, 77, 0.35); padding: 0 16px; }
+.call-strip .call-pill:hover { background: #f05a5f; border-color: #f05a5f; }
+.call-strip .call-ico { stroke: #fff; }
+.call-strip .call-pill.speaking .call-ico { stroke: #fff; }
+@media (max-width: 1000px) { .cs-wave, .cs-sub { display: none; } }
+@media (max-width: 720px) { .cs-text { display: none; } }
+@media (prefers-reduced-motion: reduce) { .call-strip.speaking .cs-ring, .call-strip.speaking .cs-wave i { animation: none; } }
+
+.msg.note { display: flex; align-items: center; gap: 12px; margin: 6px 0; color: var(--muted); font-size: 12.5px; }
+.msg.note::before, .msg.note::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.msg.note .note-text { white-space: nowrap; }

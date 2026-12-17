@@ -404,6 +404,12 @@
   }
 
   function messageNode(message, isLast, bot) {
+    if (message.note) {
+      // A small system line, like "Voice call started": a divider, not a bubble.
+      const line = el('div', 'msg note');
+      line.appendChild(el('span', 'note-text', message.text));
+      return line;
+    }
     if (message.role === 'user') {
       const wrap = el('div', 'msg user');
       if (message.attachments && message.attachments.length) {
@@ -595,12 +601,21 @@
     keepScrolled(false);
   }
 
+  // Soft keyboard clicks while a reply is being written: one short burst at most every half second.
+  function typingTick() {
+    const now = Date.now();
+    if (!sound.on || now - (sound.lastTyping || 0) < 500) return;
+    sound.lastTyping = now;
+    playSound('typing');
+  }
+
   function onEvent(turn, event) {
     if (turn.done) return;
     if (event.t === 'start') {
       turn.assistantId = event.assistantId;
     } else if (event.t === 'delta') {
       turn.text += event.text;
+      typingTick();
       if (window.AetherOrb) window.AetherOrb.pulse();
       scheduleRender(turn);
     } else if (event.t === 'done' || event.t === 'stopped') {
@@ -2394,6 +2409,7 @@
       setNote('#hear-msg', '');
       // Listening stopped for any reason (the Listening sign, three failed clips): the call is over too.
       if (call.on) {
+        callEnded();
         call.on = false;
         if (call.abort) call.abort.abort();
         call.waiting = [];
@@ -3005,6 +3021,9 @@
 
   function renderCall() {
     $('#call-pill').hidden = !call.on;
+    $('#call-strip').hidden = !call.on;
+    $('#call-strip').classList.toggle('speaking', call.speaking);
+    document.body.classList.toggle('in-call', call.on);
     renderWake();
     if (!call.on) wakeLoop(1500);
     $('#btn-call').hidden = call.on;
@@ -3332,14 +3351,49 @@
       return;
     }
     call.on = true;
+    call.startedAt = Date.now();
+    clearInterval(call.clock);
+    call.clock = setInterval(renderCallClock, 1000);
+    renderCallClock();
+    callNote('Voice call started');
     playSound('callStart');
     setAlwaysListening(true);
     renderCall();
     if (!window.speechSynthesis) toast('This window has no voice, so Aether will answer in writing.');
   }
 
+  function renderCallClock() {
+    const sec = Math.max(0, Math.floor((Date.now() - (call.startedAt || Date.now())) / 1000));
+    $('#cs-sub').textContent = callLength(sec) + ' \u00b7 talk over me';
+  }
+
+  function callLength(sec) {
+    return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+  }
+
+  // The main chat is told when a call starts and ends: a small divider for the person, a line the model reads too.
+  async function callNote(text) {
+    if (!state.chat) return;
+    try {
+      const saved = await api('/api/chats/' + state.chat.id + '/note', 'POST', { text });
+      if (state.chat && saved && saved.id && !state.chat.messages.some((m) => m.id === saved.id)) {
+        state.chat.messages.push(saved);
+        renderThread(true);
+      }
+    } catch (err) {
+      // The call goes on without its note.
+    }
+  }
+
+  function callEnded() {
+    clearInterval(call.clock);
+    const sec = Math.max(0, Math.floor((Date.now() - (call.startedAt || Date.now())) / 1000));
+    callNote('Voice call ended (' + callLength(sec) + ')');
+  }
+
   function endCall() {
     if (!call.on) return;
+    callEnded();
     call.on = false;
     if (call.abort) call.abort.abort();
     call.waiting = [];

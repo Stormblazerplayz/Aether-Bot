@@ -67,7 +67,7 @@ bool parse_item_route(const std::string& path, std::string_view prefix, std::ini
 }
 
 bool parse_chat_route(const std::string& path, std::string& id, std::string& action) {
-    return parse_item_route(path, "/api/chats/", {"update", "delete", "stop", "messages", "hello", "voice"}, id, action);
+    return parse_item_route(path, "/api/chats/", {"update", "delete", "stop", "messages", "hello", "voice", "note"}, id, action);
 }
 
 std::string with_unix_newlines(std::string_view text) {
@@ -1625,6 +1625,30 @@ void App::chat_action(HttpResponse& res, const std::string& chat_id, const std::
         return send_json(res, 200, store_.mutate_chat(chat_id, [&](Json& chat) {
             for (const std::string& key : patch.keys()) chat.set(key, patch.at(key));
         }));
+    }
+    if (action == "note") {
+        // A small system note in the chat ("Voice call started"): shown as a divider, and the model reads it as a line
+        // from the person's side, so Aether knows the call happened.
+        std::string text = body.get_str("text");
+        while (!text.empty() && (text.back() == '\n' || text.back() == ' ')) text.pop_back();
+        if (text.empty() || text.size() > 200) return send_error(res, 400, "A note is a short line of text.", "bad_request");
+        try {
+            Json added = Json::object();
+            store_.mutate_chat(chat_id, [&](Json& chat) {
+                Json m = Json::object();
+                m.set("id", new_id());
+                m.set("role", "user");
+                m.set("text", text);
+                m.set("attachments", Json::array());
+                m.set("ts", now_iso());
+                m.set("note", Json(true));
+                added = m;
+                chat.find("messages")->items().push_back(std::move(m));
+            });
+            return send_json(res, 200, added);
+        } catch (const NotFound&) {
+            return send_error(res, 404, "That chat is gone.", "not_found");
+        }
     }
     if (action == "voice") {
         // The voice session of this chat: one per chat, made on the first call and used again for every later call.

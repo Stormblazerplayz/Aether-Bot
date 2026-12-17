@@ -376,6 +376,9 @@
     callStart: { notes: [[0, 523, 0.12, 0.8, 0.25], [0.1, 659, 0.12, 0.8, 0.25], [0.2, 880, 0.3, 0.9, 0.3]] },
     callEnd: { notes: [[0, 784, 0.12, 0.8, 0.25], [0.1, 587, 0.12, 0.8, 0.25], [0.2, 392, 0.3, 0.8, 0.25]] },
     toggle: { notes: [[0, 740, 0.07, 0.7, 0.1]] },
+    // Soft keyboard clicks while a reply is being written: [start seconds, level, pitch 0.8..1.2]. Made from a puff of
+    // noise and a low "thock", so no tone is heard. Quieter than the rest (peak 0.1).
+    typing: { peak: 0.1, clicks: [[0, 0.8, 1.05], [0.075, 0.6, 0.9], [0.15, 0.9, 1.15], [0.205, 0.55, 0.85], [0.31, 0.85, 1], [0.375, 0.6, 1.2]] },
   };
   const SFX_NAMES = Object.keys(SFX);
   const SFX_PEAK = 0.22;
@@ -386,9 +389,27 @@
     if (!def) return new Float32Array(0);
     const sr = rate || SFX_RATE;
     let end = 0;
-    for (const n of def.notes) end = Math.max(end, n[0] + n[2]);
+    for (const n of def.notes || []) end = Math.max(end, n[0] + n[2]);
+    for (const c of def.clicks || []) end = Math.max(end, c[0] + 0.04);
     const out = new Float32Array(Math.ceil((end + 0.05) * sr));
-    for (const [start, freq, len, level, bright, decay] of def.notes) {
+    let seed = 12345;
+    const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 2147483648 - 1; };
+    for (const [start, level, pitch] of def.clicks || []) {
+      const first = Math.floor(start * sr);
+      const count = Math.floor(0.032 * sr);
+      let prev = 0;
+      for (let i = 0; i < count && first + i < out.length; i++) {
+        const t = i / sr;
+        const rise = Math.min(1, t / 0.0008);
+        const edge = rnd();
+        const puff = (edge - prev * 0.6) * Math.exp(-t / 0.0022);     // a short, bright tick
+        prev = edge;
+        const thock = Math.sin(2 * Math.PI * 170 * pitch * t) * Math.exp(-t / 0.009) * 0.9;  // the key bottoming out
+        const tail = Math.min(1, (count - i) / (0.004 * sr));
+        out[first + i] += (puff * 0.55 + thock) * rise * tail * level;
+      }
+    }
+    for (const [start, freq, len, level, bright, decay] of def.notes || []) {
       const from = Array.isArray(freq) ? freq[0] : freq;
       const to = Array.isArray(freq) ? freq[1] : freq;
       const first = Math.floor(start * sr);
@@ -406,7 +427,7 @@
     }
     let peak = 0;
     for (let i = 0; i < out.length; i++) peak = Math.max(peak, Math.abs(out[i]));
-    const gain = peak > 0 ? SFX_PEAK / peak : 0;
+    const gain = peak > 0 ? (def.peak || SFX_PEAK) / peak : 0;
     for (let i = 0; i < out.length; i++) out[i] *= gain;
     return out;
   }
