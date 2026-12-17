@@ -383,22 +383,8 @@ textarea#input::placeholder { color: var(--muted); }
 /* First-run welcome: a few short pages, reopened from Settings. */
 /* A full-window step: nothing behind it can be reached, and a click on the dimmed part does nothing. */
 .welcome-screen { background: radial-gradient(120% 90% at 50% 0%, #0b2433 0%, #050b16 70%); -webkit-backdrop-filter: none; backdrop-filter: none; z-index: 90; }
-.welcome-card { width: min(480px, 100%); padding: 28px 28px 22px; border: 0; background: transparent; animation: none; }
-.welcome-head { display: flex; align-items: center; min-height: 22px; }
-.welcome-body { padding: 18px 0 0; min-height: 150px; }
-.welcome-title { margin: 0 0 8px; font-size: 22px; font-weight: 650; letter-spacing: -0.01em; }
-.welcome-text { margin: 0; font-size: 15px; line-height: 1.55; color: var(--ink2); }
-/* The steps orbit a small core: the current step sits at the top, and the ring turns to it. */
-.welcome-orbit { position: relative; width: 176px; height: 176px; margin: 6px auto 0; }
-.welcome-orbit::before { content: ""; position: absolute; inset: 8px; border-radius: 50%; border: 1px dashed rgba(94, 234, 212, 0.28); animation: orbitSpin 40s linear infinite; }
-.welcome-core { position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #c8fff4 0%, #3ee6c4 35%, #0f7f7a 75%, #06343a 100%);
-  box-shadow: 0 0 22px rgba(62, 230, 196, 0.35), inset 0 -4px 8px rgba(0, 0, 0, 0.25); animation: breathe 6s ease-in-out infinite; }
-.welcome-dots { position: absolute; inset: 0; }
-.welcome-dot { position: absolute; left: 50%; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%;
-  background: #123a40; border: 1px solid rgba(94, 234, 212, 0.35);
-  transition: transform 0.75s cubic-bezier(0.2, 0.8, 0.2, 1), background 0.4s ease, box-shadow 0.4s ease; }
-.welcome-dot.on { background: #5eead4; box-shadow: 0 0 12px rgba(94, 234, 212, 0.6); }
+.welcome-title { margin: 0 0 10px; font-size: 28px; line-height: 1.15; font-weight: 680; letter-spacing: -0.02em; background: linear-gradient(100deg, #e9fffb 0%, #9ff3e3 55%, #8fc2ff 100%); -webkit-background-clip: text; background-clip: text; color: transparent; overflow-wrap: anywhere; }
+.welcome-text { margin: 0; font-size: 15.5px; line-height: 1.6; color: var(--ink2); }
 .welcome-profile { display: grid; gap: 12px; width: 100%; }
 .welcome-field { display: grid; gap: 6px; font-size: 13px; color: var(--ink2); }
 .welcome-field input { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: rgba(5, 18, 24, 0.7); color: var(--ink); font: inherit; }
@@ -407,8 +393,7 @@ textarea#input::placeholder { color: var(--muted); }
 .welcome-style legend { padding: 0; margin-bottom: 6px; }
 .welcome-style label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .welcome-style input { accent-color: #5eead4; }
-@keyframes orbitSpin { to { transform: rotate(360deg); } }
-.welcome-foot { justify-content: space-between; flex-wrap: wrap; gap: 8px; padding-top: 14px; }
+.welcome-foot { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding-top: 18px; }
 .welcome-nav { display: flex; gap: 10px; }
 .welcome-control { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .welcome-model { display: block; width: 100%; }
@@ -510,3 +495,77 @@ body.vibing .pulse-dot::after { animation-duration: 2.2s; }
 @media (prefers-reduced-motion: reduce) {
   .hear-btn.rec, .rec-dot { animation: none; }
 }
+
+/* ---- the welcome, redesigned: a starry stage with the steps orbiting Aether, and the words beside it ---- */
+.welcome-screen { background: radial-gradient(90% 80% at 30% 40%, #0c2b3c 0%, #061220 55%, #03070f 100%); overflow: hidden; }
+.stars { position: absolute; inset: 0; pointer-events: none;
+  background-image:
+    radial-gradient(1.4px 1.4px at 8% 18%, rgba(200, 255, 245, 0.8), transparent 60%),
+    radial-gradient(1px 1px at 22% 72%, rgba(200, 255, 245, 0.6), transparent 60%),
+    radial-gradient(1.6px 1.6px at 36% 9%, rgba(160, 200, 255, 0.8), transparent 60%),
+    radial-gradient(1px 1px at 47% 88%, rgba(200, 255, 245, 0.55), transparent 60%),
+    radial-gradient(1.4px 1.4px at 61% 30%, rgba(200, 255, 245, 0.7), transparent 60%),
+    radial-gradient(1px 1px at 73% 64%, rgba(160, 200, 255, 0.7), transparent 60%),
+    radial-gradient(1.6px 1.6px at 84% 14%, rgba(200, 255, 245, 0.8), transparent 60%),
+    radial-gradient(1px 1px at 92% 82%, rgba(200, 255, 245, 0.55), transparent 60%),
+    radial-gradient(1.2px 1.2px at 15% 46%, rgba(160, 200, 255, 0.6), transparent 60%),
+    radial-gradient(1.2px 1.2px at 55% 56%, rgba(200, 255, 245, 0.45), transparent 60%);
+  animation: twinkle 7s ease-in-out infinite alternate; }
+@keyframes twinkle { from { opacity: 0.55; } to { opacity: 1; } }
+.welcome-card { position: relative; z-index: 1; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); align-items: center; gap: 28px;
+  width: min(1040px, 100%); padding: 24px 32px; border: 0; background: transparent; box-shadow: none; animation: none; }
+.welcome-stage { position: relative; width: 100%; aspect-ratio: 500 / 340; min-height: 240px; }
+.stage-rings { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.ring { fill: none; stroke: rgba(94, 234, 212, 0.22); stroke-width: 1; }
+.ring-b { stroke-dasharray: 3 7; stroke: rgba(143, 194, 255, 0.25); }
+.welcome-planets { position: absolute; inset: 0; }
+.stage-core { position: absolute; left: 50%; top: 50%; width: 22%; aspect-ratio: 1; max-width: 112px; transform: translate(-50%, -50%); z-index: 8; }
+.core-ball { position: absolute; inset: 0; border-radius: 50%;
+  background: radial-gradient(circle at 34% 28%, #eafffa 0%, #5ff3d6 24%, #2a8fd0 62%, #0c3b6e 100%);
+  box-shadow: 0 0 60px rgba(63, 230, 200, 0.35), 0 0 120px rgba(77, 141, 255, 0.2), inset -8px -10px 18px rgba(2, 20, 50, 0.45), inset 3px 4px 8px rgba(255, 255, 255, 0.25);
+  animation: coreBreathe 5s ease-in-out infinite; }
+.core-shine { position: absolute; left: 20%; top: 14%; width: 30%; height: 20%; border-radius: 50%; background: rgba(255, 255, 255, 0.55); filter: blur(5px); transform: rotate(-24deg); }
+@keyframes coreBreathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.045); } }
+.stage-say { position: absolute; left: 50%; top: 4%; transform: translateX(-50%); max-width: 80%; padding: 7px 14px; border-radius: 16px; z-index: 20;
+  font-size: 13.5px; font-weight: 600; color: #06222a; background: linear-gradient(120deg, #aaf7e6, #a6c9ff); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stage-say::after { content: ""; position: absolute; left: 50%; bottom: -6px; width: 12px; height: 12px; margin-left: -6px; transform: rotate(45deg); background: #a9dff0; border-radius: 2px; z-index: -1; }
+.planet { position: absolute; left: 50%; top: 50%; display: grid; justify-items: center; gap: 4px; will-change: transform; }
+.planet-ball { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%;
+  background: radial-gradient(circle at 34% 28%, rgba(255, 255, 255, 0.85) 0%, rgb(var(--hue)) 32%, rgba(var(--hue), 0.55) 72%, rgba(0, 0, 0, 0.45) 130%);
+  box-shadow: inset -4px -5px 9px rgba(0, 0, 0, 0.35), 0 0 14px rgba(var(--hue), 0.28); }
+.planet-ball svg { width: 20px; height: 20px; stroke: #05222a; stroke-width: 2; fill: none; }
+.planet-name { font-size: 11.5px; font-weight: 600; letter-spacing: 0.3px; color: var(--ink2); text-shadow: 0 1px 6px #000; }
+.planet.on .planet-ball { box-shadow: inset -4px -5px 9px rgba(0, 0, 0, 0.35), 0 0 26px rgba(var(--hue), 0.75), 0 0 0 3px rgba(var(--hue), 0.25); }
+.planet.on .planet-name { color: #fff; }
+.welcome-panel { display: grid; gap: 4px; min-width: 0; }
+.welcome-head { display: flex; align-items: center; justify-content: space-between; min-height: 22px; }
+.welcome-count { font-size: 12px; letter-spacing: 1.2px; text-transform: uppercase; color: var(--muted); }
+.welcome-pips { display: inline-flex; gap: 6px; }
+.welcome-dot { width: 7px; height: 7px; border-radius: 50%; background: rgba(170, 255, 240, 0.18); transition: width 0.3s ease, background 0.3s ease; }
+.welcome-dot.on { width: 22px; border-radius: 6px; background: linear-gradient(90deg, #5eead4, #4d8dff); }
+.welcome-body { padding: 18px 0 0; min-height: 300px; }
+.welcome-body.turn > * { animation: rise 0.45s ease both; }
+.welcome-body.turn > *:nth-child(2) { animation-delay: 0.05s; }
+.welcome-body.turn > *:nth-child(3) { animation-delay: 0.1s; }
+.welcome-field input { font-size: 17px; padding: 12px 14px; }
+.welcome-control { display: block; }
+.welcome-profile { margin-top: 18px; }
+@media (max-width: 820px) {
+  .welcome-screen { align-items: flex-start; overflow-y: auto; }
+  .welcome-card { grid-template-columns: 1fr; gap: 6px; padding: 16px 20px 24px; }
+  .welcome-stage { aspect-ratio: 500 / 250; min-height: 190px; max-width: 460px; margin: 0 auto; }
+  .welcome-title { font-size: 24px; }
+  .welcome-body { min-height: 0; }
+}
+
+/* ---- a tiny side rail: the orb, one status dot and Settings ---- */
+@media (min-width: 821px) { .app:not(.side-closed) { grid-template-columns: 60px 1fr; } }
+.sidebar { align-items: center; padding: 10px 6px; gap: 8px; }
+.brand { padding: 4px 0 8px; }
+.brand-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.side-foot { flex-direction: column; gap: 10px; border-top: 0; padding-top: 0; margin-top: 0; }
+.key-status { gap: 0; }
+.key-status .txt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.key-status .dot { width: 10px; height: 10px; }
+.bot-list { width: 100%; }
+@media (max-width: 820px) { .sidebar { width: 60px; } }

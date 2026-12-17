@@ -126,7 +126,16 @@
 
   function modelLabel(id) {
     const found = state.models.find((m) => m.id === id);
-    return found ? found.label : id;
+    return found ? (usesThisPc(id) ? AetherLib.cleanModelName(found.label).name : found.label) : id;
+  }
+
+  // What the pickers show for a model: a tidy name, and for a model on this PC a small "Local · Q4" tag.
+  function modelText(m) {
+    const clean = AetherLib.cleanModelName(m.label);
+    if (typeof m.id === 'string' && m.id.indexOf('local:') === 0) {
+      return clean.name + ' · Local' + (clean.quant ? ' · ' + clean.quant : '');
+    }
+    return m.label + (m.note ? ' · ' + m.note : '');
   }
 
   function botById(id) {
@@ -161,12 +170,13 @@
     for (const pair of pairs) {
       const option = el('option', '', pair[1]);
       option.value = pair[0];
+      option.title = pair[0].replace(/^local:(gguf|ollama):/, '');   // the full id, for a tooltip
       select.appendChild(option);
     }
   }
 
   function fillModels() {
-    const models = state.models.map((m) => [m.id, m.label + (m.note ? ' · ' + m.note : '')]);
+    const models = state.models.map((m) => [m.id, modelText(m)]);
     if (!models.length) models.push(['', 'No model on this PC yet']);
     fillSelect($('#model-select'), models);
     fillSelect($('#bot-model'), models);
@@ -291,9 +301,11 @@
   async function loadMainChat() {
     let chat = await api('/api/chat');
     // A chat with no model yet takes the model picked for new chats, or the one this PC can run.
-    if (!chat.model) {
-      const pick = activeModel();
-      if (pick) chat = await api('/api/chats/' + chat.id + '/update', 'POST', { model: pick });
+    // A model the picker cannot list (an Ollama model that is gone, say) would leave the side list and the picker
+    // naming different models, so the chat moves to the model the picker would use.
+    if (!chat.model || !state.models.some((m) => m.id === chat.model)) {
+      const pick = chat.model && !state.models.length ? '' : (state.draftModel || (localModels()[0] || {}).id || activeModel());
+      if (pick && pick !== chat.model) chat = await api('/api/chats/' + chat.id + '/update', 'POST', { model: pick });
     }
     state.chat = chat;
     state.chatId = chat.id;
@@ -324,6 +336,7 @@
     $('#hero-title').textContent = title;
     $('#hero-sub').textContent = 'Chat with ' + bot.name + ' on this PC.';
     renderSuggestions(bot);
+    updateKeyStatus();   // the side status always names the model the picker shows
   }
 
   function renderSuggestions(bot) {
@@ -871,6 +884,7 @@
     loadTools();
     loadMemoryBudget();
     loadMorningBrief();
+    loadSettingsProfile();
     $('#hear-source').value = hearSource();
     $('#hear-always').checked = hear.always;
     $('#key-input').value = '';
@@ -882,6 +896,30 @@
       setNote('#key-msg', state.hasKey ? 'A key is saved. Paste a new one to replace it.' : 'No key saved yet.');
     }
     setTimeout(() => $('#key-input').focus(), 30);
+  }
+
+  // The About you section in Settings: the same answers the welcome asks for.
+  async function loadSettingsProfile() {
+    try {
+      const data = await api('/api/settings');
+      const profile = data.profile || {};
+      $('#set-name').value = profile.name || '';
+      $('#set-use').value = profile.use || '';
+      for (const box of document.querySelectorAll('input[name="set-style"]')) box.checked = box.value === profile.style;
+    } catch (err) {
+      setNote('#set-profile-msg', err.message, 'err');
+    }
+  }
+
+  async function saveSettingsProfile() {
+    const picked = document.querySelector('input[name="set-style"]:checked');
+    const profile = { name: $('#set-name').value.trim(), use: $('#set-use').value.trim(), style: picked ? picked.value : '' };
+    try {
+      await api('/api/settings', 'POST', { profile });
+      setNote('#set-profile-msg', 'Saved.', 'ok');
+    } catch (err) {
+      setNote('#set-profile-msg', err.message, 'err');
+    }
   }
 
   function closeSettings() {
@@ -1214,10 +1252,16 @@
     $('#head-bot').addEventListener('click', () => openBotEditor(currentBot()));
     $('#btn-sidebar').addEventListener('click', toggleSidebar);
     $('#btn-settings').addEventListener('click', () => openSettings());
+    $('#set-profile-save').addEventListener('click', saveSettingsProfile);
     $('#welcome-next').addEventListener('click', () => welcomeStep(1));
     $('#welcome-back').addEventListener('click', () => welcomeStep(-1));
     $('#welcome-skip').addEventListener('click', () => closeWelcome(false));
     $('#welcome-model').addEventListener('change', (event) => chooseWelcomeModel(event.target.value));
+    $('#welcome-name').addEventListener('input', () => {
+      const page = WELCOME_PAGES[welcomePage];
+      $('#welcome-page-title').textContent = page.title();
+      $('#welcome-say').textContent = page.say();
+    });
 
     $('#welcome-reopen').addEventListener('click', () => {
       closeSettings();
@@ -1348,29 +1392,43 @@
 
   // ---- the first-run welcome: a few short pages, reopened from Settings
   const WELCOME_KEY = 'aether.welcome.hidden';
+  // Each page is a planet on the orbit. Titles and text can use the name typed on the first page, so the welcome
+  // gets more personal as it goes. Planet icons are small SVG paths (24 x 24).
   const WELCOME_PAGES = [
-    { title: 'What Aether is',
-      text: 'Aether is a chat app for this PC. Your chats, bots and key are saved on this computer. '
-        + 'Each new chat opens with a hello from the bot, so you can start talking right away.' },
-    { title: 'Pick a model',
-      text: 'Choose a model here. Models on this PC need no key. To use Claude, '
+    { planet: 'Hello', hue: [95, 243, 214], icon: 'M4 5h16v10H9l-5 4z',
+      title: () => "Hi, I'm Aether",
+      say: () => (welcomeName() ? 'Hi ' + welcomeName() + '!' : 'Hi there!'),
+      text: () => "I live on this PC. Your chats, bots and key stay here with me. Before we start, I would like to know who I'm talking to. What should I call you?",
+      control: 'name' },
+    { planet: 'You', hue: [255, 207, 112], icon: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-8 8c0-4 4-6 8-6s8 2 8 6',
+      title: () => (welcomeName() ? 'Nice to meet you, ' + welcomeName() : 'Nice to meet you'),
+      say: () => 'Tell me about you',
+      text: () => 'What will we mostly do together, and how do you like my replies? I use this to shape every answer. Everything is optional and stays on this PC. Settings can change it later.',
+      control: 'about' },
+    { planet: 'Brain', hue: [124, 245, 160], icon: 'M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3M7 6h10v12H7z',
+      title: () => 'Choose my brain',
+      say: () => 'Which model?',
+      text: () => (welcomeName() ? welcomeName() + ', choose' : 'Choose') + ' the model I think with. Models on this PC need no key. To use Claude, '
         + 'paste your Anthropic key in Settings, where it is encrypted for your Windows account.',
       control: 'model' },
-    { title: 'About you',
-      text: 'Tell Aether a little about you. It uses your answers to greet you and to shape its replies. '
-        + 'Everything here is optional and stays on this PC. Settings can change it later.',
-      control: 'profile' },
-    { title: 'Connectors',
-      text: 'Connectors are apps and servers of your own that Aether can use. '
+    { planet: 'Connect', hue: [77, 141, 255], icon: 'M9 7V3M15 7V3M7 7h10v5a5 5 0 0 1-10 0zM12 17v4',
+      title: () => 'Connectors',
+      say: () => 'Plug me in',
+      text: () => 'Connectors are apps and servers of your own that I can use. '
         + 'You add them later in Settings, under Connectors. The welcome stays until you press Done or Skip.' },
-    { title: 'The blue dot',
-      text: 'The blue dot at the top of the window shows what Aether is doing. It waves while a reply is being '
-        + 'written and rests when Aether is ready. For a big job, press the circle-arrow button next to the message box: '
-        + 'Aether then keeps working on its own until the timer ends or you press Stop. The microphone button '
+    { planet: 'Dot', hue: [143, 194, 255], icon: 'M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14z',
+      title: () => 'The blue dot',
+      say: () => 'Watch the dot',
+      text: () => 'The blue dot at the top of the window shows what I am doing. It waves while a reply is being '
+        + 'written and rests when I am ready. For a big job, press the circle-arrow button next to the message box: '
+        + 'I then keep working on my own until the timer ends or you press Stop. The microphone button '
         + 'lets you talk instead of typing.' },
   ];
   let welcomePage = 0;
   let welcomeGreetAfter = false;
+  let stageAngle = 0;       // where the ring is turned to right now, in turns
+  let stageRaf = 0;
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
   function welcomeHidden() {
     try {
@@ -1388,12 +1446,90 @@
     }
   }
 
+  // The first word of the typed name, trimmed and cut short, so a long answer cannot break a heading.
+  function welcomeName() {
+    const input = $('#welcome-name');
+    const word = ((input && input.value) || '').trim().split(/\s+/)[0] || '';
+    return word.length > 20 ? word.slice(0, 20) : word;
+  }
+
+  function buildPlanets() {
+    const box = $('#welcome-planets');
+    if (box.childElementCount === WELCOME_PAGES.length) return;
+    const ns = 'http://www.w3.org/2000/svg';
+    box.replaceChildren(...WELCOME_PAGES.map((page, i) => {
+      const planet = el('div', 'planet');
+      const [r, g, b] = page.hue;
+      planet.style.setProperty('--hue', r + ',' + g + ',' + b);
+      const ball = el('span', 'planet-ball');
+      const svg = document.createElementNS(ns, 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      const path = document.createElementNS(ns, 'path');
+      path.setAttribute('d', page.icon);
+      svg.appendChild(path);
+      ball.appendChild(svg);
+      planet.append(ball, el('span', 'planet-name', page.planet));
+      planet.dataset.index = String(i);
+      return planet;
+    }));
+  }
+
+  // Puts every planet on the tilted ring. The current page's planet turns to the front (bottom of the ring), grows and
+  // lights up; the others sit further back, smaller and dimmer. a is the ring's turn, in turns.
+  function placePlanets(a) {
+    const stage = document.querySelector('.welcome-stage');
+    if (!stage) return;
+    const w = stage.clientWidth;
+    const h = stage.clientHeight;
+    const k = Math.min(w / 500, h / 280);
+    const tilt = (-9 * Math.PI) / 180;
+    const count = WELCOME_PAGES.length;
+    const planets = $('#welcome-planets').children;
+    for (let i = 0; i < planets.length; i++) {
+      const ang = ((i / count) - a) * Math.PI * 2 + Math.PI / 2;   // the current planet, when a = i/count, sits at the front
+      const ex = Math.cos(ang) * 215 * k;
+      const ey = Math.sin(ang) * 82 * k;
+      const x = ex * Math.cos(tilt) - ey * Math.sin(tilt);
+      const y = ex * Math.sin(tilt) + ey * Math.cos(tilt);
+      const depth = (Math.sin(ang) + 1) / 2;                       // 0 at the back, 1 at the front
+      const scale = 0.55 + depth * 0.6 + (i === welcomePage ? 0.18 : 0);
+      const node = planets[i];
+      node.style.transform = 'translate(calc(-50% + ' + x.toFixed(1) + 'px), calc(-50% + ' + y.toFixed(1) + 'px)) scale(' + scale.toFixed(3) + ')';
+      node.style.zIndex = String(Math.round(depth * 10) + (depth > 0.5 ? 5 : 0));
+      node.style.opacity = String(0.45 + depth * 0.55);
+      node.classList.toggle('on', i === welcomePage);
+    }
+  }
+
+  // Turns the ring toward the current page by the shortest way, a little each frame.
+  function stageLoop() {
+    stageRaf = 0;
+    if ($('#welcome').hidden) return;
+    const count = WELCOME_PAGES.length;
+    const target = welcomePage / count;
+    let diff = target - stageAngle;
+    diff -= Math.round(diff);                                      // the short way round
+    if (reducedMotion.matches || Math.abs(diff) < 0.0005) {
+      stageAngle = target;
+      placePlanets(stageAngle);
+      return;                                                      // at rest: no more frames until the page changes
+    }
+    stageAngle += diff * 0.09;
+    placePlanets(stageAngle);
+    stageRaf = requestAnimationFrame(stageLoop);
+  }
+
+  function startStage() {
+    if (!stageRaf) stageRaf = requestAnimationFrame(stageLoop);
+  }
+
   function renderWelcome() {
     const page = WELCOME_PAGES[welcomePage];
     const last = welcomePage === WELCOME_PAGES.length - 1;
     $('#welcome-count').textContent = 'Step ' + (welcomePage + 1) + ' of ' + WELCOME_PAGES.length;
-    $('#welcome-page-title').textContent = page.title;
-    $('#welcome-page-text').textContent = page.text;
+    $('#welcome-page-title').textContent = page.title();
+    $('#welcome-page-text').textContent = page.text();
+    $('#welcome-say').textContent = page.say();
     $('#welcome-back').disabled = welcomePage === 0;
     $('#welcome-next').textContent = last ? 'Done' : 'Next';
     $('#welcome-never-wrap').hidden = !last;  // the "don't show again" choice is only offered on the last page
@@ -1401,22 +1537,22 @@
     $('#welcome-control').hidden = !control;
     $('#welcome-model-wrap').hidden = control !== 'model';
     $('#welcome-tools').hidden = true;
-    $('#welcome-profile-wrap').hidden = control !== 'profile';
+    $('#welcome-name-wrap').hidden = control !== 'name';
+    $('#welcome-profile-wrap').hidden = control !== 'about';
     if (control === 'model') fillWelcomeModels();
-    if (control === 'profile') fillWelcomeProfile();
-    // The steps orbit the core: each one sits on the ring at its angle from the current step, so moving on turns the ring.
-    const count = WELCOME_PAGES.length;
-    const radius = 76;
-    const dots = WELCOME_PAGES.map((_, i) => {
-      const dot = el('span', 'welcome-dot' + (i === welcomePage ? ' on' : ''));
-      const angle = ((i - welcomePage) * 360) / count - 90;
-      dot.style.transform = 'rotate(' + angle + 'deg) translate(' + radius + 'px) rotate(' + -angle + 'deg)';
-      return dot;
-    });
-    $('#welcome-dots').replaceChildren(...dots);
+    // The step marks: one small pip per page, the current one lit.
+    $('#welcome-dots').replaceChildren(...WELCOME_PAGES.map((_, i) => el('span', 'welcome-dot' + (i === welcomePage ? ' on' : ''))));
+    buildPlanets();
+    // A new page fades its words in once.
+    const body = document.querySelector('.welcome-body');
+    body.classList.remove('turn');
+    void body.offsetWidth;
+    body.classList.add('turn');
+    startStage();
   }
 
-  // The About you answers: read from the saved settings when the page opens, and saved when the person moves on.
+  // The About you answers: read from the saved settings once when the welcome opens (so Back never loses typing),
+  // and saved when the person moves on.
   async function fillWelcomeProfile() {
     let profile = {};
     try {
@@ -1430,6 +1566,7 @@
     for (const box of document.querySelectorAll('input[name="welcome-style"]')) {
       box.checked = box.value === profile.style;
     }
+    renderWelcome();   // the name may now be known, so the words say it
   }
 
   // Returns false when the answers could not be saved, so the welcome stays on this page.
@@ -1453,7 +1590,7 @@
   // the same way the composer does, so the first chat uses it.
   function fillWelcomeModels() {
     const select = $('#welcome-model');
-    const pairs = state.models.map((m) => [m.id, m.label + (m.note ? ' · ' + m.note : '')]);
+    const pairs = state.models.map((m) => [m.id, modelText(m)]);
     if (!pairs.length) pairs.push(['', 'No model on this PC yet']);
     fillSelect(select, pairs);
     markUnsupported(select);
@@ -1473,10 +1610,15 @@
 
   function openWelcome() {
     welcomePage = 0;
+    stageAngle = 0;
     $('#welcome-never').checked = welcomeHidden();
     renderWelcome();
     $('#welcome').hidden = false;
-    $('#welcome-next').focus();
+    fillWelcomeProfile();
+    placePlanets(stageAngle);
+    startStage();
+    const name = $('#welcome-name');
+    if (name) name.focus();
   }
 
   // Only Done (the last page) saves the "Don't show again" choice; Skip just closes it for now, so it comes back next
@@ -1493,11 +1635,12 @@
 
   async function welcomeStep(delta) {
     if (delta > 0 && welcomePage === WELCOME_PAGES.length - 1) {
+      saveWelcomeProfile();
       closeWelcome(true);
       return;
     }
     // The answers are saved in the background, so the next page shows at once.
-    if (delta > 0 && WELCOME_PAGES[welcomePage].control === 'profile') saveWelcomeProfile();
+    if (delta > 0 && ['name', 'about'].includes(WELCOME_PAGES[welcomePage].control)) saveWelcomeProfile();
     welcomePage = Math.min(WELCOME_PAGES.length - 1, Math.max(0, welcomePage + delta));
     renderWelcome();
   }
@@ -2297,6 +2440,17 @@
       autosize();
       await loadMainChat();
       const firstRun = !welcomeHidden();
+      // A first run is the first time Aether is seen: any older messages move to the archive (never deleted), so
+      // the chat starts empty and Aether reaches out first once the welcome closes.
+      if (firstRun && state.chat && state.chat.messages && state.chat.messages.length) {
+        try {
+          const fresh = await api('/api/chat/clear', 'POST', {});
+          state.chat = fresh;
+          renderThread(false);
+        } catch (err) {
+          toast(err.message);
+        }
+      }
       if (firstRun) openWelcome();
       // The welcome comes first; the hello follows when it closes.
       if (firstRun) welcomeGreetAfter = true;

@@ -665,13 +665,15 @@ void ToolBox::load_locked() const {
     std::string text;
     Json j;
     if (read_file(dir_ / "tools.json", text) && Json::parse(text, j) && j.is_object()) {
-        if (j.at("on").is_object()) on_ = j.at("on");
+        // Files from before every tool was on by default (no "v": 2) keep an old "off" for nothing: they start all on.
+        if (j.at("v").integer(0) >= 2 && j.at("on").is_object()) on_ = j.at("on");
         folder_ = j.get_str("workFolder");
     }
 }
 
 void ToolBox::save_locked() const {
     Json j = Json::object();
+    j.set("v", Json(static_cast<long long>(2)));
     j.set("on", on_);
     j.set("workFolder", folder_);
     write_file_atomic(dir_ / "tools.json", j.dump());

@@ -223,6 +223,21 @@
       <p class="note muted">Aether only reads how loud this PC is playing. It records nothing and sends nothing.</p>
     </section>
     <section class="modal-sec">
+      <h3>About you</h3>
+      <p class="note muted">Aether uses this to greet you and to shape its replies. It stays on this PC.</p>
+      <div class="welcome-profile settings-profile">
+        <label class="welcome-field"><span>Your name</span><input id="set-name" type="text" maxlength="40" autocomplete="off" placeholder="For example: Sam"></label>
+        <label class="welcome-field"><span>What you mainly use Aether for</span><input id="set-use" type="text" maxlength="80" autocomplete="off" placeholder="For example: homework, coding, writing"></label>
+        <fieldset class="welcome-style">
+          <legend>How you like replies</legend>
+          <label><input type="radio" name="set-style" value="short"> Short</label>
+          <label><input type="radio" name="set-style" value="detailed"> Detailed</label>
+          <label><input type="radio" name="set-style" value="casual"> Casual</label>
+        </fieldset>
+        <div class="field-row"><button id="set-profile-save" class="btn ghost" type="button">Save about you</button><span id="set-profile-msg" class="note muted" role="status"></span></div>
+      </div>
+    </section>
+    <section class="modal-sec">
       <h3>This chat</h3>
       <p class="note muted">Aether keeps one chat. Clearing it moves every message to an archive file on this PC. Nothing is deleted.</p>
       <div class="field-row">
@@ -239,37 +254,53 @@
 </div>
 
 <div id="welcome" class="modal welcome-screen" hidden>
+  <div class="stars" aria-hidden="true"></div>
   <div class="modal-card welcome-card" role="dialog" aria-modal="true" aria-labelledby="welcome-page-title">
-    <header class="welcome-head">
-      <span id="welcome-count" class="muted small"></span>
-    </header>
-    <section class="welcome-body">
-      <h2 id="welcome-page-title" class="welcome-title"></h2>
-      <p id="welcome-page-text" class="welcome-text"></p>
-      <div id="welcome-control" class="welcome-control" hidden>
-        <label id="welcome-model-wrap" class="welcome-model" hidden><span class="sr">Model</span><select id="welcome-model" class="pick" aria-label="Model"></select></label>
-        <ul id="welcome-tools" class="tool-list compact" hidden></ul>
-        <div id="welcome-profile-wrap" class="welcome-profile" hidden>
-          <label class="welcome-field"><span>Your name</span><input id="welcome-name" type="text" maxlength="40" autocomplete="off" placeholder="For example: Sam"></label>
-          <label class="welcome-field"><span>What do you mainly use Aether for?</span><input id="welcome-use" type="text" maxlength="80" autocomplete="off" placeholder="For example: homework, coding, writing"></label>
-          <fieldset class="welcome-style">
-            <legend>How do you like replies?</legend>
-            <label><input type="radio" name="welcome-style" value="short"> Short</label>
-            <label><input type="radio" name="welcome-style" value="detailed"> Detailed</label>
-            <label><input type="radio" name="welcome-style" value="casual"> Casual</label>
-          </fieldset>
+    <div class="welcome-stage" aria-hidden="true">
+      <svg class="stage-rings" viewBox="-250 -140 500 280" preserveAspectRatio="xMidYMid meet" focusable="false">
+        <g transform="rotate(-9)">
+          <ellipse class="ring ring-a" cx="0" cy="0" rx="215" ry="82"/>
+          <ellipse class="ring ring-b" cx="0" cy="0" rx="150" ry="57"/>
+        </g>
+      </svg>
+      <div id="welcome-planets" class="welcome-planets"></div>
+      <div class="stage-core"><span class="core-ball"></span><span class="core-shine"></span></div>
+      <div id="welcome-say" class="stage-say"></div>
+    </div>
+    <div class="welcome-panel">
+      <header class="welcome-head">
+        <span id="welcome-count" class="welcome-count"></span>
+        <span id="welcome-dots" class="welcome-pips"></span>
+      </header>
+      <section class="welcome-body">
+        <h2 id="welcome-page-title" class="welcome-title"></h2>
+        <p id="welcome-page-text" class="welcome-text"></p>
+        <div id="welcome-control" class="welcome-control" hidden>
+          <label id="welcome-model-wrap" class="welcome-model" hidden><span class="sr">Model</span><select id="welcome-model" class="pick" aria-label="Model"></select></label>
+          <ul id="welcome-tools" class="tool-list compact" hidden></ul>
+          <div id="welcome-name-wrap" class="welcome-profile" hidden>
+            <label class="welcome-field"><span>Your name</span><input id="welcome-name" type="text" maxlength="40" autocomplete="off" placeholder="For example: Sam"></label>
+          </div>
+          <div id="welcome-profile-wrap" class="welcome-profile" hidden>
+            <label class="welcome-field"><span>What will we mostly do together?</span><input id="welcome-use" type="text" maxlength="80" autocomplete="off" placeholder="For example: homework, coding, writing"></label>
+            <fieldset class="welcome-style">
+              <legend>How do you like my replies?</legend>
+              <label><input type="radio" name="welcome-style" value="short"> Short</label>
+              <label><input type="radio" name="welcome-style" value="detailed"> Detailed</label>
+              <label><input type="radio" name="welcome-style" value="casual"> Casual</label>
+            </fieldset>
+          </div>
         </div>
-      </div>
-      <label id="welcome-never-wrap" class="welcome-check" hidden><input id="welcome-never" type="checkbox"> Don't show the welcome again</label>
-    </section>
-    <div class="welcome-orbit" aria-hidden="true"><span class="welcome-core"></span><div id="welcome-dots" class="welcome-dots"></div></div>
-    <footer class="modal-foot welcome-foot">
-      <button id="welcome-skip" class="welcome-skip" type="button">Skip for now</button>
-      <div class="welcome-nav">
-        <button id="welcome-back" class="btn ghost" type="button">Back</button>
-        <button id="welcome-next" class="btn" type="button">Next</button>
-      </div>
-    </footer>
+        <label id="welcome-never-wrap" class="welcome-check" hidden><input id="welcome-never" type="checkbox"> Don't show the welcome again</label>
+      </section>
+      <footer class="welcome-foot">
+        <button id="welcome-skip" class="welcome-skip" type="button">Skip for now</button>
+        <div class="welcome-nav">
+          <button id="welcome-back" class="btn ghost" type="button">Back</button>
+          <button id="welcome-next" class="btn" type="button">Next</button>
+        </div>
+      </footer>
+    </div>
   </div>
 </div>
 

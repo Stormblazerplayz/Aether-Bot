@@ -48,6 +48,8 @@ function startApi(port, scenario) {
   const stamp = new Date().toISOString();
   chats.set(MAIN, { id: MAIN, botId: LIGHTNING, model: CLAUDE, title: 'Aether', messages: [], helloed: false, createdAt: stamp, updatedAt: stamp });
   chats.get(MAIN).model = '';
+  if (scenario.seed) chats.get(MAIN).messages.push({ id: 'old1', role: 'user', text: 'hi', attachments: [] }, { id: 'old2', role: 'user', text: 'hi', attachments: [] });
+  const settings = { profile: {} };
   log.chatsMade.push(MAIN);
   const server = http.createServer((req, res) => {
     let body = '';
@@ -72,6 +74,10 @@ function startApi(port, scenario) {
       }
       if (req.headers['x-aether-token'] !== TOKEN) return json(403, { error: 'no token' });
       if (url.pathname === '/api/state' && req.method === 'GET') return json(200, state);
+      if (url.pathname === '/api/settings') {
+        if (req.method === 'POST') Object.assign(settings, JSON.parse(body || '{}'));
+        return json(200, settings);
+      }
       if (url.pathname === '/api/chat' && req.method === 'GET') return json(200, chats.get(MAIN));
       if (url.pathname === '/api/chat/clear' && req.method === 'POST') {
         log.clears += 1;
@@ -127,9 +133,9 @@ function startApi(port, scenario) {
 }
 
 // Runs one scenario in a fresh browser profile. withWelcomeSeen: whether the welcome is pre-marked as seen.
-async function scenario(name, port, models, seen, run, width = 1100) {
+async function scenario(name, port, models, seen, run, width = 1100, seed = false) {
   console.log('-- ' + name);
-  const { server, log, chats } = await startApi(port, { models });
+  const { server, log, chats } = await startApi(port, { models, seed });
   const browser = await chromium.launch();
   const context = await browser.newContext({ viewport: { width, height: 760 }, deviceScaleFactor: 2 });
   if (seen !== null) {
@@ -164,7 +170,7 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
     await page.waitForSelector('#welcome:not([hidden])');
     check('1: the welcome opens on first run', await visible(page, '#welcome'));
     check('1: it starts on step 1 of 5', (await page.textContent('#welcome-count')) === 'Step 1 of 5');
-    check('1: step 1 is "What Aether is"', (await page.textContent('#welcome-page-title')) === 'What Aether is');
+    check("1: step 1 is Hi, I am Aether", (await page.textContent('#welcome-page-title')) === "Hi, I'm Aether");
     check('1: Back is off on the first page', await page.isDisabled('#welcome-back'));
     check('1: the "don\'t show again" box is not offered yet', !(await visible(page, '#welcome-never')));
     check('1: the greeting waits for the welcome', log.intros.length === 0, log.intros);
@@ -174,8 +180,16 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
     check('1: the welcome covers the window', (await page.$eval('#welcome', (w) => getComputedStyle(w).position)) === 'fixed');
     await page.screenshot({ path: path.join(SHOTS, 'welcome-1.png') });
 
+    await page.fill('#welcome-name', 'Storm');
+    await page.waitForTimeout(100);
     await page.click('#welcome-next');
-    check('1: Next goes to step 2', (await page.textContent('#welcome-page-title')) === 'Pick a model');
+    await page.waitForTimeout(1200);
+    await page.screenshot({ path: path.join(SHOTS, 'welcome-2.png') });
+    check('1: Next goes to step 2', (await page.textContent('#welcome-page-title')) === 'Nice to meet you, Storm');
+    await page.click('#welcome-next');
+    await page.waitForTimeout(1200);
+    await page.screenshot({ path: path.join(SHOTS, 'welcome-3.png') });
+    check('1: step 3 is the model page', (await page.textContent('#welcome-page-title')) === 'Choose my brain');
     check('1: step 2 has a working model picker', await visible(page, '#welcome-model'));
     const offered = await page.$$eval('#welcome-model option', (os) => os.map((o) => o.value));
     check('1: the picker lists the models on this PC', offered.includes(GGUF), offered);
@@ -183,14 +197,15 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
     check('1: the choice is the composer\'s model too', (await page.inputValue('#model-select')) === GGUF);
     check('1: the choice is saved for the next chat', (await page.evaluate(() => localStorage.getItem('aether.draftModel'))) === GGUF);
     await page.click('#welcome-back');
-    check('1: Back returns to step 1', (await page.textContent('#welcome-page-title')) === 'What Aether is');
+    await page.click('#welcome-back');
+    check('1: Back returns to step 1', (await page.textContent('#welcome-page-title')) === "Hi, I'm Aether");
     const titles = [];
     for (let i = 0; i < 4; i++) {
       titles.push(await page.textContent('#welcome-page-title'));
       await page.click('#welcome-next');
     }
     check('1: the five pages are in order',
-      titles.join('|') === 'What Aether is|Pick a model|About you|Connectors' &&
+      titles.join('|') === "Hi, I'm Aether|Nice to meet you, Storm|Choose my brain|Connectors" &&
       (await page.textContent('#welcome-page-title')) === 'The blue dot', titles);
     check('1: the last page says Done', (await page.textContent('#welcome-next')) === 'Done');
     check('1: the "don\'t show again" box is offered on the last page', await visible(page, '#welcome-never'));
@@ -230,7 +245,7 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
     await page.click('#btn-settings');
     await page.click('#welcome-reopen');
     await page.waitForSelector('#welcome:not([hidden])');
-    check('2: Settings reopens the welcome on step 1', (await page.textContent('#welcome-page-title')) === 'What Aether is');
+    check('2: Settings reopens the welcome on step 1', (await page.textContent('#welcome-page-title')) === "Hi, I'm Aether");
     for (let i = 0; i < 4; i++) await page.click('#welcome-next');
     check('2: the box shows the kept choice', await page.isChecked('#welcome-never'));
     await page.click('#welcome-skip');
@@ -318,6 +333,29 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
     check('6: the model list stays inside the window', !!boxes.pick && !!boxes.header && boxes.pick.r <= boxes.header.r + 0.5, boxes);
     await page.screenshot({ path: path.join(SHOTS, 'titlebar-narrow.png') });
   }, 820);
+
+  // 7. A first run with old messages: they move to the archive once, the welcome opens on an empty chat, and Aether
+  // greets by itself after the welcome. Settings can edit the About you answers.
+  await scenario('7 first run clears old chat', 18796, LOCAL_MODELS, null, async (page, log) => {
+    await page.waitForSelector('#welcome:not([hidden])');
+    check('7: the old messages were cleared once', log.clears === 1, log.clears);
+    check('7: no old "hi" is left on screen', !(await bodyText(page)).includes('\nhi\n'));
+    check('7: Aether has not greeted yet', log.intros.length === 0, log.intros);
+    await page.fill('#welcome-name', 'Storm');
+    await page.click('#welcome-skip');
+    await page.waitForFunction((g) => document.body.innerText.includes(g), GREETING);
+    check('7: Aether reaches out first', log.intros.length === 1, log.intros);
+    await page.click('#btn-settings');
+    await page.fill('#set-name', 'Sam');
+    await page.check('input[name="set-style"][value="casual"]');
+    await page.click('#set-profile-save');
+    await page.waitForFunction(() => document.querySelector('#set-profile-msg').textContent === 'Saved.');
+    await page.click('[data-close]:visible');
+    await page.click('#btn-settings');
+    await page.waitForFunction(() => document.querySelector('#set-name').value === 'Sam');
+    check('7: Settings keeps the saved name', (await page.inputValue('#set-name')) === 'Sam');
+    check('7: Settings keeps the style', await page.isChecked('input[name="set-style"][value="casual"]'));
+  }, 1100, true);
 
   const failed = results.filter((r) => !r.ok).length;
   if (failed) {

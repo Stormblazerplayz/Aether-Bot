@@ -331,5 +331,36 @@
     };
   }
 
-  return { escapeHtml, safeHref, renderMarkdown, createLineParser };
+  // A tidy name for a model file or Ollama tag, for the picker and the side list. Keeps the real id for a tooltip.
+  // "hf.co/LiquidAI/LFM3-Omni-2B-GGUF:LFM3-Omni-2B-Q4_K_M.gguf" -> { name: "LFM3 Omni 2B", quant: "Q4" }
+  function cleanModelName(raw) {
+    let text = String(raw || '').trim();
+    if (!text) return { name: '', quant: '' };
+    if (text.indexOf('/') !== -1) text = text.slice(text.lastIndexOf('/') + 1);   // drop hf.co/org/
+    const parts = text.split(':');
+    if (parts.length > 1) {
+      const last = parts[parts.length - 1];
+      text = /\.gguf$/i.test(last) ? last : parts.join(' ');                      // repo:file.gguf, or name:size
+    }
+    text = text.replace(/\.gguf$/i, '');
+    let quant = '';
+    const q = text.match(/[-_. ](I?Q\d(?:_[A-Z0-9]+)*|F16|F32|BF16)$/i);
+    if (q) {
+      quant = (q[1].match(/^(I?Q\d|F16|F32|BF16)/i)[1]).toUpperCase();
+      text = text.slice(0, q.index);
+    }
+    // Words that only repeat what the list already says.
+    text = text.replace(/[-_. ]GGUF$/i, '').replace(/[-_. ](Instruct|Chat|It)$/i, '');
+    const words = text.replace(/([A-Za-z])(\d+\.\d)/g, '$1 $2').split(/[-_\s]+/).filter(Boolean);
+    const seen = [];
+    for (let w of words) {
+      if (/^\d+(\.\d+)?[bkm]$/i.test(w)) w = w.toUpperCase();                      // 7b -> 7B
+      else if (/^[a-z]/.test(w)) w = w[0].toUpperCase() + w.slice(1);              // qwen -> Qwen
+      if (/^(GGUF|Instruct|Chat)$/i.test(w) && seen.length) continue;
+      seen.push(w);
+    }
+    return { name: seen.join(' ') || String(raw), quant };
+  }
+
+  return { escapeHtml, safeHref, renderMarkdown, createLineParser, cleanModelName };
 });

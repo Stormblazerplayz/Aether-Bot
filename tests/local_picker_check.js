@@ -179,7 +179,7 @@ async function runScenario(name, scenario, port, run) {
     check('A: picker does not list Claude without a key', !options.some((v) => v.startsWith('claude-')), options);
     check('A: the default is the first local model', (await page.inputValue('#model-select')) === GGUF);
     let status = await page.textContent('#key-status .txt');
-    check('A: status shows the local model', status === 'On this PC: qwen3-8b-Q4_K_M', status);
+    check('A: status shows the local model', status === 'On this PC: Qwen3 8B', status);
     check('A: "No API key yet" is not shown', !status.includes('No API key'), status);
     await page.screenshot({ path: path.join(SHOTS, 'picker-1-clean.png') });
 
