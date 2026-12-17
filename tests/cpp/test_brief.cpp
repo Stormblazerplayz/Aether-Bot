@@ -152,6 +152,27 @@ int main() {
     test_due();
     test_settings();
     test_text();
+    // Threads in the brief: none -> nothing added; counts, a line each, and the waiting requests.
+    {
+        brief::LocalTime t2;
+        brief::WorkLine none2;
+        const std::string plain = compose(t2, none2, brief::ThreadsLine{});
+        CHECK(!has(plain, "Threads:") && !has(plain, "your answer"));
+        brief::ThreadsLine tl;
+        tl.active = 2;
+        tl.paused = 1;
+        tl.done = 3;
+        tl.needs_you = 1;
+        tl.lines = {"Tidy notes: listed Monday", "Watch the folder: no steps yet", "c: 1", "d: 2", "e: not shown"};
+        const std::string with = compose(t2, none2, tl);
+        CHECK(has(with, "Threads: 2 running, 1 paused, 3 finished."));
+        CHECK(has(with, "\nTidy notes: listed Monday"));
+        CHECK(has(with, "\nd: 2") && !has(with, "e: not shown"));  // at most 4 lines
+        CHECK(has(with, "1 request needs your answer before Aether can go on."));
+        tl.needs_you = 2;
+        CHECK(has(compose(t2, none2, tl), "2 requests need your answer"));
+        CHECK(with.size() <= 1200);
+    }
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

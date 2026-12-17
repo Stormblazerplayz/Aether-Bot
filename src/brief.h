@@ -8,6 +8,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include "json.h"
 
@@ -43,6 +44,17 @@ struct WorkLine {
     int steps = 0;
 };
 
+// What the brief says about Aether's own threads: counts, a line each for the busiest, and the requests that wait
+// for the user (the only thing that is ever worth interrupting for).
+struct ThreadsLine {
+    int active = 0;
+    int paused = 0;
+    int done = 0;
+    int needs_you = 0;
+    std::vector<std::string> lines;  // "title: last note", newest work first, shown up to kMaxThreadLines
+};
+inline constexpr size_t kMaxThreadLines = 4;
+
 bool valid_time(int hour, int minute);
 
 // True when the brief should be written now: it is switched on, the time has come today and no brief
@@ -59,7 +71,7 @@ std::string day_key(const LocalTime& now);
 int weekday_of(int year, int month, int day);
 
 // The whole brief, as chat text. Plain words, no list markers, at most 1200 characters.
-std::string compose(const LocalTime& now, const WorkLine& work);
+std::string compose(const LocalTime& now, const WorkLine& work, const ThreadsLine& threads = {});
 
 // Settings from the "morningBrief" object in settings.json. A missing or damaged field falls back to
 // the default; an hour or minute out of range also falls back.

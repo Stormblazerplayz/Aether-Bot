@@ -154,9 +154,9 @@ static void test_toolbox(const fs::path& dir) {
     CHECK(box.enabled("read_file"));
     CHECK(box.enabled("write_file"));
     CHECK(box.enabled("run_command"));
-    CHECK(all_tools().size() == 10);
+    CHECK(all_tools().size() == 11);
     Json s = box.settings();
-    CHECK(s.at("tools").size() == 10);
+    CHECK(s.at("tools").size() == 11);
     CHECK(box.work_folder() == dir / "work");
 
     // A switched-off tool is refused and never runs.
@@ -188,9 +188,9 @@ static void test_toolbox(const fs::path& dir) {
     std::vector<ToolSpec> list = again.enabled_tools();
     bool has_search = false;
     for (const ToolSpec& t : list) has_search = has_search || t.name == "web_search";
-    CHECK(!has_search && list.size() == 9);
-    CHECK(anthropic_tools(list).size() == 9);
-    CHECK(openai_tools(list).size() == 9);
+    CHECK(!has_search && list.size() == 10);
+    CHECK(anthropic_tools(list).size() == 10);
+    CHECK(openai_tools(list).size() == 10);
     CHECK(openai_tools(list).items()[0].get_str("type") == "function");
 
     // A tools.json from before every tool was on by default (no "v") keeps no old "off": everything starts on.
@@ -202,6 +202,18 @@ static void test_toolbox(const fs::path& dir) {
     }
     ToolBox migrated(old_dir);
     CHECK(migrated.enabled("write_file") && migrated.enabled("web_search"));
+
+    // The threads tool is answered by whatever App plugs in; with nothing plugged in it says so.
+    fs::create_directories(dir / "threads_box");
+    ToolBox tb(dir / "threads_box");
+    CHECK(!tb.run("threads", args({{"action", Json("list")}})).ok);
+    tb.set_agent([](const Json& a) { return ToolResult{true, "ran " + a.get_str("action")}; });
+    ToolResult th = tb.run("threads", args({{"action", Json("create")}, {"goal", Json("x")}}));
+    CHECK(th.ok && th.text == "ran create");
+    CHECK(ToolBox::note("threads", args({{"action", Json("create")}, {"goal", Json("Tidy notes")}})) == "Started a thread: \"Tidy notes\"");
+    CHECK(ToolBox::note("threads", args({{"action", Json("list")}})) == "Looked at the threads");
+    tb.update(args({{"on", args({{"threads", Json(false)}})}}));
+    CHECK(!tb.run("threads", args({{"action", Json("list")}})).ok);
 
     // Bad switches are refused and change nothing.
     bool threw = false;

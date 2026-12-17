@@ -99,6 +99,7 @@ private:
     brief::Settings brief_settings();     // from settings.json, the defaults when missing
     brief::WorkLine brief_work_line();    // the work mode's goal and state, for the brief
     void brief_loop();
+    brief::ThreadsLine brief_threads_line();
     void brief_check();                   // writes today's brief when it is due
     std::mutex brief_lock_;
     std::condition_variable brief_wake_;
@@ -116,6 +117,7 @@ private:
     bool agent_quit_ = false;
     std::vector<std::string> agent_due_;   // the threads the loop found due on its last tick
     Json agent_json();
+    ToolResult agent_tool(const Json& args);
     void agent_save_locked();
     void agent_run_step(const std::string& id);  // one model step of one thread, in its own saved chat
     void agent_post(HttpResponse& res, const std::string& path, const Json& body);

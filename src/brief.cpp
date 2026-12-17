@@ -1,5 +1,7 @@
 #include "brief.h"
 
+#include "util.h"
+
 #include <cstdio>
 
 namespace aether::brief {
@@ -51,7 +53,7 @@ bool due(const Settings& s, const LocalTime& now) {
     return now.hour * 60 + now.minute >= s.hour * 60 + s.minute;
 }
 
-std::string compose(const LocalTime& now, const WorkLine& work) {
+std::string compose(const LocalTime& now, const WorkLine& work, const ThreadsLine& threads) {
     std::string text = "Good morning. It is " + date_text(now) + ".\n\n";
 
     if (!work.present || work.goal.empty()) {
@@ -65,6 +67,18 @@ std::string compose(const LocalTime& now, const WorkLine& work) {
                 (work.steps == 1 ? " step." : " steps.") + " Press Keep working to carry on.";
     } else {
         text += "No work is left unfinished.";
+    }
+
+    if (threads.active + threads.paused + threads.done > 0) {
+        text += "\n\nThreads: " + std::to_string(threads.active) + " running, " + std::to_string(threads.paused) + " paused, " +
+                std::to_string(threads.done) + " finished.";
+        for (size_t i = 0; i < threads.lines.size() && i < kMaxThreadLines; ++i) {
+            text += "\n" + utf8_prefix(threads.lines[i], 120);
+        }
+    }
+    if (threads.needs_you > 0) {
+        text += "\n\n" + std::to_string(threads.needs_you) + (threads.needs_you == 1 ? " request needs" : " requests need") +
+                " your answer before Aether can go on.";
     }
 
     text += "\n\nThis brief uses only what this PC already knows. Calendar, mail and weather are not in it. "

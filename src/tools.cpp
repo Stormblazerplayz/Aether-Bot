@@ -78,6 +78,18 @@ std::vector<ToolSpec> make_tools() {
                              {"id", prop("string", "The to-do's id, for done or remove")}},
                             {"action"}),
                  false});
+    t.push_back({"threads", "Threads", "Start background threads, switch their model, message them and delete them.",
+                 "Manage Aether's own background threads. action list; create (give goal and model); model (give id and "
+                 "model); message (give id and text: it goes quietly to the thread); delete (give id: the thread is "
+                 "kept in an archive, and the user is asked first unless they allowed it). If a result says the user "
+                 "was asked, do not repeat the request; say it is waiting for their answer.",
+                 obj_schema({{"action", enum_prop({"list", "create", "model", "message", "delete"}, "What to do")},
+                             {"id", prop("string", "The thread's id, such as t1")},
+                             {"goal", prop("string", "For create: what the thread should work on")},
+                             {"model", prop("string", "For create or model: the model id")},
+                             {"text", prop("string", "For message: the words")}},
+                            {"action"}),
+                 false});
     t.push_back({"list_files", "See files", "List the files in the work folder (read only).",
                  "List the files and folders in the work folder, or in a folder inside it. Paths are relative to "
                  "the work folder.",
@@ -779,7 +791,15 @@ std::string ToolBox::note(const std::string& name, const Json& a) {
         if (act == "clear") return "Cleared the finished to-dos";
         return "Looked at the to-do list";
     }
-    if (name == "list_files") return "Listed the files in " + q(a.get_str("path").empty() ? "the work folder" : a.get_str("path"));
+    if (name == "threads") {
+        std::string act = a.get_str("action");
+        if (act == "create") return "Started a thread: " + q(a.get_str("goal"));
+        if (act == "model") return "Switched the model of thread " + q(a.get_str("id"));
+        if (act == "message") return "Messaged thread " + q(a.get_str("id"));
+        if (act == "delete") return "Asked to delete thread " + q(a.get_str("id"));
+        return "Looked at the threads";
+    }
+    if (name == "list_files") return "Listed the files the files in " + q(a.get_str("path").empty() ? "the work folder" : a.get_str("path"));
     if (name == "read_file") return "Read the file " + q(a.get_str("path"));
     if (name == "write_file") return (a.at("append").boolean(false) ? "Added to " : "Wrote ") + q(a.get_str("path"));
     if (name == "run_command") return "Ran " + q(a.get_str("command"));
@@ -813,6 +833,8 @@ ToolResult ToolBox::run(const std::string& name, const Json& args) {
             r = run_notes(args);
         } else if (name == "todo") {
             r = run_todo(args);
+        } else if (name == "threads") {
+            r = agent_ ? agent_(args) : ToolResult{false, "Threads are not available here."};
         } else if (name == "list_files") {
             r = run_list_files(args);
         } else if (name == "read_file") {

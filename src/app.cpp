@@ -117,6 +117,7 @@ App::App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream
       assets_(std::move(assets)),
       token_(new_token()) {
     upstream_.set_tools(tools_);
+    tools_->set_agent([this](const Json& args) { return agent_tool(args); });
     upstream_.set_local_route([this](const Json& body, const std::function<bool(const std::string&)>& on_text,
                                      const std::function<bool()>& cancelled, Usage& usage) {
         return route_local(body, on_text, cancelled, usage);
@@ -340,6 +341,21 @@ brief::WorkLine App::brief_work_line() {
     return line;
 }
 
+brief::ThreadsLine App::brief_threads_line() {
+    std::lock_guard<std::mutex> guard(agent_lock_);
+    brief::ThreadsLine line;
+    for (const agent::Thread& t : agent_board_.threads) {
+        if (t.status == "active") ++line.active;
+        else if (t.status == "paused") ++line.paused;
+        else if (t.status == "done") ++line.done;
+        if (line.lines.size() < brief::kMaxThreadLines) {
+            line.lines.push_back(t.title + ": " + (t.notes.empty() ? std::string("no steps yet") : t.notes.back()));
+        }
+    }
+    line.needs_you = static_cast<int>(agent_board_.pending.size());
+    return line;
+}
+
 void App::brief_check() {
     brief::Settings s = brief_settings();
     // Local time, read once for this check.
@@ -364,7 +380,7 @@ void App::brief_check() {
     }
     if (!brief::due(s, now)) return;
 
-    const std::string text = brief::compose(now, brief_work_line());
+    const std::string text = brief::compose(now, brief_work_line(), brief_threads_line());
     try {
         store_.main_chat();  // makes sure the main chat exists
         store_.mutate_chat(config::kMainChatId, [&](Json& c) {
@@ -1114,6 +1130,44 @@ void App::write_status_file() {
     }
 }
 
+namespace {
+// True only on the agent loop's own thread while it runs a step. A thread's step may look at the threads but may not
+// start, switch, message or delete any (no thread can spawn more work for itself).
+thread_local bool t_in_agent_step = false;
+}  // namespace
+
+// The "threads" tool: what the model asks, answered from the board. Asking for permission is not an error.
+ToolResult App::agent_tool(const Json& args) {
+    const std::string action = args.get_str("action");
+    const agent::ModelCheck valid = [](const std::string& m) { return config::is_model(m); };
+    const long long now = static_cast<long long>(now_ms());
+    std::lock_guard<std::mutex> guard(agent_lock_);
+    if (action == "list") {
+        std::string out;
+        for (const agent::Thread& t : agent_board_.threads) {
+            out += t.id + " [" + t.status + ", " + t.model + ", " + std::to_string(t.steps) + " steps] " + t.title + "\n";
+        }
+        if (out.empty()) out = "There are no threads.";
+        if (!agent_board_.pending.empty()) out += std::to_string(agent_board_.pending.size()) + " request(s) are waiting for the user's answer.";
+        return {true, out};
+    }
+    if (t_in_agent_step) return {false, "A thread cannot start, switch, message or delete threads. Ask the user instead."};
+    agent::Result r;
+    if (action == "create") r = agent::create_thread(agent_board_, args.get_str("goal"), args.get_str("model"), now, valid);
+    else if (action == "model") r = agent::set_model(agent_board_, args.get_str("id"), args.get_str("model"), now, valid);
+    else if (action == "message") r = agent::message(agent_board_, args.get_str("id"), "aether", args.get_str("text"), now);
+    else if (action == "delete") r = agent::remove(agent_board_, args.get_str("id"), now);
+    else return {false, "Pick list, create, model, message or delete."};
+    if (!r.ok && !r.asked) return {false, r.error};
+    try {
+        agent_save_locked();
+    } catch (const std::exception&) {
+        return {false, "The thread list could not be saved on this PC."};
+    }
+    if (r.asked) return {true, "The user was asked for permission (request " + r.id + "). It is waiting for their answer; do not ask again."};
+    return {true, "Done (" + r.id + ")."};
+}
+
 Json App::agent_json() {
     std::lock_guard<std::mutex> guard(agent_lock_);
     Json out = agent::to_json(agent_board_);
@@ -1171,6 +1225,10 @@ void App::agent_post(HttpResponse& res, const std::string& path, const Json& bod
 // One step of one thread: the thread's own saved chat gets a hidden step request, the model answers (with the tools
 // that are on), and the board records what came of it. A thread whose chat cannot be used just logs a failed step.
 void App::agent_run_step(const std::string& id) {
+    struct StepFlag {
+        StepFlag() { t_in_agent_step = true; }
+        ~StepFlag() { t_in_agent_step = false; }
+    } step_flag;
     agent::Thread snapshot;
     {
         std::lock_guard<std::mutex> guard(agent_lock_);

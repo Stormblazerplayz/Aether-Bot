@@ -71,6 +71,9 @@ public:
     void set_search(SearchFn fn) { search_ = std::move(fn); }
     void set_fetch(FetchFn fn) { fetch_ = std::move(fn); }
     void set_command(CommandFn fn) { command_ = std::move(fn); }
+    // The threads tool: App answers it from the agent board.
+    using AgentFn = std::function<ToolResult(const Json& arguments)>;
+    void set_agent(AgentFn fn) { agent_ = std::move(fn); }
 
     // Tests only: a clock for the time tool (seconds since 1970, and the minutes east of UTC).
     void set_clock(std::function<std::pair<long long, int>()> fn) { clock_ = std::move(fn); }
@@ -94,6 +97,7 @@ private:
     SearchFn search_;
     FetchFn fetch_;
     CommandFn command_;
+    AgentFn agent_;
     std::function<std::pair<long long, int>()> clock_;
 };
 
