@@ -13,6 +13,7 @@
 #include <chrono>
 
 #include "messages.h"
+#include "pc.h"
 #include "status.h"
 #include "ollama.h"
 #include "search.h"
@@ -1429,6 +1430,7 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
     if (path == "/api/chats") return create_chat(res, body);
     if (path == "/api/chat/clear") return clear_chat(res);
     if (path == "/api/uploads") return upload(res, body);
+    if (path == "/api/pc") return pc_tool(res, body);
     std::string id, action;
     if (parse_chat_route(path, id, action) && !action.empty()) return chat_action(res, id, action, body);
     if (parse_item_route(path, "/api/bots/", {"update", "delete"}, id, action) && !action.empty()) {
@@ -1560,6 +1562,25 @@ void App::test_key(HttpResponse& res, const Json& body) {
     Json ok = ok_json(true);
     ok.set("model", model);
     send_json(res, 200, ok);
+}
+
+// The voice call's quick window tools. The page asks (it has Settings' switch and asks the person before a close);
+// this runs one small action. A screenshot is saved as an upload so the voice session can look at it.
+void App::pc_tool(HttpResponse& res, const Json& body) {
+    const std::string action = body.get_str("action");
+    PcResult r = pc_run(action, body.get_str("name"), body.get_str("arg"));
+    Json out = Json::object();
+    out.set("ok", Json(r.ok));
+    out.set("text", r.text);
+    if (r.ok && !r.image.empty()) {
+        const char* kind = sniff_image(r.image);
+        if (kind) {
+            out.set("id", store_.save_upload(r.image, kind));
+            out.set("name", "screen.jpg");
+            out.set("mediaType", media_type(kind));
+        }
+    }
+    send_json(res, 200, out);
 }
 
 void App::upload(HttpResponse& res, const Json& body) {

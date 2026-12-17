@@ -7,6 +7,7 @@
 #include "config.h"
 #include "json.h"
 #include "messages.h"
+#include "pc.h"
 #include "util.h"
 
 using namespace aether;
@@ -101,6 +102,54 @@ int main() {
         CHECK(!e.silent && e.reaction.empty() && e.text == "Use [[wiki links]] like this. Array[[1]] stays.");
         CHECK(parse_reply_directives("").text.empty());
         CHECK(reply_directive_instructions().find("[[no_reply]]") != std::string::npos);
+    }
+
+    // The window tools' pure parts: safe names, aliases and where a window goes.
+    {
+        CHECK(pc_safe_app_name("notepad") && pc_safe_app_name("Google Chrome") && pc_safe_app_name("vlc.exe"));
+        CHECK(!pc_safe_app_name("") && !pc_safe_app_name("C:\\Windows\\notepad") && !pc_safe_app_name("notepad /c calc"));
+        CHECK(!pc_safe_app_name("http://evil.example") && !pc_safe_app_name("..\\x") && !pc_safe_app_name("a;b") && !pc_safe_app_name(std::string(41, 'a')));
+        CHECK(!pc_safe_app_name("...") && !pc_safe_app_name("a..b"));
+        CHECK(pc_app_alias("calculator") == "calc" && pc_app_alias("paint") == "mspaint" && pc_app_alias("chrome") == "chrome");
+        const PcRect work{0, 0, 1920, 1040};
+        PcRect r;
+        CHECK(pc_snap_rect(work, "left", r) && r.left == 0 && r.right == 960 && r.top == 0 && r.bottom == 1040);
+        CHECK(pc_snap_rect(work, "Right", r) && r.left == 960 && r.right == 1920);
+        CHECK(pc_snap_rect(work, "top", r) && r.top == 0 && r.bottom == 520 && r.right == 1920);
+        CHECK(pc_snap_rect(work, "bottom", r) && r.top == 520 && r.bottom == 1040);
+        CHECK(pc_snap_rect(work, "center", r) && r.width() == 1152 && r.height() == 624 && r.left == 384 && r.top == 208);
+        CHECK(pc_snap_rect(work, "800x600", r) && r.width() == 800 && r.height() == 600 && r.left == 560 && r.top == 220);
+        CHECK(pc_snap_rect(work, "800 x 600", r) && r.width() == 800);
+        CHECK(pc_snap_rect(work, "5000x5000", r) && r.width() == 1920 && r.height() == 1040);  // never bigger than the monitor
+        CHECK(!pc_snap_rect(work, "sideways", r) && !pc_snap_rect(work, "800x", r) && !pc_snap_rect(work, "0x0", r) && !pc_snap_rect(work, "", r));
+        const PcRect second{1920, 0, 3840, 1080};  // a second monitor to the right keeps its own coordinates
+        CHECK(pc_snap_rect(second, "left", r) && r.left == 1920 && r.right == 2880);
+        CHECK(pc_snap_rect(second, "right", r) && r.left == 2880 && r.right == 3840);
+        CHECK(!pc_snap_rect(PcRect{0, 0, 0, 0}, "left", r));
+        CHECK(pc_run("list", "", "").ok);
+        CHECK(!pc_run("explode", "", "").ok);
+        CHECK(!pc_run("open", "C:\\Windows\\System32\\cmd", "").ok);  // a path is refused before anything starts
+        CHECK(!pc_run("open", "no such app anywhere 12345", "").ok);
+        CHECK(!pc_run("minimize", "no such window anywhere 12345", "").ok);
+        CHECK(!pc_run("close", "", "").ok);
+        {
+            // A small gradient picture goes through the JPEG encoder: it must come out as a real JPEG.
+            const int w = 64, h = 48, stride = (w * 3 + 3) & ~3;
+            std::string px(static_cast<size_t>(stride * h), '\0');
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x) {
+                    px[static_cast<size_t>(y * stride + x * 3)] = static_cast<char>(x * 4);
+                    px[static_cast<size_t>(y * stride + x * 3 + 1)] = static_cast<char>(y * 5);
+                    px[static_cast<size_t>(y * stride + x * 3 + 2)] = static_cast<char>(200);
+                }
+            int failed = 0;
+            const std::string jpg = pc_encode_jpeg(reinterpret_cast<const unsigned char*>(px.data()), w, h, &failed);
+            std::printf("  jpeg: %zu bytes, failed step %d\n", jpg.size(), failed);
+            CHECK(jpg.size() > 300 && static_cast<unsigned char>(jpg[0]) == 0xFF && static_cast<unsigned char>(jpg[1]) == 0xD8);
+            CHECK(static_cast<unsigned char>(jpg[jpg.size() - 2]) == 0xFF && static_cast<unsigned char>(jpg[jpg.size() - 1]) == 0xD9);
+        }
+        const PcResult shot = pc_run("look", "", "");
+        std::printf("  look under this environment: ok=%d bytes=%zu (%s)\n", shot.ok ? 1 : 0, shot.image.size(), shot.text.c_str());
     }
 
     std::printf("%d checks, %d failed\n", g_checks, g_failed);

@@ -479,19 +479,40 @@
   // own words on to the main session (the app sends their transcript as it was, never anything the model wrote), and
   // [[emoji:name]] picks a hand-drawn emoji for the call screen.
   const VOICE_EMOJIS = ['smile', 'think', 'laugh', 'heart', 'wow', 'sad', 'thumbsup', 'sleepy'];
+  const PC_ACTIONS = ['open', 'close', 'minimize', 'maximize', 'restore', 'resize', 'list', 'look'];
+  // One [[pc:...]] directive, such as "resize notepad left" or "open calculator": {action, name, arg}, or null.
+  function parsePcDirective(inner) {
+    const words = String(inner || '').trim().split(/\s+/).filter(Boolean);
+    const action = (words.shift() || '').toLowerCase();
+    if (!PC_ACTIONS.includes(action)) return null;
+    let arg = '';
+    if (action === 'resize' && words.length && /^(left|right|top|bottom|center|centre|\d{2,5}x\d{2,5})$/i.test(words[words.length - 1])) arg = words.pop().toLowerCase();
+    const name = words.join(' ').slice(0, 40);
+    if ((action !== 'list' && action !== 'look') && !name) return null;
+    return { action, name, arg };
+  }
+
+  // What the voice session said: its words to speak, plus its directives. [[main]] hands the request to the main chat,
+  // [[emoji:NAME]] shows a sketch, [[pc:ACTION APP]] is a quick window action, [[end_call]] hangs up.
   function parseVoiceReply(text) {
     let main = false;
     let emoji = null;
-    const speak = String(text || '').replace(/\[\[\s*(main|emoji\s*:\s*[a-z]+)\s*\]\]/gi, (all, what) => {
+    let endCall = false;
+    const pc = [];
+    const speak = String(text || '').replace(/\[\[\s*(main|end_?call|emoji\s*:\s*[a-z]+|pc\s*:[^\]\[]{1,60})\s*\]\]/gi, (all, what) => {
       const w = what.toLowerCase().replace(/\s+/g, '');
       if (w === 'main') main = true;
-      else if (!emoji) {
+      else if (w === 'end_call' || w === 'endcall') endCall = true;
+      else if (w.startsWith('pc:')) {
+        const found = parsePcDirective(what.replace(/^pc\s*:/i, ''));
+        if (found && pc.length < 3) pc.push(found);
+      } else if (!emoji) {
         const name = w.slice(6);
         if (VOICE_EMOJIS.includes(name)) emoji = name;
       }
       return ' ';
     }).replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, ' ').trim();
-    return { main, emoji, speak };
+    return { main, emoji, speak, pc, endCall };
   }
 
   // [[react:NAME]] and [[no_reply]] are directives to the app, never text: drop them (and a half-written one at the end).
@@ -523,5 +544,5 @@
     };
   }
 
-  return { stripReplyDirectives, createBargeGate, parseVoiceReply, voiceEmojis: VOICE_EMOJIS, escapeHtml, safeHref, renderMarkdown, createLineParser, cleanModelName, sfxSamples, wavBytes, sfxNames: SFX_NAMES, speechChunks };
+  return { parsePcDirective, stripReplyDirectives, createBargeGate, parseVoiceReply, voiceEmojis: VOICE_EMOJIS, escapeHtml, safeHref, renderMarkdown, createLineParser, cleanModelName, sfxSamples, wavBytes, sfxNames: SFX_NAMES, speechChunks };
 });

@@ -2253,7 +2253,7 @@
     if (!wake.on) return;
     wake.timer = setTimeout(() => {
       if (!wake.on) return;
-      if (call.on || hear.always || state.busy || hear.state !== 'idle') { wakeLoop(1500); return; }
+      if (call.on || hear.always || state.busy || hear.state === 'recording' || hear.state === 'transcribing') { wakeLoop(1500); return; }
       startHearing(true, 'wake');
     }, delay == null ? 400 : delay);
   }
@@ -3051,6 +3051,7 @@
   }
 
   function stopSpeaking() {
+    call.endAfter = false;  // talking over the goodbye keeps the call going
     call.queue = [];
     call.speaking = false;
     stopMonitor();
@@ -3065,6 +3066,7 @@
       stopMonitor();
       clearInterval(call.pulse);
       renderCall();
+      if (call.on && call.endAfter) { call.endAfter = false; endCall(); return; }
       if (call.on) nextListen();
       return;
     }
@@ -3109,7 +3111,8 @@
     const you = $('#call-you').textContent;
     const aether = $('#call-aether').textContent;
     const sec = Math.max(0, Math.floor((Date.now() - (call.startedAt || Date.now())) / 1000));
-    const text = aether ? 'Aether: ' + aether : you ? 'You: ' + you : callLength(sec) + (call.speaking ? ' \u00b7 speaking' : ' \u00b7 listening');
+    const looking = call.lookUntil && Date.now() < call.lookUntil;
+    const text = looking ? '\u25cf Looking at your screen' : aether ? 'Aether: ' + aether : you ? 'You: ' + you : callLength(sec) + (call.speaking ? ' \u00b7 speaking' : ' \u00b7 listening');
     sub.textContent = text;
     sub.title = text;
   }
@@ -3123,7 +3126,7 @@
     return call.voiceId;
   }
 
-  async function askVoice(words) {
+  async function askVoice(words, attachments) {
     const id = await ensureVoiceSession();
     call.abort = new AbortController();
     let text = '';
@@ -3131,7 +3134,7 @@
     const res = await fetch('/api/chats/' + id + '/messages', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Aether-Token': TOKEN },
-      body: JSON.stringify({ text: words }),
+      body: JSON.stringify(attachments && attachments.length ? { text: words, attachments } : { text: words }),
       signal: call.abort.signal,
     });
     if (!res.ok) {
@@ -3157,26 +3160,114 @@
 
   // One thing the person said on the call. The words are exactly the transcript: if the voice session asks for the main
   // session, those same words are sent there, never a rewrite.
+  const PC_KEY = 'aether.pc';
+  const pcState = { on: true };
+  try { pcState.on = localStorage.getItem(PC_KEY) !== '0'; } catch (err) { /* storage is off */ }
+
+  async function pcCall(action, name, arg) {
+    return api('/api/pc', 'POST', { action, name, arg });
+  }
+
+  const YES_RE = /^\s*(yes|yeah|yep|yup|sure|ok|okay|do it|go ahead|close it|please do|confirm)\b/i;
+  const NO_RE = /^\s*(no|nope|nah|don'?t|do not|cancel|keep|stop|wait|never mind)\b/i;
+
+  function setPendingClose(name) {
+    call.pendingClose = name || '';
+    const chip = $('#cs-confirm');
+    chip.hidden = !call.pendingClose;
+    $('#cs-confirm-name').textContent = call.pendingClose;
+  }
+
+  // Quick window actions from the voice session. Closing is only asked here: the person says yes (or taps Close) first.
+  // Returns lines for the model about what happened, and a screenshot upload if it looked at the screen.
+  async function runPcActions(list) {
+    const lines = [];
+    let shot = null;
+    for (const act of list) {
+      if (!call.on) break;
+      if (!pcState.on) { lines.push('Window actions are switched off in Settings.'); break; }
+      if (act.action === 'close') {
+        setPendingClose(act.name);
+        speakReply('Close ' + act.name + '? It may have unsaved work.');
+        lines.push('Waiting for the person to confirm closing ' + act.name + '.');
+        continue;
+      }
+      try {
+        if (act.action === 'look') {
+          call.lookUntil = Date.now() + 4500;
+          renderCall();
+          setTimeout(renderCall, 4600);
+        }
+        const r = await pcCall(act.action, act.name, act.arg);
+        lines.push(r.text || (r.ok ? 'Done.' : 'That did not work.'));
+        if (r.ok && r.id) shot = { id: r.id, name: r.name || 'screen.jpg' };
+      } catch (err) {
+        lines.push('That did not work: ' + err.message);
+      }
+    }
+    return { lines, shot };
+  }
+
+  async function confirmClose(yes) {
+    const name = call.pendingClose;
+    if (!name) return;
+    setPendingClose('');
+    if (!yes) { callCaption(undefined, 'Okay, I will leave ' + name + ' open.'); return; }
+    try {
+      const r = await pcCall('close', name, '');
+      callCaption(undefined, r.text);
+      if (!r.ok) toast(r.text);
+    } catch (err) {
+      toast(err.message);
+    }
+  }
+
+  // The person's words on the call: a yes or no answers a pending "close it?" and goes no further.
   async function callUtterance(words) {
     if (call.thinking) {
       call.waiting.push(words);
       return;
     }
+    if (call.pendingClose) {
+      if (YES_RE.test(words)) { callCaption(words, ''); await confirmClose(true); nextListen(); return; }
+      if (NO_RE.test(words)) { callCaption(words, ''); await confirmClose(false); nextListen(); return; }
+      setPendingClose('');  // something else was said: the question is dropped
+    }
     call.thinking = true;
     callCaption(words, '');
     try {
-      const reply = L.parseVoiceReply(await askVoice(words));
-      if (!call.on) return;
-      if (reply.emoji) showEmoji(reply.emoji);
-      callCaption(undefined, reply.speak);
-      if (reply.speak) speakReply(reply.speak);
-      if (reply.main) {
-        for (let i = 0; i < 600 && state.busy && call.on; i++) await new Promise((r) => setTimeout(r, 100));
-        if (call.on && !state.busy) {
-          $('#input').value = words;
-          autosize();
-          await send();
+      let asked = words;
+      let attachments = null;
+      for (let round = 0; round < 3; round++) {
+        const reply = L.parseVoiceReply(await askVoice(asked, attachments));
+        if (!call.on) return;
+        if (reply.emoji) showEmoji(reply.emoji);
+        callCaption(undefined, reply.speak);
+        if (reply.speak) speakReply(reply.speak);
+        let followUp = false;
+        if (reply.pc.length) {
+          const done = await runPcActions(reply.pc);
+          const wantsResult = reply.pc.some((p) => p.action === 'list' || p.action === 'look');
+          if (wantsResult && call.on) {
+            asked = '[Result of your window action] ' + done.lines.join(' ');
+            attachments = done.shot ? [done.shot] : null;
+            followUp = true;
+          }
         }
+        if (reply.main) {
+          for (let i = 0; i < 600 && state.busy && call.on; i++) await new Promise((r) => setTimeout(r, 100));
+          if (call.on && !state.busy) {
+            $('#input').value = words;
+            autosize();
+            await send();
+          }
+        }
+        if (reply.endCall && call.on) {
+          if (call.speaking) call.endAfter = true;
+          else endCall();
+          return;
+        }
+        if (!followUp) break;
       }
     } catch (err) {
       if (call.on && err.name !== 'AbortError') {
@@ -3422,6 +3513,8 @@
 
   function endCall() {
     if (!call.on) return;
+    setPendingClose('');
+    call.lookUntil = 0;
     callEnded();
     call.on = false;
     if (call.abort) call.abort.abort();
@@ -3436,6 +3529,14 @@
 
   function bindCall() {
     bindWake();
+    $('#cs-confirm-yes').addEventListener('click', () => confirmClose(true));
+    $('#cs-confirm-no').addEventListener('click', () => confirmClose(false));
+    const pcBox = $('#pc-on');
+    pcBox.checked = pcState.on;
+    pcBox.addEventListener('change', () => {
+      pcState.on = pcBox.checked;
+      try { localStorage.setItem(PC_KEY, pcState.on ? '1' : '0'); } catch (err) { /* storage is off */ }
+    });
     $('#btn-call').addEventListener('click', startCall);
     $('#call-pill').addEventListener('click', endCall);
     const soundBox = $('#sound-on');

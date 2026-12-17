@@ -33,6 +33,11 @@ function startApi(port) {
   const log = { messages: [], voiceMessages: [], voiceCalls: 0, hearStarts: 0, hearCancels: 0, monitorStarts: 0, monitorStops: 0, monitorTranscribed: 0, level: 0 };
   let monitorId = 0;
   log.notes = [];
+  log.pc = [];
+  log.queue = [];
+  const clipWords = {};
+  const cancelledClips = new Set();
+  log.voiceAttachments = [];
   const board = { running: true, permissions: {}, threads: [], archived: [], pending: [] };
   let clip = 0;
   const messages = [];
@@ -71,6 +76,11 @@ function startApi(port) {
         messages.push({ id: 'h1', role: 'assistant', text: 'Hi Storm, I am Aether. Tell me what you need.' });
         return json(200, chat());
       }
+      if (p === '/api/pc') {
+        log.pc.push([data.action, data.name, data.arg]);
+        if (data.action === 'look') return json(200, { ok: true, text: 'Took a picture of the main screen (1280 by 720).', id: 'shot1', name: 'screen.jpg', mediaType: 'image/jpeg' });
+        return json(200, { ok: true, text: data.action + ' done.' });
+      }
       if (p === '/api/chats/' + MAIN + '/note') {
         log.notes.push(data.text);
         const m = { id: 'n' + log.notes.length, role: 'user', note: true, text: data.text, attachments: [] };
@@ -81,7 +91,14 @@ function startApi(port) {
       if (p === '/api/chats/' + VOICE + '/messages') {
         // The voice session: a quick answer, or [[main]] to hand over (it paraphrases on purpose, to prove the app does not use it).
         log.voiceMessages.push(data.text);
-        const answer = /open my notes/i.test(data.text) ? '[[main]]\n[[emoji:think]] On it, one moment.' : '[[emoji:smile]] Two plus two is four.';
+        log.voiceAttachments.push(data.attachments || []);
+        let answer = /open my notes/i.test(data.text) ? '[[main]]\n[[emoji:think]] On it, one moment.' : '[[emoji:smile]] Two plus two is four.';
+        if (/open notepad/i.test(data.text)) answer = '[[pc:open notepad]]\n[[pc:resize notepad left]]\nOpening notepad on the left.';
+        else if (/close notepad/i.test(data.text)) answer = '[[pc:close notepad]]\nI will ask first.';
+        else if (/on my screen/i.test(data.text)) answer = '[[pc:look]]\nLet me look.';
+        else if (/^\[Result of your window action\]/.test(data.text)) answer = 'I can see a chat window.';
+        else if (/bye/i.test(data.text)) answer = 'Bye for now! [[end_call]]';
+        else if (/tell me a story/i.test(data.text)) answer = 'A fox ran across the frozen river at dawn, chasing a white rabbit. The rabbit dodged under a fallen log and vanished into the snow. Then the fox sat down, tired, and watched the sun climb slowly higher. A crow landed beside it and offered a joke about slow rabbits. The fox laughed so hard that the whole forest woke up. By noon every animal had heard the story and told it again. Each telling made the rabbit faster and the river wider. And that is how the legend of the quickest rabbit began.';
         res.writeHead(200, { 'content-type': 'application/x-ndjson' });
         for (const e of [{ t: 'start', assistantId: 'v1' }, { t: 'delta', text: answer.slice(0, 9) }, { t: 'delta', text: answer.slice(9) }, { t: 'done' }]) res.write(JSON.stringify(e) + '\n');
         return res.end();
@@ -109,17 +126,21 @@ function startApi(port) {
       }
       if (p === '/api/hear/start') {
         if (data.monitor) { log.monitorStarts += 1; monitorId = 9000 + log.monitorStarts; return json(200, { id: monitorId, state: 'recording', seconds: 0, level: 0, monitor: true }); }
-        monitorId = 0; log.hearStarts += 1; clip += 1; return json(200, { id: clip, state: 'recording', seconds: 0, level: 0 });
+        monitorId = 0; log.hearStarts += 1; clip += 1; cancelledClips.delete(clip); return json(200, { id: clip, state: 'recording', seconds: 0, level: 0 });
       }
       if (p === '/api/hear/cancel' || p === '/api/hear/stop') {
         if (monitorId) { if (p === '/api/hear/stop') log.monitorTranscribed += 1; log.monitorStops += 1; monitorId = 0; return json(200, { id: clip, state: 'idle', seconds: 0 }); }
-        log.hearCancels += 1; return json(200, { id: clip, state: 'idle', seconds: 0 });
+        log.hearCancels += 1; cancelledClips.add(clip); return json(200, { id: clip, state: 'idle', seconds: 0 });
       }
       if (p === '/api/hear') {
         if (monitorId) return json(200, { id: monitorId, state: 'recording', seconds: 1, level: log.level, monitor: true });
+        if (cancelledClips.has(clip)) return json(200, { id: clip, state: 'idle', seconds: 0 });
         // The first clip ends with words; every later clip just keeps listening.
         if (clip === 1) return json(200, { id: 1, state: 'done', text: 'what is two plus two', seconds: 2 });
         if (clip === 2) return json(200, { id: 2, state: 'done', text: 'Please open my notes, and read them  to me.', seconds: 3 });
+        // Later clips say what the test queued, one per clip, the moment the page is listening for it.
+        if (clip > 2 && !clipWords[clip] && log.queue.length) clipWords[clip] = log.queue.shift();
+        if (clipWords[clip]) return json(200, { id: clip, state: 'done', text: clipWords[clip], seconds: 2 });
         return json(200, { id: clip, state: 'recording', seconds: 1, level: 0 });
       }
       if (p === '/api/connectors') return json(200, { connectors: [] });
@@ -190,6 +211,19 @@ const STUBS = () => {
   check('the error sound: second tone starts while the first still rings (level ' + ringing.toFixed(3) + ')', ringing > 0.02, ringing);
   check('the error sound has no quiet gap (longest ' + (longestQuiet / 44.1).toFixed(1) + ' ms)', longestQuiet / 44.1 < 5, longestQuiet);
   check('the error sound is shorter than 0.7 s', er.length / 44100 < 0.7, er.length / 44100);
+  // ---- talking over Aether: the level gate, fed with made-up microphone levels (150 ms apart), like a recorded mix
+  const gateRun = (levels) => { const g = L.createBargeGate(); for (let i = 0; i < levels.length; i++) if (g.push(levels[i])) return i; return -1; };
+  const noise = (n, base, wobble, seed) => { let a = seed; return Array.from({ length: n }, () => { a = (a * 1103515245 + 12345) % 2147483648; return Math.max(0, base + (a / 2147483648 - 0.5) * wobble); }); };
+  check('gate: Aether\'s own voice leaking into the mic (steady) never triggers', gateRun(noise(120, 0.05, 0.03, 1)) === -1);
+  const ramp = Array.from({ length: 60 }, (_, i) => 0.04 + (0.07 * i) / 59 + (i % 3) * 0.004);
+  check('gate: Aether getting louder slowly never triggers', gateRun(ramp) === -1);
+  check('gate: a quiet room never triggers', gateRun(noise(100, 0.002, 0.002, 2)) === -1);
+  check('gate: one cough-sized spike does not trigger', gateRun(noise(30, 0.05, 0.02, 3).concat([0.6], noise(30, 0.05, 0.02, 4))) === -1);
+  const withUser = noise(26, 0.05, 0.02, 5).concat(noise(8, 0.22, 0.04, 6));
+  const hit = gateRun(withUser);
+  check('gate: the person talking over Aether triggers within 3 readings (' + hit + ' of speech starting at 26)', hit >= 26 && hit <= 28, hit);
+  check('gate: the person talking before Aether speaks much (short lead-in) still triggers', gateRun(noise(6, 0.05, 0.01, 7).concat(noise(6, 0.3, 0.05, 8))) >= 0);
+  check('gate: reset forgets what it heard', (() => { const g = L.createBargeGate(); for (const v of noise(30, 0.05, 0.02, 9)) g.push(v); g.reset(); let t = false; for (const v of noise(8, 0.05, 0.02, 10)) t = t || g.push(v); return !t; })());
   check('an unknown sound is empty', L.sfxSamples('nope').length === 0);
 
   // ---- what is read aloud
@@ -281,6 +315,78 @@ const STUBS = () => {
     check('End call stops listening and speaking', log.hearCancels >= 1 && (await page.evaluate(() => window.__cancels)) >= 1);
     check('call end sound', (await sfxLog()).includes('callEnd'));
     check('the Listening sign is off after the call', await page.locator('#listen-pill').isHidden());
+
+    // quick window tools on a second call, then Aether hangs up by itself
+    log.queue.push('open notepad and put it on the left');
+    await page.click('#btn-call');
+    await page.waitForSelector('#call-pill:not([hidden])');
+    for (let i = 0; i < 160 && log.pc.length < 2; i++) await page.waitForTimeout(250);
+    check('open and resize go to the PC tool', JSON.stringify(log.pc.slice(0, 2)) === JSON.stringify([['open', 'notepad', ''], ['resize', 'notepad', 'left']]), [log.pc, log.voiceMessages]);
+    log.queue.push('close notepad');
+    for (let i = 0; i < 60 && !(await page.locator('#cs-confirm').isVisible()); i++) await page.waitForTimeout(250);
+    check('closing only asks: nothing was closed, a confirm shows', (await page.locator('#cs-confirm').isVisible()) && !log.pc.some((x) => x[0] === 'close') && (await page.locator('#cs-confirm-name').innerText()) === 'notepad', log.pc);
+    await page.screenshot({ path: path.join(SHOTS, 'call-confirm.png'), clip: { x: 0, y: 0, width: 1143, height: 110 } });
+    log.queue.push('yes please');
+    for (let i = 0; i < 60 && !log.pc.some((x) => x[0] === 'close'); i++) await page.waitForTimeout(250);
+    check('saying yes closes it, and the confirm goes away', log.pc.some((x) => x[0] === 'close' && x[1] === 'notepad') && (await page.locator('#cs-confirm').isHidden()), log.pc);
+    log.queue.push('what is on my screen');
+    for (let i = 0; i < 60 && !log.pc.some((x) => x[0] === 'look'); i++) await page.waitForTimeout(250);
+    check('Aether can look at the screen', log.pc.some((x) => x[0] === 'look'), log.pc);
+    for (let i = 0; i < 40 && !log.voiceAttachments.some((x) => x.length); i++) await page.waitForTimeout(250);
+    check('the screen picture goes to the voice session as an image', log.voiceAttachments.some((x) => x.length === 1 && x[0].id === 'shot1'), log.voiceAttachments);
+    log.queue.push('ok bye');
+    for (let i = 0; i < 40 && log.notes.filter((n) => /ended/.test(n)).length < 2; i++) await page.waitForTimeout(250);
+    check('Aether hangs up by itself when it decides to (end_call)', await page.locator('#call-strip').isHidden() && log.notes.filter((n) => /^Voice call ended/.test(n)).length === 2, log.notes);
+    check('hanging up played the call end sound', (await sfxLog()).includes('callEnd'));
+
+    // talking over Aether (barge-in): while it speaks, the mic level is watched; the person's voice stops it
+    log.queue.push('tell me a story');
+    log.level = 0.05;                       // Aether's own voice leaks into the mic from the start
+    await page.click('#btn-call');
+    await page.waitForFunction(() => window.__spoken.join(' ').includes('A fox ran'), null, { timeout: 20000 });
+    const storyBase = (await page.evaluate(() => window.__spoken.length)) - 1;
+    for (let i = 0; i < 40 && log.monitorStarts < 1; i++) await page.waitForTimeout(100);
+    check('while Aether speaks the mic is only watched (a monitor clip), not recorded as a message', log.monitorStarts >= 1, log.monitorStarts);
+    await page.waitForTimeout(2000);
+    const spokenSteady = await page.evaluate(() => window.__spoken.length);
+    check('Aether\'s own voice in the mic does not stop it', await page.locator('#call-strip.speaking').count() === 1, spokenSteady);
+    const cancelsBefore = await page.evaluate(() => window.__cancels);
+    log.level = 0.35;                       // the person talks over it
+    await page.waitForFunction((n) => window.__cancels > n, cancelsBefore, { timeout: 5000 });
+    check('talking over Aether stops its voice', await page.locator('#call-strip.speaking').count() === 0);
+    const spokenAtStop = await page.evaluate(() => window.__spoken.length);
+    await page.waitForTimeout(2500);
+    check('and the rest of the story is not read (' + (spokenAtStop - storyBase) + ' of 4 parts were read)', (await page.evaluate(() => window.__spoken.length)) <= spokenAtStop + 1 && spokenAtStop - storyBase < 4, [spokenAtStop, storyBase]);
+    log.level = 0;
+    check('the watching clip was never turned into words', log.monitorTranscribed === 0, log.monitorTranscribed);
+    await page.click('#call-pill');
+    check('the third call ends with End call too', await page.locator('#call-strip').isHidden());
+
+    // "Hey Aether": off until switched on; clips that are not the phrase are thrown away; the phrase starts a call
+    check('the wake word is off by default', !(await page.evaluate(() => localStorage.getItem('aether.wake') === '1')) && await page.locator('#wake-pill').isHidden());
+    const startsBeforeWake = log.hearStarts;
+    await page.waitForTimeout(1200);
+    check('nothing listens for it while it is off', log.hearStarts === startsBeforeWake, [log.hearStarts, startsBeforeWake]);
+    await page.click('#btn-settings');
+    await page.check('#wake-on');
+    await page.click('[data-close]:visible');
+    check('switching it on shows the small Hey Aether sign', await page.locator('#wake-pill').isVisible());
+    log.queue.push('what a lovely day it is for a walk');
+    for (let i = 0; i < 60 && log.hearStarts <= startsBeforeWake; i++) await page.waitForTimeout(250);
+    check('it listens in short clips once on', log.hearStarts > startsBeforeWake);
+    await page.waitForTimeout(1500);
+    check('words that are not the wake phrase start nothing and are thrown away', await page.locator('#call-strip').isHidden() && !log.messages.includes('what a lovely day it is for a walk') && !log.voiceMessages.some((m) => /lovely day/.test(m)) && (await page.inputValue('#input')) === '', [log.messages, log.voiceMessages]);
+    await page.screenshot({ path: path.join(SHOTS, 'wake-on.png'), clip: { x: 0, y: 0, width: 1143, height: 110 } });
+    log.queue.push('Hey Aether, what is two plus two');
+    await page.waitForSelector('#call-pill:not([hidden])', { timeout: 20000 });
+    check('saying Hey Aether starts a call', await page.locator('#call-strip').isVisible() && await page.locator('#wake-pill').isHidden());
+    for (let i = 0; i < 40 && !log.voiceMessages.some((m) => m === 'what is two plus two'); i++) await page.waitForTimeout(250);
+    check('what came after the phrase is the first thing said on the call', log.voiceMessages.some((m) => m === 'what is two plus two'), log.voiceMessages);
+    await page.click('#call-pill');
+    await page.waitForTimeout(400);
+    check('after the call the wake sign is back', await page.locator('#wake-pill').isVisible());
+    await page.click('#wake-pill');
+    check('clicking the sign turns it off', await page.locator('#wake-pill').isHidden() && (await page.evaluate(() => localStorage.getItem('aether.wake'))) === '0');
 
     // a request that needs him, and a thread that finished
     board.pending.push({ id: 'p1', action: 'delete', detail: 'Delete the thread "Tidy"?' });

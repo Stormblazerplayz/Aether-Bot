@@ -847,3 +847,18 @@ body.in-call .topbar .pulse { display: none; }
   .call-strip .call-pill { padding: 0 12px; gap: 7px; }
   .cs-sub { font-size: 13px; color: var(--ink2); }
 }
+
+.cs-confirm { display: inline-flex; align-items: center; gap: 8px; flex: none; padding: 4px 6px 4px 12px; border-radius: 99px; background: rgba(255, 207, 112, 0.12); border: 1px solid rgba(255, 207, 112, 0.5); color: #ffe3a6; font-size: 13px; white-space: nowrap; }
+.cs-confirm[hidden] { display: none; }
+.cs-confirm b { font-weight: 600; max-width: 110px; display: inline-block; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.cs-confirm button { border: 0; border-radius: 99px; padding: 5px 11px; font: inherit; font-weight: 600; cursor: pointer; }
+.cs-yes { background: #e5484d; color: #fff; }
+.cs-no { background: rgba(255, 255, 255, 0.12); color: #fff; }
+.call-strip:has(.cs-confirm:not([hidden])) .cs-wave, .call-strip:has(.cs-confirm:not([hidden])) .cs-text { display: none; }
+/* While "close it?" is asked, the strip makes room: no planet, and End call shrinks to its icon. */
+.call-strip:has(.cs-confirm:not([hidden])) .cs-planet, .call-strip:has(.cs-confirm:not([hidden])) .call-emoji { display: none; }
+.call-strip:has(.cs-confirm:not([hidden])) .call-pill .call-text, .call-strip:has(.cs-confirm:not([hidden])) .call-pill .call-ico:last-child { display: none; }
+.call-strip:has(.cs-confirm:not([hidden])) .call-pill { padding: 0 13px; }
+.cs-confirm { flex: 1 1 auto; justify-content: flex-start; min-width: 0; }
+.cs-confirm-text { margin-right: auto; }
+.cs-confirm-text { overflow: hidden; text-overflow: ellipsis; }
