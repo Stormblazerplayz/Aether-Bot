@@ -185,7 +185,7 @@ Board from_json(const Json& j) {
     if (perms.is_object())
         for (const std::string& key : perms.keys()) set_permission(b, key, perms.at(key).str());
     b.counter = static_cast<int>(j.at("counter").integer());
-    b.running = j.at("running").boolean(false);
+    b.running = j.at("running").boolean(true);
     return b;
 }
 

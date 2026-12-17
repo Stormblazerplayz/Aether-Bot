@@ -110,6 +110,8 @@ int main() {
     // Steps: a step that says Done finishes the thread; the step limit finishes it too; failures pause it after 3.
     Board s;
     CHECK(create_thread(s, "Goal one", "claude-haiku-5-5", 0, kValid).ok);
+    CHECK(s.running);  // on by default
+    set_running(s, false);
     CHECK(!s.running);
     set_running(s, true);
     CHECK(s.running);
@@ -151,9 +153,10 @@ int main() {
     // The saved form keeps the new fields.
     set_chat_id(p, "t1", "chat42");
     Board pback = from_json(to_json(p));
-    CHECK(pback.threads[0].chat_id == "chat42" && pback.threads[0].steps == 1 && !pback.running);
-    set_running(p, true);
-    CHECK(from_json(to_json(p)).running);
+    CHECK(pback.threads[0].chat_id == "chat42" && pback.threads[0].steps == 1 && pback.running);
+    set_running(p, false);
+    CHECK(!from_json(to_json(p)).running);  // an off switch is remembered
+    CHECK(from_json(Json::object()).running);  // an old file with no switch means on
 
     // The caps: 12 threads.
     Board c;

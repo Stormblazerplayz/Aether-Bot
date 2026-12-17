@@ -66,7 +66,7 @@ struct Board {
     // "allow" or "ask" per action. Missing means the default (delete asks, the rest allow).
     std::vector<std::pair<std::string, std::string>> permissions;
     int counter = 0;  // for ids
-    bool running = false;  // steps run on their own only while this is on (off by default: steps can cost money)
+    bool running = true;  // steps run on their own while this is on (on by default; the step caps still hold)
 };
 
 struct Result {

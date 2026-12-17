@@ -340,6 +340,7 @@ class ChatTests(ServerCase):
         status, board = app.get("/api/agent")
         self.assertEqual(status, 200)
         self.assertEqual(board["threads"], [])
+        app.post("/api/agent/running", {"on": False})  # this test is about the board, not the steps
         self.assertEqual(board["permissions"]["delete"], "ask")
         self.assertEqual(board["needsYou"], 0)
         # Bad input is refused.
@@ -382,6 +383,8 @@ class ChatTests(ServerCase):
     def test_agent_steps_run_only_when_switched_on(self):
         app = self.app
         self.assertEqual(app.post("/api/key", {"key": KEY})[0], 200)
+        self.assertTrue(app.get("/api/agent")[1]["running"])  # on by default
+        self.assertFalse(app.post("/api/agent/running", {"on": False})[1]["running"])
         board = app.post("/api/agent/threads", {"goal": "Write one line about tea", "model": "claude-haiku-5-5"})[1]
         tid = board["result"]
         self.assertFalse(board["running"])
