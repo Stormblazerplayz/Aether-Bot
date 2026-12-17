@@ -2151,7 +2151,7 @@
   // ---- hearing: the mic button records a clip, LFM3 Omni (in Ollama) writes it down, the words are sent
   const HEAR_SOURCE_KEY = 'aether.hear.source';
   const HEAR_ALWAYS_KEY = 'aether.hear.always';
-  const hear = { state: 'idle', id: 0, poll: 0, always: false, seconds: 0, waitTimer: 0, failures: 0 };
+  const hear = { state: 'idle', id: 0, poll: 0, always: false, seconds: 0, waitTimer: 0, failures: 0, monitor: false, wakeClip: false, gate: null };
 
   function hearSource() {
     try {
@@ -2193,17 +2193,91 @@
     if (hear.state === 'recording' && window.AetherOrb && data.level) window.AetherOrb.setLevel(Math.min(1, data.level * 6));
   }
 
-  async function startHearing(auto) {
+  // ---- wake word: "Hey Aether" starts a call. Short clips are heard on this PC, checked, and thrown away unless
+  // they hold the wake phrase. Off by default; the switch is in Settings.
+  const WAKE_KEY = 'aether.wake';
+  const WAKE_RE = /\b(?:hey|hi|okay|ok)\s*,?\s+(?:aether|ether|ethel|either)\b[\s,.!?]*(.*)$/i;
+  const wake = { on: false, timer: 0, fails: 0 };
+
+  function renderWake() {
+    $('#wake-pill').hidden = !(wake.on && !call.on);
+    $('#wake-on').checked = wake.on;
+  }
+
+  function setWake(on, quiet) {
+    wake.on = on;
+    wake.fails = 0;
+    try { localStorage.setItem(WAKE_KEY, on ? '1' : '0'); } catch (err) { /* storage is off */ }
+    clearTimeout(wake.timer);
+    if (!on && hear.wakeClip && hear.state === 'recording') { hear.wakeClip = false; stopHearing(false); }
+    renderWake();
+    if (on) wakeLoop();
+    else if (!quiet) toast('"Hey Aether" is off.');
+  }
+
+  function wakeLoop(delay) {
+    clearTimeout(wake.timer);
+    if (!wake.on) return;
+    wake.timer = setTimeout(() => {
+      if (!wake.on) return;
+      if (call.on || hear.always || state.busy || hear.state !== 'idle') { wakeLoop(1500); return; }
+      startHearing(true, 'wake');
+    }, delay == null ? 400 : delay);
+  }
+
+  function wakeFailed(err) {
+    wake.fails += 1;
+    if (wake.fails >= 3) {
+      setWake(false, true);
+      toast('"Hey Aether" turned itself off: ' + err.message);
+    } else {
+      wakeLoop(3000);
+    }
+  }
+
+  // The wake clip is read here and nowhere else: its words are never sent, saved or shown.
+  function wakeHeard(data) {
+    if (!wake.on) return;
+    if (data.state === 'error') { wakeFailed(new Error(data.error || 'the microphone did not answer')); return; }
+    wake.fails = 0;
+    const m = WAKE_RE.exec((data.text || '').trim());
+    if (!m) { wakeLoop(300); return; }
+    startCall().then(() => {
+      const rest = (m[1] || '').trim();
+      if (rest.split(/\s+/).filter(Boolean).length >= 2 && call.on) callUtterance(rest);
+    });
+  }
+
+  function bindWake() {
+    $('#wake-on').addEventListener('change', (event) => setWake(event.target.checked));
+    $('#wake-pill').addEventListener('click', () => setWake(false));
+    let saved = false;
+    try { saved = localStorage.getItem(WAKE_KEY) === '1'; } catch (err) { saved = false; }
+    wake.on = saved;
+    renderWake();
+    if (saved) wakeLoop(2000);
+  }
+
+  // mode: undefined (a clip to send), 'monitor' (level only, while Aether speaks: never written down) or 'wake'
+  // (listening for "Hey Aether": the words are checked and thrown away unless they are the wake phrase).
+  async function startHearing(auto, mode) {
     if (hear.state === 'recording' || hear.state === 'transcribing') return false;
     try {
-      const data = await api('/api/hear/start', 'POST', { source: hearSource(), auto: !!auto });
+      hear.monitor = mode === 'monitor';
+      hear.wakeClip = mode === 'wake';
+      const body = mode === 'monitor' ? { source: 'mic', auto: false, monitor: true } : { source: hearSource(), auto: !!auto };
+      const data = await api('/api/hear/start', 'POST', body);
       hear.id = data.id;
       setHearState(data);
       pollHearing();
       return true;
     } catch (err) {
       hear.state = 'idle';
+      hear.monitor = false;
+      hear.wakeClip = false;
       renderHearHint();
+      if (mode === 'wake') { wakeFailed(err); return false; }
+      if (mode === 'monitor') return false;
       if (hear.always) setAlwaysListening(false);
       setNote('#hear-msg', err.message, 'err');
       toast(err.message);
@@ -2231,6 +2305,14 @@
         return;
       }
       setHearState(data);
+      if (hear.monitor && data.state === 'recording' && hear.gate && call.on && call.speaking && hear.gate.push(data.level)) {
+        bargeIn();
+        return;
+      }
+      if (hear.monitor && data.state !== 'recording') {
+        hear.monitor = false;  // it ended by itself: nothing is kept
+        return;
+      }
       if (data.state === 'recording' || data.state === 'transcribing') {
         pollHearing();
       } else if (data.id === hear.id && (data.state === 'done' || data.state === 'error')) {
@@ -2243,6 +2325,11 @@
   // What came of one clip: the words go out as the user's message (or to the work run).
   async function heard(data) {
     if (window.AetherOrb) window.AetherOrb.setLevel(0);
+    if (hear.wakeClip) {
+      hear.wakeClip = false;
+      wakeHeard(data);
+      return;
+    }
     if (data.state === 'error') {
       hear.failures += 1;
       setNote('#hear-msg', data.error, 'err');
@@ -2256,6 +2343,10 @@
     if (!words) {
       if (!hear.always) toast('Aether heard no words.');
       nextListen();
+      return;
+    }
+    if (call.on) {
+      callUtterance(words);
       return;
     }
     const input = $('#input');
@@ -2275,14 +2366,14 @@
   function nextListen() {
     clearTimeout(hear.waitTimer);
     if (!hear.always) return;
-    if (state.busy || call.speaking || hear.state === 'recording' || hear.state === 'transcribing') {
+    if (state.busy || call.speaking || call.thinking || hear.state === 'recording' || hear.state === 'transcribing') {
       hear.waitTimer = setTimeout(nextListen, 700);
       return;
     }
     hear.waitTimer = setTimeout(() => {
-      if (hear.always && !state.busy && !call.speaking) startHearing(true);
+      if (hear.always && !state.busy && !call.speaking && !call.thinking) startHearing(true);
       else nextListen();
-    }, 400);
+    }, call.on ? 900 : 400);  // on a call, a moment more so the room's echo of Aether's voice has died away
   }
 
   function setAlwaysListening(on) {
@@ -2304,6 +2395,10 @@
       // Listening stopped for any reason (the Listening sign, three failed clips): the call is over too.
       if (call.on) {
         call.on = false;
+        if (call.abort) call.abort.abort();
+        call.waiting = [];
+        callCaption('', '');
+        hideEmoji();
         stopSpeaking();
         playSound('callEnd');
         renderCall();
@@ -2312,7 +2407,8 @@
   }
 
   function bindHearing() {
-    $('#btn-hear').addEventListener('click', () => {
+    $('#btn-hear').addEventListener('click', async () => {
+      if (hear.wakeClip) { hear.wakeClip = false; await stopHearing(false); }
       if (hear.state === 'recording') stopHearing(true);
       else if (hear.state !== 'transcribing') startHearing(false);
     });
@@ -2894,7 +2990,7 @@
   }
 
   // ---- voice call: always-listening plus reading each reply aloud with a voice already installed in Windows
-  const call = { on: false, speaking: false, queue: [], pulse: 0 };
+  const call = { on: false, speaking: false, queue: [], pulse: 0, voiceId: '', voiceFor: '', thinking: false, waiting: [], abort: null, emojiTimer: 0, boilTimer: 0 };
 
   function voiceList() {
     return window.speechSynthesis && window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
@@ -2909,15 +3005,19 @@
 
   function renderCall() {
     $('#call-pill').hidden = !call.on;
+    renderWake();
+    if (!call.on) wakeLoop(1500);
     $('#btn-call').hidden = call.on;
     $('#call-pill').classList.toggle('speaking', call.speaking);
     $('#call-pill').title = call.on ? (call.speaking ? 'Aether is speaking. Click to end the call.' : 'Aether is listening. Click to end the call.') : '';
     $('#listen-pill').hidden = !hear.always || call.on;
+    $('#call-screen').hidden = !call.on;
   }
 
   function stopSpeaking() {
     call.queue = [];
     call.speaking = false;
+    stopMonitor();
     clearInterval(call.pulse);
     try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (err) { /* nothing was speaking */ }
     renderCall();
@@ -2926,6 +3026,7 @@
   function speakNext() {
     if (!call.on || !call.queue.length) {
       call.speaking = false;
+      stopMonitor();
       clearInterval(call.pulse);
       renderCall();
       if (call.on) nextListen();
@@ -2944,16 +3045,288 @@
     if (!call.on || !window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
     const chunks = L.speechChunks(text);
     if (!chunks.length) return;
+    if (call.speaking) {  // already talking (the quick answer): the next words follow it
+      call.queue.push(...chunks);
+      return;
+    }
     call.queue = chunks;
     call.speaking = true;
+    startMonitor();
     clearInterval(call.pulse);
     call.pulse = setInterval(() => { if (window.AetherOrb) window.AetherOrb.pulse(); }, 280);
     renderCall();
     speakNext();
   }
 
+  // ---- the voice session: a separate session for the call that answers quickly and may pass the person's own words on
+  // to the main session. It has web search only. The main session's replies are read out as they finish.
+  function callCaption(you, aether) {
+    if (you !== undefined) $('#call-you').textContent = you;
+    if (aether !== undefined) $('#call-aether').textContent = aether;
+  }
+
+  async function ensureVoiceSession() {
+    if (!state.chat) await loadMainChat();
+    if (call.voiceId && call.voiceFor === state.chat.id) return call.voiceId;
+    const data = await api('/api/chats/' + state.chat.id + '/voice', 'POST', {});
+    call.voiceId = data.id;
+    call.voiceFor = state.chat.id;
+    return call.voiceId;
+  }
+
+  async function askVoice(words) {
+    const id = await ensureVoiceSession();
+    call.abort = new AbortController();
+    let text = '';
+    let failure = '';
+    const res = await fetch('/api/chats/' + id + '/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Aether-Token': TOKEN },
+      body: JSON.stringify({ text: words }),
+      signal: call.abort.signal,
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.error || 'The voice session did not answer (' + res.status + ').');
+    }
+    const parser = L.createLineParser((event) => {
+      if (event.t === 'delta') text += event.text;
+      else if (event.t === 'error') failure = event.message || 'The voice session failed.';
+    });
+    const decoder = new TextDecoder();
+    const reader = res.body.getReader();
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      parser.push(decoder.decode(chunk.value, { stream: true }));
+    }
+    parser.push(decoder.decode());
+    parser.end();
+    if (failure) throw new Error(failure);
+    return text;
+  }
+
+  // One thing the person said on the call. The words are exactly the transcript: if the voice session asks for the main
+  // session, those same words are sent there, never a rewrite.
+  async function callUtterance(words) {
+    if (call.thinking) {
+      call.waiting.push(words);
+      return;
+    }
+    call.thinking = true;
+    callCaption(words, '');
+    try {
+      const reply = L.parseVoiceReply(await askVoice(words));
+      if (!call.on) return;
+      if (reply.emoji) showEmoji(reply.emoji);
+      callCaption(undefined, reply.speak);
+      if (reply.speak) speakReply(reply.speak);
+      if (reply.main) {
+        for (let i = 0; i < 600 && state.busy && call.on; i++) await new Promise((r) => setTimeout(r, 100));
+        if (call.on && !state.busy) {
+          $('#input').value = words;
+          autosize();
+          await send();
+        }
+      }
+    } catch (err) {
+      if (call.on && err.name !== 'AbortError') {
+        toast(err.message);
+        playSound('error');
+      }
+    } finally {
+      call.thinking = false;
+      call.abort = null;
+      if (call.on && call.waiting.length) callUtterance(call.waiting.shift());
+      else nextListen();
+    }
+  }
+
+  // ---- hand-drawn emojis: wobbly pencil lines, drawn twice, with a "boiling" shake like a flip-book
+  function sketchRng(seed) {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  const num = (n) => n.toFixed(1);
+  function smooth(points, closed) {
+    // A soft curve through the points (Catmull-Rom turned into Bezier pieces).
+    const n = points.length;
+    const at = (i) => points[closed ? (i + n) % n : Math.max(0, Math.min(n - 1, i))];
+    let d = 'M' + num(points[0][0]) + ' ' + num(points[0][1]);
+    const last = closed ? n : n - 1;
+    for (let i = 0; i < last; i++) {
+      const p0 = at(i - 1), p1 = at(i), p2 = at(i + 1), p3 = at(i + 2);
+      d += ' C' + num(p1[0] + (p2[0] - p0[0]) / 6) + ' ' + num(p1[1] + (p2[1] - p0[1]) / 6) + ' '
+        + num(p2[0] - (p3[0] - p1[0]) / 6) + ' ' + num(p2[1] - (p3[1] - p1[1]) / 6) + ' ' + num(p2[0]) + ' ' + num(p2[1]);
+    }
+    return d;
+  }
+
+  // Each stroke is drawn twice: a firm one and a thin, slightly off one, like going over a line again.
+  function strokes(pointsList, rng, jitter, closed) {
+    let out = '';
+    for (const points of pointsList) {
+      const pass = (amt, cls) => {
+        const wobbly = points.map(([x, y]) => [x + (rng() - 0.5) * amt, y + (rng() - 0.5) * amt]);
+        out += '<path' + (cls ? ' class="' + cls + '"' : '') + ' d="' + smooth(wobbly, closed) + '"/>';
+      };
+      pass(jitter, '');
+      pass(jitter * 1.8, 'thin');
+    }
+    return out;
+  }
+
+  function ring(cx, cy, rx, ry, rng, start) {
+    const pts = [];
+    const steps = 9;
+    for (let i = 0; i < steps; i++) {
+      const a = start + (i / steps) * Math.PI * 2;
+      const k = 1 + (rng() - 0.5) * 0.07;
+      pts.push([cx + Math.cos(a) * rx * k, cy + Math.sin(a) * ry * k]);
+    }
+    return pts;
+  }
+
+  function arcPts(cx, cy, r, from, to, n) {
+    const pts = [];
+    for (let i = 0; i <= n; i++) {
+      const a = from + ((to - from) * i) / n;
+      pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+    }
+    return pts;
+  }
+
+  function heartPts(cx, cy, size) {
+    const pts = [];
+    for (let i = 0; i < 14; i++) {
+      const t = (i / 14) * Math.PI * 2;
+      pts.push([cx + (size * 16 * Math.pow(Math.sin(t), 3)) / 16, cy - (size * (13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t))) / 16]);
+    }
+    return pts;
+  }
+
+  const EMOJI_COLORS = { smile: '#ffe08a', think: '#a8d0ff', laugh: '#ffe08a', heart: '#ffa3b6', wow: '#ffc58a', sad: '#9dbcff', thumbsup: '#8cf7ae', sleepy: '#c3b5ff' };
+
+  function drawEmoji(name, seed) {
+    const rng = sketchRng(seed);
+    const face = ring(60, 60, 46, 45, rng, rng() * 2);
+    let body = '<path class="wash" style="fill:' + (EMOJI_COLORS[name] || '#ffd36e') + '" d="' + smooth(face, true) + '"/>';
+    if (name === 'thumbsup') {
+      // A fist and a raised thumb, drawn in a few loose lines.
+      const hand = [[34, 64], [38, 50], [52, 46], [60, 28], [70, 24], [72, 36], [68, 48], [88, 50], [92, 58], [88, 66], [90, 74], [85, 82], [80, 92], [50, 94], [34, 90]];
+      body = '<path class="wash" style="fill:' + EMOJI_COLORS.thumbsup + '" d="' + smooth(hand, true) + '"/>';
+      body += strokes([hand], rng, 2.2, true);
+      body += strokes([[[40, 62], [58, 60]], [[40, 74], [62, 72]], [[40, 84], [64, 83]]], rng, 1.6, false);
+      return body;
+    }
+    body += strokes([face], rng, 2.4, true);
+    const eye = (x, y) => strokes([arcPts(x, y, 4.6, 0, Math.PI * 2, 6)], rng, 1.2, true);
+    switch (name) {
+      case 'smile':
+        body += eye(44, 50) + eye(76, 50) + strokes([arcPts(60, 60, 28, 0.2 * Math.PI, 0.8 * Math.PI, 8)], rng, 1.8, false);
+        break;
+      case 'think':
+        body += eye(44, 54) + eye(76, 54);
+        body += strokes([[[36, 40], [46, 36], [54, 38]], [[68, 38], [78, 33], [86, 36]]], rng, 1.6, false);
+        body += strokes([[[48, 80], [58, 77], [68, 81], [78, 77]]], rng, 1.4, false);
+        body += strokes([arcPts(96, 20, 5, 0, Math.PI * 2, 6), arcPts(108, 9, 3, 0, Math.PI * 2, 6)], rng, 1, true);
+        break;
+      case 'laugh':
+        body += strokes([[[36, 52], [44, 44], [52, 52]], [[68, 52], [76, 44], [84, 52]]], rng, 1.6, false);
+        body += strokes([[[36, 66], [60, 70], [84, 66], [80, 82], [60, 92], [40, 82], [36, 66]]], rng, 1.8, true);
+        body += strokes([[[48, 86], [60, 80], [72, 86]]], rng, 1.2, false);
+        body += strokes([[[22, 56], [20, 66]], [[98, 56], [100, 66]]], rng, 1.4, false);
+        break;
+      case 'heart':
+        body += '<path class="wash" style="fill:#ff6b8a;opacity:.5" d="' + smooth(heartPts(44, 52, 15), true) + '"/><path class="wash" style="fill:#ff6b8a;opacity:.5" d="' + smooth(heartPts(76, 52, 15), true) + '"/>';
+        body += strokes([heartPts(44, 52, 15), heartPts(76, 52, 15)], rng, 1.4, true);
+        body += strokes([arcPts(60, 64, 22, 0.3 * Math.PI, 0.7 * Math.PI, 6)], rng, 1.6, false);
+        break;
+      case 'wow':
+        body += strokes([ring(44, 50, 6, 7, rng, 0), ring(76, 50, 6, 7, rng, 0)], rng, 1.2, true);
+        body += strokes([ring(60, 78, 9, 12, rng, 0)], rng, 1.6, true);
+        body += strokes([[[34, 34], [44, 29], [54, 33]], [[66, 33], [76, 29], [86, 34]]], rng, 1.4, false);
+        break;
+      case 'sad':
+        body += eye(44, 52) + eye(76, 52);
+        body += strokes([arcPts(60, 92, 22, 1.25 * Math.PI, 1.75 * Math.PI, 7)], rng, 1.8, false);
+        body += strokes([[[34, 40], [44, 44], [54, 38]], [[66, 38], [76, 44], [86, 40]]], rng, 1.4, false);
+        body += strokes([[[88, 60], [90, 70], [86, 74], [84, 68], [88, 60]]], rng, 1, true);
+        break;
+      case 'sleepy':
+        body += strokes([[[36, 54], [44, 58], [52, 54]], [[68, 54], [76, 58], [84, 54]]], rng, 1.4, false);
+        body += strokes([ring(60, 76, 5, 4, rng, 0)], rng, 1, true);
+        body += strokes([[[88, 22], [100, 22], [88, 34], [100, 34]], [[100, 6], [108, 6], [100, 14], [108, 14]]], rng, 1.2, false);
+        break;
+      default:
+        body += eye(44, 50) + eye(76, 50);
+    }
+    return body;
+  }
+
+  // "Boiling": the whole drawing is redrawn from a new seed a few times a second, so every line shivers like pencil.
+  function showEmoji(name) {
+    const svg = $('#call-emoji');
+    if (!svg || !L.voiceEmojis.includes(name)) return;
+    clearInterval(call.boilTimer);
+    clearTimeout(call.emojiTimer);
+    let frame = 0;
+    const paint = () => { svg.innerHTML = drawEmoji(name, 1000 + (frame++ % 3)); };
+    paint();
+    svg.dataset.emoji = name;
+    svg.classList.remove('pop');
+    void svg.getBoundingClientRect();
+    svg.classList.add('pop');
+    const calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!calm) call.boilTimer = setInterval(paint, 140);
+    call.emojiTimer = setTimeout(hideEmoji, 9000);
+  }
+
+  function hideEmoji() {
+    clearInterval(call.boilTimer);
+    clearTimeout(call.emojiTimer);
+    const svg = $('#call-emoji');
+    svg.replaceChildren();
+    svg.dataset.emoji = '';
+    svg.classList.remove('pop');
+  }
+
+  // ---- barge-in: while Aether speaks, the microphone is only watched for loudness (nothing is recorded for writing down).
+  async function startMonitor() {
+    hear.gate = L.createBargeGate();
+    // A clip that was being recorded may hold Aether's voice: it is thrown away, never written down.
+    if (hear.state === 'recording' && !hear.monitor) await stopHearing(false);
+    if (hear.state === 'idle' || hear.state === 'done' || hear.state === 'error') {
+      if (await startHearing(false, 'monitor')) pollHearing();
+    }
+  }
+
+  async function stopMonitor() {
+    if (hear.monitor && hear.state === 'recording') await stopHearing(false);
+    hear.monitor = false;
+    hear.gate = null;
+  }
+
+  // The person talked over Aether: it stops at once and listens. The clip that was watching is dropped, and a new one starts.
+  async function bargeIn() {
+    if (!call.on || !call.speaking) return;
+    stopSpeaking();  // also drops the watching clip
+    callCaption(undefined, '');
+    playSound('toggle');
+    clearTimeout(hear.waitTimer);
+    hear.waitTimer = setTimeout(() => { if (call.on && !call.thinking) startHearing(true); }, 120);
+  }
+
   async function startCall() {
     if (call.on) return;
+    if (hear.wakeClip) { hear.wakeClip = false; await stopHearing(false); }
     if (!canChat()) {
       openSettings(keylessModels().length ? 'Add your API key to start chatting.' : NO_KEY_HELP);
       return;
@@ -2968,6 +3341,10 @@
   function endCall() {
     if (!call.on) return;
     call.on = false;
+    if (call.abort) call.abort.abort();
+    call.waiting = [];
+    callCaption('', '');
+    hideEmoji();
     stopSpeaking();
     setAlwaysListening(false);
     playSound('callEnd');
@@ -2975,6 +3352,7 @@
   }
 
   function bindCall() {
+    bindWake();
     $('#btn-call').addEventListener('click', startCall);
     $('#call-pill').addEventListener('click', endCall);
     const soundBox = $('#sound-on');

@@ -372,7 +372,7 @@
     done: { notes: [[0, 523, 0.18, 0.8, 0.3], [0.09, 659, 0.18, 0.8, 0.3], [0.18, 784, 0.34, 0.9, 0.35]] },
     ask: { notes: [[0, 659, 0.3, 0.9, 0.5], [0.17, 880, 0.42, 0.9, 0.5]] },
     // The error tone, played twice in a row.
-    error: { notes: [[0, [233, 196], 0.26, 0.9, 0.1, 3], [0.1, [175, 147], 0.3, 0.7, 0.1, 3], [0.42, [233, 196], 0.26, 0.9, 0.1, 3], [0.52, [175, 147], 0.3, 0.7, 0.1, 3]] },
+    error: { notes: [[0, [233, 196], 0.26, 0.9, 0.1, 3], [0.1, [175, 147], 0.3, 0.7, 0.1, 3], [0.18, [233, 196], 0.26, 0.9, 0.1, 3], [0.28, [175, 147], 0.3, 0.7, 0.1, 3]] },
     callStart: { notes: [[0, 523, 0.12, 0.8, 0.25], [0.1, 659, 0.12, 0.8, 0.25], [0.2, 880, 0.3, 0.9, 0.3]] },
     callEnd: { notes: [[0, 784, 0.12, 0.8, 0.25], [0.1, 587, 0.12, 0.8, 0.25], [0.2, 392, 0.3, 0.8, 0.25]] },
     toggle: { notes: [[0, 740, 0.07, 0.7, 0.1]] },
@@ -457,5 +457,46 @@
     return chunks;
   }
 
-  return { escapeHtml, safeHref, renderMarkdown, createLineParser, cleanModelName, sfxSamples, wavBytes, sfxNames: SFX_NAMES, speechChunks };
+  // What a voice session wrote: directives are stripped from the spoken words. [[main]] asks the app to pass the person's
+  // own words on to the main session (the app sends their transcript as it was, never anything the model wrote), and
+  // [[emoji:name]] picks a hand-drawn emoji for the call screen.
+  const VOICE_EMOJIS = ['smile', 'think', 'laugh', 'heart', 'wow', 'sad', 'thumbsup', 'sleepy'];
+  function parseVoiceReply(text) {
+    let main = false;
+    let emoji = null;
+    const speak = String(text || '').replace(/\[\[\s*(main|emoji\s*:\s*[a-z]+)\s*\]\]/gi, (all, what) => {
+      const w = what.toLowerCase().replace(/\s+/g, '');
+      if (w === 'main') main = true;
+      else if (!emoji) {
+        const name = w.slice(6);
+        if (VOICE_EMOJIS.includes(name)) emoji = name;
+      }
+      return ' ';
+    }).replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, ' ').trim();
+    return { main, emoji, speak };
+  }
+
+  // Talking over Aether: the call watches the microphone level while Aether speaks. Aether's own voice leaks into the
+  // microphone, so the level it makes is learned from the recent past (the 90th percentile of the older readings), and
+  // the person only counts as talking when the latest readings are clearly above that, several in a row. This is a level
+  // gate, not true echo cancellation: nothing recorded while Aether speaks is ever written down, so its own voice can
+  // never reach the transcript.
+  function createBargeGate(options) {
+    const o = Object.assign({ warmup: 4, needed: 3, ratio: 2.2, floor: 0.012, history: 14 }, options || {});
+    const hist = [];
+    return {
+      push(level) {
+        hist.push(Number(level) || 0);
+        if (hist.length > o.history) hist.shift();
+        if (hist.length < o.warmup + o.needed) return false;
+        const older = hist.slice(0, hist.length - o.needed).sort((a, b) => a - b);
+        const base = older[Math.min(older.length - 1, Math.floor(older.length * 0.9))];
+        const limit = Math.max(base * o.ratio, base + o.floor);
+        return hist.slice(-o.needed).every((v) => v > limit);
+      },
+      reset() { hist.length = 0; },
+    };
+  }
+
+  return { createBargeGate, parseVoiceReply, voiceEmojis: VOICE_EMOJIS, escapeHtml, safeHref, renderMarkdown, createLineParser, cleanModelName, sfxSamples, wavBytes, sfxNames: SFX_NAMES, speechChunks };
 });

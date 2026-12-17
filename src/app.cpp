@@ -67,7 +67,7 @@ bool parse_item_route(const std::string& path, std::string_view prefix, std::ini
 }
 
 bool parse_chat_route(const std::string& path, std::string& id, std::string& action) {
-    return parse_item_route(path, "/api/chats/", {"update", "delete", "stop", "messages", "hello"}, id, action);
+    return parse_item_route(path, "/api/chats/", {"update", "delete", "stop", "messages", "hello", "voice"}, id, action);
 }
 
 std::string with_unix_newlines(std::string_view text) {
@@ -155,10 +155,20 @@ std::vector<LocalModel> App::local_models() {
 std::optional<UpstreamError> App::route_local(const Json& body, const std::function<bool(const std::string&)>& on_text,
                                               const std::function<bool()>& cancelled, Usage& usage) {
     const std::string id = body.get_str("model");
+    // A voice session names the only tools it may use; local models get none then (they cannot be held to a list).
+    const Json* only = body.find("aetherToolsOnly");
+    const auto allowed = [&](const std::string& name) {
+        if (!only) return true;
+        for (const Json& n : only->items()) {
+            if (n.is_string() && n.str() == name) return true;
+        }
+        return false;
+    };
     if (config::is_plan_model_id(id)) {
         std::vector<std::string> on;
         bool files = false;
         for (const ToolSpec& t : tools_->enabled_tools()) {
+            if (!allowed(t.name)) continue;
             on.push_back(t.name);
             files = files || t.name == "list_files" || t.name == "read_file" || t.name == "write_file" ||
                     t.name == "run_command";
@@ -183,7 +193,7 @@ std::optional<UpstreamError> App::route_local(const Json& body, const std::funct
         return UpstreamError{"local", "This model uses a number format Aether cannot read yet. Pick another model in the list."};
     }
     if (!found->ollama_name.empty()) {
-        return ollama_stream(found->ollama_name, body, on_text, cancelled, usage, tools_.get());
+        return ollama_stream(found->ollama_name, body, on_text, cancelled, usage, only ? nullptr : tools_.get());
     }
 
     std::shared_ptr<LocalEngine> engine;
@@ -205,7 +215,7 @@ std::optional<UpstreamError> App::route_local(const Json& body, const std::funct
         }
         engine = engine_;
     }
-    const std::vector<LocalEngine::AgentTool> tools = tide_tools();
+    const std::vector<LocalEngine::AgentTool> tools = only ? std::vector<LocalEngine::AgentTool>{} : tide_tools();
     return engine->stream(body, on_text, cancelled, usage, &tools);
 }
 
@@ -547,6 +557,7 @@ Json App::hear_json() {
     j.set("text", hear_text_);
     j.set("error", hear_error_);
     j.set("model", hear_model_);
+    j.set("monitor", hear_monitor_);
     j.set("maxSeconds", static_cast<long long>(hearing::kMaxSeconds));
     return j;
 }
@@ -554,7 +565,8 @@ Json App::hear_json() {
 void App::hear_start(HttpResponse& res, const Json& body) {
     const std::string source = body.get_str("source").empty() ? "mic" : body.get_str("source");
     if (source != "mic" && source != "system") return send_error(res, 400, "Choose the microphone or this PC's sound.", "bad_request");
-    const bool auto_stop = body.at("auto").boolean(false);
+    const bool monitor = body.at("monitor").boolean(false);
+    const bool auto_stop = !monitor && body.at("auto").boolean(false);
     {
         std::lock_guard<std::mutex> guard(hear_lock_);
         if (hear_state_ == "recording" || hear_state_ == "transcribing") {
@@ -562,7 +574,7 @@ void App::hear_start(HttpResponse& res, const Json& body) {
         }
     }
     std::string error;
-    std::string model = ears_model(error);  // asked outside the lock: Ollama may take a moment
+    std::string model = monitor ? std::string("monitor") : ears_model(error);  // asked outside the lock: Ollama may take a moment
     if (model.empty()) return send_error(res, 412, error, "no_ears");
     {
         std::lock_guard<std::mutex> guard(hear_lock_);
@@ -571,6 +583,7 @@ void App::hear_start(HttpResponse& res, const Json& body) {
         }
         if (!ears_.start(source, auto_stop, error)) return send_error(res, 503, error, "no_sound");
         hear_state_ = "recording";
+        hear_monitor_ = monitor;
         hear_source_ = source;
         hear_model_ = model;
         hear_text_.clear();
@@ -582,6 +595,7 @@ void App::hear_start(HttpResponse& res, const Json& body) {
 }
 
 void App::hear_finish_locked(bool keep) {
+    if (hear_monitor_) keep = false;  // a level-only recording (Aether is speaking) is thrown away, never written down
     std::vector<int16_t> clip = ears_.stop();
     hear_seconds_ = static_cast<double>(clip.size()) / hearing::kRate;
     if (!keep) {
@@ -1612,8 +1626,58 @@ void App::chat_action(HttpResponse& res, const std::string& chat_id, const std::
             for (const std::string& key : patch.keys()) chat.set(key, patch.at(key));
         }));
     }
+    if (action == "voice") {
+        // The voice session of this chat: one per chat, made on the first call and used again for every later call.
+        try {
+            const Json main = store_.get_chat(chat_id);
+            if (!main.get_str("voiceFor").empty()) return send_error(res, 400, "A voice session has no voice session of its own.", "bad_request");
+            std::string voice_id = main.get_str("voiceChatId");
+            bool created = false;
+            if (voice_id.empty() || !is_hex_id(voice_id)) {
+                voice_id.clear();
+            } else {
+                try {
+                    const Json existing = store_.get_chat(voice_id);
+                    if (existing.get_str("voiceFor") != chat_id) voice_id.clear();
+                } catch (const NotFound&) {
+                    voice_id.clear();
+                }
+            }
+            if (voice_id.empty()) {
+                voice_id = store_.create_chat(config::kLightningBotId, main.get_str("model")).get_str("id");
+                created = true;
+                store_.mutate_chat(voice_id, [&](Json& c) {
+                    c.set("voiceFor", chat_id);
+                    Json only = Json::array();
+                    only.push(Json(std::string("web_search")));
+                    c.set("toolsOnly", std::move(only));
+                    c.set("title", "Voice call");
+                });
+                store_.mutate_chat(chat_id, [&](Json& c) { c.set("voiceChatId", voice_id); });
+            } else if (config::is_model(main.get_str("model")) || config::is_local_model_id(main.get_str("model")) ||
+                       config::is_plan_model_id(main.get_str("model"))) {
+                // The voice session follows the model picked for the chat.
+                store_.mutate_chat(voice_id, [&](Json& c) { c.set("model", main.get_str("model")); });
+            }
+            Json out = Json::object();
+            out.set("id", voice_id);
+            out.set("created", created);
+            return send_json(res, 200, out);
+        } catch (const NotFound&) {
+            return send_error(res, 404, "That chat is gone.", "not_found");
+        }
+    }
     if (action == "delete") {
         active_.cancel(chat_id);
+        try {
+            const std::string voice_id = store_.get_chat(chat_id).get_str("voiceChatId");
+            if (is_hex_id(voice_id)) {
+                active_.cancel(voice_id);
+                store_.delete_chat(voice_id);  // its voice session goes with it
+            }
+        } catch (const std::exception&) {
+            // No voice session, or it is already gone.
+        }
         store_.delete_chat(chat_id);
         return send_json(res, 200, ok_json(true));
     }

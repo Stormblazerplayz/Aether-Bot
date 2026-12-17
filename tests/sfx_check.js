@@ -20,6 +20,7 @@ const TOKEN = 'test-token';
 const LIGHTNING = '00000000000000000000000000000001';
 const MAIN = '00000000000000000000000000000003';
 const CLAUDE = 'claude-haiku-5-5';
+const VOICE = '00000000000000000000000000000009';
 const PLAN_SONNET = 'claude-plan:claude-sonnet-5-5';
 
 const results = [];
@@ -29,7 +30,8 @@ function check(name, ok, detail) {
 }
 
 function startApi(port) {
-  const log = { messages: [], hearStarts: 0, hearCancels: 0 };
+  const log = { messages: [], voiceMessages: [], voiceCalls: 0, hearStarts: 0, hearCancels: 0, monitorStarts: 0, monitorStops: 0, monitorTranscribed: 0, level: 0 };
+  let monitorId = 0;
   const board = { running: true, permissions: {}, threads: [], archived: [], pending: [] };
   let clip = 0;
   const messages = [];
@@ -68,6 +70,15 @@ function startApi(port) {
         messages.push({ id: 'h1', role: 'assistant', text: 'Hi Storm, I am Aether. Tell me what you need.' });
         return json(200, chat());
       }
+      if (p === '/api/chats/' + MAIN + '/voice') { log.voiceCalls += 1; return json(200, { id: VOICE, created: log.voiceCalls === 1 }); }
+      if (p === '/api/chats/' + VOICE + '/messages') {
+        // The voice session: a quick answer, or [[main]] to hand over (it paraphrases on purpose, to prove the app does not use it).
+        log.voiceMessages.push(data.text);
+        const answer = /open my notes/i.test(data.text) ? '[[main]]\n[[emoji:think]] On it, one moment.' : '[[emoji:smile]] Two plus two is four.';
+        res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+        for (const e of [{ t: 'start', assistantId: 'v1' }, { t: 'delta', text: answer.slice(0, 9) }, { t: 'delta', text: answer.slice(9) }, { t: 'done' }]) res.write(JSON.stringify(e) + '\n');
+        return res.end();
+      }
       if (p === '/api/chats/' + MAIN + '/messages') {
         log.messages.push(data.text);
         messages.push({ id: 'u' + messages.length, role: 'user', text: data.text, attachments: [] });
@@ -77,11 +88,19 @@ function startApi(port) {
         for (const e of [{ t: 'start', assistantId: 'a1' }, { t: 'delta', text: answer.slice(0, 12) }, { t: 'delta', text: answer.slice(12) }, { t: 'done' }]) res.write(JSON.stringify(e) + '\n');
         return res.end();
       }
-      if (p === '/api/hear/start') { log.hearStarts += 1; clip += 1; return json(200, { id: clip, state: 'recording', seconds: 0, level: 0 }); }
-      if (p === '/api/hear/cancel' || p === '/api/hear/stop') { log.hearCancels += 1; return json(200, { id: clip, state: 'idle', seconds: 0 }); }
+      if (p === '/api/hear/start') {
+        if (data.monitor) { log.monitorStarts += 1; monitorId = 9000 + log.monitorStarts; return json(200, { id: monitorId, state: 'recording', seconds: 0, level: 0, monitor: true }); }
+        monitorId = 0; log.hearStarts += 1; clip += 1; return json(200, { id: clip, state: 'recording', seconds: 0, level: 0 });
+      }
+      if (p === '/api/hear/cancel' || p === '/api/hear/stop') {
+        if (monitorId) { if (p === '/api/hear/stop') log.monitorTranscribed += 1; log.monitorStops += 1; monitorId = 0; return json(200, { id: clip, state: 'idle', seconds: 0 }); }
+        log.hearCancels += 1; return json(200, { id: clip, state: 'idle', seconds: 0 });
+      }
       if (p === '/api/hear') {
+        if (monitorId) return json(200, { id: monitorId, state: 'recording', seconds: 1, level: log.level, monitor: true });
         // The first clip ends with words; every later clip just keeps listening.
         if (clip === 1) return json(200, { id: 1, state: 'done', text: 'what is two plus two', seconds: 2 });
+        if (clip === 2) return json(200, { id: 2, state: 'done', text: 'Please open my notes, and read them  to me.', seconds: 3 });
         return json(200, { id: clip, state: 'recording', seconds: 1, level: 0 });
       }
       if (p === '/api/connectors') return json(200, { connectors: [] });
@@ -104,7 +123,7 @@ const STUBS = () => {
   window.SpeechSynthesisUtterance = function (text) { this.text = text; };
   Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: {
     getVoices: () => [], addEventListener() {},
-    speak(u) { window.__spoken.push(u.text); setTimeout(() => u.onend && u.onend(), 350); },
+    speak(u) { window.__spoken.push(u.text); setTimeout(() => u.onend && u.onend(), 900); },
     cancel() { window.__cancels += 1; },
   } });
   window.AudioContext = function () {
@@ -139,20 +158,19 @@ const STUBS = () => {
     const head = Buffer.from(wav.buffer, 0, 44);
     check(name + ': WAV header is right', head.toString('ascii', 0, 4) === 'RIFF' && head.toString('ascii', 8, 12) === 'WAVE' && head.readUInt32LE(24) === rate && head.readUInt32LE(40) === s.length * 2 && wav.length === 44 + s.length * 2);
   }
-  // The error sound is its tone twice: the second half matches the first.
+  // The error sound is its tone twice, the second starting while the first still rings (overlap, no gap).
   const er = L.sfxSamples('error', 44100);
-  const half = Math.round(0.42 * 44100);
-  let diff = 0;
-  for (let i = 0; i < 0.4 * 44100; i++) diff = Math.max(diff, Math.abs(er[i] - er[i + half]));
-  check('the error sound repeats its tone twice', diff < 0.002, diff);
   const thr = 0.0022;  // 1% of the peak
-  let lastLoud = 0;
-  let nextLoud = -1;
+  let longestQuiet = 0, run = 0;
   for (let i = 0; i < er.length; i++) {
-    if (Math.abs(er[i]) > thr) { if (i < 0.41 * 44100) lastLoud = i; else if (nextLoud < 0) nextLoud = i; }
+    if (Math.abs(er[i]) > thr) { run = 0; } else { run++; if (i < er.length * 0.8 && run > longestQuiet) longestQuiet = run; }
   }
-  const quietMs = (nextLoud - lastLoud) / 44.1;
-  check('the two tones are close: quiet gap ' + quietMs.toFixed(0) + ' ms (about 20)', quietMs > 10 && quietMs < 30, quietMs);
+  const at = Math.round(0.18 * 44100);
+  let ringing = 0;
+  for (let i = at - 441; i < at; i++) ringing = Math.max(ringing, Math.abs(er[i]));
+  check('the error sound: second tone starts while the first still rings (level ' + ringing.toFixed(3) + ')', ringing > 0.02, ringing);
+  check('the error sound has no quiet gap (longest ' + (longestQuiet / 44.1).toFixed(1) + ' ms)', longestQuiet / 44.1 < 5, longestQuiet);
+  check('the error sound is shorter than 0.7 s', er.length / 44100 < 0.7, er.length / 44100);
   check('an unknown sound is empty', L.sfxSamples('nope').length === 0);
 
   // ---- what is read aloud
@@ -189,29 +207,45 @@ const STUBS = () => {
     check('the page really asked the audio to play them', (await page.evaluate(() => window.__started)) >= 2);
     check('no reading aloud outside a call', (await page.evaluate(() => window.__spoken.length)) === 0);
 
-    // a call: listen, answer out loud, listen again
+    // a call: the voice session answers quickly, passes the person's own words to the main chat when it must, and reads out loud
     log.messages.length = 0;
     await page.click('#btn-call');
     await page.waitForSelector('#call-pill:not([hidden])');
     check('the pill says End call and the call button hides', (await page.locator('#call-pill').innerText()).includes('End call') && await page.locator('#btn-call').isHidden());
-    check('the pill has three animated dots', (await page.locator('#call-pill .call-dots i').count()) === 3);
+    check('the call icon sits on both sides of the End call text', (await page.locator('#call-pill > *').evaluateAll((n) => n.map((x) => x.classList.contains('call-ico') ? 'i' : x.className)).then((a) => a.join(',') === 'call-ico,call-text,call-ico' || a.join(',') === 'i,call-text,i')));
     check('call start sound', (await sfxLog()).includes('callStart'));
+    check('the call screen shows', await page.locator('#call-screen').isVisible());
     await page.waitForFunction(() => window.__spoken.length > 0, null, { timeout: 15000 });
-    check('what was heard is sent as the message', log.messages[0] === 'what is two plus two', log.messages);
-    check('the reply is spoken', (await page.evaluate(() => window.__spoken.join(' '))).includes('Two plus two is four'));
+    check('what was heard goes to the voice session, not the main chat', log.voiceMessages[0] === 'what is two plus two' && log.messages.length === 0, [log.voiceMessages, log.messages]);
+    check('the voice session was asked for once', log.voiceCalls === 1);
+    check('the quick answer is spoken without its directives', (await page.evaluate(() => window.__spoken.join(' '))) === 'Two plus two is four.', await page.evaluate(() => window.__spoken));
     check('the pill shows speaking', await page.locator('#call-pill.speaking').count() === 1);
+    check('captions show both sides', (await page.locator('#call-you').innerText()) === 'what is two plus two' && (await page.locator('#call-aether').innerText()) === 'Two plus two is four.');
+    check('a hand-drawn smile emoji appears', (await page.locator('#call-emoji').getAttribute('data-emoji')) === 'smile' && (await page.locator('#call-emoji path').count()) >= 8);
+    const drawing1 = await page.locator('#call-emoji').innerHTML();
+    await page.waitForTimeout(190);
+    check('the lines boil: the drawing shivers between frames', (await page.locator('#call-emoji').innerHTML()) !== drawing1);
     await page.mouse.move(700, 500);
     await page.screenshot({ path: path.join(SHOTS, 'call-live.png') });
+    // the second thing said needs the main session: its own words go there, exactly
+    await page.waitForFunction(() => window.__spoken.length >= 2, null, { timeout: 20000 });
+    for (let i = 0; i < 40 && log.messages.length === 0; i++) await page.waitForTimeout(250);
+    check('the main chat gets exactly what was said, not the voice session\'s words', log.messages[0] === 'Please open my notes, and read them  to me.', log.messages);
+    check('the voice session saw the same words', log.voiceMessages[1] === 'Please open my notes, and read them  to me.', log.voiceMessages);
+    check('the acknowledgement is spoken', (await page.evaluate(() => window.__spoken.join(' '))).includes('On it, one moment.'));
+    await page.waitForFunction(() => window.__spoken.join(' ').includes('Hi, I am here'), null, { timeout: 15000 });
+    check('the main reply is read out when it finishes', true);
+    check('the same voice session was used for both', log.voiceCalls === 1);
+    await page.mouse.move(700, 500);
     const startsBefore = log.hearStarts;
-    await page.waitForFunction((n) => !document.querySelector('#call-pill').classList.contains('speaking'), startsBefore, { timeout: 8000 });
-    await page.waitForFunction(() => true);
-    for (let i = 0; i < 30 && log.hearStarts <= startsBefore; i++) await page.waitForTimeout(250);
-    check('after it speaks it listens again', log.hearStarts > startsBefore, [log.hearStarts, startsBefore]);
+    for (let i = 0; i < 40 && log.hearStarts <= startsBefore; i++) await page.waitForTimeout(250);
+    check('it listens again afterwards', log.hearStarts > startsBefore, [log.hearStarts, startsBefore]);
     check('the listening sign stays hidden during a call', await page.locator('#listen-pill').isHidden());
 
     // ending the call
     await page.click('#call-pill');
     check('End call hides the pill and brings the button back', await page.locator('#call-pill').isHidden() && await page.locator('#btn-call').isVisible());
+    check('End call clears the screen', await page.locator('#call-screen').isHidden());
     check('End call stops listening and speaking', log.hearCancels >= 1 && (await page.evaluate(() => window.__cancels)) >= 1);
     check('call end sound', (await sfxLog()).includes('callEnd'));
     check('the Listening sign is off after the call', await page.locator('#listen-pill').isHidden());

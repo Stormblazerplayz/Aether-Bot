@@ -216,11 +216,22 @@ std::optional<UpstreamError> Upstream::stream(const std::string& api_key, Json b
                                               const std::function<bool()>& cancelled, Usage& usage) const {
     const std::string model = body.get_str("model");
     if (local_route_ && (config::is_local_model_id(model) || config::is_plan_model_id(model))) {
-        return local_route_(body, on_text, cancelled, usage);
+        return local_route_(body, on_text, cancelled, usage);  // reads aetherToolsOnly itself
     }
     if (local_) return local_->stream(body, on_text, cancelled, usage);
 
     std::vector<ToolSpec> specs = tools_ && !body.find("tools") ? tools_->enabled_tools() : std::vector<ToolSpec>{};
+    if (const Json* only = body.find("aetherToolsOnly")) {
+        // A voice session: only the tools named here (and switched on) are offered, and only these may run.
+        std::vector<ToolSpec> kept;
+        for (const ToolSpec& spec : specs) {
+            for (const Json& name : only->items()) {
+                if (name.is_string() && name.str() == spec.name) kept.push_back(spec);
+            }
+        }
+        specs = std::move(kept);
+        body.erase("aetherToolsOnly");
+    }
     if (!specs.empty()) body.set("tools", anthropic_tools(specs));
     int calls = 0;
     long long output_total = 0;
@@ -240,9 +251,13 @@ std::optional<UpstreamError> Upstream::stream(const std::string& api_key, Json b
             if (block.get_str("type") != "tool_use") continue;
             const std::string name = block.get_str("name");
             const Json& input = block.at("input");
+            bool offered = false;
+            for (const ToolSpec& spec : specs) offered = offered || spec.name == name;
             ToolResult result{false, "Only " + std::to_string(ToolBox::kMaxCallsPerReply) +
                                          " tool calls fit in one reply. Answer with what you have now."};
-            if (calls < ToolBox::kMaxCallsPerReply) {
+            if (!offered) {
+                result = ToolResult{false, "That tool is not available in this session."};
+            } else if (calls < ToolBox::kMaxCallsPerReply) {
                 ++calls;
                 if (!on_text("\n\n_" + ToolBox::note(name, input) + "._\n\n")) {
                     usage.stop_reason = "stopped";

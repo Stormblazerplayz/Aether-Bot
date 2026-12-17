@@ -163,7 +163,14 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
     request.set("model", model);
     request.set("max_tokens", config::kMaxOutputTokens);
     request.set("messages", std::move(messages));
-    std::string system = bot ? bot_instructions(*bot, lightning) : std::string();
+    const bool voice = !chat.get_str("voiceFor").empty();
+    std::string system = voice ? voice_instructions() : (bot ? bot_instructions(*bot, lightning) : std::string());
+    if (voice) {
+        // A voice session may use only the tools its chat names (web search). The list is checked again where tools run.
+        Json only = Json::array();
+        for (const Json& name : chat.at("toolsOnly").items()) only.push(name);
+        request.set("aetherToolsOnly", std::move(only));
+    }
     const std::string about = profile_instructions(saved_profile(store.root() / "settings.json"));
     if (!about.empty()) system = system.empty() ? about : system + "\n\n" + about;
     if (!system.empty()) request.set("system", system);

@@ -172,6 +172,7 @@ private:
     std::string hear_state_ = "idle";  // idle, recording, transcribing, done, error
     std::string hear_source_;
     std::string hear_text_, hear_error_, hear_model_;
+    bool hear_monitor_ = false;        // a level-only recording (while Aether speaks): never written down
     long long hear_id_ = 0;            // counts clips, so the page knows a result is new
     double hear_seconds_ = 0.0;        // of the clip being written down
     std::thread hear_thread_;

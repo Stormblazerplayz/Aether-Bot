@@ -209,6 +209,7 @@ Json Store::list_chats() const {
         if (entry.path().extension() != L".json") continue;
         Json chat;
         if (!load_json(entry.path(), chat) || !chat.is_object() || !is_hex_id(chat.get_str("id"))) continue;
+        if (!chat.get_str("voiceFor").empty()) continue;  // a voice session belongs to its chat, not the list
         Json row = Json::object();
         row.set("id", chat.get_str("id"));
         row.set("botId", bot_of(chat));

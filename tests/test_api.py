@@ -293,6 +293,50 @@ class KeyTests(ServerCase):
 
 
 class ChatTests(ServerCase):
+    def test_voice_session_is_its_own_chat_with_web_search_only(self):
+        app = self.app
+        app.save_key()
+        main = app.new_chat()
+        status, first = app.post("/api/chats/%s/voice" % main)
+        self.assertEqual(status, 200, first)
+        self.assertTrue(first["created"])
+        voice_id = first["id"]
+        self.assertNotEqual(voice_id, main)
+        # The same chat gets the same voice session for every call.
+        status, again = app.post("/api/chats/%s/voice" % main)
+        self.assertEqual((status, again["id"], again["created"]), (200, voice_id, False))
+        other = app.new_chat()
+        self.assertNotEqual(app.post("/api/chats/%s/voice" % other)[1]["id"], voice_id)
+        # It is kept out of the chat list and is tied to its chat.
+        listed = [c["id"] for c in app.get("/api/chats")[1]["chats"]]
+        self.assertNotIn(voice_id, listed)
+        voice = app.chat(voice_id)
+        self.assertEqual((voice["voiceFor"], voice["toolsOnly"]), (main, ["web_search"]))
+        self.assertEqual(app.chat(main)["voiceChatId"], voice_id)
+        # A voice session has no voice session of its own, and an unknown chat has none.
+        self.assertEqual(app.post("/api/chats/%s/voice" % voice_id)[0], 400)
+        self.assertEqual(app.post("/api/chats/%s/voice" % ("f" * 32))[0], 404)
+
+        before = len(fake.calls)
+        app.ask(voice_id, "what is the weather like")
+        call = fake.calls[before]
+        self.assertEqual(call["tools"], ["web_search"])
+        self.assertIn("[[main]]", call["system"])
+        self.assertIn("voice call", call["system"])
+        self.assertNotIn("aetherToolsOnly", json.dumps(call))
+        # The main chat keeps every tool that is switched on.
+        before = len(fake.calls)
+        app.ask(main, "hello main")
+        self.assertGreater(len(fake.calls[before]["tools"]), 3)
+        self.assertNotIn("voice call", fake.calls[before]["system"] or "")
+        # The voice session follows the model picked for the chat.
+        self.assertEqual(app.post("/api/chats/%s/update" % main, {"model": "claude-sonnet-5-5"})[0], 200)
+        app.post("/api/chats/%s/voice" % main)
+        self.assertEqual(app.chat(voice_id)["model"], "claude-sonnet-5-5")
+        # Deleting the chat takes its voice session with it.
+        self.assertEqual(app.post("/api/chats/%s/delete" % main)[0], 200)
+        self.assertEqual(app.get("/api/chats/" + voice_id)[0], 404)
+
     def test_live_hello_comes_from_the_model(self):
         app = self.app
         app.save_key()

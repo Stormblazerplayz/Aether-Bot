@@ -39,6 +39,10 @@ std::string greeting_text(const Json& profile, std::string_view hello);
 // The hidden request that makes the model write its own first hello from the welcome answers.
 std::string hello_prompt(const Json& profile);
 
+// The instructions of a voice session: the quick, spoken front of a call. It has one tool (web search); anything bigger
+// goes to the main session by a [[main]] line, and the app sends the person's own words, never the model's rewrite.
+std::string voice_instructions();
+
 // Chat title from the first message: first non-blank line, markdown marks stripped, 48 characters.
 std::string title_from(std::string_view text);
 
