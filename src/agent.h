@@ -23,6 +23,8 @@ inline constexpr size_t kMaxText = 4000;         // goal and message length
 inline constexpr size_t kMaxNotes = 12;          // step notes kept per thread
 inline constexpr size_t kMaxDue = 2;             // threads stepped in one tick
 inline constexpr long long kStepGapMs = 60000;   // least time between two steps of one thread
+inline constexpr int kMaxSteps = 20;             // steps one thread may take before it is marked done (a spending guard)
+inline constexpr int kErrorsBeforePause = 3;     // failed steps in a row before a thread pauses
 
 struct Message {
     long long at_ms = 0;
@@ -41,6 +43,8 @@ struct Thread {
     long long updated_ms = 0;
     long long last_step_ms = 0;
     int steps = 0;
+    int errors = 0;           // failed steps in a row
+    std::string chat_id;      // the saved chat its steps run in (made on the first step)
     std::vector<Message> inbox;
     std::vector<std::string> notes;  // newest last
 };
@@ -62,6 +66,7 @@ struct Board {
     // "allow" or "ask" per action. Missing means the default (delete asks, the rest allow).
     std::vector<std::pair<std::string, std::string>> permissions;
     int counter = 0;  // for ids
+    bool running = false;  // steps run on their own only while this is on (off by default: steps can cost money)
 };
 
 struct Result {
@@ -92,7 +97,17 @@ Result resolve(Board& b, const std::string& pending_id, bool approve, bool alway
 
 // Active threads due for a step: at most kMaxDue, longest-waiting first.
 std::vector<std::string> due(const Board& b, long long now);
-void record_step(Board& b, const std::string& id, const std::string& note, long long now);
+// A finished step: its note, step count, and a thread that reached kMaxSteps (or said it is done) becomes done.
+void record_step(Board& b, const std::string& id, const std::string& note, bool finished, long long now);
+// A failed step: counts it, and pauses the thread after kErrorsBeforePause in a row.
+void record_failure(Board& b, const std::string& id, const std::string& why, long long now);
+void set_chat_id(Board& b, const std::string& id, const std::string& chat_id);
+void set_running(Board& b, bool on);
+
+// The hidden message that asks one thread for one step. tools: the names of the tools that are on.
+std::string step_prompt(const Thread& t, const std::vector<std::string>& tools);
+// True when the reply says the goal is done: a line that starts with "Done:".
+bool reply_says_done(const std::string& reply);
 
 const Thread* find(const Board& b, const std::string& id);
 

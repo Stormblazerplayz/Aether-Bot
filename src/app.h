@@ -117,6 +117,7 @@ private:
     std::vector<std::string> agent_due_;   // the threads the loop found due on its last tick
     Json agent_json();
     void agent_save_locked();
+    void agent_run_step(const std::string& id);  // one model step of one thread, in its own saved chat
     void agent_post(HttpResponse& res, const std::string& path, const Json& body);
     bool brief_quit_ = false;             // Aether is closing
     std::string brief_day_;               // the day a brief was last written this run ("YYYY-MM-DD")

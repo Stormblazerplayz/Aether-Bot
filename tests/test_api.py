@@ -378,6 +378,40 @@ class ChatTests(ServerCase):
         saved = json.loads((app.data / "agent.json").read_text(encoding="utf-8"))
         self.assertEqual(len(saved["archived"]), 1)
 
+    def test_agent_steps_run_only_when_switched_on(self):
+        app = self.app
+        self.assertEqual(app.post("/api/key", {"key": KEY})[0], 200)
+        board = app.post("/api/agent/threads", {"goal": "Write one line about tea", "model": "claude-haiku-5-5"})[1]
+        tid = board["result"]
+        self.assertFalse(board["running"])
+        time.sleep(7)  # a tick or more: nothing may run while steps are off
+        thread = [t for t in app.get("/api/agent")[1]["threads"] if t["id"] == tid][0]
+        self.assertEqual(thread["steps"], 0)
+        calls = len(fake.calls)
+        self.assertTrue(app.post("/api/agent/running", {"on": True})[1]["running"])
+        deadline = time.time() + 20
+        thread = None
+        while time.time() < deadline:
+            thread = [t for t in app.get("/api/agent")[1]["threads"] if t["id"] == tid][0]
+            if thread["steps"] >= 1:
+                break
+            time.sleep(0.4)
+        app.post("/api/agent/running", {"on": False})
+        self.assertGreaterEqual(thread["steps"], 1, thread)
+        self.assertTrue(thread["notes"][0].startswith("You said:"), thread["notes"])
+        self.assertTrue(thread["chatId"])
+        self.assertEqual(thread["errors"], 0)
+        self.assertGreater(len(fake.calls), calls)
+        self.assertIn("Write one line about tea", json.dumps(fake.calls[calls]))
+        # The step ran in its own chat, not the main one.
+        chat = app.chat(thread["chatId"])
+        self.assertEqual(chat["messages"][-1]["role"], "assistant")
+        # Switching steps off again stops new ones.
+        steps = thread["steps"]
+        time.sleep(7)
+        again = [t for t in app.get("/api/agent")[1]["threads"] if t["id"] == tid][0]
+        self.assertEqual(again["steps"], steps)
+
     def test_state_lists_models_and_bots(self):
         state = self.app.get("/api/state")[1]
         self.assertEqual([m["id"] for m in state["models"]],

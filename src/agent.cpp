@@ -59,6 +59,8 @@ Json thread_json(const Thread& t) {
     o.set("updated", t.updated_ms);
     o.set("lastStep", t.last_step_ms);
     o.set("steps", t.steps);
+    o.set("errors", t.errors);
+    o.set("chatId", t.chat_id);
     Json inbox = Json::array();
     for (const Message& m : t.inbox) {
         Json mj = Json::object();
@@ -87,6 +89,8 @@ Thread thread_from(const Json& o) {
     t.updated_ms = o.at("updated").integer();
     t.last_step_ms = o.at("lastStep").integer();
     t.steps = static_cast<int>(o.at("steps").integer());
+    t.errors = static_cast<int>(o.at("errors").integer());
+    t.chat_id = o.get_str("chatId");
     for (const Json& m : o.at("inbox").items()) {
         Message msg;
         msg.at_ms = m.at("at").integer();
@@ -151,6 +155,7 @@ Json to_json(const Board& b) {
     for (const char* a : kActions) perms.set(a, permission_of(b, a));
     o.set("permissions", std::move(perms));
     o.set("counter", b.counter);
+    o.set("running", b.running);
     return o;
 }
 
@@ -180,6 +185,7 @@ Board from_json(const Json& j) {
     if (perms.is_object())
         for (const std::string& key : perms.keys()) set_permission(b, key, perms.at(key).str());
     b.counter = static_cast<int>(j.at("counter").integer());
+    b.running = j.at("running").boolean(false);
     return b;
 }
 
@@ -344,16 +350,78 @@ std::vector<std::string> due(const Board& b, long long now) {
     return out;
 }
 
-void record_step(Board& b, const std::string& id, const std::string& note, long long now) {
+void record_step(Board& b, const std::string& id, const std::string& note, bool finished, long long now) {
     Thread* t = find_mut(b, id);
     if (!t) return;
     ++t->steps;
+    t->errors = 0;
     t->last_step_ms = now;
     t->updated_ms = now;
     for (Message& m : t->inbox) m.read = true;
     const std::string n = clip(note, 300);
     if (!n.empty()) t->notes.push_back(n);
+    if (finished) {
+        t->status = "done";
+    } else if (t->steps >= kMaxSteps) {
+        t->status = "done";
+        t->notes.push_back("Stopped after " + std::to_string(kMaxSteps) + " steps (the limit for one thread).");
+    }
     while (t->notes.size() > kMaxNotes) t->notes.erase(t->notes.begin());
+}
+
+void record_failure(Board& b, const std::string& id, const std::string& why, long long now) {
+    Thread* t = find_mut(b, id);
+    if (!t) return;
+    ++t->errors;
+    t->last_step_ms = now;
+    t->updated_ms = now;
+    t->notes.push_back("A step failed: " + clip(why, 200));
+    if (t->errors >= kErrorsBeforePause) {
+        t->status = "paused";
+        t->notes.push_back("Paused after " + std::to_string(kErrorsBeforePause) + " failed steps in a row.");
+    }
+    while (t->notes.size() > kMaxNotes) t->notes.erase(t->notes.begin());
+}
+
+void set_chat_id(Board& b, const std::string& id, const std::string& chat_id) {
+    if (Thread* t = find_mut(b, id)) t->chat_id = chat_id;
+}
+
+void set_running(Board& b, bool on) { b.running = on; }
+
+std::string step_prompt(const Thread& t, const std::vector<std::string>& tools) {
+    std::string out = "You are a background thread of Aether, named \"" + t.title + "\". Nobody is watching this chat live.\n\n";
+    out += "Your goal:\n" + t.goal + "\n\n";
+    std::string unread;
+    for (const Message& m : t.inbox)
+        if (!m.read) unread += "- from " + m.from + ": " + m.text + "\n";
+    if (!unread.empty()) out += "Messages for you since your last step:\n" + unread + "\n";
+    if (!t.notes.empty()) {
+        out += "What you did in your last steps:\n";
+        const size_t from = t.notes.size() > 4 ? t.notes.size() - 4 : 0;
+        for (size_t i = from; i < t.notes.size(); ++i) out += "- " + t.notes[i] + "\n";
+        out += "\n";
+    }
+    out += "Tools you may use now:";
+    if (tools.empty()) out += " none";
+    for (size_t i = 0; i < tools.size(); ++i) out += (i ? ", " : " ") + tools[i];
+    out += ".\n\nThis is step " + std::to_string(t.steps + 1) + " of at most " + std::to_string(kMaxSteps) + ". ";
+    out += "Do ONE small step toward the goal. Do not repeat an earlier step. If you need something you may not do, say what you need. ";
+    out += "End your reply with one line that starts with \"Progress:\" saying what you did. ";
+    out += "If the goal is complete, start that line with \"Done:\" instead.";
+    return out;
+}
+
+bool reply_says_done(const std::string& reply) {
+    size_t pos = 0;
+    while (pos <= reply.size()) {
+        size_t end = reply.find('\n', pos);
+        if (end == std::string::npos) end = reply.size();
+        const std::string line = trim(reply.substr(pos, end - pos));
+        if (line.rfind("Done:", 0) == 0) return true;
+        pos = end + 1;
+    }
+    return false;
 }
 
 }  // namespace aether::agent

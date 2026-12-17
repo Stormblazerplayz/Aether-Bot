@@ -433,6 +433,7 @@ App::~App() {
         agent_quit_ = true;
     }
     agent_wake_.notify_all();
+    active_.cancel_all();  // a step in the middle of a reply stops now
     if (agent_thread_.joinable()) agent_thread_.join();
     {
         std::lock_guard<std::mutex> guard(status_lock_);
@@ -910,9 +911,22 @@ bool App::start(std::string& error) {
         if (read_file(store_.root() / "agent.json", saved) && Json::parse(saved, j)) agent_board_ = agent::from_json(j);
     }
     agent_thread_ = std::thread([this] {
-        std::unique_lock<std::mutex> lock(agent_lock_);
-        while (!agent_quit_) {
-            agent_due_ = agent::due(agent_board_, static_cast<long long>(now_ms()));
+        for (;;) {
+            std::vector<std::string> todo;
+            {
+                std::lock_guard<std::mutex> guard(agent_lock_);
+                if (agent_quit_) return;
+                agent_due_ = agent::due(agent_board_, static_cast<long long>(now_ms()));
+                if (agent_board_.running) todo = agent_due_;  // steps run only while the person has switched them on
+            }
+            for (const std::string& id : todo) {
+                {
+                    std::lock_guard<std::mutex> guard(agent_lock_);
+                    if (agent_quit_) return;
+                }
+                agent_run_step(id);
+            }
+            std::unique_lock<std::mutex> lock(agent_lock_);
             agent_wake_.wait_for(lock, std::chrono::seconds(5), [this] { return agent_quit_; });
         }
     });
@@ -1125,7 +1139,10 @@ void App::agent_post(HttpResponse& res, const std::string& path, const Json& bod
         if (what == "threads") r = agent::create_thread(agent_board_, body.get_str("goal"), body.get_str("model"), now, valid);
         else if (what == "model") r = agent::set_model(agent_board_, body.get_str("id"), body.get_str("model"), now, valid);
         else if (what == "message") r = agent::message(agent_board_, body.get_str("id"), body.get_str("from", "you"), body.get_str("text"), now);
-        else if (what == "delete") r = agent::remove(agent_board_, body.get_str("id"), now);
+        else if (what == "running") {
+            agent::set_running(agent_board_, body.at("on").boolean(false));
+            r.ok = true;
+        } else if (what == "delete") r = agent::remove(agent_board_, body.get_str("id"), now);
         else if (what == "status") r = agent::set_status(agent_board_, body.get_str("id"), body.get_str("status"), now);
         else if (what == "resolve") r = agent::resolve(agent_board_, body.get_str("id"), body.at("approve").boolean(false), body.at("always").boolean(false), now, valid);
         else if (what == "permission") {
@@ -1149,6 +1166,66 @@ void App::agent_post(HttpResponse& res, const std::string& path, const Json& bod
     out.set("result", r.id);
     out.set("asked", r.asked);
     send_json(res, 200, out);
+}
+
+// One step of one thread: the thread's own saved chat gets a hidden step request, the model answers (with the tools
+// that are on), and the board records what came of it. A thread whose chat cannot be used just logs a failed step.
+void App::agent_run_step(const std::string& id) {
+    agent::Thread snapshot;
+    {
+        std::lock_guard<std::mutex> guard(agent_lock_);
+        const agent::Thread* t = agent::find(agent_board_, id);
+        if (!t || t->status != "active") return;
+        snapshot = *t;
+    }
+    std::vector<std::string> tool_names;
+    for (const ToolSpec& t : tools_->enabled_tools()) tool_names.push_back(t.name);
+    const std::string prompt = agent::step_prompt(snapshot, tool_names);
+    std::string chat_id = snapshot.chat_id;
+    std::string reply, final_type, failure;
+    try {
+        if (chat_id.empty()) {
+            chat_id = store_.create_chat(config::kLightningBotId, snapshot.model).get_str("id");
+            std::lock_guard<std::mutex> guard(agent_lock_);
+            agent::set_chat_id(agent_board_, id, chat_id);
+            agent_save_locked();
+        }
+        // The thread's model may have been switched since the last step.
+        store_.mutate_chat(chat_id, [&](Json& c) { c.set("model", snapshot.model); });
+        Json body = Json::object();
+        body.set("text", prompt);
+        Turn turn = start_turn(store_, active_, [this] { return get_key(); }, assets_.lightning, chat_id, body, true);
+        run_turn(store_, active_, upstream_, turn, [&](const Json& event) {
+            const std::string t = event.get_str("t");
+            if (t == "delta") {
+                if (reply.size() < 2 * 1024 * 1024) reply += event.get_str("text");
+            } else if (t == "done" || t == "stopped" || t == "error") {
+                final_type = t;
+                if (t == "error") failure = event.get_str("message");
+            }
+            return true;
+        });
+    } catch (const TurnError& e) {
+        final_type = "error";
+        failure = e.message;
+    } catch (const std::exception&) {
+        final_type = "error";
+        failure = "The thread's chat could not be used.";
+    }
+    const long long now = static_cast<long long>(now_ms());
+    std::lock_guard<std::mutex> guard(agent_lock_);
+    if (final_type == "done") {
+        agent::record_step(agent_board_, id, work::summary_of(reply), agent::reply_says_done(reply), now);
+    } else if (final_type == "stopped") {
+        return;  // Aether is closing or the reply was cut: nothing is recorded, the thread is due again soon
+    } else {
+        agent::record_failure(agent_board_, id, failure.empty() ? "The model did not answer." : failure, now);
+    }
+    try {
+        agent_save_locked();
+    } catch (const std::exception&) {
+        // Kept in memory; saved with the next change.
+    }
 }
 
 Json App::bot_view(const Json& bot) const {

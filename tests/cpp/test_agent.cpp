@@ -96,8 +96,8 @@ int main() {
     Board d;
     for (int i = 0; i < 4; ++i) create_thread(d, "job " + std::to_string(i), "claude-haiku-5-5", 0, kValid);
     CHECK(due(d, 0).size() == 2 && due(d, 0)[0] == "t1");
-    record_step(d, "t1", "did a thing", 10000);
-    record_step(d, "t2", "did another", 20000);
+    record_step(d, "t1", "did a thing", false, 10000);
+    record_step(d, "t2", "did another", false, 20000);
     CHECK(d.threads[0].steps == 1 && d.threads[0].notes[0] == "did a thing");
     std::vector<std::string> now_due = due(d, 30000);  // t3 and t4 never ran
     CHECK(now_due.size() == 2 && now_due[0] == "t3" && now_due[1] == "t4");
@@ -106,6 +106,54 @@ int main() {
     CHECK(now_due.size() == 1 && now_due[0] == "t4");
     CHECK(due(d, 10000 + kStepGapMs - 1).size() == 1);  // t1 not yet; only t4
     CHECK(!set_status(d, "t3", "flying", 1).ok);
+
+    // Steps: a step that says Done finishes the thread; the step limit finishes it too; failures pause it after 3.
+    Board s;
+    CHECK(create_thread(s, "Goal one", "claude-haiku-5-5", 0, kValid).ok);
+    CHECK(!s.running);
+    set_running(s, true);
+    CHECK(s.running);
+    record_failure(s, "t1", "no key", 100);
+    record_failure(s, "t1", "no key", 200);
+    CHECK(s.threads[0].status == "active" && s.threads[0].errors == 2);
+    record_step(s, "t1", "worked", false, 300);
+    CHECK(s.threads[0].errors == 0 && s.threads[0].steps == 1);
+    record_failure(s, "t1", "net", 400);
+    record_failure(s, "t1", "net", 500);
+    record_failure(s, "t1", "net", 600);
+    CHECK(s.threads[0].status == "paused");
+    CHECK(due(s, 99999999).empty());  // paused threads are never due
+    set_status(s, "t1", "active", 700);
+    record_step(s, "t1", "all set", true, 800);
+    CHECK(s.threads[0].status == "done" && s.threads[0].steps == 2);
+    CHECK(create_thread(s, "Goal two", "claude-haiku-5-5", 0, kValid).ok);
+    for (int i = 0; i < kMaxSteps - 1; ++i) record_step(s, "t2", "step", false, 1000 + i);
+    CHECK(s.threads[1].status == "active" && s.threads[1].steps == kMaxSteps - 1);
+    record_step(s, "t2", "last", false, 9000);
+    CHECK(s.threads[1].status == "done" && s.threads[1].steps == kMaxSteps);
+    CHECK(s.threads[1].notes.size() == kMaxNotes);
+    // The step prompt: goal, unread messages, recent notes, tools, and the Progress / Done rule.
+    Board p;
+    create_thread(p, "Tidy the notes", "claude-haiku-5-5", 0, kValid);
+    message(p, "t1", "you", "start with Monday", 10);
+    record_step(p, "t1", "listed the notes", false, 20);
+    message(p, "t1", "you", "now Tuesday", 30);
+    const std::string prompt = step_prompt(p.threads[0], {"read_file", "notes"});
+    CHECK(prompt.find("Tidy the notes") != std::string::npos);
+    CHECK(prompt.find("now Tuesday") != std::string::npos);
+    CHECK(prompt.find("start with Monday") == std::string::npos);  // already read
+    CHECK(prompt.find("listed the notes") != std::string::npos);
+    CHECK(prompt.find("read_file, notes") != std::string::npos);
+    CHECK(prompt.find("step 2 of at most 20") != std::string::npos);
+    CHECK(reply_says_done("did it\nDone: all notes are tidy"));
+    CHECK(!reply_says_done("Progress: not done yet"));
+    CHECK(!reply_says_done("I am Done: maybe"));
+    // The saved form keeps the new fields.
+    set_chat_id(p, "t1", "chat42");
+    Board pback = from_json(to_json(p));
+    CHECK(pback.threads[0].chat_id == "chat42" && pback.threads[0].steps == 1 && !pback.running);
+    set_running(p, true);
+    CHECK(from_json(to_json(p)).running);
 
     // The caps: 12 threads.
     Board c;
