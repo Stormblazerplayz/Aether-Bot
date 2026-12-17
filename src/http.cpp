@@ -35,9 +35,14 @@ const char* reason(int status) {
     }
 }
 
+// A reply is sent in pieces of at most 16 KB. On some Windows PCs a loopback send of more than 64 KB at once is
+// lost about a third of the time while several connections are busy (the page waits for app.js for ever; the
+// browser then reports a reset). Pieces of 16 KB or less were never lost in 432 tries on such a PC.
+constexpr size_t kSendPiece = 16 * 1024;
+
 bool send_all(SOCKET s, std::string_view data) {
     while (!data.empty()) {
-        int chunk = static_cast<int>(std::min<size_t>(data.size(), 1 << 20));
+        int chunk = static_cast<int>(std::min<size_t>(data.size(), kSendPiece));
         int n = ::send(s, data.data(), chunk, 0);
         if (n <= 0) return false;
         data.remove_prefix(static_cast<size_t>(n));
@@ -300,7 +305,14 @@ bool HttpServer::start(Handler handler, size_t max_body, std::string& error) {
                 } catch (const std::exception&) {
                     // Out of memory or similar: drop this connection.
                 }
+                // Say the reply is finished, then wait briefly for the client to read it and hang up. Closing
+                // straight away can send a reset (WSAECONNRESET on the client) while the reply is still in flight.
                 shutdown(client, SD_SEND);
+                DWORD linger_ms = 500;
+                setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&linger_ms), sizeof linger_ms);
+                char drain[512];
+                while (recv(client, drain, sizeof drain, 0) > 0) {
+                }
                 std::lock_guard<std::mutex> guard(state->lock);
                 state->reading.erase(client);
                 closesocket(client);

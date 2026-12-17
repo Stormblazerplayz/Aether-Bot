@@ -132,7 +132,7 @@
   function botById(id) {
     return state.bots.find((b) => b.id === id) ||
       state.bots.find((b) => b.id === LIGHTNING_ID) ||
-      { id: LIGHTNING_ID, name: 'Lightning', color: 'aqua', model: '', builtin: 'lightning' };
+      { id: LIGHTNING_ID, name: 'Aether', color: 'aqua', model: '', builtin: 'lightning' };
   }
 
   function currentBot() {
@@ -167,15 +167,75 @@
 
   function fillModels() {
     const models = state.models.map((m) => [m.id, m.label + (m.note ? ' · ' + m.note : '')]);
+    if (!models.length) models.push(['', 'No model on this PC yet']);
     fillSelect($('#model-select'), models);
     fillSelect($('#bot-model'), models);
+    markUnsupported($('#model-select'));
+    markUnsupported($('#bot-model'));
+  }
+
+  function usesThisPc(model) {
+    return typeof model === 'string' && model.indexOf('local:') === 0;
+  }
+
+  // A Claude model run by Claude Code on this PC, with the user's own plan: no API key needed.
+  function usesClaudePlan(model) {
+    return typeof model === 'string' && model.indexOf('claude-plan:') === 0;
+  }
+
+  // Models that work without the saved API key: on this PC, or through the user's Claude plan.
+  function needsNoKey(model) {
+    return usesThisPc(model) || usesClaudePlan(model);
+  }
+
+  function keylessModels() {
+    return state.models.filter((m) => needsNoKey(m.id));
+  }
+
+  // The models on this PC, in the order the server lists them.
+  function localModels() {
+    return state.models.filter((m) => usesThisPc(m.id) && m.supported !== false);
+  }
+
+  // A model Tide cannot read yet stays in the list, greyed out with its note, and cannot be chosen.
+  function markUnsupported(select) {
+    for (const option of select.options) {
+      const model = state.models.find((m) => m.id === option.value);
+      option.disabled = !!model && model.supported === false;
+    }
+  }
+
+  // The model the next message will use: this chat's, else the one picked on the clean page, else
+  // the bot's. Without a saved Claude key, a bot that points at Claude falls back to a model on this PC.
+  function activeModel() {
+    if (state.chat) return state.chat.model || '';
+    if (state.draftModel) return state.draftModel;
+    const bot = currentBot();
+    const own = bot && bot.model ? bot.model : '';
+    if (!state.hasKey && !needsNoKey(own) && keylessModels().length) return keylessModels()[0].id;
+    return own;
+  }
+
+  // What to tell someone who has no key and no model to chat with yet: the key is the quick way in.
+  const NO_KEY_HELP = 'Add your API key to start chatting. No key? Drop a .gguf file into %LOCALAPPDATA%\\Aether\\models, ' +
+    'or install Ollama and pull a model, then reopen this page.';
+
+  // Claude API models need the saved key; a model on this PC or through the Claude plan does not.
+  function canChat() {
+    return state.hasKey || needsNoKey(activeModel());
   }
 
   function updateKeyStatus() {
     const box = $('#key-status');
-    box.classList.toggle('ok', state.hasKey);
+    const model = activeModel();
+    const local = usesThisPc(model);
+    const plan = usesClaudePlan(model);
+    box.classList.toggle('ok', local || plan || state.hasKey);
     let text = 'No API key yet';
-    if (state.keyError) text = 'Key needs saving again';
+    if (local) text = 'On this PC: ' + modelLabel(model);
+    else if (plan) text = 'Your Claude plan: ' + modelLabel(model);
+    else if (!state.hasKey && !localModels().length) text = 'No model on this PC yet';
+    else if (state.keyError) text = 'Key needs saving again';
     else if (state.hasKey) text = 'Key saved on this PC';
     box.querySelector('.txt').textContent = text;
     box.title = text;
@@ -227,77 +287,22 @@
     });
   }
 
-  // ---- sidebar: bots and their chats
-  function renderBots() {
-    const list = $('#bot-list');
-    const active = currentBot().id;
-    list.textContent = '';
-    for (const bot of state.bots) {
-      const working = state.busy && state.busyBotId === bot.id;
-      const item = el('div', 'bot-item' + (bot.id === active ? ' active' : '') + (working ? ' working' : ''));
-      item.tabIndex = 0;
-      item.setAttribute('role', 'button');
-      item.setAttribute('aria-pressed', bot.id === active ? 'true' : 'false');
-      item.dataset.id = bot.id;
-      item.title = working ? bot.name + ' is answering' : bot.name;
-      const edit = el('button', 'bot-edit');
-      edit.type = 'button';
-      edit.title = 'Edit bot';
-      edit.setAttribute('aria-label', 'Edit bot: ' + bot.name);
-      edit.innerHTML = ICON_EDIT;
-      item.append(avatar(bot), el('span', 'bot-name', bot.name), edit);
-      item.addEventListener('click', () => selectBot(bot.id));
-      item.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter' && event.target === item) selectBot(bot.id);
-      });
-      edit.addEventListener('click', (event) => {
-        event.stopPropagation();
-        openBotEditor(bot);
-      });
-      list.appendChild(item);
+  // Aether keeps one chat. Its saved copy is fetched here and everything else reads from state.chat.
+  async function loadMainChat() {
+    let chat = await api('/api/chat');
+    // A chat with no model yet takes the model picked for new chats, or the one this PC can run.
+    if (!chat.model) {
+      const pick = activeModel();
+      if (pick) chat = await api('/api/chats/' + chat.id + '/update', 'POST', { model: pick });
     }
-  }
-
-  function renderChats() {
-    const list = $('#chat-list');
-    const query = $('#search').value.trim().toLowerCase();
-    const bot = currentBot();
-    const rows = state.chats.filter((c) => chatBotId(c) === bot.id &&
-      (!query || String(c.title || '').toLowerCase().indexOf(query) !== -1));
-    list.textContent = '';
-    if (!rows.length) {
-      list.appendChild(el('div', 'chat-empty', query ? 'No chats match.' : 'No chats with ' + bot.name + ' yet.'));
-      return;
-    }
-    for (const chat of rows) {
-      const item = el('div', 'chat-item' + (chat.id === state.chatId ? ' active' : ''));
-      item.tabIndex = 0;
-      item.setAttribute('role', 'button');
-      item.dataset.id = chat.id;
-      const title = el('span', 'ci-title', chat.title || 'New chat');
-      title.title = chat.title || 'New chat';
-      const del = el('button', 'ci-del');
-      del.type = 'button';
-      del.title = 'Delete chat';
-      del.setAttribute('aria-label', 'Delete chat: ' + (chat.title || 'New chat'));
-      del.innerHTML = ICON_TRASH;
-      item.append(title, del);
-      item.addEventListener('click', () => openChat(chat.id));
-      item.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter' && event.target === item) openChat(chat.id);
-      });
-      del.addEventListener('click', (event) => {
-        event.stopPropagation();
-        deleteChat(chat);
-      });
-      list.appendChild(item);
-    }
-  }
-
-  async function loadChats() {
-    const data = await api('/api/chats');
-    state.chats = data.chats;
-    renderChats();
+    state.chat = chat;
+    state.chatId = chat.id;
+    state.botId = chatBotId(chat);
+    state.chats = [chat];
+    clearPending();
+    setChrome();
+    renderThread(false);
+    return chat;
   }
 
   // Everything around the thread: header, empty state and sidebar highlight.
@@ -315,10 +320,8 @@
     if (bot.builtin === 'lightning') title = 'What should we build?';
     if (bot.builtin === 'claude') title = 'What can I help with?';
     $('#hero-title').textContent = title;
-    $('#hero-sub').textContent = 'Chat with ' + bot.name + ' using your own Claude API key.';
+    $('#hero-sub').textContent = 'Chat with ' + bot.name + ' on this PC.';
     renderSuggestions(bot);
-    renderBots();
-    renderChats();
   }
 
   function renderSuggestions(bot) {
@@ -381,7 +384,7 @@
       copy.addEventListener('click', () => copyText(message.text, copy));
       foot.appendChild(copy);
     }
-    if (isLast) {
+    if (isLast && !workActive()) {  // a work run's steps are not redone by hand
       const again = el('button', 'act', 'Regenerate');
       again.type = 'button';
       again.disabled = state.busy;
@@ -447,7 +450,17 @@
     const thread = $('#thread');
     const wasNear = thread.hidden || nearBottom();
     const top = thread.scrollTop;
-    const messages = state.chat ? state.chat.messages : [];
+    // A hidden message (the hello's request) is kept in the chat for the model, never shown.
+    const all = state.chat ? state.chat.messages : [];
+    // A reply to a hidden work-mode prompt is one step of a work run: it is marked so it reads as Aether's own work.
+    const workStep = new Map();
+    all.forEach((m, index) => {
+      if (!m.hidden || m.role !== 'user') return;
+      const match = /^\[Work mode, step (\d+)\]/.exec(m.text || '');
+      const next = all[index + 1];
+      if (match && next && next.role === 'assistant') workStep.set(next, Number(match[1]));
+    });
+    const messages = all.filter((m) => !m.hidden);
     const empty = messages.length === 0;
     $('#empty').hidden = !empty;
     thread.hidden = empty;
@@ -457,7 +470,16 @@
     const inner = el('div', 'thread-inner');
     let lastAssistant = -1;
     messages.forEach((m, index) => { if (m.role === 'assistant') lastAssistant = index; });
-    messages.forEach((m, index) => inner.appendChild(messageNode(m, index === lastAssistant, bot)));
+    messages.forEach((m, index) => {
+      const node = messageNode(m, index === lastAssistant, bot);
+      if (workStep.has(m)) {
+        node.classList.add('work-step');
+        const body = node.querySelector('.reply-body');
+        if (body) body.prepend(el('span', 'work-tag', 'Work step ' + workStep.get(m)));
+      }
+      inner.appendChild(node);
+    });
+    if (work.data && work.data.inStep) inner.appendChild(workLiveNode(bot));
     thread.appendChild(inner);
     if (keepPosition && !wasNear) thread.scrollTop = top;
     else keepScrolled(true);
@@ -466,83 +488,37 @@
   // ---- opening, creating and deleting
   function refuseWhileBusy() {
     if (state.busy) toast('Wait for the reply to finish, or press Stop first.');
-    return state.busy;
+    else if (workActive()) toast('Aether is working. Press Stop on the work bar first.');
+    return state.busy || workActive();
   }
 
-  async function openChat(id) {
-    if (refuseWhileBusy()) return;
+  // Aether has one chat. Its hello is fixed text saved by Aether itself, so it needs no model and cannot come out
+  // differently. A chat that has messages, or has said hello before, is left alone.
+  async function greetNewChat() {
+    if (state.busy || !state.chat || state.chat.messages.length) return;
     try {
-      const chat = await api('/api/chats/' + id);
+      await api('/api/chats/' + state.chat.id + '/hello', 'POST', {});
+    } catch (err) {
+      if (err.status !== 409) toast(err.message);
+    }
+    await refreshChat(state.chat.id);
+  }
+
+  // Clears the one chat. Its messages are moved to an archive file first, so nothing is lost.
+  async function clearChat() {
+    if (refuseWhileBusy()) return;
+    const ok = await confirmBox('Clear this chat? Every message moves to an archive file on this PC. Nothing is deleted.', 'Clear chat');
+    if (!ok) return;
+    try {
+      const chat = await api('/api/chat/clear', 'POST', {});
       state.chat = chat;
-      state.chatId = id;
-      state.draftModel = '';
+      state.chatId = chat.id;
       state.botId = chatBotId(chat);
       clearPending();
       setChrome();
       renderThread(false);
-      closeSidebarOnNarrow();
-      $('#input').focus();
-    } catch (err) {
-      toast(err.message);
-      await loadChats().catch(() => {});
-    }
-  }
-
-  function showEmpty(botId) {
-    state.chat = null;
-    state.chatId = null;
-    state.botId = botId;
-    state.draftModel = '';
-    clearPending();
-    setChrome();
-    renderThread(false);
-  }
-
-  async function selectBot(id) {
-    if (id === currentBot().id) {
-      closeSidebarOnNarrow();
-      return;
-    }
-    if (refuseWhileBusy()) return;
-    const newest = state.chats.find((c) => chatBotId(c) === id);
-    if (newest) {
-      await openChat(newest.id);
-    } else {
-      showEmpty(id);
-      closeSidebarOnNarrow();
-      $('#input').focus();
-    }
-  }
-
-  // "New chat" is a clean page. The chat is saved with its first message, so empty
-  // chats never pile up.
-  function startNewChat() {
-    if (refuseWhileBusy()) return;
-    if (state.chat) showEmpty(currentBot().id);
-    closeSidebarOnNarrow();
-    $('#input').focus();
-  }
-
-  async function createChat() {
-    const bot = currentBot();
-    const body = { botId: bot.id };
-    if (state.draftModel) body.model = state.draftModel;
-    const chat = await api('/api/chats', 'POST', body);
-    state.chat = chat;
-    state.chatId = chat.id;
-    state.botId = bot.id;
-    state.draftModel = '';
-    await loadChats();
-    setChrome();
-  }
-
-  async function deleteChat(chat) {
-    const ok = await confirmBox('Delete "' + (chat.title || 'New chat') + '"? Its messages and images are removed from this PC.', 'Delete');
-    if (!ok) return;
-    try {
-      await api('/api/chats/' + chat.id + '/delete', 'POST', {});
-      if (state.chatId === chat.id) showEmpty(chatBotId(chat));
-      await loadChats();
+      closeSettings();
+      toast('Chat cleared. The old messages are in the archive folder.');
     } catch (err) {
       toast(err.message);
     }
@@ -559,7 +535,6 @@
     } catch (err) {
       // Keep what is on screen; the next action reloads it.
     }
-    await loadChats().catch(() => {});
   }
 
   // ---- streaming a reply
@@ -629,11 +604,13 @@
       turn.assistantId = event.assistantId;
     } else if (event.t === 'delta') {
       turn.text += event.text;
+      if (window.AetherOrb) window.AetherOrb.pulse();
       scheduleRender(turn);
     } else if (event.t === 'done' || event.t === 'stopped') {
       turn.done = true;
     } else if (event.t === 'error') {
       turn.done = true;
+      if (window.AetherOrb) window.AetherOrb.flash('error');
       showTurnError(turn, event.kind, event.message);
     }
   }
@@ -646,7 +623,12 @@
     button.setAttribute('aria-label', busy ? 'Stop' : 'Send message');
     button.title = busy ? 'Stop' : 'Send';
     $('#btn-attach').disabled = busy;
-    renderBots();
+    document.body.classList.toggle('thinking', busy);
+    const pulse = $('#pulse');
+    if (pulse) {
+      pulse.setAttribute('aria-label', busy ? 'Aether is working' : 'Aether is ready');
+      pulse.title = busy ? 'Aether is working' : 'Aether is ready';
+    }
   }
 
   async function runTurn(turn, payload) {
@@ -704,6 +686,10 @@
 
   async function send() {
     if (state.busy) return;
+    if (workActive()) {
+      await sayToWork();
+      return;
+    }
     const input = $('#input');
     const text = input.value.trim();
     if (state.pending.some((p) => p.uploading)) {
@@ -712,13 +698,13 @@
     }
     const attachments = state.pending.filter((p) => p.id);
     if (!text && !attachments.length) return;
-    if (!state.hasKey) {
-      openSettings('Add your API key to start chatting.');
+    if (!canChat()) {
+      openSettings(keylessModels().length ? 'Add your API key to start chatting.' : NO_KEY_HELP);
       return;
     }
     const snapshot = state.pending.slice();
     try {
-      if (!state.chat) await createChat();
+      if (!state.chat) await loadMainChat();
     } catch (err) {
       toast(err.message);
       return;
@@ -742,10 +728,11 @@
 
   async function regenerate() {
     if (state.busy || !state.chat) return;
+    if (refuseWhileBusy()) return;
     const messages = state.chat.messages;
     if (!messages.length || messages[messages.length - 1].role !== 'assistant') return;
-    if (!state.hasKey) {
-      openSettings('Add your API key to start chatting.');
+    if (!canChat()) {
+      openSettings(keylessModels().length ? 'Add your API key to start chatting.' : NO_KEY_HELP);
       return;
     }
     messages.pop();
@@ -754,6 +741,7 @@
   }
 
   async function stopReply() {
+    if (window.AetherOrb) window.AetherOrb.stop();
     if (!state.chat) return;
     try {
       await api('/api/chats/' + state.chat.id + '/stop', 'POST', {});
@@ -824,8 +812,64 @@
   }
 
   // ---- settings and the key
+  function renderConnectors(list) {
+    const ul = $('#connector-list');
+    ul.textContent = '';
+    if (!list.length) {
+      const empty = document.createElement('li');
+      empty.className = 'muted small';
+      empty.textContent = 'No servers added yet.';
+      ul.appendChild(empty);
+      return;
+    }
+    for (const c of list) {
+      const li = document.createElement('li');
+      li.className = 'connector';
+      const text = document.createElement('div');
+      text.className = 'connector-text';
+      const name = document.createElement('strong');
+      name.textContent = c.name;
+      const cmd = document.createElement('span');
+      cmd.className = 'muted small';
+      cmd.textContent = [c.command, c.args].filter(Boolean).join(' ');
+      text.append(name, cmd);
+      const off = document.createElement('span');
+      off.className = 'muted small';
+      off.textContent = 'Off';
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'btn ghost danger small-btn';
+      remove.textContent = 'Remove';
+      remove.addEventListener('click', async () => {
+        try {
+          const data = await api('/api/connectors/remove', 'POST', { id: c.id });
+          renderConnectors(data.connectors);
+          setNote('#conn-msg', 'Removed ' + c.name + '.');
+        } catch (err) {
+          setNote('#conn-msg', err.message, 'err');
+        }
+      });
+      li.append(text, off, remove);
+      ul.appendChild(li);
+    }
+  }
+
+  async function loadConnectors() {
+    try {
+      const data = await api('/api/connectors');
+      renderConnectors(data.connectors);
+    } catch (err) {
+      setNote('#conn-msg', err.message, 'err');
+    }
+  }
+
   function openSettings(message) {
     $('#settings').hidden = false;
+    loadConnectors();
+    loadTools();
+    loadMemoryBudget();
+    $('#hear-source').value = hearSource();
+    $('#hear-always').checked = hear.always;
     $('#key-input').value = '';
     if (message) {
       setNote('#key-msg', message, 'err');
@@ -843,6 +887,19 @@
     $('#input').focus();
   }
 
+  // The server lists Claude's models only while a key is saved, so the list is read again after the key changes.
+  async function refreshModels() {
+    try {
+      const info = await api('/api/state');
+      state.models = info.models;
+      fillModels();
+      setChrome();
+      updateKeyStatus();
+    } catch (err) {
+      // The list is read again at the next launch.
+    }
+  }
+
   async function saveKey() {
     const input = $('#key-input');
     const key = input.value.trim();
@@ -857,6 +914,7 @@
       state.hasKey = true;
       state.keyError = null;
       updateKeyStatus();
+      await refreshModels();
       setNote('#key-msg', 'Key saved on this PC.', 'ok');
     } catch (err) {
       setNote('#key-msg', err.message, 'err');
@@ -881,6 +939,7 @@
       state.hasKey = false;
       state.keyError = null;
       updateKeyStatus();
+      await refreshModels();
       setNote('#key-msg', 'The key was forgotten.', 'ok');
     } catch (err) {
       setNote('#key-msg', err.message, 'err');
@@ -983,8 +1042,6 @@
         const created = await api('/api/bots', 'POST', body);
         state.bots.push(created);
         closeBotEditor();
-        if (!state.busy) showEmpty(created.id);
-        else renderBots();
         toast(created.name + ' is ready.');
       }
     } catch (err) {
@@ -1001,7 +1058,6 @@
       'Its ' + (count === 1 ? 'chat is' : count + ' chats are') + ' removed from this PC too.';
     const ok = await confirmBox('Delete the bot "' + bot.name + '"? ' + what, 'Delete bot');
     if (!ok) return;
-    const showing = currentBot().id === bot.id;
     try {
       await api('/api/bots/' + bot.id + '/delete', 'POST', {});
     } catch (err) {
@@ -1010,13 +1066,6 @@
     }
     state.bots = state.bots.filter((b) => b.id !== bot.id);
     closeBotEditor();
-    if (showing) showEmpty(LIGHTNING_ID);
-    await loadChats().catch(() => {});
-    if (showing) {
-      const newest = state.chats.find((c) => chatBotId(c) === LIGHTNING_ID);
-      if (newest) await openChat(newest.id);
-    }
-    renderBots();
     toast('Deleted ' + bot.name + '.');
   }
 
@@ -1052,7 +1101,6 @@
           state.chat.title = updated.title;
           title.textContent = updated.title;
         }
-        await loadChats();
       } catch (err) {
         if (state.chat && state.chat.id === chatId) title.textContent = before;
         toast(err.message);
@@ -1089,23 +1137,55 @@
     if (!wide.matches) $('#app').classList.remove('side-open');
   }
 
-  const anyModalOpen = () => !$('#settings').hidden || !$('#bot-editor').hidden || !$('#confirm').hidden;
+  const anyModalOpen = () => !$('#settings').hidden || !$('#bot-editor').hidden || !$('#confirm').hidden
+    || !$('#work-modal').hidden || !$('#welcome').hidden;
 
   function hasFiles(event) {
     return Array.from((event.dataTransfer && event.dataTransfer.types) || []).indexOf('Files') !== -1;
   }
 
   // ---- start-up
-  // The header picker is for this chat. A bot's own model is set in its editor.
+  // The header picker is for this chat. On the clean page it sets the model for new chats, and that
+  // choice is kept on this PC between launches. A bot's own model is set in its editor.
+  const DRAFT_KEY = 'aether.draftModel';
+
+  function saveDraftModel(value) {
+    try {
+      localStorage.setItem(DRAFT_KEY, value);
+    } catch (err) {
+      // Storage can be off; the choice then lasts for this launch only.
+    }
+  }
+
+  function restoreDraftModel() {
+    let saved = '';
+    try {
+      saved = localStorage.getItem(DRAFT_KEY) || '';
+    } catch (err) {
+      saved = '';
+    }
+    const kept = state.models.some((m) => m.id === saved);
+    // Nothing saved yet: the first model on this PC is the default, never a Claude model.
+    state.draftModel = kept ? saved : (localModels()[0] || keylessModels()[0] || { id: '' }).id;
+  }
+
   async function setModel(value) {
+    if (workActive()) {
+      toast('Aether is working with this model. Press Stop on the work bar to change it.');
+      setChrome();
+      return;
+    }
     if (!state.chat) {
       state.draftModel = value;
-      toast('This new chat will use ' + modelLabel(value) + '.');
+      saveDraftModel(value);
+      updateKeyStatus();
+      toast('New chats will use ' + modelLabel(value) + '.');
       return;
     }
     try {
       const updated = await api('/api/chats/' + state.chat.id + '/update', 'POST', { model: value });
       if (state.chat && state.chat.id === updated.id) state.chat.model = updated.model;
+      updateKeyStatus();
       toast('This chat now uses ' + modelLabel(value) + '.');
     } catch (err) {
       toast(err.message);
@@ -1114,12 +1194,48 @@
   }
 
   function bindEvents() {
-    $('#new-chat').addEventListener('click', startNewChat);
-    $('#new-bot').addEventListener('click', () => openBotEditor(null));
+    $('#clear-chat').addEventListener('click', clearChat);
+    $('#export-chat').addEventListener('click', exportChat);
+    $('#work-folder-save').addEventListener('click', saveWorkFolder);
+    $('#work-folder').addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        saveWorkFolder();
+      }
+    });
+    $('#mem-budget').addEventListener('change', (event) => saveMemoryBudget(event.target.value));
+    bindWork();
+    bindHearing();
     $('#head-bot').addEventListener('click', () => openBotEditor(currentBot()));
-    $('#search').addEventListener('input', renderChats);
     $('#btn-sidebar').addEventListener('click', toggleSidebar);
     $('#btn-settings').addEventListener('click', () => openSettings());
+    $('#welcome-next').addEventListener('click', () => welcomeStep(1));
+    $('#welcome-back').addEventListener('click', () => welcomeStep(-1));
+    $('#welcome-skip').addEventListener('click', () => closeWelcome(false));
+    $('#welcome-model').addEventListener('change', (event) => chooseWelcomeModel(event.target.value));
+
+    $('#welcome-reopen').addEventListener('click', () => {
+      closeSettings();
+      openWelcome();
+    });
+    $('#connector-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      setNote('#conn-msg', '');
+      try {
+        await api('/api/connectors', 'POST', {
+          name: $('#conn-name').value,
+          command: $('#conn-command').value,
+          args: $('#conn-args').value,
+        });
+        $('#conn-name').value = '';
+        $('#conn-command').value = '';
+        $('#conn-args').value = '';
+        await loadConnectors();
+        setNote('#conn-msg', 'Added. It is off until you switch it on.');
+      } catch (err) {
+        setNote('#conn-msg', err.message, 'err');
+      }
+    });
     $('#chat-title').addEventListener('dblclick', renameTitle);
     $('#model-select').addEventListener('change', (event) => setModel(event.target.value));
 
@@ -1205,6 +1321,10 @@
       if (event.key !== 'Escape') return;
       if (!$('#confirm').hidden) {
         $('#confirm-cancel').click();
+      } else if (!$('#welcome').hidden) {
+        return; // the welcome is a full-screen step: only Next, Back or Skip move it
+      } else if (!$('#work-modal').hidden) {
+        closeWorkModal();
       } else if (!$('#bot-editor').hidden) {
         closeBotEditor();
       } else if (!$('#settings').hidden) {
@@ -1221,8 +1341,858 @@
     });
   }
 
+  // ---- the first-run welcome: a few short pages, reopened from Settings
+  const WELCOME_KEY = 'aether.welcome.hidden';
+  const WELCOME_PAGES = [
+    { title: 'What Aether is',
+      text: 'Aether is a chat app for this PC. Your chats, bots and key are saved on this computer. '
+        + 'Each new chat opens with a hello from the bot, so you can start talking right away.' },
+    { title: 'Pick a model',
+      text: 'Choose a model here. Models on this PC need no key. To use Claude, '
+        + 'paste your Anthropic key in Settings, where it is encrypted for your Windows account.',
+      control: 'model' },
+    { title: 'Tools',
+      text: 'Aether can use tools while it answers: search the web, read a page, do maths, keep notes and a to-do list, '
+        + 'and read files in its work folder. Writing files and running commands change things on this PC, so they stay '
+        + 'off until you switch them on. Tick the ones you want; Settings has the same list.',
+      control: 'tools' },
+    { title: 'Connectors',
+      text: 'Connectors are apps and servers of your own that Aether can use. '
+        + 'You add them later in Settings, under Connectors. The welcome stays until you press Done or Skip.' },
+    { title: 'The blue dot',
+      text: 'The blue dot at the top of the window shows what Aether is doing. It waves while a reply is being '
+        + 'written and rests when Aether is ready. For a big job, press the circle-arrow button next to the message box: '
+        + 'Aether then keeps working on its own until the timer ends or you press Stop. The microphone button '
+        + 'lets you talk instead of typing.' },
+  ];
+  let welcomePage = 0;
+  let welcomeGreetAfter = false;
+
+  function welcomeHidden() {
+    try {
+      return localStorage.getItem(WELCOME_KEY) === '1';
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function setWelcomeHidden(on) {
+    try {
+      localStorage.setItem(WELCOME_KEY, on ? '1' : '0');
+    } catch (err) {
+      // Storage is off: the welcome simply shows again next time.
+    }
+  }
+
+  function renderWelcome() {
+    const page = WELCOME_PAGES[welcomePage];
+    const last = welcomePage === WELCOME_PAGES.length - 1;
+    $('#welcome-count').textContent = 'Step ' + (welcomePage + 1) + ' of ' + WELCOME_PAGES.length;
+    $('#welcome-page-title').textContent = page.title;
+    $('#welcome-page-text').textContent = page.text;
+    $('#welcome-back').disabled = welcomePage === 0;
+    $('#welcome-next').textContent = last ? 'Done' : 'Next';
+    $('#welcome-never-wrap').hidden = !last;  // the "don't show again" choice is only offered on the last page
+    const control = page.control || '';
+    $('#welcome-control').hidden = !control;
+    $('#welcome-model-wrap').hidden = control !== 'model';
+    $('#welcome-tools').hidden = control !== 'tools';
+    if (control === 'model') fillWelcomeModels();
+    if (control === 'tools') loadTools();
+    const dots = WELCOME_PAGES.map((_, i) => el('span', 'welcome-dot' + (i === welcomePage ? ' on' : '')));
+    $('#welcome-dots').replaceChildren(...dots);
+  }
+
+  // The model picker inside the welcome: the same list as the composer's, local models first. Choosing one saves it
+  // the same way the composer does, so the first chat uses it.
+  function fillWelcomeModels() {
+    const select = $('#welcome-model');
+    const pairs = state.models.map((m) => [m.id, m.label + (m.note ? ' · ' + m.note : '')]);
+    if (!pairs.length) pairs.push(['', 'No model on this PC yet']);
+    fillSelect(select, pairs);
+    markUnsupported(select);
+    const current = state.draftModel || (localModels()[0] || {}).id || '';
+    select.value = current;
+  }
+
+  async function chooseWelcomeModel(value) {
+    if (!value) return;
+    await setModel(value);
+    // The welcome's pick is also the model for the next chat, so it is saved even though the one chat already exists.
+    state.draftModel = value;
+    saveDraftModel(value);
+    if (!state.chat) $('#model-select').value = value;
+    updateKeyStatus();
+  }
+
+  function openWelcome() {
+    welcomePage = 0;
+    $('#welcome-never').checked = welcomeHidden();
+    renderWelcome();
+    $('#welcome').hidden = false;
+    $('#welcome-next').focus();
+  }
+
+  // Only Done (the last page) saves the "Don't show again" choice; Skip just closes it for now, so it comes back next
+  // launch. A first chat that waited for the welcome greets once it closes.
+  function closeWelcome(save) {
+    if ($('#welcome').hidden) return;
+    $('#welcome').hidden = true;
+    if (save) setWelcomeHidden($('#welcome-never').checked);
+    if (welcomeGreetAfter) {
+      welcomeGreetAfter = false;
+      greetNewChat();
+    }
+  }
+
+  function welcomeStep(delta) {
+    if (delta > 0 && welcomePage === WELCOME_PAGES.length - 1) {
+      closeWelcome(true);
+      return;
+    }
+    welcomePage = Math.min(WELCOME_PAGES.length - 1, Math.max(0, welcomePage + delta));
+    renderWelcome();
+  }
+
+  // ---- tools: the switches Settings and the welcome share
+  const TOOLS_RISKY_TEXT = {
+    write_file: 'Let Aether write and change files in its work folder? It cannot reach anything outside that folder.',
+    run_command: 'Let Aether run commands on this PC? They run hidden, in its work folder, and are stopped after a time limit. '
+      + 'A command can change anything your Windows account can, so only switch this on when you trust the model.',
+  };
+  let toolsData = null;
+
+  function toolItem(tool) {
+    const row = el('li');
+    const label = el('label', 'tool');
+    const box = el('input');
+    box.type = 'checkbox';
+    box.checked = !!tool.on;
+    box.dataset.tool = tool.name;
+    const text = el('span', 'tool-text');
+    text.append(el('strong', '', tool.label), el('span', '', tool.about));
+    label.append(box, text);
+    if (tool.risky) label.appendChild(el('span', 'tool-tag', 'Changes things'));
+    box.addEventListener('change', () => switchTool(tool, box));
+    row.appendChild(label);
+    return row;
+  }
+
+  function renderTools() {
+    const tools = (toolsData && toolsData.tools) || [];
+    for (const sel of ['#tool-list', '#welcome-tools']) {
+      const list = $(sel);
+      if (!tools.length) {
+        list.replaceChildren(el('li', 'muted small', 'The tool list could not be loaded. Close this and try again.'));
+      } else {
+        list.replaceChildren(...tools.map(toolItem));
+      }
+    }
+    const folder = $('#work-folder');
+    if (toolsData && document.activeElement !== folder) {
+      folder.value = toolsData.workFolder || '';
+      folder.placeholder = toolsData.defaultWorkFolder || '';
+    }
+  }
+
+  async function loadTools() {
+    try {
+      toolsData = await api('/api/tools');
+      setNote('#tools-msg', '');
+    } catch (err) {
+      toolsData = null;
+      setNote('#tools-msg', err.message, 'err');
+    }
+    renderTools();
+    return toolsData;
+  }
+
+  async function switchTool(tool, box) {
+    const on = box.checked;
+    if (on && tool.risky) {
+      const ok = await confirmBox(TOOLS_RISKY_TEXT[tool.name] || 'Switch on ' + tool.label + '?', 'Switch on');
+      if (!ok) {
+        box.checked = false;
+        return;
+      }
+    }
+    try {
+      toolsData = await api('/api/tools', 'POST', { on: { [tool.name]: on } });
+      setNote('#tools-msg', tool.label + (on ? ' is on.' : ' is off.'), 'ok');
+    } catch (err) {
+      box.checked = !on;
+      setNote('#tools-msg', err.message, 'err');
+      toast(err.message);
+    }
+    renderTools();
+  }
+
+  async function saveWorkFolder() {
+    const value = $('#work-folder').value.trim();
+    try {
+      toolsData = await api('/api/tools', 'POST', { workFolder: value });
+      setNote('#tools-msg', value ? 'Saved. The file and command tools now work in that folder.'
+        : 'Back to the default folder.', 'ok');
+      $('#work-folder').blur();
+      renderTools();
+    } catch (err) {
+      setNote('#tools-msg', err.message, 'err');
+    }
+  }
+
+  // ---- memory budget for models on this PC
+  async function loadMemoryBudget() {
+    try {
+      const data = await api('/api/settings');
+      $('#mem-budget').value = String(data.memoryBudgetMb);
+      setNote('#mem-msg', '');
+    } catch (err) {
+      setNote('#mem-msg', err.message, 'err');
+    }
+  }
+
+  async function saveMemoryBudget(value) {
+    try {
+      const data = await api('/api/settings', 'POST', { memoryBudgetMb: Number(value) });
+      $('#mem-budget').value = String(data.memoryBudgetMb);
+      setNote('#mem-msg', 'Saved. The next reply from a model on this PC uses it.', 'ok');
+    } catch (err) {
+      setNote('#mem-msg', err.message, 'err');
+      loadMemoryBudget();
+    }
+  }
+
+  // ---- save a copy of the chat as a Markdown file
+  function chatAsMarkdown(chat) {
+    const bot = currentBot();
+    const lines = ['# ' + (chat.title || 'Aether chat'), '', 'Saved from Aether on ' + new Date().toLocaleString() + '.', ''];
+    for (const m of chat.messages) {
+      if (m.hidden) continue;
+      lines.push(m.role === 'user' ? '## You' : '## ' + bot.name, '');
+      if (m.attachments && m.attachments.length) {
+        lines.push('(' + m.attachments.length + (m.attachments.length === 1 ? ' image)' : ' images)'), '');
+      }
+      if (m.text) lines.push(m.text, '');
+      if (m.error) lines.push('> Error: ' + m.error, '');
+      if (m.stopped) lines.push('_Stopped._', '');
+    }
+    return lines.join('\n');
+  }
+
+  function exportChat() {
+    const chat = state.chat;
+    if (!chat || !chat.messages.some((m) => !m.hidden)) {
+      toast('There is nothing in the chat to save yet.');
+      return;
+    }
+    const blob = new Blob([chatAsMarkdown(chat)], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = el('a');
+    const day = new Date().toISOString().slice(0, 10);
+    link.href = url;
+    link.download = 'aether-chat-' + day + '.md';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    toast('Saved a copy to your Downloads folder.');
+  }
+
+  // ---- work mode: Aether keeps working on a goal, step after step, until the timer ends or Stop
+  const WORK_TIME_KEY = 'aether.work.minutes';
+  const WORK_CLOSED_KEY = 'aether.work.closed';
+  const WORK_TIMES = [[15, '15 min'], [30, '30 min'], [60, '1 hour'], [120, '2 hours'], [240, '4 hours'], [480, '8 hours'],
+    [0, 'Until I stop it']];
+  const WORK_TITLES = {
+    working: 'Working', stopped: 'Stopped', finished: 'Time is up', stuck: 'Stuck', failed: 'Stopped by an error',
+  };
+  const work = { data: null, offset: 0, poll: 0, tick: 0, steps: -1, inStep: false, minutes: 60, live: null };
+
+  function workActive() {
+    return !!(work.data && work.data.active);
+  }
+
+  function clockText(ms) {
+    const total = Math.max(0, Math.floor(ms / 1000));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const sec = total % 60;
+    const two = (n) => String(n).padStart(2, '0');
+    return h ? h + ':' + two(m) + ':' + two(sec) : m + ':' + two(sec);
+  }
+
+  function savedWorkMinutes() {
+    try {
+      const value = Number(localStorage.getItem(WORK_TIME_KEY));
+      if (WORK_TIMES.some((t) => t[0] === value) && localStorage.getItem(WORK_TIME_KEY) !== null) return value;
+    } catch (err) {
+      // Storage is off: the default is used.
+    }
+    return 60;
+  }
+
+  function renderWorkTimes() {
+    const box = $('#work-times');
+    box.replaceChildren(...WORK_TIMES.map(([minutes, label]) => {
+      const chip = el('button', 'time-chip', label);
+      chip.type = 'button';
+      chip.setAttribute('role', 'radio');
+      chip.setAttribute('aria-checked', String(minutes === work.minutes));
+      chip.addEventListener('click', () => {
+        work.minutes = minutes;
+        renderWorkTimes();
+      });
+      return chip;
+    }));
+  }
+
+  async function openWorkModal(goal) {
+    if (state.busy) {
+      toast('Wait for the reply to finish, or press Stop first.');
+      return;
+    }
+    if (workActive()) {
+      toast('Aether is already working. The bar above the message box shows how it is going.');
+      return;
+    }
+    if (!canChat()) {
+      openSettings(keylessModels().length ? 'Add your API key, or pick a model on this PC, before Aether can work.' : NO_KEY_HELP);
+      return;
+    }
+    const typed = $('#input').value.trim();
+    $('#work-goal-input').value = goal || typed || (work.data && work.data.goal) || '';
+    work.minutes = savedWorkMinutes();
+    renderWorkTimes();
+    setNote('#work-msg', '');
+    $('#work-tools-line').textContent = 'Checking which tools are on...';
+    $('#work-modal').hidden = false;
+    setTimeout(() => $('#work-goal-input').focus(), 30);
+    const data = await loadTools();
+    const on = data ? data.tools.filter((t) => t.on).map((t) => t.label) : [];
+    $('#work-tools-line').textContent = on.length
+      ? 'Tools it can use: ' + on.join(', ') + '. Change them in Settings.'
+      : 'No tools are on, so Aether can only think and write. Switch some on in Settings.';
+  }
+
+  function closeWorkModal() {
+    $('#work-modal').hidden = true;
+  }
+
+  async function startWork() {
+    const goal = $('#work-goal-input').value.trim();
+    if (!goal) {
+      setNote('#work-msg', 'Say what Aether should work on.', 'err');
+      $('#work-goal-input').focus();
+      return;
+    }
+    const button = $('#work-start');
+    button.disabled = true;
+    try {
+      const data = await api('/api/work/start', 'POST', { goal, minutes: work.minutes });
+      try {
+        localStorage.setItem(WORK_TIME_KEY, String(work.minutes));
+        localStorage.removeItem(WORK_CLOSED_KEY);
+      } catch (err) {
+        // Storage is off: nothing to remember.
+      }
+      if ($('#input').value.trim() === goal) {
+        $('#input').value = '';
+        autosize();
+      }
+      closeWorkModal();
+      applyWork(data);
+      toast(work.minutes ? 'Aether is working. It stops by itself when the time is up.' : 'Aether is working until you press Stop.');
+    } catch (err) {
+      setNote('#work-msg', err.message, 'err');
+      if (err.code === 'no_key') openSettings('Add your API key, or pick a model on this PC, before Aether can work.');
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function stopWork() {
+    $('#work-stop').disabled = true;
+    try {
+      applyWork(await api('/api/work/stop', 'POST', {}));
+      if (window.AetherOrb) window.AetherOrb.stop();
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      $('#work-stop').disabled = false;
+    }
+  }
+
+  async function extendWork(minutes) {
+    try {
+      applyWork(await api('/api/work/extend', 'POST', { minutes }));
+      toast(minutes ? 'Added ' + minutes + ' minutes.' : 'No time limit now. Aether works until you press Stop.');
+    } catch (err) {
+      toast(err.message);
+    }
+  }
+
+  async function sayToWork() {
+    const input = $('#input');
+    const text = input.value.trim();
+    if (!text) return;
+    if (state.pending.length) {
+      toast('Images cannot be sent while Aether is working. Stop it first, or send text only.');
+      return;
+    }
+    try {
+      applyWork(await api('/api/work/say', 'POST', { text }));
+      input.value = '';
+      autosize();
+      toast('Sent. Aether reads it at the start of its next step.');
+    } catch (err) {
+      toast(err.message);
+      if (err.code === 'not_working') {
+        await pollWork();
+      }
+    }
+  }
+
+  function closeWorkBar() {
+    try {
+      if (work.data) localStorage.setItem(WORK_CLOSED_KEY, String(work.data.startedAt));
+    } catch (err) {
+      // Storage is off: the bar just closes for now.
+    }
+    $('#work-bar').hidden = true;
+  }
+
+  function closedRun() {
+    try {
+      return work.data && localStorage.getItem(WORK_CLOSED_KEY) === String(work.data.startedAt);
+    } catch (err) {
+      return false;
+    }
+  }
+
+  // The step being written right now, shown live at the bottom of the chat like any reply.
+  function workLiveNode(bot) {
+    const node = pendingNode(bot);
+    node.wrap.classList.add('work-step', 'work-live');
+    const text = (work.data && work.data.live) || '';
+    node.body.prepend(el('span', 'work-tag', 'Work step ' + ((work.data && work.data.steps) + 1)));
+    if (text) {
+      const dots = node.body.querySelector('.typing');
+      if (dots) dots.remove();
+      const md = el('div', 'md streaming');
+      md.innerHTML = L.renderMarkdown(text);
+      node.body.appendChild(md);
+    }
+    return node.wrap;
+  }
+
+  function updateLive() {
+    const inner = document.querySelector('#thread .thread-inner');
+    const old = document.querySelector('#thread .work-live');
+    if (!inner || !work.data || !work.data.inStep) {
+      if (old) old.remove();
+      return;
+    }
+    const follow = nearBottom();
+    const node = workLiveNode(currentBot());
+    if (old) old.replaceWith(node);
+    else inner.appendChild(node);
+    if (follow) keepScrolled(true);
+  }
+
+  function renderWorkBar() {
+    const data = work.data;
+    const bar = $('#work-bar');
+    const show = !!data && !!WORK_TITLES[data.status] && data.status !== 'idle' && (data.active || !closedRun());
+    bar.hidden = !show;
+    document.body.classList.toggle('working', workActive());
+    $('#btn-work').classList.toggle('on', workActive());
+    renderHearHint();
+    if (!show) return;
+    const active = data.active;
+    bar.className = 'work-bar glass ' + data.status + (active ? '' : ' ended');
+    $('#work-title').textContent = WORK_TITLES[data.status] || 'Working';
+    const steps = data.steps === 1 ? '1 step' : data.steps + ' steps';
+    $('#work-steps').textContent = (data.endsAt ? '' : 'no time limit · ') + steps + ' done';
+    $('#work-goal').textContent = data.goal;
+    $('#work-goal').title = data.goal;
+    const last = data.notes && data.notes.length ? data.notes[data.notes.length - 1].summary : '';
+    let line = '';
+    if (!active) line = data.reason || '';
+    else if (data.queued && data.queued.length) line = data.queued.length + ' message' + (data.queued.length === 1 ? '' : 's') + ' from you waiting for the next step';
+    else if (last) line = 'Last step: ' + last;
+    else line = data.inStep ? 'Writing the first step...' : 'Starting...';
+    $('#work-last').textContent = line;
+    $('#work-last').title = line;
+    $('#work-more').hidden = !active || !data.endsAt;
+    $('#work-nolimit').hidden = !active || !data.endsAt;
+    $('#work-stop').hidden = !active;
+    $('#work-again').hidden = active;
+    $('#work-close').hidden = active;
+    tickWork();
+  }
+
+  function tickWork() {
+    const data = work.data;
+    if (!data) return;
+    const now = Date.now() + work.offset;
+    const clock = $('#work-clock');
+    if (!data.active) {
+      clock.textContent = data.steps ? 'Ran ' + clockText(Math.max(0, (data.endedAt || now) - data.startedAt)) : '';
+      clock.setAttribute('aria-label', 'How long it ran');
+    } else if (data.endsAt) {
+      clock.textContent = clockText(data.endsAt - now);
+      clock.setAttribute('aria-label', 'Time left');
+    } else {
+      clock.textContent = clockText(now - data.startedAt);
+      clock.setAttribute('aria-label', 'Time it has worked');
+    }
+  }
+
+  function applyWork(data) {
+    if (!data) return;
+    const was = work.data;
+    work.offset = data.now ? data.now - Date.now() : 0;
+    if (was && was.active && !data.active) data.endedAt = data.now;
+    else if (was && !was.active && !data.active && was.startedAt === data.startedAt) data.endedAt = was.endedAt;
+    work.data = data;
+    const stepsChanged = data.steps !== work.steps || (!!data.inStep) !== work.inStep || data.active !== (was && was.active);
+    work.steps = data.steps;
+    work.inStep = !!data.inStep;
+    renderWorkBar();
+    if (data.inStep && window.AetherOrb) window.AetherOrb.pulse();
+    document.body.classList.toggle('thinking', state.busy || !!data.inStep);
+    if (stepsChanged && state.chat) refreshChat(state.chat.id);
+    else updateLive();
+    schedulePoll();
+  }
+
+  function schedulePoll() {
+    clearTimeout(work.poll);
+    if (workActive()) work.poll = setTimeout(pollWork, 1000);
+    clearInterval(work.tick);
+    if (workActive()) work.tick = setInterval(tickWork, 500);
+  }
+
+  async function pollWork() {
+    try {
+      applyWork(await api('/api/work'));
+    } catch (err) {
+      // Aether may be busy or restarting: try again shortly while a run is on.
+      clearTimeout(work.poll);
+      if (workActive()) work.poll = setTimeout(pollWork, 3000);
+    }
+  }
+
+  function bindWork() {
+    $('#btn-work').addEventListener('click', () => openWorkModal());
+    $('#work-start').addEventListener('click', startWork);
+    $('#work-stop').addEventListener('click', stopWork);
+    $('#work-more').addEventListener('click', () => extendWork(30));
+    $('#work-nolimit').addEventListener('click', () => extendWork(0));
+    $('#work-close').addEventListener('click', closeWorkBar);
+    $('#work-again').addEventListener('click', () => openWorkModal(work.data && work.data.goal));
+    $('#work-modal').addEventListener('click', (event) => {
+      if (event.target.closest('[data-close]')) closeWorkModal();
+    });
+    $('#work-goal-input').addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+        event.preventDefault();
+        startWork();
+      }
+    });
+  }
+
+  // ---- hearing: the mic button records a clip, LFM3 Omni (in Ollama) writes it down, the words are sent
+  const HEAR_SOURCE_KEY = 'aether.hear.source';
+  const HEAR_ALWAYS_KEY = 'aether.hear.always';
+  const hear = { state: 'idle', id: 0, poll: 0, always: false, seconds: 0, waitTimer: 0, failures: 0 };
+
+  function hearSource() {
+    try {
+      return localStorage.getItem(HEAR_SOURCE_KEY) === 'system' ? 'system' : 'mic';
+    } catch (err) {
+      return 'mic';
+    }
+  }
+
+  function renderHearHint() {
+    const button = $('#btn-hear');
+    const rec = hear.state === 'recording';
+    const writing = hear.state === 'transcribing';
+    button.classList.toggle('rec', rec);
+    button.classList.toggle('busy', writing);
+    button.title = rec ? 'Stop and send what Aether heard' : writing ? 'Writing down what was said...' : 'Hear: speak to Aether';
+    button.setAttribute('aria-label', button.title);
+    $('#listen-pill').hidden = !hear.always;
+    const hint = $('#hint-text');
+    if (rec || writing) {
+      const what = hearSource() === 'system' ? "this PC's sound" : 'you';
+      hint.textContent = rec
+        ? 'Listening to ' + what + '... ' + clockText(hear.seconds * 1000)
+          + (hear.always ? '' : ' · press the microphone again to send')
+        : 'Writing down what was said...';
+      hint.classList.add('hear-live');
+    } else {
+      hint.textContent = workActive()
+        ? 'Aether is working. What you send now is read at its next step.'
+        : 'Enter sends, Shift+Enter starts a new line';
+      hint.classList.remove('hear-live');
+    }
+  }
+
+  function setHearState(data) {
+    hear.state = data.state;
+    hear.seconds = data.seconds || 0;
+    renderHearHint();
+    if (hear.state === 'recording' && window.AetherOrb && data.level) window.AetherOrb.setLevel(Math.min(1, data.level * 6));
+  }
+
+  async function startHearing(auto) {
+    if (hear.state === 'recording' || hear.state === 'transcribing') return false;
+    try {
+      const data = await api('/api/hear/start', 'POST', { source: hearSource(), auto: !!auto });
+      hear.id = data.id;
+      setHearState(data);
+      pollHearing();
+      return true;
+    } catch (err) {
+      hear.state = 'idle';
+      renderHearHint();
+      if (hear.always) setAlwaysListening(false);
+      setNote('#hear-msg', err.message, 'err');
+      toast(err.message);
+      return false;
+    }
+  }
+
+  async function stopHearing(keep) {
+    try {
+      setHearState(await api(keep ? '/api/hear/stop' : '/api/hear/cancel', 'POST', {}));
+      if (keep) pollHearing();
+    } catch (err) {
+      toast(err.message);
+    }
+  }
+
+  function pollHearing() {
+    clearTimeout(hear.poll);
+    hear.poll = setTimeout(async () => {
+      let data;
+      try {
+        data = await api('/api/hear');
+      } catch (err) {
+        hear.poll = setTimeout(pollHearing, 1000);
+        return;
+      }
+      setHearState(data);
+      if (data.state === 'recording' || data.state === 'transcribing') {
+        pollHearing();
+      } else if (data.id === hear.id && (data.state === 'done' || data.state === 'error')) {
+        hear.id = -1;  // this clip is handled
+        await heard(data);
+      }
+    }, hear.state === 'recording' ? 150 : 300);
+  }
+
+  // What came of one clip: the words go out as the user's message (or to the work run).
+  async function heard(data) {
+    if (window.AetherOrb) window.AetherOrb.setLevel(0);
+    if (data.state === 'error') {
+      hear.failures += 1;
+      setNote('#hear-msg', data.error, 'err');
+      toast(data.error);
+      if (hear.always && hear.failures >= 3) setAlwaysListening(false);
+      else nextListen();
+      return;
+    }
+    hear.failures = 0;
+    const words = (data.text || '').trim();
+    if (!words) {
+      if (!hear.always) toast('Aether heard no words.');
+      nextListen();
+      return;
+    }
+    const input = $('#input');
+    const typed = input.value.trim();
+    input.value = typed ? typed + ' ' + words : words;
+    autosize();
+    if (state.busy) {
+      toast('Heard you. Your words are in the message box; they go out when the reply is done.');
+      nextListen();
+      return;
+    }
+    await send();
+    nextListen();
+  }
+
+  // Always listening: the next clip starts once Aether is not answering, so it never talks over itself.
+  function nextListen() {
+    clearTimeout(hear.waitTimer);
+    if (!hear.always) return;
+    if (state.busy || hear.state === 'recording' || hear.state === 'transcribing') {
+      hear.waitTimer = setTimeout(nextListen, 700);
+      return;
+    }
+    hear.waitTimer = setTimeout(() => {
+      if (hear.always && !state.busy) startHearing(true);
+      else nextListen();
+    }, 400);
+  }
+
+  function setAlwaysListening(on) {
+    hear.always = on;
+    $('#hear-always').checked = on;
+    try {
+      localStorage.setItem(HEAR_ALWAYS_KEY, on ? '1' : '0');
+    } catch (err) {
+      // Storage is off: it stays on for this session only.
+    }
+    renderHearHint();
+    if (on) {
+      setNote('#hear-msg', 'Always listening is on. The red Listening sign at the top turns it off.', 'ok');
+      nextListen();
+    } else {
+      clearTimeout(hear.waitTimer);
+      if (hear.state === 'recording') stopHearing(false);
+      setNote('#hear-msg', '');
+    }
+  }
+
+  function bindHearing() {
+    $('#btn-hear').addEventListener('click', () => {
+      if (hear.state === 'recording') stopHearing(true);
+      else if (hear.state !== 'transcribing') startHearing(false);
+    });
+    $('#listen-pill').addEventListener('click', () => {
+      setAlwaysListening(false);
+      toast('Always listening is off.');
+    });
+    $('#hear-always').addEventListener('change', (event) => setAlwaysListening(event.target.checked));
+    $('#hear-source').addEventListener('change', (event) => {
+      try {
+        localStorage.setItem(HEAR_SOURCE_KEY, event.target.value);
+      } catch (err) {
+        // Storage is off: the choice lasts for this session.
+      }
+      setNote('#hear-msg', event.target.value === 'system'
+        ? "Aether now listens to this PC's sound." : 'Aether now listens to the microphone.', 'ok');
+    });
+    // Always listening is remembered: left on, it starts again (with its sign showing) when Aether opens.
+    let saved = false;
+    try {
+      saved = localStorage.getItem(HEAR_ALWAYS_KEY) === '1';
+    } catch (err) {
+      saved = false;
+    }
+    hear.always = saved;
+    renderHearHint();
+    if (saved) setTimeout(nextListen, 1500);
+  }
+
+  // ---- vibe to music: after Aether sits idle, the dot swells with the sound this PC is playing.
+  const VIBE_KEY = 'aether.vibe';
+  const VIBE_IDLE_KEY = 'aether.vibe.idle';
+  const VIBE_IDLE_CHOICES = [10, 30, 60, 120];
+  const vibe = { on: false, idleSince: Date.now(), timer: null, poll: null };
+
+  function vibeEnabled() {
+    try {
+      return localStorage.getItem(VIBE_KEY) !== '0';
+    } catch (err) {
+      return true;
+    }
+  }
+
+  function vibeIdleSeconds() {
+    let value = 30;
+    try {
+      value = Number(localStorage.getItem(VIBE_IDLE_KEY)) || 30;
+    } catch (err) {
+      value = 30;
+    }
+    return VIBE_IDLE_CHOICES.includes(value) ? value : 30;
+  }
+
+  function setVibeLevel(level) {
+    if (window.AetherOrb) window.AetherOrb.setLevel(level);
+    document.documentElement.style.setProperty('--vibe', String(Math.min(1, Math.max(0, level))));
+  }
+
+  function stopVibe() {
+    vibe.on = false;
+    clearTimeout(vibe.poll);
+    vibe.poll = null;
+    document.body.classList.remove('vibing');
+    setVibeLevel(0);
+  }
+
+  // Asks for the PC's loudness about 25 times a second, only while vibing. A failed read counts as silence.
+  async function vibeTick() {
+    vibe.poll = null;
+    if (!vibe.on) return;
+    let level = 0;
+    try {
+      const data = await api('/api/audio-level');
+      level = data && data.active ? Number(data.level) || 0 : 0;
+    } catch (err) {
+      level = 0;
+    }
+    if (!vibe.on) return;
+    setVibeLevel(level);
+    vibe.poll = setTimeout(vibeTick, 40);
+  }
+
+  function startVibe() {
+    vibe.on = true;
+    document.body.classList.add('vibing');
+    vibeTick();
+  }
+
+  function noteActivity() {
+    vibe.idleSince = Date.now();
+    if (vibe.on) stopVibe();
+  }
+
+  // Once a second: vibe when the idle time has passed and nothing else is going on. Never while Aether is answering,
+  // while a window is open, or while the window is hidden.
+  function vibeCheck() {
+    const idle = (Date.now() - vibe.idleSince) / 1000;
+    const modalOpen = !!document.querySelector('.modal:not([hidden])');
+    const want = vibeEnabled() && !document.hidden && !state.busy && !modalOpen && idle >= vibeIdleSeconds();
+    if (want && !vibe.on) startVibe();
+    else if (!want && vibe.on) stopVibe();
+  }
+
+  function bindVibe() {
+    ['pointermove', 'pointerdown', 'keydown', 'wheel', 'touchstart'].forEach((name) =>
+      window.addEventListener(name, noteActivity, { capture: true, passive: true }));
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) stopVibe();
+    });
+    $('#vibe-on').checked = vibeEnabled();
+    $('#vibe-idle').value = String(vibeIdleSeconds());
+    $('#vibe-on').addEventListener('change', (event) => {
+      try {
+        localStorage.setItem(VIBE_KEY, event.target.checked ? '1' : '0');
+      } catch (err) {
+        // Storage can be off; the choice then lasts for this launch only.
+      }
+      if (!event.target.checked) stopVibe();
+    });
+    $('#vibe-idle').addEventListener('change', (event) => {
+      try {
+        localStorage.setItem(VIBE_IDLE_KEY, event.target.value);
+      } catch (err) {
+        // Storage can be off; the choice then lasts for this launch only.
+      }
+      noteActivity();
+    });
+    setInterval(vibeCheck, 1000);
+  }
+
   async function init() {
     bindEvents();
+    bindVibe();
     try {
       const info = await api('/api/state');
       state.hasKey = info.hasKey;
@@ -1231,15 +2201,20 @@
       state.colors = info.colors;
       state.bots = info.bots;
       $('#about').textContent = 'Aether ' + info.version;
+      restoreDraftModel();
       fillModels();
       renderSwatches();
       updateKeyStatus();
-      await loadChats();
-      if (state.chats.length) {
-        await openChat(state.chats[0].id);
-      } else {
-        showEmpty(LIGHTNING_ID);
-      }
+      // The message box never keeps text from an earlier launch: the browser can restore a stale line on reload.
+      $('#input').value = '';
+      autosize();
+      await loadMainChat();
+      const firstRun = !welcomeHidden();
+      if (firstRun) openWelcome();
+      // The welcome comes first; the hello follows when it closes.
+      if (firstRun) welcomeGreetAfter = true;
+      else await greetNewChat();
+      await pollWork();
     } catch (err) {
       updateKeyStatus();
       $('#key-status .txt').textContent = err.message;

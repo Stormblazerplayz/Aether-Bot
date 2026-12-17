@@ -179,7 +179,7 @@ class PageTests(ServerCase):
         self.assertGreaterEqual(len(self.app.token), 40)
 
     def test_static_files(self):
-        for name, kind in [("app.js", "javascript"), ("lib.js", "javascript"), ("styles.css", "text/css")]:
+        for name, kind in [("app.js", "javascript"), ("lib.js", "javascript"), ("orb.js", "javascript"), ("styles.css", "text/css")]:
             status, headers, data = self.app.request("GET", "/static/" + name, token=False)
             self.assertEqual(status, 200, name)
             self.assertIn(kind, headers["content-type"])
@@ -328,7 +328,7 @@ class ChatTests(ServerCase):
         self.assertEqual([m["id"] for m in state["models"]],
                          ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"])
         self.assertEqual([(b["id"], b["name"], b["builtin"]) for b in state["bots"][:2]],
-                         [(LIGHTNING_ID, "Lightning", "lightning"), (CLAUDE_ID, "Claude", "claude")])
+                         [(LIGHTNING_ID, "Aether", "lightning"), (CLAUDE_ID, "Claude", "claude")])
         self.assertIsNone(state["bots"][0]["instructions"])
         self.assertEqual(state["bots"][0]["defaultInstructions"], lightning_text())
         self.assertEqual(state["bots"][1]["defaultInstructions"], "")
@@ -444,7 +444,7 @@ class BotTests(ServerCase):
         again = Server(data=self.app.data)
         try:
             names = [b["name"] for b in again.get("/api/state")[1]["bots"]]
-            self.assertEqual(names[:2], ["Lightning", "Claude"])
+            self.assertEqual(names[:2], ["Aether", "Claude"])
             self.assertIn("Lasting", names)
         finally:
             again.close()
@@ -705,6 +705,277 @@ class ReplyTests(ServerCase):
         self.assertEqual(events[-1]["usage"]["stopReason"], "max_tokens")
         events = app.ask(app.new_chat(), "[refusal] go")
         self.assertEqual((events[-1]["t"], events[-1]["usage"]["stopReason"], text_of(events)), ("done", "refusal", ""))
+
+
+def wait_for(check, timeout, what):
+    """Polls check() until it returns something true; fails with what after timeout seconds."""
+    deadline = time.time() + timeout
+    while True:
+        value = check()
+        if value:
+            return value
+        if time.time() > deadline:
+            raise AssertionError("timed out after %ss waiting for %s" % (timeout, what))
+        time.sleep(0.1)
+
+
+class ToolTests(ServerCase):
+    def tool_states(self):
+        status, body = self.app.get("/api/tools")
+        self.assertEqual(status, 200)
+        return {t["name"]: t["on"] for t in body["tools"]}
+
+    def test_tool_switches(self):
+        app = self.app
+        states = self.tool_states()
+        self.assertEqual(len(states), 10)
+        self.assertEqual([n for n, on in states.items() if not on], ["write_file", "run_command"])
+        status, body = app.post("/api/tools", {"on": {"run_command": True, "notes": False}})
+        self.assertEqual(status, 200)
+        states = self.tool_states()
+        self.assertTrue(states["run_command"])
+        self.assertFalse(states["notes"])
+        for bad in [{"on": {"teleport": True}}, {"on": {"notes": "yes"}}, {"on": []},
+                    {"workFolder": "relative\\folder"}, {"workFolder": str(temp_root / "missing-folder")}, {"workFolder": 5}]:
+            status, body = app.post("/api/tools", bad)
+            self.assertEqual(status, 400, bad)
+            self.assertIn("error", body)
+        status, body = app.post("/api/tools", {"workFolder": str(temp_root)})
+        self.assertEqual((status, Path(body["workFolder"])), (200, temp_root))
+        app.post("/api/tools", {"workFolder": "", "on": {"run_command": False, "notes": True}})
+        self.assertEqual(Path(app.get("/api/tools")[1]["workFolder"]), app.data / "work")
+
+    def test_switches_survive_a_restart(self):
+        data = Path(tempfile.mkdtemp(dir=temp_root))
+        first = Server(data)
+        first.post("/api/tools", {"on": {"calculator": False}})
+        first.close()
+        second = Server(data)
+        try:
+            states = {t["name"]: t["on"] for t in second.get("/api/tools")[1]["tools"]}
+            self.assertFalse(states["calculator"])
+            self.assertTrue(states["web_search"])
+        finally:
+            second.close()
+
+    def test_memory_budget_setting(self):
+        app = self.app
+        self.assertEqual(app.get("/api/settings")[1]["memoryBudgetMb"], 8192)
+        self.assertEqual(app.post("/api/settings", {"memoryBudgetMb": 4096})[1]["memoryBudgetMb"], 4096)
+        self.assertEqual(app.get("/api/settings")[1]["memoryBudgetMb"], 4096)
+        for bad in [1234, -1, "8192"]:
+            self.assertEqual(app.post("/api/settings", {"memoryBudgetMb": bad})[0], 400)
+        self.assertEqual(app.post("/api/settings", {"memoryBudgetMb": 8192})[0], 200)
+
+    def test_claude_uses_a_tool(self):
+        app = self.app
+        chat = app.new_chat()
+        before = len(fake.calls)
+        events = app.ask(chat, "[tool-calc] what is six times seven?")
+        self.assertEqual(events[-1]["t"], "done")
+        text = text_of(events)
+        self.assertIn("Let me work it out.", text)
+        self.assertIn('_Worked out "6 * 7"._', text)
+        self.assertIn("Tool said: 42.", text)
+        calls = fake.calls[before:]
+        self.assertEqual(len(calls), 2)
+        self.assertIn("calculator", calls[0]["tools"])
+        self.assertNotIn("run_command", calls[0]["tools"])  # off by default, so never offered
+        self.assertEqual(calls[1]["toolResults"], ["42"])
+        self.assertIn("Tool said: 42.", app.chat(chat)["messages"][-1]["text"])
+
+    def test_a_switched_off_tool_is_not_offered(self):
+        app = self.app
+        app.post("/api/tools", {"on": {"calculator": False}})
+        try:
+            chat = app.new_chat()
+            before = len(fake.calls)
+            app.ask(chat, "plain question")
+            self.assertNotIn("calculator", fake.calls[before]["tools"])
+            self.assertIn("web_search", fake.calls[before]["tools"])
+        finally:
+            app.post("/api/tools", {"on": {"calculator": True}})
+
+
+class WorkTests(unittest.TestCase):
+    """Work mode end to end: it starts, keeps going on its own, stops on Stop and on the timer, and resumes after
+    a restart. Each test has its own Aether so a run never leaks into the next."""
+
+    def setUp(self):
+        self.app = Server()
+        self.app.save_key()
+        status, chat = self.app.get("/api/chat")
+        self.assertEqual(status, 200, chat)
+        self.chat_id = chat["id"]
+        self.app.post("/api/chats/%s/update" % self.chat_id, {"model": "claude-haiku-5-5"})
+
+    def tearDown(self):
+        try:
+            self.app.post("/api/work/stop")
+        except OSError:
+            pass
+        self.app.close()
+
+    def work(self, app=None):
+        status, body = (app or self.app).get("/api/work")
+        self.assertEqual(status, 200)
+        return body
+
+    def start(self, goal, **when):
+        status, body = self.app.post("/api/work/start", dict({"goal": goal}, **when))
+        self.assertEqual(status, 200, body)
+        self.assertTrue(body["active"])
+        return body
+
+    def step_calls(self, goal_word):
+        return [c for c in fake.calls if c["text"].startswith("[Work mode, step") and goal_word in c["text"]]
+
+    def test_rules(self):
+        app = self.app
+        self.assertEqual(self.work()["status"], "idle")
+        self.assertEqual(app.post("/api/work/start", {"goal": "  "})[0], 400)
+        self.assertEqual(app.post("/api/work/start", {"goal": "x", "minutes": 99999})[0], 400)
+        self.assertEqual(app.post("/api/work/start", {"goal": "x", "minutes": -1})[0], 400)
+        self.assertEqual(app.post("/api/work/start", {"goal": "x" * 4001})[0], 400)
+        self.assertEqual(app.post("/api/work/say", {"text": "hi"})[0], 409)
+        self.assertEqual(app.post("/api/work/extend", {"minutes": 30})[0], 409)
+        self.start("rules goal", minutes=30)
+        self.assertEqual(app.post("/api/work/start", {"goal": "second"})[0], 409)
+        status, body = app.post("/api/work/extend", {"minutes": 0})
+        self.assertEqual((status, body["endsAt"], body["timeLeftMs"]), (200, 0, -1))
+        status, body = app.post("/api/work/extend", {"minutes": 30})
+        self.assertEqual(status, 200)
+        self.assertGreater(body["timeLeftMs"], 29 * 60000)
+
+    def test_keeps_working_then_the_timer_ends_it(self):
+        started = time.time()
+        body = self.start("Timer goal planets", seconds=8)
+        self.assertGreater(body["timeLeftMs"], 7000)
+        # No messages from the test from here on: every step is Aether's own.
+        wait_for(lambda: self.work()["steps"] >= 3, 20, "three steps on its own")
+        mid = self.work()
+        self.assertTrue(mid["active"])
+        self.assertEqual(mid["status"], "working")
+        self.assertEqual(mid["notes"][0]["summary"], "finished part 1 (bravo)")
+        done = wait_for(lambda: (lambda w: w if not w["active"] else None)(self.work()), 20, "the timer to end it")
+        self.assertEqual(done["status"], "finished")
+        self.assertEqual(done["reason"], "Time is up.")
+        self.assertLess(time.time() - started, 8 + 6)
+        calls = len(self.step_calls("Timer goal planets"))
+        # Every finished step was asked for once; a step the timer cut short was asked for but not counted.
+        self.assertIn(calls, (done["steps"], done["steps"] + 1))
+        self.assertGreaterEqual(done["steps"], 3)
+        time.sleep(3)
+        self.assertEqual(len(self.step_calls("Timer goal planets")), calls, "a step ran after the timer ended")
+        # The chat holds every step: hidden prompts (never shown) and the replies.
+        messages = self.app.get("/api/chat")[1]["messages"]
+        prompts = [m for m in messages if m.get("hidden")]
+        replies = [m for m in messages if m["role"] == "assistant"]
+        self.assertEqual(len(prompts), calls)
+        self.assertTrue(all(p["text"].startswith("[Work mode, step") for p in prompts))
+        self.assertTrue(replies[0]["text"].startswith("Step 1: wrote part 1"))
+        self.assertIn("- Step 1: finished part 1", self.step_calls("Timer goal planets")[1]["text"])
+
+    def test_the_timer_ends_a_silent_step(self):
+        # The model says nothing at all (thinking, or stuck): the timer must still end the run on time.
+        fake.rearm()
+        try:
+            started = time.time()
+            self.start("[hold] Silent goal", seconds=3)
+            wait_for(lambda: len(self.step_calls("Silent goal")) >= 1, 10, "the first step to be asked for")
+            done = wait_for(lambda: (lambda w: w if not w["active"] else None)(self.work()), 10, "the timer to end it")
+            self.assertEqual(done["status"], "finished")
+            self.assertEqual(done["reason"], "Time is up.")
+            self.assertLess(time.time() - started, 3 + 2.5)
+            self.assertEqual(done["steps"], 0)
+        finally:
+            fake.release()
+        time.sleep(1)
+        self.assertEqual(len(self.step_calls("Silent goal")), 1, "a step ran after the timer ended")
+
+    def test_stop_ends_it_at_once(self):
+        self.start("[slow-work] Stop goal", minutes=0)
+        wait_for(lambda: self.work()["inStep"] and len(self.work()["live"]) > 20, 15, "a step to be writing")
+        before = len(self.step_calls("Stop goal"))
+        clicked = time.time()
+        status, body = self.app.post("/api/work/stop")
+        self.assertEqual(status, 200)
+        self.assertLess(time.time() - clicked, 1.0)
+        self.assertEqual((body["active"], body["status"], body["reason"]), (False, "stopped", "Stopped by you."))
+        wait_for(lambda: not self.work()["inStep"], 3, "the step to stop")
+        time.sleep(3)
+        self.assertEqual(len(self.step_calls("Stop goal")), before, "a step started after Stop")
+        last = self.app.get("/api/chat")[1]["messages"][-1]
+        self.assertEqual(last["role"], "assistant")
+        self.assertTrue(last.get("stopped"))
+        self.assertTrue(last["text"].startswith("Slow piece 00"))
+        self.assertLess(len(last["text"]), 60 * 16)
+
+    def test_messages_sent_while_working_reach_it(self):
+        self.start("Say goal moons", minutes=0)
+        wait_for(lambda: self.work()["steps"] >= 1, 15, "the first step")
+        status, body = self.app.post("/api/work/say", {"text": "Also cover Pluto please"})
+        self.assertEqual(status, 200)
+        wait_for(lambda: any("Also cover Pluto please" in c["textsAll"] for c in self.step_calls("Say goal moons")),
+                 15, "the message to reach a step")
+        shown = [m for m in self.app.get("/api/chat")[1]["messages"] if not m.get("hidden") and m["role"] == "user"]
+        self.assertEqual(shown[-1]["text"], "Also cover Pluto please")
+        self.assertEqual(self.work()["queued"], [])
+
+    def test_resumes_after_a_restart(self):
+        self.start("Restart goal comets", minutes=30)
+        wait_for(lambda: self.work()["steps"] >= 2, 20, "two steps")
+        self.app.proc.kill()  # a crash: no clean shutdown
+        self.app.proc.wait(10)
+        steps_before = self.work_file()["steps"]
+        self.app = Server(self.app.data)
+        again = self.work()
+        self.assertTrue(again["active"])
+        self.assertEqual(again["goal"], "Restart goal comets")
+        self.assertGreaterEqual(again["steps"], steps_before)
+        wait_for(lambda: self.work()["steps"] >= steps_before + 2, 20, "work to go on after the restart")
+        numbers = [int(re.match(r"\[Work mode, step (\d+)\]", c["text"]).group(1))
+                   for c in self.step_calls("Restart goal comets")]
+        self.assertGreater(max(numbers), steps_before)
+        self.assertEqual(self.app.post("/api/work/stop")[1]["status"], "stopped")
+
+    def test_timer_that_ran_out_while_closed(self):
+        self.start("Closed goal", seconds=4)
+        wait_for(lambda: self.work()["steps"] >= 1, 15, "a step")
+        self.app.proc.kill()
+        self.app.proc.wait(10)
+        time.sleep(5)
+        calls = len(self.step_calls("Closed goal"))
+        self.app = Server(self.app.data)
+        state = self.work()
+        self.assertEqual((state["active"], state["status"]), (False, "finished"))
+        self.assertIn("while Aether was closed", state["reason"])
+        time.sleep(2)
+        self.assertEqual(len(self.step_calls("Closed goal")), calls)
+
+    def test_stops_when_stuck(self):
+        self.start("[repeat] Stuck goal", minutes=0)
+        done = wait_for(lambda: (lambda w: w if not w["active"] else None)(self.work()), 40, "the stuck check")
+        self.assertEqual(done["status"], "stuck")
+        self.assertEqual(done["steps"], 7)  # one step that moved, then six repeats
+        texts = [c["text"] for c in self.step_calls("Stuck goal")]
+        self.assertIn("no clear progress", texts[2])
+        self.assertIn("repeated themselves", texts[3])
+
+    def test_an_error_that_waiting_cannot_fix_stops_it(self):
+        self.start("[error-auth] Failing goal", minutes=0)
+        done = wait_for(lambda: (lambda w: w if not w["active"] else None)(self.work()), 15, "the error to stop it")
+        self.assertEqual(done["status"], "failed")
+        self.assertEqual(len(self.step_calls("Failing goal")), 1)
+
+    def test_a_normal_message_waits_while_working(self):
+        self.start("[slow-work] Busy goal", minutes=0)
+        wait_for(lambda: self.work()["inStep"], 15, "a step")
+        status, body = self.app.stream(self.chat_id, {"text": "hello?"})
+        self.assertEqual((status, body["code"]), (409, "busy"))
+
+    def work_file(self):
+        return json.loads((self.app.data / "work.json").read_text(encoding="utf-8"))
 
 
 class OfflineTests(unittest.TestCase):

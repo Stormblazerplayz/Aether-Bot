@@ -6,6 +6,7 @@
 #pragma once
 
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -13,6 +14,9 @@
 #include "json.h"
 
 namespace aether {
+
+class LocalEngine;
+class ToolBox;
 
 struct UpstreamError {
     std::string kind;
@@ -54,6 +58,22 @@ class Upstream {
 public:
     explicit Upstream(ApiEndpoint endpoint = {}) : endpoint_(std::move(endpoint)) {}
 
+    // Sends every request to a model on this PC instead of to Claude (see local_engine.h).
+    void use_local(std::shared_ptr<LocalEngine> engine) { local_ = std::move(engine); }
+    bool is_local() const { return local_ != nullptr; }
+
+    // Chooses the backend for a model on this PC (an id from config::is_local_model_id) or a Claude
+    // plan model (config::is_plan_model_id). The app sets it; a request for any other model still goes
+    // to Claude.
+    using LocalRoute = std::function<std::optional<UpstreamError>(
+        const Json& body, const std::function<bool(const std::string&)>& on_text,
+        const std::function<bool()>& cancelled, Usage& usage)>;
+    void set_local_route(LocalRoute route) { local_route_ = std::move(route); }
+
+    // The tools a Claude API model may use (see tools.h). Without it, or with every tool off, a
+    // reply is plain text as before.
+    void set_tools(std::shared_ptr<ToolBox> tools) { tools_ = std::move(tools); }
+
     // Streams a reply. body is the request without "stream". on_text receives each piece and
     // returns false to stop. cancelled() is checked between reads and while waiting to retry.
     // Returns nothing on success (or when stopped).
@@ -66,6 +86,15 @@ public:
 
 private:
     ApiEndpoint endpoint_;
+    // One request to the Messages API. On success, blocks holds the reply's content blocks (text and
+    // tool_use) for a following round.
+    std::optional<UpstreamError> stream_once(const std::string& api_key, const Json& body,
+                                             const std::function<bool(const std::string&)>& on_text,
+                                             const std::function<bool()>& cancelled, Usage& usage, Json& blocks) const;
+
+    std::shared_ptr<LocalEngine> local_;
+    LocalRoute local_route_;
+    std::shared_ptr<ToolBox> tools_;
 };
 
 }  // namespace aether

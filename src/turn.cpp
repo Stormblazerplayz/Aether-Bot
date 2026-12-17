@@ -6,6 +6,7 @@
 #include <thread>
 
 #include "config.h"
+#include "history.h"
 #include "messages.h"
 #include "util.h"
 
@@ -59,7 +60,7 @@ struct Claim {
 }  // namespace
 
 Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::optional<std::string>()>& get_key,
-                const std::string& lightning, const std::string& chat_id, const Json& body) {
+                const std::string& lightning, const std::string& chat_id, const Json& body, bool hidden) {
     const Json* text_value = body.find("text");
     if (text_value && !text_value->is_string()) throw TurnError{400, "The message must be text.", "bad_request"};
     std::string text = text_value ? trim(text_value->str()) : "";
@@ -89,18 +90,33 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
         throw TurnError{400, "Type a message or attach an image.", "bad_request"};
     }
 
-    std::optional<std::string> key;
-    try {
-        key = get_key();
-    } catch (const std::exception&) {
-        throw TurnError{500, "The saved key could not be read on this PC. Save it again.", "key_unreadable"};
+    // The model this turn will use, worked out the same way as below.
+    Json current = store.get_chat(chat_id);
+    std::string chosen = current.get_str("model");
+    if (!config::is_model(chosen)) {
+        std::optional<Json> owner = store.find_bot(current.get_str("botId"));
+        if (!owner) owner = store.find_bot(config::kLightningBotId);
+        chosen = owner ? owner->get_str("model") : config::kDefaultModel;
     }
-    if (!key) throw TurnError{412, "Add your API key in Settings first.", "no_key"};
+
+    // A model on this PC, or a Claude model run through Claude Code, needs no saved key; only a
+    // Claude API model reads it.
+    std::optional<std::string> key;
+    if (config::is_local_model_id(chosen) || config::is_plan_model_id(chosen)) {
+        key = std::string("local-model");
+    } else {
+        try {
+            key = get_key();
+        } catch (const std::exception&) {
+            throw TurnError{500, "The saved key could not be read on this PC. Save it again.", "key_unreadable"};
+        }
+        if (!key) throw TurnError{412, "Add your API key in Settings first.", "no_key"};
+    }
 
     Claim claim{active, chat_id, active.add(chat_id)};
     if (!claim.flag) {
         claim.keep = true;  // it belongs to the running turn
-        throw TurnError{409, "Claude is still answering this chat.", "busy"};
+        throw TurnError{409, "Aether is still answering this chat.", "busy"};
     }
 
     Json chat = store.mutate_chat(chat_id, [&](Json& c) {
@@ -118,8 +134,9 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
         message.set("text", text);
         message.set("attachments", attachments);
         message.set("ts", now_iso());
+        if (hidden) message.set("hidden", true);
         messages.push_back(std::move(message));
-        if (c.get_str("title") == kNewChatTitle) {
+        if (!hidden && c.get_str("title") == kNewChatTitle) {
             c.set("title", !text.empty() ? title_from(text) : "Image: " + attachments.items()[0].get_str("name"));
         }
     });
@@ -136,7 +153,10 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
         if (!found || !read_file(*found, bytes)) return std::nullopt;
         return std::make_pair(media_type(narrow(found->extension().wstring()).substr(1)), base64_encode(bytes));
     };
-    Json messages = build_api_messages(chat.at("messages"), load);
+    // Only the newest part of the chat that fits the limit is sent; the cut is never a reply first.
+    const size_t history_chars =
+        config::is_local_model_id(model) ? config::kMaxLocalHistoryChars : config::kMaxHistoryChars;
+    Json messages = build_api_messages(trim_history(chat.at("messages"), history_chars), load);
     if (messages.size() == 0) throw TurnError{400, "There is nothing to send yet.", "bad_request"};
 
     Json request = Json::object();

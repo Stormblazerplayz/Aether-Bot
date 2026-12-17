@@ -1,9 +1,19 @@
 #include "app.h"
 
 #include <algorithm>
+#include <stdexcept>
+#include <thread>
 
+#include "claude_cli.h"
+#include "claude_plan.h"
 #include "config.h"
+#include "local_engine.h"
 #include "messages.h"
+#include "ollama.h"
+#include "search.h"
+#include "gguf_types.h"
+#include "history.h"
+#include "loopback.h"
 #include "util.h"
 
 namespace aether {
@@ -52,7 +62,7 @@ bool parse_item_route(const std::string& path, std::string_view prefix, std::ini
 }
 
 bool parse_chat_route(const std::string& path, std::string& id, std::string& action) {
-    return parse_item_route(path, "/api/chats/", {"update", "delete", "stop", "messages"}, id, action);
+    return parse_item_route(path, "/api/chats/", {"update", "delete", "stop", "messages", "hello"}, id, action);
 }
 
 std::string with_unix_newlines(std::string_view text) {
@@ -95,10 +105,612 @@ std::string apply_bot_fields(const Json& body, Json& bot) {
 
 App::App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream)
     : store_(data_dir),
+      tools_(std::make_shared<ToolBox>(data_dir)),
+      connectors_(data_dir),
       vault_(data_dir / "api-key.bin"),
       upstream_(std::move(upstream)),
       assets_(std::move(assets)),
-      token_(new_token()) {}
+      token_(new_token()) {
+    upstream_.set_tools(tools_);
+    upstream_.set_local_route([this](const Json& body, const std::function<bool(const std::string&)>& on_text,
+                                     const std::function<bool()>& cancelled, Usage& usage) {
+        return route_local(body, on_text, cancelled, usage);
+    });
+}
+
+std::vector<LocalModel> App::local_models() {
+    std::lock_guard<std::mutex> guard(local_lock_);
+    const auto now = std::chrono::steady_clock::now();
+    if (local_fresh_ && now - local_at_ < std::chrono::seconds(15)) return local_list_;
+    const std::filesystem::path folder = store_.root() / "models";
+    std::error_code ec;
+    std::filesystem::create_directories(folder, ec);  // so the user can see where to put GGUF files
+    // The default folders of other projects are looked at only for the real app, not the test
+    // stand-in (AETHER_API_BASE), so the tests see exactly the models they set up.
+    std::filesystem::path home;
+    if (env_var(L"AETHER_API_BASE").empty()) home = std::filesystem::u8path(env_var(L"USERPROFILE"));
+    std::vector<LocalModel> list = scan_model_folders(
+        model_folders(folder, store_.root() / "model-folders.txt", home));
+    // Ollama's models are asked for only by the real app. The test stand-in sees only the models it
+    // sets up, and a slow or busy Ollama must not hold up the first page either.
+    if (env_var(L"AETHER_API_BASE").empty()) {
+        std::string error;
+        if (auto names = ollama_list(error)) {
+            std::vector<LocalModel> more = ollama_entries(*names);
+            list.insert(list.end(), more.begin(), more.end());
+        }
+    }
+    local_list_ = list;
+    local_at_ = now;
+    local_fresh_ = true;
+    return list;
+}
+
+std::optional<UpstreamError> App::route_local(const Json& body, const std::function<bool(const std::string&)>& on_text,
+                                              const std::function<bool()>& cancelled, Usage& usage) {
+    const std::string id = body.get_str("model");
+    if (config::is_plan_model_id(id)) {
+        std::vector<std::string> on;
+        bool files = false;
+        for (const ToolSpec& t : tools_->enabled_tools()) {
+            on.push_back(t.name);
+            files = files || t.name == "list_files" || t.name == "read_file" || t.name == "write_file" ||
+                    t.name == "run_command";
+        }
+        return claude_plan_stream(id, body, store_.root() / "claude-plan", on_text, cancelled, usage,
+                                  claude_plan::plan_tools(on), files ? tools_->work_folder() : std::filesystem::path());
+    }
+    std::optional<LocalModel> found;
+    for (const LocalModel& m : local_models()) {
+        if (m.id == id) found = m;
+    }
+    if (!found) return UpstreamError{"local", "That model is not on this PC any more. Pick another in the model list."};
+    if (!found->readable) {
+        // Tide cannot run this file's number format yet, so the reply says what to do instead of a raw engine message.
+        if (found->unreadable_type == kHeaderDamaged) {
+            return UpstreamError{"local", "This model file is damaged. Pick another model in the list."};
+        }
+        if (found->unreadable_type == kUnsupportedArch) {
+            return UpstreamError{"local", "Aether's engine cannot run this kind of model yet. Pick another model in "
+                                          "the list, or load it in Ollama."};
+        }
+        return UpstreamError{"local", "This model uses a number format Aether cannot read yet. Pick another model in the list."};
+    }
+    if (!found->ollama_name.empty()) {
+        return ollama_stream(found->ollama_name, body, on_text, cancelled, usage, tools_.get());
+    }
+
+    std::shared_ptr<LocalEngine> engine;
+    const int budget = memory_budget_mb();
+    {
+        std::lock_guard<std::mutex> guard(engine_lock_);
+        if (!engine_ || engine_id_ != id || engine_budget_ != budget) {
+            // Only one model is kept: the old one is let go before the new one is read.
+            engine_.reset();
+            auto fresh = std::make_shared<LocalEngine>();
+            std::string path = narrow((std::filesystem::u8path(found->folder) / std::filesystem::u8path(found->file)).wstring());
+            std::string error;
+            if (!fresh->load(path, false, error, budget)) {
+                return UpstreamError{"local", "This model could not be opened: " + error};
+            }
+            engine_ = fresh;
+            engine_id_ = id;
+            engine_budget_ = budget;
+        }
+        engine = engine_;
+    }
+    const std::vector<LocalEngine::AgentTool> tools = tide_tools();
+    return engine->stream(body, on_text, cancelled, usage, &tools);
+}
+
+std::vector<LocalEngine::AgentTool> App::tide_tools() {
+    std::vector<LocalEngine::AgentTool> out;
+    for (const ToolSpec& spec : tools_->enabled_tools()) {
+        LocalEngine::AgentTool t;
+        t.name = spec.name;
+        t.definition = tide_tool_json(spec);
+        std::shared_ptr<ToolBox> box = tools_;
+        const std::string name = spec.name;
+        t.run = [box, name](const Json& args, std::string& error) -> std::optional<std::string> {
+            ToolResult r = box->run(name, args);
+            if (r.ok) return r.text;
+            error = r.text;
+            return std::nullopt;
+        };
+        t.note = [name](const Json& args) { return ToolBox::note(name, args); };
+        out.push_back(std::move(t));
+    }
+    return out;
+}
+
+// The memory budgets Settings offers, in MB. 0 is no cap.
+static bool allowed_budget(long long mb) {
+    return mb == 0 || mb == 2048 || mb == 4096 || mb == 8192 || mb == 12288 || mb == 16384 || mb == 24576 || mb == 32768;
+}
+
+int App::memory_budget_mb() {
+    std::lock_guard<std::mutex> guard(settings_lock_);
+    std::string text;
+    Json j;
+    if (read_file(store_.root() / "settings.json", text) && Json::parse(text, j) && j.is_object()) {
+        long long mb = j.at("memoryBudgetMb").integer(config::kLocalMemoryBudgetMb);
+        if (allowed_budget(mb)) return static_cast<int>(mb);
+    }
+    return config::kLocalMemoryBudgetMb;
+}
+
+Json App::settings_json() {
+    Json out = Json::object();
+    out.set("memoryBudgetMb", static_cast<long long>(memory_budget_mb()));
+    out.set("defaultMemoryBudgetMb", static_cast<long long>(config::kLocalMemoryBudgetMb));
+    return out;
+}
+
+void App::update_settings(HttpResponse& res, const Json& body) {
+    if (const Json* v = body.find("memoryBudgetMb")) {
+        if (!v->is_number() || !allowed_budget(v->integer(-1))) {
+            return send_error(res, 400, "Pick one of the memory sizes in the list.", "bad_request");
+        }
+        std::lock_guard<std::mutex> guard(settings_lock_);
+        std::string text;
+        Json j;
+        if (!read_file(store_.root() / "settings.json", text) || !Json::parse(text, j) || !j.is_object()) j = Json::object();
+        j.set("memoryBudgetMb", v->integer());
+        try {
+            write_file_atomic(store_.root() / "settings.json", j.dump());
+        } catch (const std::exception&) {
+            return send_error(res, 500, "The setting could not be saved on this PC.", "storage");
+        }
+    }
+    send_json(res, 200, settings_json());
+}
+
+namespace {
+
+long long now_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
+        .count();
+}
+
+// Errors that waiting cannot fix: work stops at once and says why.
+bool fatal_work_error(const std::string& kind) {
+    return kind == "auth" || kind == "forbidden" || kind == "model" || kind == "no_key" || kind == "local" ||
+           kind == "bad_request" || kind == "key_unreadable";
+}
+
+}  // namespace
+
+App::~App() {
+    {
+        std::lock_guard<std::mutex> guard(work_lock_);
+        work_quit_ = true;
+    }
+    work_wake_.notify_all();
+    active_.cancel_all();
+    if (work_thread_.joinable()) work_thread_.join();
+    ears_.stop();
+    std::vector<std::thread> threads;
+    {
+        std::lock_guard<std::mutex> guard(hear_lock_);
+        hear_state_ = "idle";  // a write-down still running drops its words
+        threads.swap(hear_retired_);
+        if (hear_thread_.joinable()) threads.push_back(std::move(hear_thread_));
+    }
+    for (std::thread& t : threads) t.join();
+}
+
+std::string App::ears_model(std::string& error) {
+    auto names = ollama_list(error);
+    if (!names) {
+        error = "Aether hears with LFM3 Omni in Ollama, and Ollama is not running. Start Ollama, then try again.";
+        return {};
+    }
+    std::string model = hearing::pick_ears_model(*names);
+    if (model.empty()) error = "Aether hears with LFM3 Omni, and Ollama does not have it yet. Run: ollama pull lfm3-omni";
+    return model;
+}
+
+Json App::hear_json() {
+    std::lock_guard<std::mutex> guard(hear_lock_);
+    hearing::ClipStatus st = ears_.status();
+    // A recording that ended by itself (the speaker stopped, or the minute ran out) is written down now.
+    if (hear_state_ == "recording" && !st.recording) hear_finish_locked(true);
+    Json j = Json::object();
+    j.set("state", hear_state_);
+    j.set("id", hear_id_);
+    j.set("source", hear_source_);
+    j.set("seconds", hear_state_ == "recording" ? st.seconds : hear_seconds_);
+    j.set("level", hear_state_ == "recording" ? static_cast<double>(st.level) : 0.0);
+    j.set("heardSpeech", st.heard_speech);
+    j.set("text", hear_text_);
+    j.set("error", hear_error_);
+    j.set("model", hear_model_);
+    j.set("maxSeconds", static_cast<long long>(hearing::kMaxSeconds));
+    return j;
+}
+
+void App::hear_start(HttpResponse& res, const Json& body) {
+    const std::string source = body.get_str("source").empty() ? "mic" : body.get_str("source");
+    if (source != "mic" && source != "system") return send_error(res, 400, "Choose the microphone or this PC's sound.", "bad_request");
+    const bool auto_stop = body.at("auto").boolean(false);
+    {
+        std::lock_guard<std::mutex> guard(hear_lock_);
+        if (hear_state_ == "recording" || hear_state_ == "transcribing") {
+            return send_error(res, 409, "Aether is already listening.", "busy");
+        }
+    }
+    std::string error;
+    std::string model = ears_model(error);  // asked outside the lock: Ollama may take a moment
+    if (model.empty()) return send_error(res, 412, error, "no_ears");
+    {
+        std::lock_guard<std::mutex> guard(hear_lock_);
+        if (hear_state_ == "recording" || hear_state_ == "transcribing") {
+            return send_error(res, 409, "Aether is already listening.", "busy");
+        }
+        if (!ears_.start(source, auto_stop, error)) return send_error(res, 503, error, "no_sound");
+        hear_state_ = "recording";
+        hear_source_ = source;
+        hear_model_ = model;
+        hear_text_.clear();
+        hear_error_.clear();
+        hear_seconds_ = 0.0;
+        ++hear_id_;
+    }
+    send_json(res, 200, hear_json());
+}
+
+void App::hear_finish_locked(bool keep) {
+    std::vector<int16_t> clip = ears_.stop();
+    hear_seconds_ = static_cast<double>(clip.size()) / hearing::kRate;
+    if (!keep) {
+        hear_state_ = "idle";
+        return;
+    }
+    // Too short or too quiet to hold words: no need to ask the model.
+    if (clip.size() < static_cast<size_t>(hearing::kRate * 3 / 10) || hearing::rms(clip.data(), clip.size()) < 0.003f) {
+        hear_state_ = "done";
+        hear_text_.clear();
+        return;
+    }
+    hear_state_ = "transcribing";
+    // An earlier write-down may still be finishing (one that was cancelled): it is kept, not waited for here.
+    if (hear_thread_.joinable()) {
+        if (hear_done_ && hear_done_->load()) hear_thread_.join();  // finished: returns at once
+        else hear_retired_.push_back(std::move(hear_thread_));
+    }
+    auto done = std::make_shared<std::atomic<bool>>(false);
+    hear_done_ = done;
+    const long long id = hear_id_;
+    const std::string model = hear_model_;
+    hear_thread_ = std::thread([this, id, model, done, clip = std::move(clip)]() mutable {
+        struct MarkDone {
+            std::shared_ptr<std::atomic<bool>> flag;
+            ~MarkDone() { flag->store(true); }  // after the lock below is released
+        } mark{done};
+        std::string error;
+        std::string wav = hearing::wav_bytes(clip);
+        clip.clear();
+        clip.shrink_to_fit();
+        auto words = ollama_transcribe(model, wav, error);
+        std::lock_guard<std::mutex> guard(hear_lock_);
+        if (hear_id_ != id || hear_state_ != "transcribing") return;  // cancelled meanwhile
+        if (words) {
+            hear_state_ = "done";
+            hear_text_ = *words;
+        } else {
+            hear_state_ = "error";
+            hear_error_ = error;
+        }
+    });
+}
+
+void App::hear_stop(HttpResponse& res, bool keep) {
+    {
+        std::lock_guard<std::mutex> guard(hear_lock_);
+        if (hear_state_ == "recording") {
+            hear_finish_locked(keep);
+        } else if (!keep && hear_state_ == "transcribing") {
+            hear_state_ = "idle";  // the words that come back are dropped
+        }
+    }
+    send_json(res, 200, hear_json());
+}
+
+void App::work_save_locked() {
+    try {
+        write_file_atomic(store_.root() / "work.json", work::to_json(work_).dump());
+    } catch (const std::exception&) {
+        // The loop goes on; the next step tries to save again.
+    }
+}
+
+void App::work_end_locked(const std::string& status, const std::string& reason) {
+    work_.active = false;
+    work_.status = status;
+    work_.reason = reason;
+    work_save_locked();
+    work_wake_.notify_all();
+}
+
+void App::work_launch_locked() {
+    if (work_thread_running_) return;
+    if (work_thread_.joinable()) work_thread_.join();  // an earlier loop that has already ended
+    work_thread_running_ = true;
+    work_thread_ = std::thread([this] { work_loop(); });
+}
+
+bool App::work_wait(long long ms) {
+    std::unique_lock<std::mutex> guard(work_lock_);
+    const long long epoch = work_epoch_;
+    work_wake_.wait_for(guard, std::chrono::milliseconds(ms),
+                        [&] { return work_quit_ || !work_.active || work_epoch_ != epoch; });
+    return !work_quit_ && work_.active && work_epoch_ == epoch;
+}
+
+Json App::work_json() {
+    std::lock_guard<std::mutex> guard(work_lock_);
+    Json j = work::to_json(work_);
+    j.erase("recent");
+    const long long now = now_ms();
+    j.set("now", now);
+    j.set("timeLeftMs", work::time_left_ms(work_, now));
+    j.set("inStep", work_in_step_);
+    j.set("live", work_in_step_ ? work_live_ : std::string());
+    return j;
+}
+
+void App::work_start(HttpResponse& res, const Json& body) {
+    std::string goal = trim(body.get_str("goal"));
+    if (goal.empty()) return send_error(res, 400, "Say what Aether should work on.", "bad_request");
+    if (utf8_count(goal) > work::kMaxGoalChars) {
+        return send_error(res, 400, "Keep the goal under " + std::to_string(work::kMaxGoalChars) + " characters.", "too_large");
+    }
+    // minutes: 0 means until stopped. seconds is for short test runs.
+    long long minutes = body.at("minutes").integer(0);
+    long long seconds = body.at("seconds").integer(0);
+    if (minutes < 0 || minutes > work::kMaxMinutes || seconds < 0 || seconds > 3600) {
+        return send_error(res, 400, "Pick a time from the list.", "bad_request");
+    }
+    Json chat;
+    try {
+        chat = store_.main_chat();
+    } catch (const std::exception&) {
+        return send_error(res, 500, "The chat could not be opened on this PC.", "storage");
+    }
+    std::string model = chat.get_str("model");
+    if (!config::is_model(model)) return send_error(res, 400, "Pick a model first.", "no_model");
+    if (!config::is_local_model_id(model) && !config::is_plan_model_id(model)) {
+        try {
+            if (!get_key()) return send_error(res, 412, "Add your API key in Settings first.", "no_key");
+        } catch (const std::exception&) {
+            return send_error(res, 500, "The saved key could not be read on this PC. Save it again.", "key_unreadable");
+        }
+    }
+    {
+        std::lock_guard<std::mutex> guard(work_lock_);
+        if (work_.active) return send_error(res, 409, "Aether is already working. Stop it first.", "busy");
+        const long long now = now_ms();
+        work::State fresh;
+        fresh.active = true;
+        fresh.status = "working";
+        fresh.goal = goal;
+        fresh.model = model;
+        fresh.started_ms = now;
+        const long long span = seconds > 0 ? seconds * 1000 : minutes * 60000;
+        fresh.ends_ms = span > 0 ? now + span : 0;
+        work_ = fresh;
+        ++work_epoch_;
+        work_save_locked();
+        work_launch_locked();
+    }
+    send_json(res, 200, work_json());
+}
+
+void App::work_stop(HttpResponse& res) {
+    bool in_step = false;
+    {
+        std::lock_guard<std::mutex> guard(work_lock_);
+        if (work_.active) {
+            in_step = work_in_step_;
+            work_end_locked("stopped", "Stopped by you.");
+        }
+    }
+    // The step being written stops now too; what it wrote so far is kept, marked Stopped.
+    if (in_step) active_.cancel(config::kMainChatId);
+    send_json(res, 200, work_json());
+}
+
+void App::work_say(HttpResponse& res, const Json& body) {
+    std::string text = trim(body.get_str("text"));
+    if (text.empty()) return send_error(res, 400, "Type a message first.", "bad_request");
+    if (utf8_count(text) > config::kMaxTextChars) return send_error(res, 413, "That message is too long.", "too_large");
+    {
+        std::lock_guard<std::mutex> guard(work_lock_);
+        if (!work_.active) return send_error(res, 409, "Aether is not working right now. Send it as a normal message.", "not_working");
+        if (work_.queued.size() >= work::kMaxQueued) {
+            return send_error(res, 429, "Aether has " + std::to_string(work::kMaxQueued) + " messages waiting already.", "busy");
+        }
+        work_.queued.push_back(text);
+        work_save_locked();
+    }
+    send_json(res, 200, work_json());
+}
+
+void App::work_extend(HttpResponse& res, const Json& body) {
+    long long minutes = body.at("minutes").integer(-1);
+    if (minutes < 0 || minutes > work::kMaxMinutes) return send_error(res, 400, "Pick a time from the list.", "bad_request");
+    {
+        std::lock_guard<std::mutex> guard(work_lock_);
+        if (!work_.active) return send_error(res, 409, "Aether is not working right now.", "not_working");
+        // 0 lifts the timer: work goes on until Stop. Otherwise the time is added to what is left.
+        if (minutes == 0) work_.ends_ms = 0;
+        else work_.ends_ms = std::max(work_.ends_ms, now_ms()) + minutes * 60000;
+        work_save_locked();
+    }
+    work_wake_.notify_all();
+    send_json(res, 200, work_json());
+}
+
+void App::work_loop() {
+    long long epoch;
+    {
+        std::lock_guard<std::mutex> guard(work_lock_);
+        epoch = work_epoch_;
+    }
+    for (;;) {
+        // 1. Still working? Time left? Messages the user sent meanwhile go into the chat first.
+        std::vector<std::string> queued;
+        {
+            std::lock_guard<std::mutex> guard(work_lock_);
+            if (work_quit_ || !work_.active || work_epoch_ != epoch) break;
+            if (work::time_is_up(work_, now_ms())) {
+                work_end_locked("finished", "Time is up.");
+                break;
+            }
+            queued = work_.queued;
+        }
+        if (!queued.empty()) {
+            try {
+                store_.mutate_chat(config::kMainChatId, [&](Json& c) {
+                    for (const std::string& text : queued) {
+                        Json m = Json::object();
+                        m.set("id", new_id());
+                        m.set("role", "user");
+                        m.set("text", text);
+                        m.set("attachments", Json::array());
+                        m.set("ts", now_iso());
+                        c.find("messages")->push(std::move(m));
+                    }
+                });
+                std::lock_guard<std::mutex> guard(work_lock_);
+                work_.queued.erase(work_.queued.begin(),
+                                   work_.queued.begin() + static_cast<long>(std::min(queued.size(), work_.queued.size())));
+                work_save_locked();
+            } catch (const std::exception&) {
+                // Kept in the queue; tried again before the next step.
+            }
+        }
+
+        // 2. Ask for one step.
+        std::vector<std::string> tool_names;
+        for (const ToolSpec& t : tools_->enabled_tools()) tool_names.push_back(t.name);
+        std::string prompt;
+        {
+            std::lock_guard<std::mutex> guard(work_lock_);
+            prompt = work::step_prompt(work_, now_ms(), tool_names);
+        }
+        Json body = Json::object();
+        body.set("text", prompt);
+        Turn turn;
+        try {
+            store_.main_chat();
+            turn = start_turn(store_, active_, [this] { return get_key(); }, assets_.lightning, config::kMainChatId,
+                              body, true);
+        } catch (const TurnError& e) {
+            if (e.code == "busy") {  // the user's own message is being answered: wait for it
+                if (!work_wait(1000)) break;
+                continue;
+            }
+            std::lock_guard<std::mutex> guard(work_lock_);
+            if (work_epoch_ == epoch && work_.active) work_end_locked("failed", e.message);
+            break;
+        } catch (const std::exception&) {
+            std::lock_guard<std::mutex> guard(work_lock_);
+            if (work_epoch_ == epoch && work_.active) work_end_locked("failed", "The chat could not be opened on this PC.");
+            break;
+        }
+        {
+            std::lock_guard<std::mutex> guard(work_lock_);
+            work_in_step_ = true;
+            work_live_.clear();
+            if (!work_.active || work_quit_ || work_epoch_ != epoch) turn.cancel->store(true);  // stopped meanwhile
+        }
+        // The timer also ends a step while the model is silent (thinking, loading, or stuck),
+        // when no piece arrives to check it on: run_turn notices the cancel within 50 ms.
+        bool step_over = false;
+        struct StepEnd {  // ends the watchdog even if run_turn throws
+            App* app;
+            bool& over;
+            std::thread& thread;
+            ~StepEnd() {
+                {
+                    std::lock_guard<std::mutex> guard(app->work_lock_);
+                    over = true;
+                }
+                app->work_wake_.notify_all();
+                if (thread.joinable()) thread.join();
+            }
+        };
+        std::thread watchdog([&] {
+            std::unique_lock<std::mutex> guard(work_lock_);
+            while (!step_over) {
+                if (work::time_is_up(work_, now_ms())) {
+                    turn.cancel->store(true);
+                    return;
+                }
+                work_wake_.wait_for(guard, std::chrono::milliseconds(200));
+            }
+        });
+        std::string final_type, error_kind, error_message;
+        {
+            StepEnd step_end{this, step_over, watchdog};  // in place: a moved copy would end the watchdog at once
+            run_turn(store_, active_, upstream_, turn, [&](const Json& event) {
+                const std::string t = event.get_str("t");
+                if (t == "delta") {
+                    std::lock_guard<std::mutex> guard(work_lock_);
+                    if (work_live_.size() < 2 * 1024 * 1024) work_live_ += event.get_str("text");
+                    // The timer ends the run on time: a long step is cut, not waited for.
+                    if (work::time_is_up(work_, now_ms())) turn.cancel->store(true);
+                } else if (t == "done" || t == "stopped" || t == "error") {
+                    final_type = t;
+                    error_kind = event.get_str("kind");
+                    error_message = event.get_str("message");
+                }
+                return true;
+            });
+        }  // the watchdog has stopped before the step's result is read
+
+        // 3. What came of it.
+        bool keep_going = true;
+        long long wait = 1500;
+        {
+            std::lock_guard<std::mutex> guard(work_lock_);
+            const std::string reply = work_live_;
+            work_in_step_ = false;
+            work_live_.clear();
+            if (work_quit_ || !work_.active || work_epoch_ != epoch) {
+                keep_going = false;
+            } else if (final_type == "done") {
+                work::Progress p = work::record_step(work_, reply, now_ms());
+                (void)p;
+                if (work_.stalls >= work::kStallsBeforeStop) {
+                    work_end_locked("stuck", "The last " + std::to_string(work_.stalls) +
+                                                 " steps made no progress, so Aether stopped. Give it a new goal or more detail.");
+                    keep_going = false;
+                } else {
+                    work_save_locked();
+                }
+            } else if (final_type == "error") {
+                work_.errors += 1;
+                if (fatal_work_error(error_kind)) {
+                    work_end_locked("failed", error_message.empty() ? "The model could not answer." : error_message);
+                    keep_going = false;
+                } else if (work_.errors >= work::kErrorsBeforeStop) {
+                    work_end_locked("failed", "The last " + std::to_string(work_.errors) + " steps failed: " + error_message);
+                    keep_going = false;
+                } else {
+                    wait = work::retry_delay_ms(work_.errors);
+                    work_save_locked();
+                }
+            }
+            // "stopped" while still active: the chat was cleared or the reply was cut; the next step goes on.
+        }
+        if (!keep_going || !work_wait(wait)) break;
+    }
+    std::lock_guard<std::mutex> guard(work_lock_);
+    work_in_step_ = false;
+    work_thread_running_ = false;
+}
 
 bool App::start(std::string& error) {
     if (!server_.start([this](const HttpRequest& req, HttpResponse& res) { handle(req, res); }, config::kMaxJsonBytes,
@@ -110,12 +722,32 @@ bool App::start(std::string& error) {
     std::string port = std::to_string(server_.port());
     hosts_ = {"127.0.0.1:" + port, "localhost:" + port};
     origins_ = {"http://127.0.0.1:" + port, "http://localhost:" + port};
+
+    // Work that was going when Aether closed (or crashed) carries on, unless its timer ran out meanwhile.
+    std::string saved;
+    Json j;
+    if (read_file(store_.root() / "work.json", saved) && Json::parse(saved, j)) {
+        std::lock_guard<std::mutex> guard(work_lock_);
+        const bool was_active = j.at("active").boolean(false);
+        work_ = work::on_start_up(work::from_json(j), now_ms());
+        if (was_active && !work_.active) work_save_locked();
+        if (work_.active) {
+            ++work_epoch_;
+            work_launch_locked();
+        }
+    }
     return true;
 }
 
 void App::stop() {
+    {
+        std::lock_guard<std::mutex> guard(work_lock_);
+        work_quit_ = true;  // the loop ends, but work stays active so the next start carries on
+    }
+    work_wake_.notify_all();
     active_.cancel_all();
     server_.stop();
+    if (work_thread_.joinable()) work_thread_.join();
 }
 
 std::string App::url() const { return "http://127.0.0.1:" + std::to_string(server_.port()) + "/"; }
@@ -161,6 +793,7 @@ void App::handle(const HttpRequest& req, HttpResponse& res) {
                 if (name == "styles.css") res.send(200, "text/css; charset=utf-8", assets_.styles_css);
                 else if (name == "app.js") res.send(200, "application/javascript; charset=utf-8", assets_.app_js);
                 else if (name == "lib.js") res.send(200, "application/javascript; charset=utf-8", assets_.lib_js);
+                else if (name == "orb.js") res.send(200, "application/javascript; charset=utf-8", assets_.orb_js);
                 else not_found(res);
             } else if (path.rfind("/api/", 0) == 0) {
                 if (!allowed(req, res, true)) return;
@@ -188,6 +821,8 @@ void App::handle(const HttpRequest& req, HttpResponse& res) {
 }
 
 std::optional<std::string> App::get_key() {
+    // With the local model there is no Claude key; a fixed placeholder marks "ready".
+    if (upstream_.is_local()) return std::string("local-model");
     std::lock_guard<std::mutex> guard(key_lock_);
     if (!key_) key_ = vault_.load();
     return key_;
@@ -201,13 +836,35 @@ Json App::state() {
     } catch (const std::exception&) {
         key_error = "The saved key could not be read on this PC. Save it again.";
     }
+    // Models on this PC come first. Claude's models are listed only once a key is saved.
     Json models = Json::array();
-    for (const config::Model& m : config::kModels) {
+    for (const LocalModel& m : local_models()) {
         Json model = Json::object();
         model.set("id", m.id);
         model.set("label", m.label);
         model.set("note", m.note);
+        model.set("supported", m.readable);
         models.push(std::move(model));
+    }
+    // Claude Code on this PC, signed in with the user's plan: no key needed. Not looked for in the
+    // test stand-in, so the tests see only the models they set up.
+    if (env_var(L"AETHER_API_BASE").empty() && find_claude_cli()) {
+        for (const config::Model& m : config::kModels) {
+            Json model = Json::object();
+            model.set("id", std::string(config::kPlanPrefix) + m.id);
+            model.set("label", m.label);
+            model.set("note", "Your Claude plan, through Claude Code on this PC");
+            models.push(std::move(model));
+        }
+    }
+    if (has_key) {
+        for (const config::Model& m : config::kModels) {
+            Json model = Json::object();
+            model.set("id", m.id);
+            model.set("label", m.label);
+            model.set("note", m.note);
+            models.push(std::move(model));
+        }
     }
     Json bots = Json::array();
     const Json roster = store_.bots();
@@ -234,6 +891,21 @@ Json App::bot_view(const Json& bot) const {
 void App::api_get(const HttpRequest& req, HttpResponse& res) {
     const std::string& path = req.path;
     if (path == "/api/state") return send_json(res, 200, state());
+    if (path == "/api/connectors") return send_json(res, 200, connectors_.list());
+    if (path == "/api/tools") return send_json(res, 200, tools_->settings());
+    if (path == "/api/settings") return send_json(res, 200, settings_json());
+    if (path == "/api/work") return send_json(res, 200, work_json());
+    if (path == "/api/hear") return send_json(res, 200, hear_json());
+    if (path == "/api/chat") return send_json(res, 200, store_.main_chat());
+    if (path == "/api/audio-level") {
+        // How loud this PC is playing right now, 0 to 1. Only a number: nothing is recorded.
+        SystemLevel& sound = SystemLevel::instance();
+        const float level = sound.level();
+        Json body = Json::object();
+        body.set("level", Json(static_cast<double>(level)));
+        body.set("active", Json(sound.active()));
+        return send_json(res, 200, body);
+    }
     if (path == "/api/chats") {
         Json body = Json::object();
         body.set("chats", store_.list_chats());
@@ -261,7 +933,25 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
     }
     if (path == "/api/key/test") return test_key(res, body);
     if (path == "/api/bots") return create_bot(res, body);
+    if (path == "/api/connectors") return add_connector(res, body);
+    if (path == "/api/connectors/remove") return remove_connector(res, body);
+    if (path == "/api/tools") {
+        try {
+            return send_json(res, 200, tools_->update(body));
+        } catch (const std::invalid_argument& e) {
+            return send_error(res, 400, e.what(), "bad_request");
+        }
+    }
+    if (path == "/api/settings") return update_settings(res, body);
+    if (path == "/api/work/start") return work_start(res, body);
+    if (path == "/api/work/stop") return work_stop(res);
+    if (path == "/api/work/say") return work_say(res, body);
+    if (path == "/api/work/extend") return work_extend(res, body);
+    if (path == "/api/hear/start") return hear_start(res, body);
+    if (path == "/api/hear/stop") return hear_stop(res, true);
+    if (path == "/api/hear/cancel") return hear_stop(res, false);
     if (path == "/api/chats") return create_chat(res, body);
+    if (path == "/api/chat/clear") return clear_chat(res);
     if (path == "/api/uploads") return upload(res, body);
     std::string id, action;
     if (parse_chat_route(path, id, action) && !action.empty()) return chat_action(res, id, action, body);
@@ -269,6 +959,31 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
         return bot_action(res, id, action, body);
     }
     not_found(res);
+}
+
+void App::clear_chat(HttpResponse& res) {
+    try {
+        send_json(res, 200, store_.clear_main_chat());
+    } catch (const std::exception&) {
+        send_error(res, 500, "The chat could not be cleared. Nothing was deleted.", "storage");
+    }
+}
+
+void App::add_connector(HttpResponse& res, const Json& body) {
+    try {
+        send_json(res, 200, connectors_.add(body.get_str("name"), body.get_str("command"), body.get_str("args")));
+    } catch (const std::invalid_argument& e) {
+        send_error(res, 400, e.what(), "bad_request");
+    }
+}
+
+void App::remove_connector(HttpResponse& res, const Json& body) {
+    try {
+        connectors_.remove(body.get_str("id"));
+        send_json(res, 200, connectors_.list());
+    } catch (const std::invalid_argument& e) {
+        send_error(res, 404, e.what(), "not_found");
+    }
 }
 
 void App::create_bot(HttpResponse& res, const Json& body) {
@@ -334,6 +1049,25 @@ void App::save_key(HttpResponse& res, const Json& body) {
 }
 
 void App::test_key(HttpResponse& res, const Json& body) {
+    const std::string wanted = body.get_str("model");
+    if (config::is_plan_model_id(wanted)) {
+        // A Claude plan model needs no key: check only that Claude Code is still on this PC.
+        if (!find_claude_cli()) return send_error(res, 404, "Claude Code is not on this PC any more.", "not_found");
+        Json ok = ok_json(true);
+        ok.set("model", wanted);
+        return send_json(res, 200, ok);
+    }
+    if (config::is_local_model_id(wanted)) {
+        // A model on this PC needs no key: check only that it is still there.
+        for (const LocalModel& m : local_models()) {
+            if (m.id == wanted) {
+                Json ok = ok_json(true);
+                ok.set("model", wanted);
+                return send_json(res, 200, ok);
+            }
+        }
+        return send_error(res, 404, "That model is not on this PC any more.", "not_found");
+    }
     std::optional<std::string> key;
     try {
         key = get_key();
@@ -384,6 +1118,16 @@ void App::chat_action(HttpResponse& res, const std::string& chat_id, const std::
         run_turn(store_, active_, upstream_, turn,
                  [&](const Json& event) { return res.write(event.dump() + "\n"); });
         return;
+    }
+    if (action == "hello") {
+        bool added = false;
+        try {
+            added = store_.say_hello(chat_id, config::kHelloHiddenText, config::kHelloText);
+        } catch (const NotFound&) {
+            return send_error(res, 404, "That chat is gone.", "not_found");
+        }
+        if (!added) return send_error(res, 409, "This chat already has messages.", "has_messages");
+        return send_json(res, 200, store_.get_chat(chat_id));
     }
     if (action == "update") {
         Json patch = Json::object();

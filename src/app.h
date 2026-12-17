@@ -5,18 +5,31 @@
 // cannot read it, and cross-site requests are refused.
 #pragma once
 
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <thread>
 #include <filesystem>
+#include <functional>
+#include <memory>
 #include <mutex>
+#include <vector>
 #include <optional>
 #include <set>
 #include <string>
 
+#include "connectors.h"
+#include "hearing.h"
 #include "http.h"
 #include "json.h"
+#include "local_engine.h"
+#include "local_models.h"
 #include "store.h"
+#include "tools.h"
 #include "turn.h"
 #include "upstream.h"
 #include "vault.h"
+#include "work.h"
 
 namespace aether {
 
@@ -26,11 +39,13 @@ struct Assets {
     std::string app_js;
     std::string lib_js;
     std::string lightning;  // the Lightning instructions
+    std::string orb_js;     // the blue dot's waves
 };
 
 class App {
 public:
     App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream);
+    ~App();
 
     bool start(std::string& error);
     void stop();  // cancels replies in progress and stops the server
@@ -48,13 +63,43 @@ private:
     void save_key(HttpResponse& res, const Json& body);
     void test_key(HttpResponse& res, const Json& body);
     void create_bot(HttpResponse& res, const Json& body);
+    void add_connector(HttpResponse& res, const Json& body);
+    void remove_connector(HttpResponse& res, const Json& body);
     void bot_action(HttpResponse& res, const std::string& bot_id, const std::string& action, const Json& body);
     void create_chat(HttpResponse& res, const Json& body);
+    void clear_chat(HttpResponse& res);
     Json bot_view(const Json& bot) const;  // a bot as the page sees it
     Json state();
     std::optional<std::string> get_key();  // throws if the saved key cannot be read
+    std::vector<LocalModel> local_models();  // the models on this PC, looked up at most every 15 seconds
+    // Work mode (see work.h): one loop thread that asks for step after step in the main chat.
+    Json work_json();
+    void work_start(HttpResponse& res, const Json& body);
+    void work_stop(HttpResponse& res);
+    void work_say(HttpResponse& res, const Json& body);
+    void work_extend(HttpResponse& res, const Json& body);
+    void work_save_locked();
+    void work_launch_locked();  // starts the loop thread (the old one, if any, has ended)
+    void work_loop();
+    bool work_wait(long long ms);  // false when work stopped or Aether is closing meanwhile
+    void work_end_locked(const std::string& status, const std::string& reason);
+    // Hearing (see hearing.h): one clip at a time, written down by LFM3 Omni in Ollama.
+    Json hear_json();
+    void hear_start(HttpResponse& res, const Json& body);
+    void hear_stop(HttpResponse& res, bool keep);
+    void hear_finish_locked(bool keep);  // the recording ended: write it down in the background (or drop it)
+    std::string ears_model(std::string& error);  // the Ollama name of the hearing model, looked up when asked
+
+    Json settings_json();                 // GET /api/settings
+    void update_settings(HttpResponse& res, const Json& body);
+    int memory_budget_mb();               // RAM cap for a model on this PC, from settings.json
+    std::vector<LocalEngine::AgentTool> tide_tools();  // the tools that are on, for Tide
+    std::optional<UpstreamError> route_local(const Json& body, const std::function<bool(const std::string&)>& on_text,
+                                             const std::function<bool()>& cancelled, Usage& usage);
 
     Store store_;
+    std::shared_ptr<ToolBox> tools_;
+    Connectors connectors_;
     KeyVault vault_;
     Upstream upstream_;
     Assets assets_;
@@ -65,6 +110,36 @@ private:
     std::mutex key_lock_;
     std::optional<std::string> key_;
     HttpServer server_;
+    std::mutex local_lock_;
+    std::vector<LocalModel> local_list_;
+    std::chrono::steady_clock::time_point local_at_{};
+    bool local_fresh_ = false;
+    std::mutex engine_lock_;  // one GGUF model is kept loaded at a time
+    std::shared_ptr<LocalEngine> engine_;
+    std::string engine_id_;
+    int engine_budget_ = -1;           // the memory budget engine_ was loaded with
+    std::mutex settings_lock_;
+
+    std::mutex work_lock_;
+    std::condition_variable work_wake_;
+    work::State work_;
+    std::thread work_thread_;
+    bool work_thread_running_ = false;
+    bool work_quit_ = false;        // Aether is closing: the loop ends, but work stays active for the next start
+    bool work_in_step_ = false;     // a step's reply is being written now
+    std::string work_live_;         // that reply so far
+    long long work_epoch_ = 0;      // counts starts, so a loop from an earlier start never acts on a later one
+
+    std::mutex hear_lock_;
+    hearing::Recorder ears_;
+    std::string hear_state_ = "idle";  // idle, recording, transcribing, done, error
+    std::string hear_source_;
+    std::string hear_text_, hear_error_, hear_model_;
+    long long hear_id_ = 0;            // counts clips, so the page knows a result is new
+    double hear_seconds_ = 0.0;        // of the clip being written down
+    std::thread hear_thread_;
+    std::shared_ptr<std::atomic<bool>> hear_done_;  // set by hear_thread_ as its very last step
+    std::vector<std::thread> hear_retired_;  // earlier write-downs, joined when Aether closes, never under the lock
 };
 
 }  // namespace aether

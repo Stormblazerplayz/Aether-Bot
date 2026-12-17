@@ -32,14 +32,68 @@ inline constexpr size_t kMaxBotNameChars = 40;
 inline constexpr size_t kMaxInstructionChars = 20000;
 
 inline constexpr int kMaxOutputTokens = 16000;
+
+// RAM a local model may use, in MB, before its weights are read again from the model file.
+// The non-expert weights stay locked in RAM. 0 means no cap. Set in the Settings page later.
+inline constexpr int kLocalMemoryBudgetMb = 8192;
 inline constexpr size_t kMaxImageBytes = 5 * 1024 * 1024;
 inline constexpr size_t kMaxImagesPerMessage = 4;
 inline constexpr size_t kImageHistoryTurns = 4;  // older images are named, not re-sent
 inline constexpr size_t kMaxTextChars = 60000;
 inline constexpr size_t kMaxJsonBytes = 12 * 1024 * 1024;
 inline constexpr size_t kMaxHistoryChars = 400000;
+// A model on this PC remembers far less (Tide and Ollama run with 8192 tokens), so less of the chat is sent.
+inline constexpr size_t kMaxLocalHistoryChars = 24000;
+
+// A new chat's hello. It is fixed text, not a model's reply: the hidden line is what the chat keeps for the model
+// as the message the hello answers.
+// The one chat the window shows. Every message Aether has ever had is in it, in time order.
+inline constexpr const char* kMainChatId = "00000000000000000000000000000003";
+inline constexpr const char* kHelloHiddenText = "Say hello.";
+inline constexpr const char* kHelloText =
+    "Hello, I am Aether. I can help with questions, writing, planning and code. Just tell me what you need.";
+
+// A model on this PC has an id "local:gguf:<file name>" (a file in the models folder) or
+// "local:ollama:<model name>" (a model Ollama has). Only plain ASCII names are allowed, with no
+// "..", so an id can never name a path outside the models folder.
+inline bool is_local_model_id(std::string_view id) {
+    std::string_view rest;
+    constexpr std::string_view kGguf = "local:gguf:";
+    constexpr std::string_view kOllama = "local:ollama:";
+    if (id.substr(0, kGguf.size()) == kGguf) {
+        rest = id.substr(kGguf.size());
+    } else if (id.substr(0, kOllama.size()) == kOllama) {
+        rest = id.substr(kOllama.size());
+    } else {
+        return false;
+    }
+    if (rest.empty() || rest.size() > 200 || rest.front() == '/' || rest.find("..") != std::string_view::npos) {
+        return false;
+    }
+    for (char c : rest) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' ||
+                        c == '_' || c == '-' || c == ':' || c == '/' || c == ' ' || c == '(' || c == ')';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+// A Claude model run through the Claude Code program on this PC, with the plan the user signed in
+// to there: "claude-plan:" followed by one of kModels' ids. It needs no API key (see claude_plan.h).
+inline constexpr const char* kPlanPrefix = "claude-plan:";
+
+inline bool is_plan_model_id(std::string_view id) {
+    const std::string_view prefix = kPlanPrefix;
+    if (id.substr(0, prefix.size()) != prefix) return false;
+    const std::string_view rest = id.substr(prefix.size());
+    for (const Model& m : kModels) {
+        if (rest == m.id) return true;
+    }
+    return false;
+}
 
 inline bool is_model(std::string_view id) {
+    if (is_local_model_id(id) || is_plan_model_id(id)) return true;
     for (const Model& m : kModels) {
         if (id == m.id) return true;
     }

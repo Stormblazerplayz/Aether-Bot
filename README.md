@@ -1,32 +1,45 @@
 # Aether
 
-A Claude chat app for Windows that uses your own Anthropic API key. One small `.exe`,
-written in C++, with a roster of bots you can shape.
+An AI helper for Windows in one small `.exe`, written in C++. It runs models on this PC with its own
+engine (Tide), through Ollama, or Claude (your API key or your Claude plan). One continuous chat, a
+blue dot that shows what it is doing, tools it can use, a timer to keep it working on a big job,
+and ears.
 
-![A chat with the Lightning bot](docs/chat.png)
+![A chat with Aether](docs/chat.png)
 
 ## What it does
 
-- **Bots.** Lightning (a builder) and plain Claude to start with. Make your own with a name,
-  colour, model and instructions. Each bot keeps its own chats.
-- **Chats.** Replies stream in, with Stop and Regenerate. Search, rename and delete.
-- **Formatting.** Markdown, tables, and code blocks with a Copy button.
-- **Images.** Attach, paste or drop up to 4 per message (PNG, JPEG, GIF, WEBP; 5 MB each,
-  8000 pixels a side at most).
-- **Models.** Haiku 5.5 (default), Sonnet 5.5, Opus 5.5 and Fable 5.2.
-
-| First run | Making a bot |
-|:--:|:--:|
-| ![The first screen](docs/home.png) | ![The new bot window](docs/new-bot.png) |
-
-*The pictures were taken against the test stand-in, so the reply in them is a sample.*
+- **One chat.** Replies stream in, with Stop and Regenerate. Markdown, tables and code blocks with
+  Copy. Attach, paste or drop images. **Save a copy** (Settings) downloads the chat as Markdown;
+  **Clear chat** moves it to an archive file, nothing is deleted.
+- **Models.** GGUF files on this PC run in Tide (Llama, Qwen 2, Qwen 3 and their MoE forms; other
+  types are listed as "not supported yet"). Ollama's models, Claude with an API key, or Claude
+  through your Claude plan. Settings sets how much memory a local model may use (8 GB by default).
+- **Tools** (Settings > Tools, and step 3 of the welcome). Web search, read a web page, calculator,
+  date and time, notes, a to-do list, list files and read files in its work folder are on. Write
+  files and run commands change things on this PC, so they are off until you switch them on. Every
+  model route uses the same switches.
+- **Keep working.** The circle-arrow button next to the message box: give Aether a goal and a time
+  (15 minutes to 8 hours, or until you stop it). It plans, uses its tools, checks and carries on,
+  step after step, without waiting for you. The bar above the message box shows the countdown and
+  the last step, with +30 min, No time limit and Stop. You can still type to it; it reads your
+  message at its next step. If Aether is closed or crashes, it picks the work up again when it
+  opens (unless the timer ran out meanwhile). It notices when steps repeat themselves, asks for a
+  different approach, and stops as "stuck" after six.
+- **Hearing.** The microphone button records you (or, in Settings, what this PC plays) and LFM3
+  Omni, running in Ollama on this PC, writes it down; the words are sent as your message.
+  **Always listening** (off by default, shown by a red Listening sign) sends whatever is said. The
+  sound is kept in memory only, never saved. Needs Ollama with `ollama pull lfm3-omni`.
+- **Vibe to music.** After Aether sits idle, the dot swells with the sound this PC plays.
 
 ## Your key and your data
 
 - Paste your key in **Settings**. It is encrypted with Windows DPAPI for your Windows account
   and is never shown again.
-- Chats, bots, images and the key are kept in `%LOCALAPPDATA%\Aether`.
-- Aether's own code connects to the Claude API and to its own server on `127.0.0.1`, nothing else.
+- The chat, notes, to-dos, settings, images and the key are kept in `%LOCALAPPDATA%\Aether`. The
+  work folder for the file tools is `%LOCALAPPDATA%\Aether\work` unless you pick another.
+- Aether's own code connects to the Claude API, Ollama and its own server on `127.0.0.1`, and, when
+  those tools are on, to the web for a search or a page (never to this PC's own network).
 - API use is billed to your Anthropic account.
 
 ## Build it
@@ -40,6 +53,17 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 
 That makes `Aether.exe` in the project folder. Run it, open Settings, paste your key.
 
+## Use your Claude plan (optional)
+
+If the Claude Code program is installed on this PC and signed in with your Claude plan, the model
+list shows your plan's models too (marked "Your Claude plan"). They need no API key. Aether starts
+the official `claude` program in the background for each reply and reads its answer. Aether never
+reads or stores your sign-in; Claude Code keeps it, as it does in a terminal.
+
+- Images cannot be sent this way yet. Use a Claude API model for images.
+- This is for your own use on your own PC. Anthropic's terms do not let an app hand your plan to
+  other people.
+
 ## Test it
 
 Needs Python 3 and Node.js 22 or newer. No test calls the real API or needs a key.
@@ -52,8 +76,14 @@ powershell -ExecutionPolicy Bypass -File build.ps1 -Test
 node tests/ui_probe.js
 ```
 
-The first runs the C++, Markdown and API tests. The second drives the real window off-screen
-against the stand-in and saves pictures to `screenshots\`.
+The first runs the ten C++ test programs, the Markdown tests and the API tests (including work mode
+end to end: it starts, keeps going, stops on Stop and on the timer, resumes after a restart, stops
+when stuck). The second drives the real window off-screen against the stand-in and saves pictures
+to `screenshots\`. The page checks need no exe and run on any system:
+
+```powershell
+node tests/work_tools_check.js; node tests/onboarding_check.js; node tests/local_picker_check.js
+```
 
 ## Command line
 
@@ -61,6 +91,8 @@ against the stand-in and saves pictures to `screenshots\`.
 |:--|:--|
 | `--data <folder>` | Keep data somewhere else (or set `AETHER_HOME`) |
 | `--size 1200x800` | Window size |
+| `--model <file.gguf>` | Run this GGUF file on this PC instead of Claude |
+| `--stream` | With `--model`: read the weights from disk as they are needed. Only matters for a model larger than RAM; a small model runs the same either way |
 | `--serve` | Only the local server, no window (used by the tests) |
 | `--offscreen` | A window that is never visible (used by the tests) |
 

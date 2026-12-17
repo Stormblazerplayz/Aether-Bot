@@ -13,10 +13,15 @@ Markers in the last user message choose the behaviour:
   [drop]        starts a reply, then cuts the connection
   [max-tokens]  stops with stop_reason max_tokens
   [refusal]     stop_reason refusal and no text
+  [tool-calc]   asks for the calculator tool (6 * 7), then answers with what the tool said
+Work mode: a message starting "[Work mode, step N]" gets a distinct step reply ending in
+"Progress:" and "Next:" lines; a goal with [repeat] gets the same reply every step, and
+[slow-work] streams slowly (for Stop).
 "Plan a small app..." gets a sample build answer (the README picture). Anything else
 answers "You said: <text>." A key containing "reject" gets 401.
 """
 import json
+import re
 import socket
 import threading
 import time
@@ -190,6 +195,8 @@ class FakeAnthropic:
                 1 for m in messages if isinstance(m.get("content"), list) for b in m["content"] if b.get("type") == "image"
             ),
             "text": _text_of(last),
+            "tools": [t.get("name") for t in body.get("tools") or []],
+            "toolResults": [b.get("content") for b in blocks if b.get("type") == "tool_result"],
             "textsAll": " | ".join(_text_of(m) for m in messages),
         }
         with self.lock:
@@ -218,14 +225,46 @@ class FakeAnthropic:
             )
         if "[hold]" in newest:
             self.hold.wait(60)
-        self._stream(handler, body, text, newest)
+        if "[tool-calc]" in text and not call["toolResults"]:
+            return self._stream_tool_use(handler, body)
+        self._stream(handler, body, text, newest, call["toolResults"])
+
+    def _stream_tool_use(self, handler, body):
+        handler.send_response(200)
+        handler.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        handler.send_header("Transfer-Encoding", "chunked")
+        handler.send_header("Connection", "close")
+        handler.end_headers()
+
+        def event(name, obj):
+            data = ("event: %s\ndata: %s\n\n" % (name, json.dumps(obj))).encode("utf-8")
+            handler.wfile.write(b"%X\r\n" % len(data) + data + b"\r\n")
+            handler.wfile.flush()
+
+        event("message_start", {"type": "message_start", "message": {"id": "msg_t", "type": "message", "role": "assistant",
+                                "content": [], "model": body.get("model"), "stop_reason": None,
+                                "usage": {"input_tokens": 30, "output_tokens": 1}}})
+        event("content_block_start", {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})
+        event("content_block_delta", {"type": "content_block_delta", "index": 0,
+                                      "delta": {"type": "text_delta", "text": "Let me work it out."}})
+        event("content_block_stop", {"type": "content_block_stop", "index": 0})
+        event("content_block_start", {"type": "content_block_start", "index": 1, "content_block": {
+            "type": "tool_use", "id": "toolu_01", "name": "calculator", "input": {}}})
+        for piece in ['{"expres', 'sion": "6 ', '* 7"}']:
+            event("content_block_delta", {"type": "content_block_delta", "index": 1,
+                                          "delta": {"type": "input_json_delta", "partial_json": piece}})
+        event("content_block_stop", {"type": "content_block_stop", "index": 1})
+        event("message_delta", {"type": "message_delta", "delta": {"stop_reason": "tool_use", "stop_sequence": None},
+                                "usage": {"output_tokens": 12}})
+        event("message_stop", {"type": "message_stop"})
+        handler.wfile.write(b"0\r\n\r\n")
 
     def _error(self, handler, name):
         status, kind, message = ERRORS[name]
         extra = {"retry-after": "0"} if status in (429, 500, 529) else None
         handler._json(status, {"type": "error", "error": {"type": kind, "message": message}}, extra)
 
-    def _stream(self, handler, body, text, newest):
+    def _stream(self, handler, body, text, newest, tool_results=()):
         handler.send_response(200)
         handler.send_header("Content-Type", "text/event-stream; charset=utf-8")
         handler.send_header("Transfer-Encoding", "chunked")
@@ -275,7 +314,24 @@ class FakeAnthropic:
             return
 
         stop_reason = "end_turn"
-        if "[long]" in newest:
+        step = re.match(r"\[Work mode, step (\d+)\]", newest)
+        if tool_results:
+            pieces = ["Tool said: ", str(tool_results[-1]), "."]
+        elif step:
+            n = int(step.group(1))
+            if "[repeat]" in newest:
+                reply = ("I looked at the same thing again and found nothing new to change in it today.\n"
+                         "Progress: nothing new\nNext: look again")
+            else:
+                words = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet"]
+                reply = ("Step %d: wrote part %d of the work, the %s section, with %s and %s details.\n"
+                         "Progress: finished part %d (%s)\nNext: part %d"
+                         % (n, n, words[n % 10], words[(n * 3) % 10], words[(n * 7) % 10], n, words[n % 10], n + 1))
+            if "[slow-work]" in newest:
+                pieces = ["Slow piece %02d. " % i for i in range(60)] + [reply]
+            else:
+                pieces = [reply[i : i + 20] for i in range(0, len(reply), 20)]
+        elif "[long]" in newest:
             pieces = ["Part %02d of a long reply. " % i for i in range(80)]
         elif "[markdown]" in newest:
             pieces = [MARKDOWN[i : i + 17] for i in range(0, len(MARKDOWN), 17)]
@@ -291,7 +347,7 @@ class FakeAnthropic:
             pieces = ["You said: ", (text or "(image)")[:200], "."]
         for piece in pieces:
             delta(piece, index)
-            time.sleep(self.delay if "[long]" not in newest else 0.05)
+            time.sleep(0.05 if "[long]" in newest or "[slow-work]" in newest else self.delay)
         event("content_block_stop", {"type": "content_block_stop", "index": index})
         event("message_delta", {"type": "message_delta", "delta": {"stop_reason": stop_reason, "stop_sequence": None},
                                 "usage": {"output_tokens": len(pieces) + 3}})
