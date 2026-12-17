@@ -129,7 +129,7 @@ const STUBS = () => {
     let energy = 0;
     for (const v of s) { peak = Math.max(peak, Math.abs(v)); energy += v * v; }
     const secs = s.length / rate;
-    check(name + ': short (' + secs.toFixed(2) + ' s) and quiet (peak ' + peak.toFixed(3) + ')', secs > 0.08 && secs < 0.8 && peak > 0.2 && peak <= 0.2201);
+    check(name + ': short (' + secs.toFixed(2) + ' s) and quiet (peak ' + peak.toFixed(3) + ')', secs > 0.08 && secs < (name === 'error' ? 1.1 : 0.8) && peak > 0.2 && peak <= 0.2201);
     check(name + ': not silent, starts and ends at zero', energy > 1 && s[0] === 0 && Math.abs(s[s.length - 1]) < 0.001);
     let jump = 0;
     for (let i = 1; i < s.length; i++) jump = Math.max(jump, Math.abs(s[i] - s[i - 1]));
@@ -139,6 +139,14 @@ const STUBS = () => {
     const head = Buffer.from(wav.buffer, 0, 44);
     check(name + ': WAV header is right', head.toString('ascii', 0, 4) === 'RIFF' && head.toString('ascii', 8, 12) === 'WAVE' && head.readUInt32LE(24) === rate && head.readUInt32LE(40) === s.length * 2 && wav.length === 44 + s.length * 2);
   }
+  // The error sound is its tone twice: the second half matches the first.
+  const er = L.sfxSamples('error', 44100);
+  const half = Math.round(0.5 * 44100);
+  let diff = 0;
+  for (let i = 0; i < 0.4 * 44100; i++) diff = Math.max(diff, Math.abs(er[i] - er[i + half]));
+  check('the error sound repeats its tone twice', diff < 0.002, diff);
+  const quiet = er.slice(Math.round(0.42 * 44100), Math.round(0.5 * 44100));
+  check('there is a gap between the two', Math.max(...quiet.map(Math.abs)) < 0.01);
   check('an unknown sound is empty', L.sfxSamples('nope').length === 0);
 
   // ---- what is read aloud
