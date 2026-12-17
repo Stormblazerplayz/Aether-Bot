@@ -193,6 +193,16 @@ static void test_toolbox(const fs::path& dir) {
     CHECK(openai_tools(list).size() == 9);
     CHECK(openai_tools(list).items()[0].get_str("type") == "function");
 
+    // A tools.json from before every tool was on by default (no "v") keeps no old "off": everything starts on.
+    fs::path old_dir = dir / "old_format";
+    fs::create_directories(old_dir);
+    {
+        std::ofstream f(old_dir / "tools.json", std::ios::binary);
+        f << "{\"on\":{\"write_file\":false,\"web_search\":false},\"workFolder\":\"\"}";
+    }
+    ToolBox migrated(old_dir);
+    CHECK(migrated.enabled("write_file") && migrated.enabled("web_search"));
+
     // Bad switches are refused and change nothing.
     bool threw = false;
     try {
