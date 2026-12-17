@@ -1426,7 +1426,6 @@
   ];
   let welcomePage = 0;
   let welcomeGreetAfter = false;
-  let stageAngle = 0;       // where the ring is turned to right now, in turns
   let stageRaf = 0;
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -1474,9 +1473,18 @@
     }));
   }
 
-  // Puts every planet on the tilted ring. The current page's planet turns to the front (bottom of the ring), grows and
-  // lights up; the others sit further back, smaller and dimmer. a is the ring's turn, in turns.
-  function placePlanets(a) {
+  // The planets orbit the core all the time. Each one drifts round the tilted ring on its own phase; the current page's
+  // planet glides to the front (bottom of the ring), grows and lights up, and lets go again when the page changes.
+  // Planets on the far side shrink, dim and pass behind the core; near-side ones pass in front of it.
+  const planetPull = [];     // 0 = free on the ring, 1 = held at the front, per planet
+  let stagePhase = 0;        // how far the ring has turned, in turns
+  let stageLast = 0;
+
+  function shortestTurn(delta) {
+    return delta - Math.round(delta / (Math.PI * 2)) * Math.PI * 2;
+  }
+
+  function placePlanets() {
     const stage = document.querySelector('.welcome-stage');
     if (!stage) return;
     const w = stage.clientWidth;
@@ -1486,40 +1494,40 @@
     const count = WELCOME_PAGES.length;
     const planets = $('#welcome-planets').children;
     for (let i = 0; i < planets.length; i++) {
-      const ang = ((i / count) - a) * Math.PI * 2 + Math.PI / 2;   // the current planet, when a = i/count, sits at the front
+      const pull = planetPull[i] || 0;
+      const free = ((i / count) + stagePhase) * Math.PI * 2 + Math.PI / 2;
+      const ang = free + shortestTurn(Math.PI / 2 - free) * pull;  // the front of the ring is at +90 degrees
       const ex = Math.cos(ang) * 215 * k;
       const ey = Math.sin(ang) * 82 * k;
       const x = ex * Math.cos(tilt) - ey * Math.sin(tilt);
-      const y = ex * Math.sin(tilt) + ey * Math.cos(tilt);
+      const y = ex * Math.sin(tilt) + ey * Math.cos(tilt) + pull * 14 * k;
       const depth = (Math.sin(ang) + 1) / 2;                       // 0 at the back, 1 at the front
-      const scale = 0.55 + depth * 0.6 + (i === welcomePage ? 0.18 : 0);
+      const scale = 0.5 + depth * 0.62 + pull * 0.2;
       const node = planets[i];
       node.style.transform = 'translate(calc(-50% + ' + x.toFixed(1) + 'px), calc(-50% + ' + y.toFixed(1) + 'px)) scale(' + scale.toFixed(3) + ')';
-      node.style.zIndex = String(Math.round(depth * 10) + (depth > 0.5 ? 5 : 0));
-      node.style.opacity = String(0.45 + depth * 0.55);
+      node.style.zIndex = String(depth > 0.5 ? 10 + Math.round(depth * 10) : Math.round(depth * 10));
+      node.style.opacity = String((0.35 + depth * 0.65).toFixed(3));
       node.classList.toggle('on', i === welcomePage);
     }
   }
 
-  // Turns the ring toward the current page by the shortest way, a little each frame.
-  function stageLoop() {
+  function stageLoop(now) {
     stageRaf = 0;
     if ($('#welcome').hidden) return;
-    const count = WELCOME_PAGES.length;
-    const target = welcomePage / count;
-    let diff = target - stageAngle;
-    diff -= Math.round(diff);                                      // the short way round
-    if (reducedMotion.matches || Math.abs(diff) < 0.0005) {
-      stageAngle = target;
-      placePlanets(stageAngle);
-      return;                                                      // at rest: no more frames until the page changes
+    const dt = Math.min(0.05, stageLast ? (now - stageLast) / 1000 : 0.016);
+    stageLast = now;
+    const calm = reducedMotion.matches;
+    if (!calm) stagePhase = (stagePhase + dt * 0.055) % 1;         // about 18 seconds a lap
+    for (let i = 0; i < WELCOME_PAGES.length; i++) {
+      const goal = i === welcomePage ? 1 : 0;
+      planetPull[i] = calm ? goal : (planetPull[i] || 0) + (goal - (planetPull[i] || 0)) * (1 - Math.exp(-dt * 3.2));
     }
-    stageAngle += diff * 0.09;
-    placePlanets(stageAngle);
-    stageRaf = requestAnimationFrame(stageLoop);
+    placePlanets();
+    if (!calm) stageRaf = requestAnimationFrame(stageLoop);
   }
 
   function startStage() {
+    stageLast = 0;
     if (!stageRaf) stageRaf = requestAnimationFrame(stageLoop);
   }
 
@@ -1610,12 +1618,12 @@
 
   function openWelcome() {
     welcomePage = 0;
-    stageAngle = 0;
+    for (let i = 0; i < WELCOME_PAGES.length; i++) planetPull[i] = i === 0 ? 1 : 0;
     $('#welcome-never').checked = welcomeHidden();
     renderWelcome();
     $('#welcome').hidden = false;
     fillWelcomeProfile();
-    placePlanets(stageAngle);
+    placePlanets();
     startStage();
     const name = $('#welcome-name');
     if (name) name.focus();

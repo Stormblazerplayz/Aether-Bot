@@ -634,3 +634,8 @@ body::before { content: ""; position: fixed; inset: 0; pointer-events: none; z-i
 .modal-foot .note { margin: 0 auto 0 0; }
 .reply { width: auto; max-width: 100%; }
 .reply-body { flex: 0 1 auto; min-width: 180px; max-width: calc(100% - 46px); }
+
+/* a compact floating pill instead of a full-height panel */
+.app:not(.side-closed) .sidebar { align-self: start; height: auto; min-height: 0; padding: 12px 6px; gap: 10px; border-radius: 30px; margin-top: 4px; }
+.sidebar .brand { padding: 0; }
+.side-foot { gap: 12px; }
