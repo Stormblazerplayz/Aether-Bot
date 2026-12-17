@@ -212,6 +212,12 @@
       <p class="note muted">Aether only reads how loud this PC is playing. It records nothing and sends nothing.</p>
     </section>
     <section class="modal-sec">
+      <h3>Sounds</h3>
+      <label class="welcome-check"><input id="sound-on" type="checkbox"> Small sounds for sending, replies, the timer and errors</label>
+      <label class="sound-vol">Volume <input id="sound-volume" type="range" min="0" max="100" step="5" aria-label="Sound volume"> <span id="sound-volume-value" class="muted"></span></label>
+      <p class="note muted">Aether makes these tones itself. No recordings. They stay quiet while Aether vibes to music, and while it listens to this PC's sound.</p>
+    </section>
+    <section class="modal-sec">
       <h3>This chat</h3>
       <p class="note muted">Aether keeps one chat. Clearing it moves every message to an archive file on this PC. Nothing is deleted.</p>
       <div class="field-row">
@@ -325,6 +331,7 @@
 
 <script src="/static/lib.js"></script>
 <script src="/static/orb.js"></script>
+<script src="/static/sounds.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>
