@@ -202,6 +202,14 @@
     return state.models.filter((m) => needsNoKey(m.id));
   }
 
+  // The model to start with when there is no saved key: the Claude plan's Sonnet when Claude Code is on this PC,
+  // else the first model on this PC.
+  function bestKeyless() {
+    const plans = state.models.filter((m) => usesClaudePlan(m.id));
+    const sonnet = plans.find((m) => /sonnet/.test(m.id));
+    return (sonnet || plans[0] || localModels()[0] || keylessModels()[0] || { id: '' }).id;
+  }
+
   // The models on this PC, in the order the server lists them.
   function localModels() {
     return state.models.filter((m) => usesThisPc(m.id) && m.supported !== false);
@@ -222,7 +230,7 @@
     if (state.draftModel) return state.draftModel;
     const bot = currentBot();
     const own = bot && bot.model ? bot.model : '';
-    if (!state.hasKey && !needsNoKey(own) && keylessModels().length) return keylessModels()[0].id;
+    if (!state.hasKey && !needsNoKey(own) && keylessModels().length) return bestKeyless();
     return own;
   }
 
@@ -304,7 +312,7 @@
     // A model the picker cannot list (an Ollama model that is gone, say) would leave the side list and the picker
     // naming different models, so the chat moves to the model the picker would use.
     if (!chat.model || !state.models.some((m) => m.id === chat.model)) {
-      const pick = chat.model && !state.models.length ? '' : (state.draftModel || (localModels()[0] || {}).id || activeModel());
+      const pick = chat.model && !state.models.length ? '' : (state.draftModel || (state.hasKey ? '' : bestKeyless()) || (localModels()[0] || {}).id || activeModel());
       if (pick && pick !== chat.model) chat = await api('/api/chats/' + chat.id + '/update', 'POST', { model: pick });
     }
     state.chat = chat;
@@ -1208,8 +1216,8 @@
       saved = '';
     }
     const kept = state.models.some((m) => m.id === saved);
-    // Nothing saved yet: the first model on this PC is the default, never a Claude model.
-    state.draftModel = kept ? saved : (localModels()[0] || keylessModels()[0] || { id: '' }).id;
+    // Nothing saved yet: the first model on this PC is the default (the Claude plan when there is no key).
+    state.draftModel = kept ? saved : (state.hasKey ? (localModels()[0] || keylessModels()[0] || { id: '' }).id : bestKeyless());
   }
 
   async function setModel(value) {
@@ -1529,7 +1537,7 @@
       // A planet drifting past the held one at the front fades out of the way instead of covering it.
       const gap = page === welcomePage ? 2 : Math.abs(shortestTurn(Math.PI / 2 - ang));
       const clear = Math.min(1, gap / 0.9);
-      node.style.opacity = String(((0.35 + depth * 0.65) * (0.2 + 0.8 * clear)).toFixed(3));
+      node.style.opacity = String(((0.55 + depth * 0.45) * (0.45 + 0.55 * clear)).toFixed(3));
       node.style.setProperty('--lab', clear.toFixed(2));
       node.classList.toggle('on', page === welcomePage);
     }

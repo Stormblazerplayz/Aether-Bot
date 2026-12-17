@@ -353,6 +353,9 @@ textarea#input::placeholder { color: var(--muted); }
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4); animation: rise 0.2s ease-out;
 }
 
+/* With a window open (Threads, Settings), the pop-up drops to the bottom so it never covers the window's title. */
+body:has(.modal:not([hidden])) .toast, body:has(.welcome-screen:not([hidden])) .toast { top: auto; bottom: 28px; }
+
 /* narrow windows: the chat list becomes a sheet */
 @media (max-width: 820px) {
   .app { grid-template-columns: 1fr; }
@@ -701,3 +704,6 @@ body::before { content: ""; position: fixed; inset: 0; pointer-events: none; z-i
 .agent-steps[hidden] { display: none; }
 .agent-step { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ink2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .agent-step + .agent-step { padding-top: 6px; border-top: 1px solid var(--line); }
+
+/* The planet labels stay readable all the way round the orbit (the "You" label was too faint). */
+.planet:not(.on) .planet-name { opacity: max(var(--lab, 1), 0.7); color: #dbe7ee; }
