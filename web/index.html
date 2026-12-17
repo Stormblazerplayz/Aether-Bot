@@ -72,7 +72,6 @@
         <h2 id="hero-title">What should we build?</h2>
         <p id="hero-sub">Chat with Aether on this PC.</p>
       </div>
-      <div id="suggest" class="suggest"></div>
     </section>
 
     <section id="thread" class="thread" aria-live="polite" hidden></section>
@@ -108,6 +107,10 @@
           <button id="btn-hear" class="icon-btn hear-btn" type="button" aria-label="Hear: speak to Aether" title="Hear: speak to Aether">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg>
           </button>
+          <button id="btn-call" class="icon-btn call-btn" type="button" aria-label="Start a voice call with Aether" title="Voice call: talk and Aether answers out loud">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h3.5l1.7 4.3-2.1 1.4a11 11 0 0 0 5.2 5.2l1.4-2.1L19 14.5V18a2 2 0 0 1-2 2A13 13 0 0 1 3 6a2 2 0 0 1 2-2z"/></svg>
+          </button>
+          <button id="call-pill" class="call-pill" type="button" title="End the voice call" hidden><span class="call-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="call-text">End call</span></button>
           <input id="file-input" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
           <textarea id="input" rows="1" placeholder="Message" aria-label="Message" autocomplete="off"></textarea>
           <button id="btn-send" class="send" type="button" aria-label="Send message" title="Send">
@@ -229,6 +232,16 @@
         <input id="brief-time" type="time" step="60" value="08:00" aria-label="Time of the morning brief">
       </div>
       <p id="brief-msg" class="note" role="status"></p>
+    </section>
+    <section class="modal-sec" id="sound-sec">
+      <h3>Sounds and voice</h3>
+      <label class="welcome-check"><input id="sound-on" type="checkbox"> Soft sounds when you send, when Aether answers, and when it needs you</label>
+      <div class="field-row">
+        <label class="field-label inline" for="voice-pick">Voice on a call</label>
+        <select id="voice-pick" class="pick" aria-label="The voice Aether speaks with on a call"><option value="">Automatic</option></select>
+        <button id="voice-test" class="btn ghost" type="button">Hear it</button>
+      </div>
+      <p class="note muted">The sounds are made on the spot, not played from files. Voices are the ones already installed in Windows; nothing is downloaded.</p>
     </section>
     <section class="modal-sec" id="hearing-sec">
       <h3>Hearing</h3>

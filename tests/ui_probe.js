@@ -283,8 +283,9 @@ async function main() {
     await page.layout('first run');
     await page.shot('01-first-run');
 
-    await page.click('#suggest .sug');
-    check('a suggestion fills the box', await page.eval('document.querySelector("#input").value.startsWith("Plan a small app")'));
+    check('the empty screen has no suggestion cards', await page.eval('!document.querySelector("#suggest") && !document.querySelector(".sug")'));
+    await page.type('#input', 'Plan a small app that tracks my daily habits, then build the first version.');
+    check('typed text fills the box', await page.eval('document.querySelector("#input").value.startsWith("Plan a small app")'));
     await page.enter();
     await page.waitFor('!document.querySelector("#settings").hidden');
     check('sending without a key opens Settings and keeps the text', await page.eval(

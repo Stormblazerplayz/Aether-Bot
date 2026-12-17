@@ -362,5 +362,98 @@
     return { name: seen.join(' ') || String(raw), quant };
   }
 
-  return { escapeHtml, safeHref, renderMarkdown, createLineParser, cleanModelName };
+  // ---- sounds: small original tones made from sine waves, no audio files. Each is short and quiet (peak 0.22 at most).
+  const SFX_RATE = 44100;
+  // [start seconds, frequency Hz (or [from, to]), length seconds, level, brightness 0..1 (how much 2nd/3rd harmonic)]
+  const SFX = {
+    send: { notes: [[0, 587, 0.09, 1, 0.15], [0.055, 880, 0.14, 0.9, 0.2]] },
+    receive: { notes: [[0, 784, 0.12, 0.9, 0.25], [0.07, 659, 0.2, 0.8, 0.2]] },
+    done: { notes: [[0, 523, 0.18, 0.8, 0.3], [0.09, 659, 0.18, 0.8, 0.3], [0.18, 784, 0.34, 0.9, 0.35]] },
+    ask: { notes: [[0, 659, 0.3, 0.9, 0.5], [0.17, 880, 0.42, 0.9, 0.5]] },
+    error: { notes: [[0, [233, 196], 0.26, 0.9, 0.1], [0.1, [175, 147], 0.3, 0.7, 0.1]] },
+    callStart: { notes: [[0, 523, 0.12, 0.8, 0.25], [0.1, 659, 0.12, 0.8, 0.25], [0.2, 880, 0.3, 0.9, 0.3]] },
+    callEnd: { notes: [[0, 784, 0.12, 0.8, 0.25], [0.1, 587, 0.12, 0.8, 0.25], [0.2, 392, 0.3, 0.8, 0.25]] },
+    toggle: { notes: [[0, 740, 0.07, 0.7, 0.1]] },
+  };
+  const SFX_NAMES = Object.keys(SFX);
+  const SFX_PEAK = 0.22;
+
+  // The samples of one sound (floats -1..1). Every note has a soft 6 ms rise and an exponential fade, so nothing clicks.
+  function sfxSamples(name, rate) {
+    const def = SFX[name];
+    if (!def) return new Float32Array(0);
+    const sr = rate || SFX_RATE;
+    let end = 0;
+    for (const n of def.notes) end = Math.max(end, n[0] + n[2]);
+    const out = new Float32Array(Math.ceil((end + 0.05) * sr));
+    for (const [start, freq, len, level, bright] of def.notes) {
+      const from = Array.isArray(freq) ? freq[0] : freq;
+      const to = Array.isArray(freq) ? freq[1] : freq;
+      const first = Math.floor(start * sr);
+      const count = Math.floor(len * sr);
+      let phase = 0;
+      for (let i = 0; i < count && first + i < out.length; i++) {
+        const t = i / sr;
+        const f = from + (to - from) * (i / count);
+        phase += (2 * Math.PI * f) / sr;
+        const rise = Math.min(1, t / 0.006);
+        const fade = Math.exp(-5.2 * (i / count)) * Math.min(1, (count - i) / (0.01 * sr));
+        const tone = Math.sin(phase) + bright * 0.5 * Math.sin(2 * phase) + bright * 0.25 * Math.sin(3 * phase);
+        out[first + i] += tone * rise * fade * level * 0.5;
+      }
+    }
+    let peak = 0;
+    for (let i = 0; i < out.length; i++) peak = Math.max(peak, Math.abs(out[i]));
+    const gain = peak > 0 ? SFX_PEAK / peak : 0;
+    for (let i = 0; i < out.length; i++) out[i] *= gain;
+    return out;
+  }
+
+  // A WAV file (16-bit mono PCM) holding the samples, as bytes.
+  function wavBytes(samples, rate) {
+    const sr = rate || SFX_RATE;
+    const bytes = new Uint8Array(44 + samples.length * 2);
+    const view = new DataView(bytes.buffer);
+    const text = (at, str) => { for (let i = 0; i < str.length; i++) bytes[at + i] = str.charCodeAt(i); };
+    text(0, 'RIFF'); view.setUint32(4, 36 + samples.length * 2, true); text(8, 'WAVE'); text(12, 'fmt ');
+    view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+    view.setUint32(24, sr, true); view.setUint32(28, sr * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+    text(36, 'data'); view.setUint32(40, samples.length * 2, true);
+    for (let i = 0; i < samples.length; i++) {
+      view.setInt16(44 + i * 2, Math.round(Math.max(-1, Math.min(1, samples[i])) * 32767), true);
+    }
+    return bytes;
+  }
+
+  // The words to read aloud for a reply: markdown marks and code are dropped, and it is cut into short sentences so the
+  // voice starts quickly and can be stopped between them.
+  function speechChunks(markdown, maxChars) {
+    const limit = maxChars || 1500;
+    let text = String(markdown || '')
+      .replace(/```[\s\S]*?```/g, ' (a code block) ')
+      .replace(/`([^`]*)`/g, '$1')
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/https?:\/\/\S+/g, ' a link ')
+      .replace(/^\s{0,3}#{1,6}\s*/gm, '')
+      .replace(/^\s*[-*+]\s+/gm, '')
+      .replace(/[*_~>|]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (text.length > limit) text = text.slice(0, limit).replace(/\s+\S*$/, '') + '.';
+    const parts = text.match(/[^.!?\n]+[.!?]*\s*/g) || [];
+    const chunks = [];
+    let cur = '';
+    for (const part of parts) {
+      if ((cur + part).length > 180 && cur) {
+        chunks.push(cur.trim());
+        cur = '';
+      }
+      cur += part;
+    }
+    if (cur.trim()) chunks.push(cur.trim());
+    return chunks;
+  }
+
+  return { escapeHtml, safeHref, renderMarkdown, createLineParser, cleanModelName, sfxSamples, wavBytes, sfxNames: SFX_NAMES, speechChunks };
 });

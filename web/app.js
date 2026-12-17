@@ -16,18 +16,6 @@
   };
   const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
   const LIGHTNING_ID = '00000000000000000000000000000001';
-  const SUGGESTIONS = {
-    lightning: [
-      ['Plan a small build', 'Plan a small app that tracks my daily habits, then build the first version.'],
-      ['Explain it simply', 'Explain how HTTP caching works, with one small example.'],
-      ['Review some code', 'Review this function for bugs, then show a fixed version: '],
-    ],
-    claude: [
-      ['Brainstorm', 'Give me ten ideas for a weekend project, from easy to ambitious.'],
-      ['Help me write', 'Help me write a short, friendly message asking for '],
-      ['Teach me something', 'Teach me one surprising thing about space, then quiz me on it.'],
-    ],
-  };
   const ICON_TRASH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V5h6v2M6.5 7l1 12h9l1-12"/></svg>';
   const ICON_EDIT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17v3zM14 7.5l3 3"/></svg>';
   const ICON_BOLT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 5 13.5h6L10 22l9-12.5h-6z"/></svg>';
@@ -343,27 +331,7 @@
     if (bot.builtin === 'claude') title = 'What can I help with?';
     $('#hero-title').textContent = title;
     $('#hero-sub').textContent = 'Chat with ' + bot.name + ' on this PC.';
-    renderSuggestions(bot);
     updateKeyStatus();   // the side status always names the model the picker shows
-  }
-
-  function renderSuggestions(bot) {
-    const box = $('#suggest');
-    box.textContent = '';
-    for (const pair of SUGGESTIONS[bot.builtin] || []) {
-      const button = el('button', 'sug');
-      button.type = 'button';
-      button.appendChild(el('strong', '', pair[0]));
-      button.appendChild(document.createTextNode(pair[1]));
-      button.addEventListener('click', () => {
-        const input = $('#input');
-        input.value = pair[1];
-        autosize();
-        input.focus();
-        input.setSelectionRange(input.value.length, input.value.length);
-      });
-      box.appendChild(button);
-    }
   }
 
   function renderChips() {
@@ -635,6 +603,7 @@
       turn.done = true;
     } else if (event.t === 'error') {
       turn.done = true;
+      turn.errored = true;
       if (window.AetherOrb) window.AetherOrb.flash('error');
       showTurnError(turn, event.kind, event.message);
     }
@@ -705,6 +674,8 @@
       if (turn.md && turn.text) renderLive(turn);
       state.controller = null;
       setBusy(false);
+      if (turn.errored) playSound('error');
+      else if (turn.text) { playSound('receive'); speakReply(turn.text); }
       await refreshChat(turn.chatId);
     }
   }
@@ -741,6 +712,7 @@
     clearPending();
     const sentAtts = attachments.map((a) => ({ id: a.id, name: a.name, mediaType: a.mediaType }));
     state.chat.messages.push({ id: 'local', role: 'user', text, attachments: sentAtts });
+    playSound('send');
     const turn = startTurnUI(true);
     const restore = () => {
       input.value = sentText;
@@ -2193,7 +2165,7 @@
     button.classList.toggle('busy', writing);
     button.title = rec ? 'Stop and send what Aether heard' : writing ? 'Writing down what was said...' : 'Hear: speak to Aether';
     button.setAttribute('aria-label', button.title);
-    $('#listen-pill').hidden = !hear.always;
+    $('#listen-pill').hidden = !hear.always || call.on;
     const hint = $('#hint-text');
     if (rec || writing) {
       const what = hearSource() === 'system' ? "this PC's sound" : 'you';
@@ -2299,12 +2271,12 @@
   function nextListen() {
     clearTimeout(hear.waitTimer);
     if (!hear.always) return;
-    if (state.busy || hear.state === 'recording' || hear.state === 'transcribing') {
+    if (state.busy || call.speaking || hear.state === 'recording' || hear.state === 'transcribing') {
       hear.waitTimer = setTimeout(nextListen, 700);
       return;
     }
     hear.waitTimer = setTimeout(() => {
-      if (hear.always && !state.busy) startHearing(true);
+      if (hear.always && !state.busy && !call.speaking) startHearing(true);
       else nextListen();
     }, 400);
   }
@@ -2325,6 +2297,13 @@
       clearTimeout(hear.waitTimer);
       if (hear.state === 'recording') stopHearing(false);
       setNote('#hear-msg', '');
+      // Listening stopped for any reason (the Listening sign, three failed clips): the call is over too.
+      if (call.on) {
+        call.on = false;
+        stopSpeaking();
+        playSound('callEnd');
+        renderCall();
+      }
     }
   }
 
@@ -2530,6 +2509,10 @@
     document.title = asks.length ? '(' + asks.length + ') Aether' : 'Aether';
     // The one thing that may interrupt: a request waiting for the person.
     if (asks.length > agent.hadAsks && !agent.open) toast(asks.length === 1 ? 'Aether needs your answer on one thing. Open Threads.' : 'Aether needs your answer on ' + asks.length + ' things. Open Threads.');
+    if (asks.length > agent.hadAsks) playSound('ask');
+    const doneNow = (data.threads || []).filter((t) => t.status === 'done').length;
+    if (agent.doneCount !== undefined && doneNow > agent.doneCount) playSound('done');
+    agent.doneCount = doneNow;
     agent.hadAsks = asks.length;
     renderTasks();
     if (!agent.open) return;
@@ -2673,6 +2656,7 @@
 
   function bindAgent() {
     bindTasks();
+    bindCall();
     $('#btn-threads').addEventListener('click', openAgent);
     $('#agent-modal').addEventListener('click', (event) => {
       if (event.target.closest('[data-close]') || event.target === $('#agent-modal')) closeAgent();
@@ -2872,6 +2856,156 @@
         renderTasks();
       }
     });
+  }
+
+  // ---- sounds: short original tones made in the page (AetherLib.sfxSamples). One switch in Settings turns them off.
+  const SOUND_KEY = 'aether.sound';
+  const VOICE_KEY = 'aether.voice';
+  const sound = { on: true, ctx: null, buffers: {}, log: [] };
+  try { sound.on = localStorage.getItem(SOUND_KEY) !== '0'; } catch (err) { /* storage is off */ }
+  window.AetherSfxLog = sound.log;  // what was asked to play, newest last (the page tests read it; nothing else does)
+
+  function playSound(name) {
+    if (!sound.on) return;
+    sound.log.push(name);
+    if (sound.log.length > 200) sound.log.shift();
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      if (!sound.ctx) sound.ctx = new Ctx();
+      if (sound.ctx.state === 'suspended') sound.ctx.resume();
+      if (!sound.buffers[name]) {
+        const data = L.sfxSamples(name, sound.ctx.sampleRate);
+        const buf = sound.ctx.createBuffer(1, data.length, sound.ctx.sampleRate);
+        buf.copyToChannel(data, 0);
+        sound.buffers[name] = buf;
+      }
+      const src = sound.ctx.createBufferSource();
+      src.buffer = sound.buffers[name];
+      src.connect(sound.ctx.destination);
+      src.start();
+    } catch (err) {
+      // No audio on this PC: the app works the same without it.
+    }
+  }
+
+  // ---- voice call: always-listening plus reading each reply aloud with a voice already installed in Windows
+  const call = { on: false, speaking: false, queue: [], pulse: 0 };
+
+  function voiceList() {
+    return window.speechSynthesis && window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+  }
+
+  function chosenVoice() {
+    const voices = voiceList();
+    let saved = '';
+    try { saved = localStorage.getItem(VOICE_KEY) || ''; } catch (err) { /* storage is off */ }
+    return voices.find((v) => v.voiceURI === saved) || voices.find((v) => v.localService && /^en/i.test(v.lang)) || voices.find((v) => /^en/i.test(v.lang)) || null;
+  }
+
+  function renderCall() {
+    $('#call-pill').hidden = !call.on;
+    $('#btn-call').hidden = call.on;
+    $('#call-pill').classList.toggle('speaking', call.speaking);
+    $('#call-pill').title = call.on ? (call.speaking ? 'Aether is speaking. Click to end the call.' : 'Aether is listening. Click to end the call.') : '';
+    $('#listen-pill').hidden = !hear.always || call.on;
+  }
+
+  function stopSpeaking() {
+    call.queue = [];
+    call.speaking = false;
+    clearInterval(call.pulse);
+    try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (err) { /* nothing was speaking */ }
+    renderCall();
+  }
+
+  function speakNext() {
+    if (!call.on || !call.queue.length) {
+      call.speaking = false;
+      clearInterval(call.pulse);
+      renderCall();
+      if (call.on) nextListen();
+      return;
+    }
+    const synth = window.speechSynthesis;
+    const utter = new window.SpeechSynthesisUtterance(call.queue.shift());
+    const voice = chosenVoice();
+    if (voice) { utter.voice = voice; utter.lang = voice.lang; }
+    utter.onend = speakNext;
+    utter.onerror = speakNext;
+    synth.speak(utter);
+  }
+
+  function speakReply(text) {
+    if (!call.on || !window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
+    const chunks = L.speechChunks(text);
+    if (!chunks.length) return;
+    call.queue = chunks;
+    call.speaking = true;
+    clearInterval(call.pulse);
+    call.pulse = setInterval(() => { if (window.AetherOrb) window.AetherOrb.pulse(); }, 280);
+    renderCall();
+    speakNext();
+  }
+
+  async function startCall() {
+    if (call.on) return;
+    if (!canChat()) {
+      openSettings(keylessModels().length ? 'Add your API key to start chatting.' : NO_KEY_HELP);
+      return;
+    }
+    call.on = true;
+    playSound('callStart');
+    setAlwaysListening(true);
+    renderCall();
+    if (!window.speechSynthesis) toast('This window has no voice, so Aether will answer in writing.');
+  }
+
+  function endCall() {
+    if (!call.on) return;
+    call.on = false;
+    stopSpeaking();
+    setAlwaysListening(false);
+    playSound('callEnd');
+    renderCall();
+  }
+
+  function bindCall() {
+    $('#btn-call').addEventListener('click', startCall);
+    $('#call-pill').addEventListener('click', endCall);
+    const soundBox = $('#sound-on');
+    soundBox.checked = sound.on;
+    soundBox.addEventListener('change', () => {
+      sound.on = soundBox.checked;
+      try { localStorage.setItem(SOUND_KEY, sound.on ? '1' : '0'); } catch (err) { /* storage is off */ }
+      if (sound.on) playSound('toggle');
+    });
+    const pick = $('#voice-pick');
+    const fillVoices = () => {
+      const keep = pick.value;
+      pick.replaceChildren(...[['', 'Automatic']].concat(voiceList().filter((v) => /^en/i.test(v.lang)).map((v) => [v.voiceURI, v.name])).map(([value, label]) => {
+        const option = el('option', '', label);
+        option.value = value;
+        return option;
+      }));
+      let saved = keep;
+      try { saved = localStorage.getItem(VOICE_KEY) || keep; } catch (err) { /* storage is off */ }
+      if (Array.from(pick.options).some((o) => o.value === saved)) pick.value = saved;
+    };
+    fillVoices();
+    if (window.speechSynthesis) window.speechSynthesis.addEventListener('voiceschanged', fillVoices);
+    pick.addEventListener('change', () => {
+      try { localStorage.setItem(VOICE_KEY, pick.value); } catch (err) { /* storage is off */ }
+    });
+    $('#voice-test').addEventListener('click', () => {
+      if (!window.speechSynthesis) { toast('This window has no voice.'); return; }
+      window.speechSynthesis.cancel();
+      const utter = new window.SpeechSynthesisUtterance('Hi, this is how I sound.');
+      const voice = chosenVoice();
+      if (voice) { utter.voice = voice; utter.lang = voice.lang; }
+      window.speechSynthesis.speak(utter);
+    });
+    document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && call.speaking) stopSpeaking(); });
   }
 
   window.addEventListener('beforeunload', () => {

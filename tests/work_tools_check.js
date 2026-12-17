@@ -298,6 +298,7 @@ function startApi(port) {
     check('the Listening sign shows', await visible('#listen-pill'));
     await page.waitForFunction(() => document.body.innerText.includes('Hello from the speakers 2'), null, { timeout: 8000 });
     await page.waitForFunction(() => document.body.innerText.includes('Hello from the speakers 3'), null, { timeout: 8000 });
+    for (let i = 0; i < 40 && !log.sent.includes('Hello from the speakers 3'); i++) await page.waitForTimeout(100);  // the page shows a message a moment before the server logs it
     check('always listening keeps sending on its own', log.sent.includes('Hello from the speakers 2') && log.sent.includes('Hello from the speakers 3'), log.sent);
     check('it listens to the PC sound and stops by itself', log.hears.slice(1).every((h) => h.source === 'system' && h.auto === true), log.hears);
     await page.screenshot({ path: path.join(SHOTS, 'hearing-always.png') });
