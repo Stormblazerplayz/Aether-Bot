@@ -257,9 +257,28 @@ std::string greeting_text(const Json& profile, std::string_view hello) {
     if (!profile.is_object() || profile.get_str("name").empty()) return std::string(hello);
     std::string text = "Hi " + profile.get_str("name") + ", I am Aether. ";
     if (!profile.get_str("use").empty()) {
-        text += "You mostly use me for " + profile.get_str("use") + ", so that is where I will start. ";
+        text += "You told me what you want help with: \u201c" + profile.get_str("use") + "\u201d. I will start there. ";
     }
     return text + "Just tell me what you need.";
+}
+
+std::string hello_prompt(const Json& profile) {
+    std::string text =
+        "This is the very first time you meet this person, and you speak first. Introduce yourself as Aether in two or "
+        "three short, warm sentences, in your own words. Do not use lists or headings. Say what you can help with, "
+        "then invite them to tell you what they need. ";
+    if (profile.is_object()) {
+        if (!profile.get_str("name").empty()) text += "Their name is " + profile.get_str("name") + ". Use it once. ";
+        if (!profile.get_str("use").empty()) {
+            text += "In the welcome they said they want help with: \"" + profile.get_str("use") +
+                    "\". Refer to it naturally, never copy it word for word. ";
+        }
+        const std::string style = profile.get_str("style");
+        if (style == "short") text += "They like short replies, so keep this very brief. ";
+        else if (style == "detailed") text += "They like detailed replies. ";
+        else if (style == "casual") text += "Be casual and friendly. ";
+    }
+    return trim(text);
 }
 
 }  // namespace aether

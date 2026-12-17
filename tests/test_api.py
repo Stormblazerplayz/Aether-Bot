@@ -293,6 +293,42 @@ class KeyTests(ServerCase):
 
 
 class ChatTests(ServerCase):
+    def test_live_hello_comes_from_the_model(self):
+        app = self.app
+        app.save_key()
+        status, _ = app.post("/api/settings", {"profile": {"name": "Sam", "use": "coding", "style": "casual"}})
+        self.assertEqual(status, 200)
+        chat_id = app.new_chat()
+        status, chat = app.post("/api/chats/%s/hello" % chat_id, {"live": True})
+        self.assertEqual(status, 200, chat)
+        msgs = chat["messages"]
+        self.assertEqual([m["role"] for m in msgs], ["user", "assistant"])
+        self.assertTrue(msgs[0].get("hidden"))
+        self.assertIn("Sam", msgs[0]["text"])
+        # The fake model echoes what it was sent, so this text can only have come from the model call.
+        self.assertTrue(msgs[1]["text"].startswith("You said: "), msgs[1]["text"])
+        self.assertIn("coding", msgs[0]["text"])  # the hidden request carries the onboarding answers
+        self.assertNotIn("You told me what you want help with", msgs[1]["text"])
+        self.assertTrue(chat.get("helloed"))
+        # A second hello is refused: the chat already has messages.
+        self.assertEqual(app.post("/api/chats/%s/hello" % chat_id, {"live": True})[0], 409)
+
+    def test_live_hello_falls_back_to_the_template(self):
+        app = self.app
+        status, _ = app.post("/api/settings", {"profile": {"name": "Sam", "use": "coding", "style": ""}})
+        self.assertEqual(status, 200)
+        self.assertEqual(app.post("/api/key/clear")[0], 200)  # no key: no model can answer
+        chat_id = app.new_chat()
+        status, chat = app.post("/api/chats/%s/hello" % chat_id, {"live": True})
+        self.assertEqual(status, 200, chat)
+        visible = [m for m in chat["messages"] if not m.get("hidden")]
+        self.assertEqual(len(visible), 1)
+        self.assertEqual(visible[0]["role"], "assistant")
+        self.assertTrue(visible[0]["text"].startswith("Hi Sam, I am Aether."), visible[0]["text"])
+        self.assertIn("You told me what you want help with", visible[0]["text"])
+        self.assertNotIn("mostly use me for", visible[0]["text"])
+        self.assertEqual(len(chat["messages"]), 2)
+
     def test_create_list_update_delete(self):
         app = self.app
         status, chat = app.post("/api/chats")

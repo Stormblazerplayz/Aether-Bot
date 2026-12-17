@@ -64,7 +64,13 @@ int main() {
     CHECK(greeting_text(profile("", "school", "short"), config::kHelloText) == config::kHelloText);
     const std::string hi = greeting_text(profile("Sam", "coding", ""), config::kHelloText);
     CHECK(has(hi, "Hi Sam, I am Aether."));
-    CHECK(has(hi, "You mostly use me for coding"));
+    CHECK(has(hi, "You told me what you want help with"));
+    CHECK(has(hi, "coding"));
+    CHECK(!has(hi, "mostly use me for"));
+    const std::string hp = hello_prompt(profile("Sam", "coding", "short"));
+    CHECK(has(hp, "Sam"));
+    CHECK(has(hp, "coding"));
+    CHECK(has(hp, "Aether"));
     CHECK(greeting_text(profile("Sam", "", ""), config::kHelloText) == "Hi Sam, I am Aether. Just tell me what you need.");
 
     // The saved file: the profile round-trips through settings.json, and a missing or broken file gives nothing.

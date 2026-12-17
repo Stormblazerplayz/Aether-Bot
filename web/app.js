@@ -512,7 +512,9 @@
   async function greetNewChat() {
     if (state.busy || !state.chat || state.chat.messages.length) return;
     try {
-      await api('/api/chats/' + state.chat.id + '/hello', 'POST', {});
+      // live: the chosen model writes its own hello; the server falls back to a short template if it cannot.
+      toast('Aether is saying hello\u2026');
+      await api('/api/chats/' + state.chat.id + '/hello', 'POST', { live: true });
     } catch (err) {
       if (err.status !== 409) toast(err.message);
     }

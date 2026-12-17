@@ -1300,6 +1300,47 @@ void App::agent_run_step(const std::string& id) {
     }
 }
 
+// Asks the chat's model to introduce Aether. The request is hidden (the chat keeps it for the model, the page never
+// shows it). Returns false, with the chat put back to empty, when no model answered.
+bool App::live_hello(const std::string& chat_id) {
+    bool ok = false;
+    try {
+        const Json before = store_.get_chat(chat_id);
+        if (!before.at("messages").items().empty() || before.at("helloed").truthy()) return false;
+        Json body = Json::object();
+        body.set("text", hello_prompt(saved_profile(store_.root() / "settings.json")));
+        Turn turn = start_turn(store_, active_, [this] { return get_key(); }, assets_.lightning, chat_id, body, true);
+        std::string reply, final_type;
+        wake_status();
+        run_turn(store_, active_, upstream_, turn, [&](const Json& event) {
+            const std::string t = event.get_str("t");
+            if (t == "delta") {
+                if (reply.size() < 64 * 1024) reply += event.get_str("text");
+            } else if (t == "done" || t == "stopped" || t == "error") {
+                final_type = t;
+            }
+            return true;
+        });
+        wake_status();
+        ok = final_type == "done" && !trim(reply).empty();
+    } catch (const NotFound&) {
+        throw;
+    } catch (const TurnError&) {
+        ok = false;  // no key, a bad request, or the chat is busy: the fixed hello is used instead
+    } catch (const std::exception&) {
+        ok = false;
+    }
+    store_.mutate_chat(chat_id, [&](Json& c) {
+        if (ok) {
+            c.set("helloed", Json(true));
+        } else {
+            c.find("messages")->items().clear();  // back to empty so the fixed hello can be saved
+            c.set("helloed", Json(false));
+        }
+    });
+    return ok;
+}
+
 Json App::bot_view(const Json& bot) const {
     Json out = bot;
     out.set("defaultInstructions",
@@ -1545,6 +1586,9 @@ void App::chat_action(HttpResponse& res, const std::string& chat_id, const std::
     if (action == "hello") {
         bool added = false;
         try {
+            // The page asks for a live hello: the model writes its own short introduction from what the person
+            // told the welcome. If no model can answer, the fixed hello below is used instead.
+            if (body.at("live").truthy() && live_hello(chat_id)) return send_json(res, 200, store_.get_chat(chat_id));
             added = store_.say_hello(chat_id, config::kHelloHiddenText,
                                      greeting_text(saved_profile(store_.root() / "settings.json"), config::kHelloText));
         } catch (const NotFound&) {

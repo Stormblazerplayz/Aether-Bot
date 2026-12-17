@@ -36,6 +36,9 @@ std::string profile_instructions(const Json& profile);
 // The first greeting of a chat: the default text, or one that uses the person's name and use.
 std::string greeting_text(const Json& profile, std::string_view hello);
 
+// The hidden request that makes the model write its own first hello from the welcome answers.
+std::string hello_prompt(const Json& profile);
+
 // Chat title from the first message: first non-blank line, markdown marks stripped, 48 characters.
 std::string title_from(std::string_view text);
 
