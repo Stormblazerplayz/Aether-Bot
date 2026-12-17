@@ -868,6 +868,7 @@
     loadConnectors();
     loadTools();
     loadMemoryBudget();
+    loadMorningBrief();
     $('#hear-source').value = hearSource();
     $('#hear-always').checked = hear.always;
     $('#key-input').value = '';
@@ -1204,6 +1205,8 @@
       }
     });
     $('#mem-budget').addEventListener('change', (event) => saveMemoryBudget(event.target.value));
+    $('#brief-on').addEventListener('change', (event) => saveMorningBrief({ enabled: event.target.checked }));
+    $('#brief-time').addEventListener('change', briefTimeChanged);
     bindWork();
     bindHearing();
     $('#head-bot').addEventListener('click', () => openBotEditor(currentBot()));
@@ -1560,6 +1563,45 @@
       setNote('#mem-msg', err.message, 'err');
       loadMemoryBudget();
     }
+  }
+
+  // ---- morning brief: on or off, and the time it is written
+  function showBrief(brief) {
+    $('#brief-on').checked = !!brief.enabled;
+    const hour = String(brief.hour).padStart(2, '0');
+    const minute = String(brief.minute).padStart(2, '0');
+    $('#brief-time').value = hour + ':' + minute;
+  }
+
+  async function loadMorningBrief() {
+    try {
+      const data = await api('/api/settings');
+      if (data.morningBrief) showBrief(data.morningBrief);
+    } catch (err) {
+      setNote('#brief-msg', err.message, 'err');
+    }
+  }
+
+  async function saveMorningBrief(change) {
+    try {
+      const data = await api('/api/settings', 'POST', { morningBrief: change });
+      if (data.morningBrief) showBrief(data.morningBrief);
+      setNote('#brief-msg', 'Saved.', 'ok');
+    } catch (err) {
+      setNote('#brief-msg', err.message, 'err');
+      loadMorningBrief();
+    }
+  }
+
+  function briefTimeChanged() {
+    const value = $('#brief-time').value;
+    const match = /^(\d{2}):(\d{2})$/.exec(value);
+    if (!match) {
+      setNote('#brief-msg', 'Pick a time, such as 08:00.', 'err');
+      loadMorningBrief();
+      return;
+    }
+    saveMorningBrief({ hour: Number(match[1]), minute: Number(match[2]) });
   }
 
   // ---- save a copy of the chat as a Markdown file

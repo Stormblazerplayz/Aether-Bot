@@ -18,6 +18,7 @@
 #include <set>
 #include <string>
 
+#include "brief.h"
 #include "connectors.h"
 #include "hearing.h"
 #include "http.h"
@@ -92,6 +93,16 @@ private:
 
     Json settings_json();                 // GET /api/settings
     void update_settings(HttpResponse& res, const Json& body);
+    // Morning brief (see brief.h): a loop thread that checks every 30 seconds and writes the brief into the main chat.
+    brief::Settings brief_settings();     // from settings.json, the defaults when missing
+    brief::WorkLine brief_work_line();    // the work mode's goal and state, for the brief
+    void brief_loop();
+    void brief_check();                   // writes today's brief when it is due
+    std::mutex brief_lock_;
+    std::condition_variable brief_wake_;
+    std::thread brief_thread_;
+    bool brief_quit_ = false;             // Aether is closing
+    std::string brief_day_;               // the day a brief was last written this run ("YYYY-MM-DD")
     int memory_budget_mb();               // RAM cap for a model on this PC, from settings.json
     std::vector<LocalEngine::AgentTool> tide_tools();  // the tools that are on, for Tide
     std::optional<UpstreamError> route_local(const Json& body, const std::function<bool(const std::string&)>& on_text,
