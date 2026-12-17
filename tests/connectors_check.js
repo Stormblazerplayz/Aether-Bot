@@ -209,7 +209,7 @@ function startApi(port) {
     // examples
     await page.click('[data-example=files]');
     check('the Files example fills the form', (await page.inputValue('#conn-command')) === 'npx' && (await page.inputValue('#conn-args')).includes('server-filesystem'));
-    await page.screenshot({ path: path.join(SHOTS, 'connectors-add.png'), clip: await page.locator('#connectors-sec').boundingBox() });
+    await page.locator('#conn-add').screenshot({ path: path.join(SHOTS, 'connectors-add.png') });
 
     // the question, from the chat window with Settings closed
     await page.keyboard.press('Escape');

@@ -847,3 +847,7 @@ body.in-call .topbar .pulse { display: none; }
 .msg.note { display: flex; align-items: center; gap: 12px; margin: 6px 0; color: var(--muted); font-size: 12.5px; }
 .msg.note::before, .msg.note::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .msg.note .note-text { white-space: nowrap; }
+
+/* Settings buttons: a calm hover, no glow */
+.modal-sec .btn, .modal-sec .btn:hover { box-shadow: none; }
+.modal-sec .btn:hover { transform: none; filter: brightness(1.08); }
