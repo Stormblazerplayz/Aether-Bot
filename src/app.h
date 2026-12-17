@@ -84,6 +84,10 @@ private:
     void work_save_locked();
     void work_launch_locked();  // starts the loop thread (the old one, if any, has ended)
     void work_loop();
+    void status_loop();
+    void publish_status(StatusWriter& writer);
+    void stop_status();
+    void wake_status();  // publish now: a reply started or ended
     bool work_wait(long long ms);  // false when work stopped or Aether is closing meanwhile
     void work_end_locked(const std::string& status, const std::string& reason);
     // Hearing (see hearing.h): one clip at a time, written down by LFM3 Omni in Ollama.
@@ -104,11 +108,6 @@ private:
     std::mutex brief_lock_;
     std::condition_variable brief_wake_;
     std::thread brief_thread_;
-    std::mutex status_lock_;               // guards status_writer_ and the timer's stop flag
-    std::condition_variable status_wake_;
-    std::thread status_thread_;            // writes status.json every few seconds, whatever page is showing
-    bool status_quit_ = false;
-    void write_status_file();
     // The agent board: threads Aether starts and manages (agent.h). One loop thread picks the threads due for a step.
     agent::Board agent_board_;
     std::mutex agent_lock_;
@@ -138,7 +137,12 @@ private:
     std::set<std::string> hosts_;
     std::set<std::string> origins_;
     ActiveStreams active_;
-    StatusWriter status_writer_;  // what status.json last said, so it is written only on change
+    std::thread status_thread_;           // keeps status.json current for Nimbus, about once a second
+    bool status_quit_ = false;            // Aether is closing
+    bool status_kick_ = false;            // a reply started or ended: write status.json now
+    std::string status_title_;            // the main chat's title as of the last idle moment
+    std::mutex status_lock_;
+    std::condition_variable status_wake_;
     std::mutex key_lock_;
     std::optional<std::string> key_;
     HttpServer server_;

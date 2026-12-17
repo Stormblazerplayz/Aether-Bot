@@ -414,6 +414,51 @@ void App::brief_check() {
     }
 }
 
+// Nimbus reads status.json. This loop keeps it current: busy while any reply streams, and the main chat's title.
+// The file is rewritten only on change, or every 5 seconds (see write_status).
+void App::status_loop() {
+    StatusWriter writer;
+    std::unique_lock<std::mutex> guard(status_lock_);
+    while (!status_quit_) {
+        guard.unlock();
+        publish_status(writer);
+        guard.lock();
+        status_wake_.wait_for(guard, std::chrono::seconds(1), [this] { return status_quit_ || status_kick_; });
+        status_kick_ = false;
+    }
+}
+
+void App::publish_status(StatusWriter& writer) {
+    try {
+        // While a reply streams, the title is the one from before it started: reading the chat could wait on the
+        // store, and the busy flag must reach the file on time.
+        const bool busy = active_.size() > 0;
+        if (!busy) status_title_ = store_.main_chat().get_str("title");
+        const uint64_t now = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                       std::chrono::system_clock::now().time_since_epoch()).count());
+        write_status(store_.root() / "status.json", busy, status_title_, now, writer);
+    } catch (const std::exception&) {
+        // A status file that cannot be written must not break Aether.
+    }
+}
+
+void App::wake_status() {
+    {
+        std::lock_guard<std::mutex> guard(status_lock_);
+        status_kick_ = true;
+    }
+    status_wake_.notify_all();
+}
+
+void App::stop_status() {
+    {
+        std::lock_guard<std::mutex> guard(status_lock_);
+        status_quit_ = true;
+    }
+    status_wake_.notify_all();
+    if (status_thread_.joinable()) status_thread_.join();
+}
+
 void App::brief_loop() {
     std::unique_lock<std::mutex> guard(brief_lock_);
     while (!brief_quit_) {
@@ -452,12 +497,6 @@ App::~App() {
     active_.cancel_all();  // a step in the middle of a reply stops now
     if (agent_thread_.joinable()) agent_thread_.join();
     {
-        std::lock_guard<std::mutex> guard(status_lock_);
-        status_quit_ = true;
-    }
-    status_wake_.notify_all();
-    if (status_thread_.joinable()) status_thread_.join();
-    {
         std::lock_guard<std::mutex> guard(brief_lock_);
         brief_quit_ = true;
     }
@@ -470,6 +509,7 @@ App::~App() {
     work_wake_.notify_all();
     active_.cancel_all();
     if (work_thread_.joinable()) work_thread_.join();
+    stop_status();
     ears_.stop();
     std::vector<std::thread> threads;
     {
@@ -821,6 +861,7 @@ void App::work_loop() {
                 }
                 app->work_wake_.notify_all();
                 if (thread.joinable()) thread.join();
+                app->wake_status();
             }
         };
         std::thread watchdog([&] {
@@ -836,6 +877,7 @@ void App::work_loop() {
         std::string final_type, error_kind, error_message;
         {
             StepEnd step_end{this, step_over, watchdog};  // in place: a moved copy would end the watchdog at once
+            wake_status();
             run_turn(store_, active_, upstream_, turn, [&](const Json& event) {
                 const std::string t = event.get_str("t");
                 if (t == "delta") {
@@ -899,6 +941,7 @@ bool App::start(std::string& error) {
                        error)) {
         return false;
     }
+    if (!status_thread_.joinable()) status_thread_ = std::thread([this] { status_loop(); });
     // Requests are only accepted for these two names. Set before the first request can arrive
     // from a page, since no page knows the port yet.
     std::string port = std::to_string(server_.port());
@@ -912,11 +955,6 @@ bool App::start(std::string& error) {
     }
     brief_thread_ = std::thread([this] { brief_loop(); });
 
-    // The status file: a small timer thread, so status.json is refreshed every 5 seconds whatever page is showing.
-    {
-        std::lock_guard<std::mutex> guard(status_lock_);
-        status_quit_ = false;
-    }
     // The agent loop: loads agent.json, then every 5 seconds finds the threads due for a step. (Running the steps with a
     // model is the next piece; until then the due list is only shown, never acted on.)
     {
@@ -947,16 +985,6 @@ bool App::start(std::string& error) {
         }
     });
 
-    status_thread_ = std::thread([this] {
-        std::unique_lock<std::mutex> lock(status_lock_);
-        while (!status_quit_) {
-            lock.unlock();
-            write_status_file();
-            lock.lock();
-            status_wake_.wait_for(lock, std::chrono::seconds(5), [this] { return status_quit_; });
-        }
-    });
-
     // Work that was going when Aether closed (or crashed) carries on, unless its timer ran out meanwhile.
     std::string saved;
     Json j;
@@ -982,6 +1010,7 @@ void App::stop() {
     active_.cancel_all();
     server_.stop();
     if (work_thread_.joinable()) work_thread_.join();
+    stop_status();
 }
 
 std::string App::url() const { return "http://127.0.0.1:" + std::to_string(server_.port()) + "/"; }
@@ -1112,22 +1141,7 @@ Json App::state() {
     body.set("models", std::move(models));
     body.set("bots", std::move(bots));
     body.set("colors", std::move(colors));
-    write_status_file();  // Nimbus reads status.json; the page polling also keeps it fresh
     return body;
-}
-
-// Writes status.json when something changed or 5 seconds have passed. Called by the page's poll and by a timer thread,
-// so the file stays fresh with no page open or while the welcome is showing.
-void App::write_status_file() {
-    try {
-        const std::string title = store_.main_chat().get_str("title");
-        const uint64_t now = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
-                                                       std::chrono::system_clock::now().time_since_epoch()).count());
-        std::lock_guard<std::mutex> guard(status_lock_);
-        write_status(store_.root() / "status.json", active_.size() > 0, title, now, status_writer_);
-    } catch (const std::exception&) {
-        // A status file that cannot be written must not break the page.
-    }
 }
 
 namespace {
@@ -1522,8 +1536,10 @@ void App::chat_action(HttpResponse& res, const std::string& chat_id, const std::
         }
         // Run even if the page has already gone, so the turn is saved and the chat freed.
         res.start_stream("application/x-ndjson; charset=utf-8");
+        wake_status();
         run_turn(store_, active_, upstream_, turn,
                  [&](const Json& event) { return res.write(event.dump() + "\n"); });
+        wake_status();
         return;
     }
     if (action == "hello") {
