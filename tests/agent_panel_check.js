@@ -107,9 +107,30 @@ function startApi(port) {
     await page.goto('http://127.0.0.1:' + port + '/');
     await page.waitForSelector('#btn-threads');
     check('no request: no badge', await page.locator('#threads-badge').isHidden());
+    // the Tasks panel on the right shows the same board
+    await page.waitForSelector('.task-row');
+    check('panel is open on a wide window', await page.locator('#tasks').isVisible());
+    check('Important lists the running thread', (await page.locator('.task-row .task-title').allInnerTexts()).some((t) => t.startsWith('Summarise my notes')));
+    check('Can wait group is there and starts closed', (await page.locator('.tasks-group-head').allInnerTexts()).some((t) => t.includes('Can wait') && t.includes('1')) && !(await page.locator('.task-title', { hasText: 'Watch the build' }).count()));
+    await page.locator('.tasks-group-head', { hasText: 'Can wait' }).click();
+    check('opening Can wait shows the paused thread', (await page.locator('.task-title', { hasText: 'Watch the build' }).count()) === 1);
+    await page.locator('.tasks-tab', { hasText: 'Scheduled' }).click();
+    check('Scheduled shows only running threads', (await page.locator('.task-row').count()) === 1);
+    await page.locator('.tasks-tab', { hasText: 'Suggested' }).click();
+    check('Suggested is empty with a note', (await page.locator('.tasks-empty').innerText()).includes('Nothing suggested'));
+    await page.locator('.tasks-tab', { hasText: 'All' }).click();
+    await page.fill('#tasks-goal', 'Sort my photos');
+    await page.press('#tasks-goal', 'Enter');
+    await page.waitForFunction(() => document.querySelector('#tasks-goal').value === '');
+    check('Add a task posts a thread with a model', log.posts.some((q) => q.what === 'threads' && q.data.goal === 'Sort my photos' && q.data.model));
+    await page.screenshot({ path: path.join(SHOTS, 'tasks-panel.png') });
+    await page.click('#tasks-close');
+    check('the close button hides the panel', await page.locator('#tasks').isHidden());
     await page.click('#btn-threads');
+    check('the Threads button brings it back', await page.locator('#tasks').isVisible());
+    await page.click('#tasks-manage');
     await page.waitForSelector('#agent-modal:not([hidden])');
-    check('two thread cards', (await page.locator('.agent-thread').count()) === 2);
+    check('three thread cards (two seeded, one added in the panel)', (await page.locator('.agent-thread').count()) === 3);
     check('empty text hidden', await page.locator('#agent-empty').isHidden());
     check('paused thread says Paused', (await page.locator('.agent-thread').nth(1).locator('.agent-chip').innerText()) === 'Paused');
     check('long title stays in the card', await page.evaluate(() => {
@@ -128,7 +149,7 @@ function startApi(port) {
     check('empty goal is refused', (await page.locator('#agent-msg').innerText()).includes('Write what'));
     await page.fill('#agent-goal', 'Tidy my downloads folder');
     await page.click('#agent-start');
-    await page.waitForFunction(() => document.querySelectorAll('.agent-thread').length === 3);
+    await page.waitForFunction(() => document.querySelectorAll('.agent-thread').length === 4);
     check('start posts goal and model', log.posts.some((p) => p.what === 'threads' && p.data.goal === 'Tidy my downloads folder' && p.data.model === CLAUDE));
     check('goal box cleared', (await page.inputValue('#agent-goal')) === '');
     // quiet message
@@ -154,14 +175,14 @@ function startApi(port) {
     // delete asks
     await page.locator('.agent-thread').nth(1).getByRole('button', { name: 'Delete' }).click();
     await page.waitForSelector('.agent-ask');
-    check('delete shows a request, thread stays', (await page.locator('.agent-thread').count()) === 3 && (await page.locator('.agent-ask').count()) === 1);
+    check('delete shows a request, thread stays', (await page.locator('.agent-thread').count()) === 4 && (await page.locator('.agent-ask').count()) === 1);
     check('badge shows 1', (await page.locator('#threads-badge').innerText()) === '1');
     check('window title counts', (await page.title()) === '(1) Aether');
     await page.screenshot({ path: path.join(SHOTS, 'threads-panel.png') });
     await page.getByRole('button', { name: 'No' }).click();
     await page.waitForFunction(() => !document.querySelector('.agent-ask'));
     check('No clears the request', (await page.locator('#threads-badge').isHidden()) && (await page.title()) === 'Aether');
-    check('No keeps the thread', (await page.locator('.agent-thread').count()) === 3);
+    check('No keeps the thread', (await page.locator('.agent-thread').count()) === 4);
     // a request arriving while the window is closed: toast + badge
     await page.keyboard.press('Escape');
     check('Escape closes the window', await page.locator('#agent-modal').isHidden());
@@ -169,7 +190,7 @@ function startApi(port) {
     await page.waitForFunction(() => !document.querySelector('#threads-badge').hidden, null, { timeout: 8000 });
     check('badge appears on its own', (await page.locator('#threads-badge').innerText()) === '1');
     check('a toast tells him', (await page.locator('body').innerText()).includes('needs your answer'));
-    await page.click('#btn-threads');
+    await page.click('#tasks-manage');
     await page.getByRole('button', { name: 'Allow once' }).click();
     await page.waitForFunction(() => !document.querySelector('.agent-ask'));
     check('Allow once posts approve', log.posts.some((p) => p.what === 'resolve' && p.data.id === 'p2' && p.data.approve === true && p.data.always === false));

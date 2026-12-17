@@ -2531,6 +2531,7 @@
     // The one thing that may interrupt: a request waiting for the person.
     if (asks.length > agent.hadAsks && !agent.open) toast(asks.length === 1 ? 'Aether needs your answer on one thing. Open Threads.' : 'Aether needs your answer on ' + asks.length + ' things. Open Threads.');
     agent.hadAsks = asks.length;
+    renderTasks();
     if (!agent.open) return;
 
     const box = $('#agent-asks');
@@ -2671,6 +2672,7 @@
   }
 
   function bindAgent() {
+    bindTasks();
     $('#btn-threads').addEventListener('click', openAgent);
     $('#agent-modal').addEventListener('click', (event) => {
       if (event.target.closest('[data-close]') || event.target === $('#agent-modal')) closeAgent();
@@ -2689,6 +2691,187 @@
     });
     refreshAgent();
     agent.timer = setInterval(refreshAgent, 5000);
+  }
+
+  // ---- the Tasks panel: the board's threads as a right-hand list (All, Suggested, Scheduled)
+  const tasksUi = { tab: 'all', query: '', closed: new Set(['can wait', 'resolved', 'archived']), open: true };
+  const TASKS_KEY = 'aether.tasksOpen';
+  const CHEVRON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
+
+  function taskAge(ms) {
+    if (!ms) return '';
+    const s = Math.max(0, (Date.now() - ms) / 1000);
+    if (s < 60) return 'now';
+    if (s < 3600) return Math.floor(s / 60) + 'm';
+    if (s < 86400) return Math.floor(s / 3600) + 'h';
+    if (s < 7 * 86400) return Math.floor(s / 86400) + 'd';
+    return Math.floor(s / (7 * 86400)) + 'w';
+  }
+
+  // A ring: dotted while a thread has not started, a green arc as it works, a full green ring when it is ready.
+  function taskRing(t, kind) {
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('class', 'task-ring');
+    const c = document.createElementNS(NS, 'circle');
+    c.setAttribute('cx', '12'); c.setAttribute('cy', '12'); c.setAttribute('r', '8.5');
+    c.setAttribute('fill', 'none'); c.setAttribute('stroke-width', '2.4');
+    const circ = 2 * Math.PI * 8.5;
+    if (kind === 'idea') {
+      svg.innerHTML = '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z" fill="none" stroke="#b4cdc9" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>';
+      return svg;
+    }
+    if (kind === 'ready') {
+      c.setAttribute('stroke', '#7cf5a0');
+    } else if (kind === 'working') {
+      c.setAttribute('stroke', '#7cf5a0');
+      const part = Math.min(0.85, Math.max(0.3, (t.steps || 1) / 20 + 0.2));
+      c.setAttribute('stroke-dasharray', (circ * part).toFixed(1) + ' ' + circ.toFixed(1));
+      c.setAttribute('transform', 'rotate(-90 12 12)');
+    } else if (kind === 'paused') {
+      c.setAttribute('stroke', '#7f9c99');
+    } else {
+      c.setAttribute('stroke', '#b4cdc9');
+      c.setAttribute('stroke-dasharray', '2.6 3.2');
+    }
+    svg.appendChild(c);
+    return svg;
+  }
+
+  function taskRow(t, group) {
+    const row = el('div', 'task-row');
+    const lastNote = t.notes && t.notes.length ? t.notes[t.notes.length - 1] : '';
+    let kind = 'new';
+    if (group === 'resolved') kind = 'ready';
+    else if (t.status === 'paused') kind = 'paused';
+    else if (t.status === 'active' && t.steps > 0) kind = 'working';
+    row.append(taskRing(t, kind), el('div', 'task-title', t.title), el('div', 'task-age', taskAge(t.updated)));
+    const sub = el('div', 'task-sub');
+    if (group === 'resolved') {
+      sub.append(el('span', 'ready', 'Ready for review'));
+      if (lastNote) sub.append(document.createTextNode(' \u00b7 ' + lastNote));
+    } else if (group === 'archived') {
+      sub.textContent = 'Archived';
+    } else if (t.status === 'paused') {
+      sub.textContent = 'Paused' + (lastNote ? ' \u00b7 ' + lastNote : '');
+    } else {
+      sub.textContent = lastNote ? 'Working \u00b7 ' + lastNote : 'Waiting for its first step';
+    }
+    sub.title = lastNote || sub.textContent;
+    row.append(sub);
+    row.title = t.title;
+    row.addEventListener('click', openAgent);
+    return row;
+  }
+
+  function taskSuggestion(p) {
+    const row = el('div', 'task-row suggest');
+    row.append(taskRing({}, 'idea'), el('div', 'task-title', p.goal || agentAskText(p)), el('div'));
+    const sub = el('div', 'task-sub', p.detail || '');
+    sub.title = p.detail || '';
+    row.append(sub);
+    const start = el('button', 'task-start', p.action === 'create' ? 'Start' : 'Allow');
+    start.type = 'button';
+    start.addEventListener('click', (event) => {
+      event.stopPropagation();
+      agentPost('resolve', { id: p.id, approve: true });
+    });
+    row.append(start);
+    row.addEventListener('click', openAgent);
+    return row;
+  }
+
+  function renderTasks() {
+    const body = $('#tasks-body');
+    const data = agent.data;
+    if (!body || !data) return;
+    const q = tasksUi.query.trim().toLowerCase();
+    const match = (t) => !q || (t.title + ' ' + (t.goal || '')).toLowerCase().includes(q);
+    const threads = data.threads || [];
+    const groups = [
+      { id: 'important', name: 'Important', items: threads.filter((t) => t.status === 'active' && match(t)), render: (t) => taskRow(t, 'important') },
+      { id: 'can wait', name: 'Can wait', items: threads.filter((t) => t.status === 'paused' && match(t)), render: (t) => taskRow(t, 'wait') },
+      { id: 'suggested', name: 'Suggested', items: (data.pending || []).filter((p) => !q || ((p.goal || '') + (p.detail || '')).toLowerCase().includes(q)), render: taskSuggestion },
+      { id: 'resolved', name: 'Resolved', items: threads.filter((t) => t.status === 'done' && match(t)), render: (t) => taskRow(t, 'resolved') },
+      { id: 'archived', name: 'Archived', items: (data.archived || []).filter(match), render: (t) => taskRow(t, 'archived') },
+    ];
+    const show = tasksUi.tab === 'suggested' ? ['suggested'] : tasksUi.tab === 'scheduled' ? ['important'] : groups.map((g) => g.id);
+    const parts = [];
+    for (const g of groups) {
+      if (!show.includes(g.id)) continue;
+      if (!g.items.length) continue;
+      const open = tasksUi.tab !== 'all' || !tasksUi.closed.has(g.id) || !!q;
+      const head = el('button', 'tasks-group-head' + (open ? ' open' : ''));
+      head.type = 'button';
+      head.innerHTML = '<span></span><span class="count"></span>' + CHEVRON;
+      head.children[0].textContent = g.name;
+      head.children[1].textContent = '\u00b7 ' + g.items.length;
+      head.addEventListener('click', () => {
+        if (tasksUi.closed.has(g.id)) tasksUi.closed.delete(g.id);
+        else tasksUi.closed.add(g.id);
+        renderTasks();
+      });
+      parts.push(head);
+      if (open) for (const item of g.items) parts.push(g.render(item));
+    }
+    if (!parts.length) {
+      const none = tasksUi.tab === 'suggested' ? 'Nothing suggested right now.'
+        : tasksUi.tab === 'scheduled' ? 'No thread is running. Add a task above.'
+        : q ? 'No task matches.' : 'No tasks yet. Add one above and Aether starts on it.';
+      parts.push(el('div', 'tasks-empty', none));
+    }
+    body.replaceChildren(...parts);
+  }
+
+  function setTasksOpen(on) {
+    tasksUi.open = on;
+    $('#tasks').hidden = !on;
+    $('#app').classList.toggle('tasks-open', on);
+    try { localStorage.setItem(TASKS_KEY, on ? '1' : '0'); } catch (err) { /* private mode */ }
+    if (on) renderTasks();
+  }
+
+  function bindTasks() {
+    let saved = '1';
+    try { saved = localStorage.getItem(TASKS_KEY) || '1'; } catch (err) { /* private mode */ }
+    setTasksOpen(saved !== '0');
+    $('#tasks-close').addEventListener('click', () => setTasksOpen(false));
+    $('#tasks-manage').addEventListener('click', openAgent);
+    $('#btn-threads').addEventListener('click', (event) => {
+      if (window.innerWidth >= 1000) {
+        event.stopImmediatePropagation();
+        setTasksOpen(!tasksUi.open);
+      }
+    }, true);
+    for (const tab of document.querySelectorAll('.tasks-tab')) {
+      tab.addEventListener('click', () => {
+        tasksUi.tab = tab.dataset.tab;
+        for (const t of document.querySelectorAll('.tasks-tab')) t.classList.toggle('on', t === tab);
+        renderTasks();
+      });
+    }
+    $('#tasks-search-btn').addEventListener('click', () => {
+      const box = $('#tasks-search');
+      box.hidden = !box.hidden;
+      if (box.hidden) { box.value = ''; tasksUi.query = ''; renderTasks(); } else box.focus();
+    });
+    $('#tasks-search').addEventListener('input', (event) => { tasksUi.query = event.target.value; renderTasks(); });
+    $('#tasks-add').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const input = $('#tasks-goal');
+      const goal = input.value.trim();
+      if (!goal) return;
+      const usable = state.models.filter((m) => m.supported !== false);
+      const model = usable.some((m) => m.id === state.draftModel) ? state.draftModel : (usable[0] || {}).id || '';
+      if (!model) { toast('Pick a model first, then add the task.'); return; }
+      if (await agentPost('threads', { goal, model })) {
+        input.value = '';
+        tasksUi.tab = 'all';
+        for (const t of document.querySelectorAll('.tasks-tab')) t.classList.toggle('on', t.dataset.tab === 'all');
+        renderTasks();
+      }
+    });
   }
 
   window.addEventListener('beforeunload', () => {

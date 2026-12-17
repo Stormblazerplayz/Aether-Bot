@@ -121,6 +121,34 @@
       </div>
     </footer>
   </main>
+  <aside id="tasks" class="tasks glass" aria-label="Tasks" hidden>
+    <header class="tasks-head">
+      <h2>Tasks</h2>
+      <span class="tasks-head-btns">
+        <button id="tasks-manage" class="icon-btn" type="button" aria-label="Thread settings and permissions" title="Thread settings and permissions">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>
+        </button>
+        <button id="tasks-close" class="icon-btn" type="button" aria-label="Close the tasks panel" title="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </span>
+    </header>
+    <div class="tasks-tabs" role="tablist">
+      <button class="tasks-tab on" type="button" role="tab" data-tab="all">All</button>
+      <button class="tasks-tab" type="button" role="tab" data-tab="suggested">Suggested</button>
+      <button class="tasks-tab" type="button" role="tab" data-tab="scheduled">Scheduled</button>
+      <button id="tasks-search-btn" class="icon-btn tasks-search-btn" type="button" aria-label="Search tasks" title="Search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+      </button>
+    </div>
+    <input id="tasks-search" class="tasks-search" type="search" placeholder="Search tasks" aria-label="Search tasks" hidden>
+    <form id="tasks-add" class="tasks-add" autocomplete="off">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      <input id="tasks-goal" type="text" maxlength="500" placeholder="Add a task and Aether starts on it" aria-label="Add a task">
+      <button type="submit" class="tasks-go" aria-label="Start the task" title="Start"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+    </form>
+    <div id="tasks-body" class="tasks-body"></div>
+  </aside>
 </div>
 
 <div id="settings" class="modal" hidden>
