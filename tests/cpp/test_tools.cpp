@@ -126,6 +126,39 @@ static void test_urls() {
     CHECK(fetchable_url("http://93.184.216.34/", error));
 }
 
+// A public-looking name can resolve to this PC or a private network; the resolved addresses are checked as bytes.
+static void test_resolved_addresses() {
+    const unsigned char loopback4[4] = {127, 0, 0, 1};
+    const unsigned char lan4[4] = {192, 168, 1, 20};
+    const unsigned char cgnat4[4] = {100, 64, 0, 1};
+    const unsigned char zero4[4] = {0, 0, 0, 0};
+    const unsigned char public4[4] = {8, 8, 8, 8};
+    const unsigned char public4b[4] = {93, 184, 216, 34};
+    CHECK(resolved_address_private(4, loopback4));
+    CHECK(resolved_address_private(4, lan4));
+    CHECK(resolved_address_private(4, cgnat4));
+    CHECK(resolved_address_private(4, zero4));
+    CHECK(!resolved_address_private(4, public4));
+    CHECK(!resolved_address_private(4, public4b));
+
+    unsigned char v6[16] = {0};
+    CHECK(resolved_address_private(6, v6));  // ::
+    v6[15] = 1;
+    CHECK(resolved_address_private(6, v6));  // ::1
+    unsigned char link[16] = {0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+    CHECK(resolved_address_private(6, link));  // fe80::1
+    unsigned char ula[16] = {0xfd, 0x12, 0x34, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+    CHECK(resolved_address_private(6, ula));  // fd12:34::1
+    unsigned char mapped_loop[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 127, 0, 0, 1};
+    CHECK(resolved_address_private(6, mapped_loop));  // ::ffff:127.0.0.1
+    unsigned char mapped_public[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 8, 8, 8, 8};
+    CHECK(!resolved_address_private(6, mapped_public));  // ::ffff:8.8.8.8
+    unsigned char public6[16] = {0x26, 0x06, 0x47, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x11};
+    CHECK(!resolved_address_private(6, public6));  // 2606:4700::11
+    CHECK(resolved_address_private(5, public4));  // unknown family counts as private
+    CHECK(resolved_address_private(4, nullptr));
+}
+
 static void test_page_text() {
     std::string html =
         "<html><head><title>Moon facts</title><style>p{color:red}</style><script>alert('x')</script></head>"
@@ -302,6 +335,7 @@ int main() {
     test_paths();
     test_urls();
     test_page_text();
+    test_resolved_addresses();
     fs::path dir = fs::temp_directory_path() / ("aether-tools-test-" + std::to_string(std::rand()) + "-" +
                                                std::to_string(reinterpret_cast<uintptr_t>(&g_checks) & 0xffff));
     std::error_code ec;
