@@ -75,6 +75,10 @@ target_link_libraries(aether_tools_tests PRIVATE aether_core)
 add_executable(aether_work_tests tests/cpp/test_work.cpp)
 target_link_libraries(aether_work_tests PRIVATE aether_core)
 
+# About you: the cleaned profile, the system prompt lines, the greeting and the saved settings file.
+add_executable(aether_profile_tests tests/cpp/test_profile.cpp)
+target_link_libraries(aether_profile_tests PRIVATE aether_core)
+
 # Morning brief: the day it is due, one a day, the saved settings, the text of the brief.
 add_executable(aether_brief_tests tests/cpp/test_brief.cpp)
 target_link_libraries(aether_brief_tests PRIVATE aether_core)

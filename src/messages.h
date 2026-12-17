@@ -1,6 +1,7 @@
 // Turns stored chat messages into Messages API input, and the small text rules around them.
 #pragma once
 
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <string>
@@ -24,6 +25,16 @@ using ImageLoader = std::function<std::optional<std::pair<std::string, std::stri
 // again at all. Consecutive turns with one role are joined.
 Json build_api_messages(const Json& messages, const ImageLoader& load_image,
                         size_t image_turns = config::kImageHistoryTurns, size_t max_chars = config::kMaxHistoryChars);
+
+// The About you answers from onboarding: name, what Aether is mainly used for, and how replies should read
+// (short, detailed or casual). clean_profile keeps only the safe, trimmed text; an empty style is allowed.
+bool clean_profile(const Json& in, Json& out, std::string& error);
+// The profile saved in settings.json under "profile", or an empty value when there is none.
+Json saved_profile(const std::filesystem::path& settings_file);
+// Lines for the system prompt about the person, or nothing when no answer was given.
+std::string profile_instructions(const Json& profile);
+// The first greeting of a chat: the default text, or one that uses the person's name and use.
+std::string greeting_text(const Json& profile, std::string_view hello);
 
 // Chat title from the first message: first non-blank line, markdown marks stripped, 48 characters.
 std::string title_from(std::string_view text);

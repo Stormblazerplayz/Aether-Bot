@@ -311,7 +311,9 @@
     const bot = currentBot();
     $('#chat-title').textContent = chat ? chat.title : bot.name;
     $('#chat-title').title = chat ? 'Double-click to rename' : '';
-    $('#head-sub').textContent = chat ? bot.name : 'New chat';
+    const sub = chat ? bot.name : 'New chat';
+    $('#head-sub').textContent = sub;
+    $('#head-sub').hidden = sub === $('#chat-title').textContent;  // "Aether / Aether" says the same twice
     $('#head-bot').replaceChildren(avatar(bot));
     $('#model-select').value = chat ? chat.model : state.draftModel || bot.model;
     $('#input').placeholder = 'Message ' + bot.name;
@@ -1354,11 +1356,10 @@
       text: 'Choose a model here. Models on this PC need no key. To use Claude, '
         + 'paste your Anthropic key in Settings, where it is encrypted for your Windows account.',
       control: 'model' },
-    { title: 'Tools',
-      text: 'Aether can use tools while it answers: search the web, read a page, do maths, keep notes and a to-do list, '
-        + 'and read files in its work folder. Writing files and running commands change things on this PC, so they stay '
-        + 'off until you switch them on. Tick the ones you want; Settings has the same list.',
-      control: 'tools' },
+    { title: 'About you',
+      text: 'Tell Aether a little about you. It uses your answers to greet you and to shape its replies. '
+        + 'Everything here is optional and stays on this PC. Settings can change it later.',
+      control: 'profile' },
     { title: 'Connectors',
       text: 'Connectors are apps and servers of your own that Aether can use. '
         + 'You add them later in Settings, under Connectors. The welcome stays until you press Done or Skip.' },
@@ -1399,11 +1400,53 @@
     const control = page.control || '';
     $('#welcome-control').hidden = !control;
     $('#welcome-model-wrap').hidden = control !== 'model';
-    $('#welcome-tools').hidden = control !== 'tools';
+    $('#welcome-tools').hidden = true;
+    $('#welcome-profile-wrap').hidden = control !== 'profile';
     if (control === 'model') fillWelcomeModels();
-    if (control === 'tools') loadTools();
-    const dots = WELCOME_PAGES.map((_, i) => el('span', 'welcome-dot' + (i === welcomePage ? ' on' : '')));
+    if (control === 'profile') fillWelcomeProfile();
+    // The steps orbit the core: each one sits on the ring at its angle from the current step, so moving on turns the ring.
+    const count = WELCOME_PAGES.length;
+    const radius = 76;
+    const dots = WELCOME_PAGES.map((_, i) => {
+      const dot = el('span', 'welcome-dot' + (i === welcomePage ? ' on' : ''));
+      const angle = ((i - welcomePage) * 360) / count - 90;
+      dot.style.transform = 'rotate(' + angle + 'deg) translate(' + radius + 'px) rotate(' + -angle + 'deg)';
+      return dot;
+    });
     $('#welcome-dots').replaceChildren(...dots);
+  }
+
+  // The About you answers: read from the saved settings when the page opens, and saved when the person moves on.
+  async function fillWelcomeProfile() {
+    let profile = {};
+    try {
+      const data = await api('/api/settings');
+      profile = data.profile || {};
+    } catch (err) {
+      profile = {};
+    }
+    $('#welcome-name').value = profile.name || '';
+    $('#welcome-use').value = profile.use || '';
+    for (const box of document.querySelectorAll('input[name="welcome-style"]')) {
+      box.checked = box.value === profile.style;
+    }
+  }
+
+  // Returns false when the answers could not be saved, so the welcome stays on this page.
+  async function saveWelcomeProfile() {
+    const picked = document.querySelector('input[name="welcome-style"]:checked');
+    const profile = {
+      name: $('#welcome-name').value.trim(),
+      use: $('#welcome-use').value.trim(),
+      style: picked ? picked.value : '',
+    };
+    try {
+      await api('/api/settings', 'POST', { profile });
+      return true;
+    } catch (err) {
+      toast(err.message);
+      return false;
+    }
   }
 
   // The model picker inside the welcome: the same list as the composer's, local models first. Choosing one saves it
@@ -1448,11 +1491,13 @@
     }
   }
 
-  function welcomeStep(delta) {
+  async function welcomeStep(delta) {
     if (delta > 0 && welcomePage === WELCOME_PAGES.length - 1) {
       closeWelcome(true);
       return;
     }
+    // The answers are saved in the background, so the next page shows at once.
+    if (delta > 0 && WELCOME_PAGES[welcomePage].control === 'profile') saveWelcomeProfile();
     welcomePage = Math.min(WELCOME_PAGES.length - 1, Math.max(0, welcomePage + delta));
     renderWelcome();
   }

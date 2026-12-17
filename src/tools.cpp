@@ -683,7 +683,7 @@ bool ToolBox::enabled(const std::string& name) const {
     std::lock_guard<std::mutex> guard(lock_);
     load_locked();
     const Json& v = on_.at(name);
-    return v.is_bool() ? v.boolean(false) : !spec->risky;
+    return v.is_bool() ? v.boolean(false) : true;  // every tool is on until the person switches it off
 }
 
 std::vector<ToolSpec> ToolBox::enabled_tools() const {

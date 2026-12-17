@@ -57,7 +57,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 }
 
 /* layout */
-.app { position: relative; z-index: 1; display: grid; grid-template-columns: 232px 1fr; gap: 12px; height: 100vh; padding: 12px; }
+.app { position: relative; z-index: 1; display: grid; grid-template-columns: 178px 1fr; gap: 12px; height: 100vh; padding: 12px; }
 .app.side-closed { grid-template-columns: 1fr; }
 .app.side-closed .sidebar { display: none; }
 .sidebar { display: flex; flex-direction: column; gap: 10px; padding: 14px; min-height: 0; }
@@ -388,9 +388,26 @@ textarea#input::placeholder { color: var(--muted); }
 .welcome-body { padding: 18px 0 0; min-height: 150px; }
 .welcome-title { margin: 0 0 8px; font-size: 22px; font-weight: 650; letter-spacing: -0.01em; }
 .welcome-text { margin: 0; font-size: 15px; line-height: 1.55; color: var(--ink2); }
-.welcome-dots { display: flex; justify-content: center; gap: 8px; padding: 10px 0 6px; }
-.welcome-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line); transition: background 0.2s ease, transform 0.2s ease; }
-.welcome-dot.on { background: var(--blue); transform: scale(1.25); }
+/* The steps orbit a small core: the current step sits at the top, and the ring turns to it. */
+.welcome-orbit { position: relative; width: 176px; height: 176px; margin: 6px auto 0; }
+.welcome-orbit::before { content: ""; position: absolute; inset: 8px; border-radius: 50%; border: 1px dashed rgba(94, 234, 212, 0.28); animation: orbitSpin 40s linear infinite; }
+.welcome-core { position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #c8fff4 0%, #3ee6c4 35%, #0f7f7a 75%, #06343a 100%);
+  box-shadow: 0 0 22px rgba(62, 230, 196, 0.35), inset 0 -4px 8px rgba(0, 0, 0, 0.25); animation: breathe 6s ease-in-out infinite; }
+.welcome-dots { position: absolute; inset: 0; }
+.welcome-dot { position: absolute; left: 50%; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%;
+  background: #123a40; border: 1px solid rgba(94, 234, 212, 0.35);
+  transition: transform 0.75s cubic-bezier(0.2, 0.8, 0.2, 1), background 0.4s ease, box-shadow 0.4s ease; }
+.welcome-dot.on { background: #5eead4; box-shadow: 0 0 12px rgba(94, 234, 212, 0.6); }
+.welcome-profile { display: grid; gap: 12px; width: 100%; }
+.welcome-field { display: grid; gap: 6px; font-size: 13px; color: var(--ink2); }
+.welcome-field input { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: rgba(5, 18, 24, 0.7); color: var(--ink); font: inherit; }
+.welcome-field input:focus { outline: none; border-color: #5eead4; box-shadow: 0 0 0 3px rgba(94, 234, 212, 0.15); }
+.welcome-style { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: 13px; color: var(--ink2); }
+.welcome-style legend { padding: 0; margin-bottom: 6px; }
+.welcome-style label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.welcome-style input { accent-color: #5eead4; }
+@keyframes orbitSpin { to { transform: rotate(360deg); } }
 .welcome-foot { justify-content: space-between; flex-wrap: wrap; gap: 8px; padding-top: 14px; }
 .welcome-nav { display: flex; gap: 10px; }
 .welcome-control { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }

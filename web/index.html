@@ -249,10 +249,20 @@
       <div id="welcome-control" class="welcome-control" hidden>
         <label id="welcome-model-wrap" class="welcome-model" hidden><span class="sr">Model</span><select id="welcome-model" class="pick" aria-label="Model"></select></label>
         <ul id="welcome-tools" class="tool-list compact" hidden></ul>
+        <div id="welcome-profile-wrap" class="welcome-profile" hidden>
+          <label class="welcome-field"><span>Your name</span><input id="welcome-name" type="text" maxlength="40" autocomplete="off" placeholder="For example: Sam"></label>
+          <label class="welcome-field"><span>What do you mainly use Aether for?</span><input id="welcome-use" type="text" maxlength="80" autocomplete="off" placeholder="For example: homework, coding, writing"></label>
+          <fieldset class="welcome-style">
+            <legend>How do you like replies?</legend>
+            <label><input type="radio" name="welcome-style" value="short"> Short</label>
+            <label><input type="radio" name="welcome-style" value="detailed"> Detailed</label>
+            <label><input type="radio" name="welcome-style" value="casual"> Casual</label>
+          </fieldset>
+        </div>
       </div>
       <label id="welcome-never-wrap" class="welcome-check" hidden><input id="welcome-never" type="checkbox"> Don't show the welcome again</label>
     </section>
-    <div id="welcome-dots" class="welcome-dots" aria-hidden="true"></div>
+    <div class="welcome-orbit" aria-hidden="true"><span class="welcome-core"></span><div id="welcome-dots" class="welcome-dots"></div></div>
     <footer class="modal-foot welcome-foot">
       <button id="welcome-skip" class="welcome-skip" type="button">Skip for now</button>
       <div class="welcome-nav">

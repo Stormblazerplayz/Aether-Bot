@@ -164,6 +164,8 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
     request.set("max_tokens", config::kMaxOutputTokens);
     request.set("messages", std::move(messages));
     std::string system = bot ? bot_instructions(*bot, lightning) : std::string();
+    const std::string about = profile_instructions(saved_profile(store.root() / "settings.json"));
+    if (!about.empty()) system = system.empty() ? about : system + "\n\n" + about;
     if (!system.empty()) request.set("system", system);
 
     claim.keep = true;

@@ -192,7 +192,11 @@ bool Window::create() {
         Json::parse(saved, placement)) {
         RECT r{static_cast<LONG>(placement.at("left").integer()), static_cast<LONG>(placement.at("top").integer()),
                static_cast<LONG>(placement.at("right").integer()), static_cast<LONG>(placement.at("bottom").integer())};
-        if (r.right - r.left >= 300 && r.bottom - r.top >= 300 && MonitorFromRect(&r, MONITOR_DEFAULTTONULL)) {
+        // A saved size smaller than the window's minimum (a stale or squeezed placement) is ignored, so the app never
+        // opens as a narrow strip that shows only the sidebar.
+        const UINT dpi = GetDpiForWindow(hwnd_);
+        const bool big_enough = r.right - r.left >= MulDiv(440, dpi, 96) && r.bottom - r.top >= MulDiv(520, dpi, 96);
+        if (big_enough && MonitorFromRect(&r, MONITOR_DEFAULTTONULL)) {
             WINDOWPLACEMENT wp{};
             wp.length = sizeof wp;
             wp.rcNormalPosition = r;

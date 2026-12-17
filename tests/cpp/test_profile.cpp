@@ -1,0 +1,86 @@
+// Tests the About you answers: the cleaned profile, the system prompt lines, the greeting, and the saved
+// settings file. Runs anywhere (no window, no network); the settings file is a temporary folder.
+#include <cstdio>
+#include <filesystem>
+#include <string>
+
+#include "config.h"
+#include "json.h"
+#include "messages.h"
+#include "util.h"
+
+using namespace aether;
+
+static int g_checks = 0;
+static int g_failed = 0;
+
+#define CHECK(cond)                                                     \
+    do {                                                                \
+        ++g_checks;                                                     \
+        if (!(cond)) {                                                  \
+            ++g_failed;                                                 \
+            std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); \
+        }                                                               \
+    } while (0)
+
+static bool has(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+
+static Json profile(const std::string& name, const std::string& use, const std::string& style) {
+    Json p = Json::object();
+    p.set("name", name);
+    p.set("use", use);
+    p.set("style", style);
+    return p;
+}
+
+int main() {
+    // Cleaning: trimmed, spaces collapsed, control characters out, length capped, bad style refused.
+    Json clean;
+    std::string error;
+    CHECK(clean_profile(profile("  Sam\t\x01 Lee  ", "homework", "short"), clean, error));
+    CHECK(clean.get_str("name") == "Sam Lee");
+    CHECK(clean.get_str("use") == "homework");
+    CHECK(clean.get_str("style") == "short");
+    CHECK(clean_profile(profile(std::string(60, 'n'), std::string(120, 'u'), ""), clean, error));
+    CHECK(clean.get_str("name").size() == 40);
+    CHECK(clean.get_str("use").size() == 80);
+    CHECK(clean.get_str("style").empty());
+    CHECK(!clean_profile(profile("Sam", "", "loud"), clean, error));
+    CHECK(error == "Pick short, detailed or casual replies.");
+    CHECK(!clean_profile(Json::array(), clean, error));
+
+    // The system prompt lines: nothing for an empty profile; each answer shows up in its own words.
+    CHECK(profile_instructions(Json()).empty());
+    CHECK(profile_instructions(profile("", "", "")).empty());
+    const std::string lines = profile_instructions(profile("Sam", "coding", "casual"));
+    CHECK(has(lines, "called Sam"));
+    CHECK(has(lines, "mainly use Aether for: coding"));
+    CHECK(has(lines, "casual, friendly tone"));
+    CHECK(has(profile_instructions(profile("", "", "short")), "short, plain replies"));
+    CHECK(has(profile_instructions(profile("", "", "detailed")), "detailed replies"));
+
+    // The greeting: the default text when there is no name; a personal one when there is.
+    CHECK(greeting_text(Json(), config::kHelloText) == config::kHelloText);
+    CHECK(greeting_text(profile("", "school", "short"), config::kHelloText) == config::kHelloText);
+    const std::string hi = greeting_text(profile("Sam", "coding", ""), config::kHelloText);
+    CHECK(has(hi, "Hi Sam, I am Aether."));
+    CHECK(has(hi, "You mostly use me for coding"));
+    CHECK(greeting_text(profile("Sam", "", ""), config::kHelloText) == "Hi Sam, I am Aether. Just tell me what you need.");
+
+    // The saved file: the profile round-trips through settings.json, and a missing or broken file gives nothing.
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "aether-profile-test";
+    std::filesystem::create_directories(dir);
+    const std::filesystem::path file = dir / "settings.json";
+    CHECK(saved_profile(file).is_object() == false);  // no file yet
+    write_file_atomic(file, "{\"memoryBudgetMb\": 512}");
+    CHECK(!saved_profile(file).is_object());  // a file without a profile
+    write_file_atomic(file, "{\"profile\": {\"name\": \"Ana\", \"use\": \"writing\", \"style\": \"detailed\"}}");
+    CHECK(saved_profile(file).get_str("name") == "Ana");
+    CHECK(saved_profile(file).get_str("style") == "detailed");
+    write_file_atomic(file, "not json");
+    CHECK(!saved_profile(file).is_object());
+    std::filesystem::remove_all(dir);
+
+    std::printf("%d checks, %d failed\n", g_checks, g_failed);
+    return g_failed ? 1 : 0;
+}
