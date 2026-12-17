@@ -423,6 +423,33 @@ async function main() {
 
 
 
+    // Nimbus reads status.json: busy while a reply streams, idle after it. "[slow-work]" streams for about 3 seconds.
+    const statusFile = path.join(data, 'status.json');
+    const readStatus = () => { try { return JSON.parse(fs.readFileSync(statusFile, 'utf8')); } catch (err) { return null; } };
+    // Same send path as ask(): type into the message box, then wait for the Stop button to show.
+    await page.type('#input', '[slow-work] status check');
+    await page.enter();
+    const streamed = await page.waitFor('document.querySelector("#btn-send").classList.contains("stop")', 3000).then(() => true, () => false);
+    let sawBusy = false;
+    const seen = [];
+    for (let i = 0; i < 80 && !sawBusy; i++) {
+      await sleep(100);
+      const s = readStatus();
+      if (s && (seen.length === 0 || seen[seen.length - 1] !== s.busy)) seen.push(s.busy);
+      if (s && s.busy === true) sawBusy = true;
+    }
+    check('the Stop button showed while the reply streamed (test setup)', streamed);
+    check('status.json says busy while a reply streams', sawBusy, { seen, streamed });
+    let sawIdle = false;
+    for (let i = 0; i < 150 && !sawIdle; i++) {
+      await sleep(100);
+      const s = readStatus();
+      if (s && s.busy === false) sawIdle = true;
+    }
+    check('status.json says idle again after the reply', sawIdle);
+    const last = readStatus();
+    check('status.json names the main chat', last && last.title === 'Launch plan v2', last);
+
     // A narrow window: the side list slides over and closes on a click outside or Escape.
     await page.send('Emulation.setDeviceMetricsOverride', { width: 440, height: 640, deviceScaleFactor: 1, mobile: false });
     await sleep(400);

@@ -398,6 +398,42 @@ void App::brief_check() {
     }
 }
 
+// Nimbus reads status.json. This loop keeps it current: busy while any reply streams, and the main chat's title.
+// The file is rewritten only on change, or every 5 seconds (see write_status).
+void App::status_loop() {
+    StatusWriter writer;
+    std::unique_lock<std::mutex> guard(status_lock_);
+    while (!status_quit_) {
+        guard.unlock();
+        publish_status(writer);
+        guard.lock();
+        status_wake_.wait_for(guard, std::chrono::seconds(1), [this] { return status_quit_; });
+    }
+}
+
+void App::publish_status(StatusWriter& writer) {
+    try {
+        // While a reply streams, the title is the one from before it started: reading the chat could wait on the
+        // store, and the busy flag must reach the file on time.
+        const bool busy = active_.size() > 0;
+        if (!busy) status_title_ = store_.main_chat().get_str("title");
+        const uint64_t now = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                       std::chrono::system_clock::now().time_since_epoch()).count());
+        write_status(store_.root() / "status.json", busy, status_title_, now, writer);
+    } catch (const std::exception&) {
+        // A status file that cannot be written must not break Aether.
+    }
+}
+
+void App::stop_status() {
+    {
+        std::lock_guard<std::mutex> guard(status_lock_);
+        status_quit_ = true;
+    }
+    status_wake_.notify_all();
+    if (status_thread_.joinable()) status_thread_.join();
+}
+
 void App::brief_loop() {
     std::unique_lock<std::mutex> guard(brief_lock_);
     while (!brief_quit_) {
@@ -441,6 +477,7 @@ App::~App() {
     work_wake_.notify_all();
     active_.cancel_all();
     if (work_thread_.joinable()) work_thread_.join();
+    stop_status();
     ears_.stop();
     std::vector<std::thread> threads;
     {
@@ -870,6 +907,7 @@ bool App::start(std::string& error) {
                        error)) {
         return false;
     }
+    if (!status_thread_.joinable()) status_thread_ = std::thread([this] { status_loop(); });
     // Requests are only accepted for these two names. Set before the first request can arrive
     // from a page, since no page knows the port yet.
     std::string port = std::to_string(server_.port());
@@ -908,6 +946,7 @@ void App::stop() {
     active_.cancel_all();
     server_.stop();
     if (work_thread_.joinable()) work_thread_.join();
+    stop_status();
 }
 
 std::string App::url() const { return "http://127.0.0.1:" + std::to_string(server_.port()) + "/"; }
@@ -1038,15 +1077,6 @@ Json App::state() {
     body.set("models", std::move(models));
     body.set("bots", std::move(bots));
     body.set("colors", std::move(colors));
-    // Nimbus reads this file. It is written here, while the page polls, and only when something changed.
-    try {
-        const std::string title = store_.main_chat().get_str("title");
-        const uint64_t now = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
-                                                       std::chrono::system_clock::now().time_since_epoch()).count());
-        write_status(store_.root() / "status.json", active_.size() > 0, title, now, status_writer_);
-    } catch (const std::exception&) {
-        // A status file that cannot be written must not break the page.
-    }
     return body;
 }
 
