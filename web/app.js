@@ -87,7 +87,8 @@
   }
 
   function loadThumb(id, img, name) {
-    img.addEventListener('load', () => keepScrolled(false));
+    // A picture that finishes loading makes the thread taller; if the reader was at the bottom, stay there.
+    img.addEventListener('load', () => keepScrolled(threadStuck));
     thumbUrl(id).then((url) => {
       if (url) {
         img.src = url;
@@ -253,6 +254,7 @@
     return thread.scrollHeight - thread.scrollTop - thread.clientHeight < 160;
   }
 
+  let threadStuck = true;  // the reader is at the bottom of the thread (kept by the scroll listener below)
   function keepScrolled(force) {
     const thread = $('#thread');
     if (force || nearBottom()) thread.scrollTop = thread.scrollHeight;
@@ -292,6 +294,165 @@
       cancel.onclick = () => finish(false);
       modal.onclick = (event) => { if (event.target === modal) finish(false); };
     });
+  }
+
+  // ---- pinned comments: click an image in the chat, drop pins on the spots you mean, send them with the picture
+  const pinView = { att: null, pins: [], draft: null, url: null };
+
+  function pinDot(pin, number, size) {
+    const dot = el('span', 'pin-dot' + (size ? ' ' + size : '') + (number === 0 ? ' draft' : ''), number ? String(number) : '');
+    dot.style.left = pin.x + '%';
+    dot.style.top = pin.y + '%';
+    if (pin.note) dot.title = pin.note;
+    return dot;
+  }
+
+  function drawPins() {
+    const wrap = $('#pin-stage .pin-wrap');
+    for (const dot of wrap.querySelectorAll('.pin-dot')) dot.remove();
+    pinView.pins.forEach((pin, i) => wrap.appendChild(pinDot(pin, i + 1)));
+    if (pinView.draft) wrap.appendChild(pinDot(pinView.draft, 0));
+    const list = $('#pin-list');
+    list.textContent = '';
+    pinView.pins.forEach((pin, i) => {
+      const li = el('li');
+      const text = el('span', 'pin-text', pin.note || '(no words)');
+      const remove = el('button', '', '×');
+      remove.type = 'button';
+      remove.setAttribute('aria-label', 'Remove pin ' + (i + 1));
+      remove.addEventListener('click', () => {
+        pinView.pins.splice(i, 1);
+        drawPins();
+      });
+      li.append(pinDot(pin, i + 1), text, remove);
+      list.appendChild(li);
+    });
+    $('#pin-send').disabled = !pinView.pins.length;
+    $('#pin-send').textContent = pinView.pins.length > 1 ? 'Send ' + pinView.pins.length + ' comments to Aether' : 'Send to Aether';
+  }
+
+  async function openPinView(att) {
+    if (!att.id) return;
+    pinView.att = att;
+    pinView.pins = [];
+    pinView.draft = null;
+    $('#pin-form').hidden = true;
+    setNote('#pin-msg', '');
+    const stage = $('#pin-stage');
+    stage.textContent = '';
+    const wrap = el('div', 'pin-wrap');
+    const img = el('img');
+    img.id = 'pin-img';
+    img.alt = att.name || 'image';
+    img.draggable = false;
+    wrap.appendChild(img);
+    stage.appendChild(wrap);
+    wrap.addEventListener('click', (event) => {
+      const box = img.getBoundingClientRect();
+      if (!box.width || !box.height) return;
+      const x = Math.min(100, Math.max(0, ((event.clientX - box.left) / box.width) * 100));
+      const y = Math.min(100, Math.max(0, ((event.clientY - box.top) / box.height) * 100));
+      if (pinView.pins.length >= 10) {
+        setNote('#pin-msg', 'Ten pins is the most for one picture.', 'err');
+        return;
+      }
+      pinView.draft = { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 };
+      $('#pin-note-label').textContent = 'Pin ' + (pinView.pins.length + 1) + ' at ' + Math.round(x) + '% across, ' + Math.round(y) + '% down';
+      $('#pin-note').value = '';
+      $('#pin-form').hidden = false;
+      setNote('#pin-msg', '');
+      drawPins();
+      $('#pin-note').focus();
+    });
+    $('#pin-view').hidden = false;
+    drawPins();
+    const url = await thumbUrl(att.id);
+    if (url) img.src = url;
+    else setNote('#pin-msg', 'That picture is no longer available.', 'err');
+  }
+
+  function closePinView() {
+    $('#pin-view').hidden = true;
+    pinView.att = null;
+    pinView.draft = null;
+  }
+
+  function addPinComment() {
+    if (!pinView.draft) return;
+    pinView.pins.push({ x: pinView.draft.x, y: pinView.draft.y, note: $('#pin-note').value.trim() });
+    pinView.draft = null;
+    $('#pin-form').hidden = true;
+    drawPins();
+  }
+
+  // A zoomed-in square around one pin, as a PNG, so the model sees the spot up close.
+  function cropAround(img, pin) {
+    const w = img.naturalWidth, h = img.naturalHeight;
+    const side = Math.max(64, Math.round(Math.min(w, h) * 0.4));
+    const sw = Math.min(side, w), sh = Math.min(side, h);
+    const sx = Math.min(w - sw, Math.max(0, Math.round((pin.x / 100) * w - sw / 2)));
+    const sy = Math.min(h - sh, Math.max(0, Math.round((pin.y / 100) * h - sh / 2)));
+    const scale = Math.min(1, 512 / Math.max(sw, sh));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(sw * scale));
+    canvas.height = Math.max(1, Math.round(sh * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+    // a small ring where the pin is, so the spot is not lost in the crop
+    const cx = ((pin.x / 100) * w - sx) * scale, cy = ((pin.y / 100) * h - sy) * scale;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#ffcf70';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 12, 0, Math.PI * 2);
+    ctx.stroke();
+    return canvas.toDataURL('image/png').split(',')[1];
+  }
+
+  function pinMessageText(att, pins, crops) {
+    const name = att.name || 'image';
+    const lines = [pins.length === 1 ? 'Comment on `' + name + '`:' : 'Comments on `' + name + '`:'];
+    pins.forEach((p, i) => {
+      lines.push('Pin ' + (i + 1) + ' (at ' + Math.round(p.x) + '% from the left, ' + Math.round(p.y) + '% from the top): ' + (p.note || '(no words)'));
+    });
+    lines.push('', 'The first picture is the whole image. ' + (crops ? 'After it come close-ups of the first ' + crops + (crops === 1 ? ' pin' : ' pins') + ', in order, each with a yellow ring on the spot.' : ''));
+    return lines.join('\n');
+  }
+
+  async function sendPins() {
+    const att = pinView.att;
+    const pins = pinView.pins.slice();
+    if (!att || !pins.length) return;
+    if (state.busy) {
+      setNote('#pin-msg', 'Aether is still answering. Try again in a moment.', 'err');
+      return;
+    }
+    if (!canChat()) {
+      closePinView();
+      openSettings(keylessModels().length ? 'Add your API key to start chatting.' : NO_KEY_HELP);
+      return;
+    }
+    $('#pin-send').disabled = true;
+    setNote('#pin-msg', 'Cutting out the spots…');
+    try {
+      const img = $('#pin-img');
+      if (!img.naturalWidth) throw new Error('The picture has not finished loading.');
+      const sentAtts = [{ id: att.id, name: att.name, mediaType: att.mediaType, pins: pins }];
+      // The whole picture plus a close-up per pin, up to the most images one message may carry.
+      for (let i = 0; i < pins.length && sentAtts.length < MAX_FILES; i++) {
+        const saved = await api('/api/uploads', 'POST', { name: 'close-up of pin ' + (i + 1) + '.png', data: cropAround(img, pins[i]) });
+        sentAtts.push({ id: saved.id, name: saved.name || 'close-up of pin ' + (i + 1) + '.png', mediaType: saved.mediaType });
+      }
+      const text = pinMessageText(att, pins, sentAtts.length - 1);
+      closePinView();
+      if (!state.chat) await loadMainChat();
+      state.chat.messages.push({ id: 'local', role: 'user', text, attachments: sentAtts });
+      playSound('send');
+      const turn = startTurnUI(true);
+      await runTurn(turn, { body: { text, attachments: sentAtts }, restore: null });
+    } catch (err) {
+      setNote('#pin-msg', err.message, 'err');
+      $('#pin-send').disabled = false;
+    }
   }
 
   // Aether keeps one chat. Its saved copy is fetched here and everything else reads from state.chat.
@@ -415,10 +576,15 @@
       if (message.attachments && message.attachments.length) {
         const row = el('div', 'att-row');
         for (const att of message.attachments) {
-          const img = el('img');
+          const img = el('img', 'zoomable');
           img.alt = att.name || 'image';
+          img.title = 'Click to comment on a spot';
           loadThumb(att.id, img, att.name);
-          row.appendChild(img);
+          img.addEventListener('click', () => openPinView(att));
+          const frame = el('span', 'att-wrap');
+          frame.appendChild(img);
+          for (const [i, pin] of (att.pins || []).entries()) frame.appendChild(pinDot(pin, i + 1, 'small'));
+          row.appendChild(frame);
         }
         wrap.appendChild(row);
       }
@@ -1455,6 +1621,22 @@
         setNote('#conn-msg', err.message, 'err');
       }
     });
+    // Only the reader scrolling up un-sticks the thread; the thread growing under them (a picture loading) does not.
+    let lastTop = 0;
+    $('#thread').addEventListener('scroll', () => {
+      const top = $('#thread').scrollTop;
+      if (top < lastTop) threadStuck = nearBottom();
+      else if (nearBottom()) threadStuck = true;
+      lastTop = top;
+    }, { passive: true });
+    $('#pin-close').addEventListener('click', closePinView);
+    $('#pin-view').addEventListener('click', (event) => { if (event.target === $('#pin-view')) closePinView(); });
+    $('#pin-form').addEventListener('submit', (event) => { event.preventDefault(); addPinComment(); });
+    $('#pin-cancel').addEventListener('click', () => { pinView.draft = null; $('#pin-form').hidden = true; drawPins(); });
+    $('#pin-note').addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); addPinComment(); }
+    });
+    $('#pin-send').addEventListener('click', sendPins);
     $('#zoom-form').addEventListener('submit', async (event) => {
       event.preventDefault();
       setNote('#zoom-msg', '');

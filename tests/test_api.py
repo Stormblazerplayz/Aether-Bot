@@ -693,6 +693,20 @@ class ReplyTests(ServerCase):
         app.post("/api/chats/%s/delete" % chat)
         self.assertEqual(app.request("GET", "/api/uploads/" + up["id"])[0], 404)
 
+    def test_pins_on_an_image_are_kept_clamped_and_capped(self):
+        app = self.app
+        chat = app.new_chat()
+        up = app.upload(PNG)[1]
+        pins = [{"x": 84.04, "y": 56}, {"x": -5, "y": 250, "note": "  far corner  "}, {"x": "no", "y": 1}]
+        pins += [{"x": 1, "y": 1, "note": "n" * 400}] * 12
+        events = app.ask(chat, "📍 Pin 1", attachments=[{"id": up["id"], "name": "shot.png", "pins": pins}])
+        self.assertEqual(events[-1]["t"], "done")
+        kept = app.chat(chat)["messages"][0]["attachments"][0]["pins"]
+        self.assertEqual(len(kept), 10)  # the bad one is dropped, the rest capped at ten
+        self.assertEqual(kept[0], {"x": 84.0, "y": 56.0, "note": ""})
+        self.assertEqual(kept[1], {"x": 0.0, "y": 100.0, "note": "far corner"})
+        self.assertEqual(len(kept[2]["note"]), 300)
+
     def test_a_refused_image_does_not_stick_to_the_chat(self):
         app = self.app
         chat = app.new_chat()

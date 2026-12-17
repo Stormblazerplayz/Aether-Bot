@@ -493,6 +493,34 @@
   </div>
 </div>
 
+<div id="pin-view" class="modal" hidden>
+  <div class="modal-card pin-card glass" role="dialog" aria-modal="true" aria-labelledby="pin-title">
+    <header class="modal-head">
+      <h2 id="pin-title">Comment on a spot</h2>
+      <button id="pin-close" class="icon-btn" type="button" aria-label="Close">&times;</button>
+    </header>
+    <p class="muted small" id="pin-help">Click the picture where you mean, then write your comment.</p>
+    <div class="pin-body">
+      <div id="pin-stage" class="pin-stage"><img id="pin-img" alt="" draggable="false"></div>
+      <div class="pin-side">
+        <ol id="pin-list" class="pin-list"></ol>
+        <form id="pin-form" class="pin-form" hidden>
+          <label class="field-label" for="pin-note" id="pin-note-label">Pin</label>
+          <textarea id="pin-note" rows="3" maxlength="300" placeholder="What about this spot?"></textarea>
+          <div class="field-row">
+            <button class="btn" type="submit">Add comment</button>
+            <button id="pin-cancel" class="btn ghost" type="button">Cancel</button>
+          </div>
+        </form>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <span id="pin-msg" class="note" role="status"></span>
+      <button id="pin-send" class="btn" type="button" disabled>Send to Aether</button>
+    </div>
+  </div>
+</div>
+
 <div id="conn-ask" class="modal" hidden>
   <div class="modal-card small glass" role="alertdialog" aria-modal="true" aria-labelledby="conn-ask-title">
     <h3 id="conn-ask-title">Let Aether use this tool?</h3>
