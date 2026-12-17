@@ -432,14 +432,18 @@ async function main() {
     const streamed = await page.waitFor('document.querySelector("#btn-send").classList.contains("stop")', 3000).then(() => true, () => false);
     let sawBusy = false;
     const seen = [];
+    const updates = new Set();
+    const trace = [];
     for (let i = 0; i < 80 && !sawBusy; i++) {
       await sleep(100);
       const s = readStatus();
       if (s && (seen.length === 0 || seen[seen.length - 1] !== s.busy)) seen.push(s.busy);
+      if (s) updates.add(s.updated);
+      if (s) trace.push([Date.now() % 100000, s.busy, s.updated % 100000]);
       if (s && s.busy === true) sawBusy = true;
     }
     check('the Stop button showed while the reply streamed (test setup)', streamed);
-    check('status.json says busy while a reply streams', sawBusy, { seen, streamed });
+    check('status.json says busy while a reply streams', sawBusy, { seen, streamed, trace: trace.slice(0, 40) });
     let sawIdle = false;
     for (let i = 0; i < 150 && !sawIdle; i++) {
       await sleep(100);
