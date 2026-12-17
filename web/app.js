@@ -1179,7 +1179,7 @@
   }
 
   const anyModalOpen = () => !$('#settings').hidden || !$('#bot-editor').hidden || !$('#confirm').hidden
-    || !$('#work-modal').hidden || !$('#welcome').hidden;
+    || !$('#work-modal').hidden || !$('#welcome').hidden || !$('#agent-modal').hidden;
 
   function hasFiles(event) {
     return Array.from((event.dataTransfer && event.dataTransfer.types) || []).indexOf('Files') !== -1;
@@ -1372,6 +1372,8 @@
         $('#confirm-cancel').click();
       } else if (!$('#welcome').hidden) {
         return; // the welcome is a full-screen step: only Next, Back or Skip move it
+      } else if (!$('#agent-modal').hidden) {
+        closeAgent();
       } else if (!$('#work-modal').hidden) {
         closeWorkModal();
       } else if (!$('#bot-editor').hidden) {
@@ -1395,7 +1397,7 @@
   // Each page is a planet on the orbit. Titles and text can use the name typed on the first page, so the welcome
   // gets more personal as it goes. Planet icons are small SVG paths (24 x 24).
   const WELCOME_PAGES = [
-    { planet: 'Hello', hue: [95, 243, 214], icon: 'M4 5h16v10H9l-5 4z',
+    { planet: null, hue: [95, 243, 214], icon: '',
       title: () => "Hi, I'm Aether",
       say: () => (welcomeName() ? 'Hi ' + welcomeName() + '!' : 'Hi there!'),
       text: () => "I live on this PC. Your chats, bots and key stay here with me. Before we start, I would like to know who I'm talking to. What should I call you?",
@@ -1424,6 +1426,8 @@
         + 'I then keep working on my own until the timer ends or you press Stop. The microphone button '
         + 'lets you talk instead of typing.' },
   ];
+  // Pages that have a planet on the orbit (the first page, Hello, is just Aether itself).
+  const ORBIT = WELCOME_PAGES.map((p, i) => (p.planet ? i : -1)).filter((i) => i >= 0);
   let welcomePage = 0;
   let welcomeGreetAfter = false;
   let stageRaf = 0;
@@ -1454,9 +1458,10 @@
 
   function buildPlanets() {
     const box = $('#welcome-planets');
-    if (box.childElementCount === WELCOME_PAGES.length) return;
+    if (box.childElementCount === ORBIT.length) return;
     const ns = 'http://www.w3.org/2000/svg';
-    box.replaceChildren(...WELCOME_PAGES.map((page, i) => {
+    box.replaceChildren(...ORBIT.map((i) => {
+      const page = WELCOME_PAGES[i];
       const planet = el('div', 'planet');
       const [r, g, b] = page.hue;
       planet.style.setProperty('--hue', r + ',' + g + ',' + b);
@@ -1490,28 +1495,41 @@
     const w = stage.clientWidth;
     const h = stage.clientHeight;
     const k = Math.min(w / 500, h / 280);
+    // The ring is stretched to the stage so the scene runs nearly edge to edge on a wide window.
+    const kx = Math.max(k, Math.min(w / 500 * 0.98, k * 1.8));
+    const ky = Math.min(k * 1.25, h / 280);
+    const svg = document.querySelector('.stage-rings');
+    if (svg) {
+      svg.setAttribute('viewBox', (-w / 2).toFixed(1) + ' ' + (-h / 2).toFixed(1) + ' ' + w + ' ' + h);
+      const set = (sel, rx, ry) => { const e = svg.querySelector(sel); if (e) { e.setAttribute('rx', rx.toFixed(1)); e.setAttribute('ry', ry.toFixed(1)); } };
+      set('.ring-a', 215 * kx, 82 * ky);
+      set('.ring-b', 150 * kx, 57 * ky);
+    }
     const tilt = (-9 * Math.PI) / 180;
-    const count = WELCOME_PAGES.length;
+    const count = ORBIT.length;
     const planets = $('#welcome-planets').children;
-    for (let i = 0; i < planets.length; i++) {
-      const pull = planetPull[i] || 0;
+    const big = Math.max(1, Math.min(1.9, k * 0.85));
+    for (let n = 0; n < planets.length; n++) {
+      const i = n;   // slot on the ring
+      const page = ORBIT[n];
+      const pull = planetPull[page] || 0;
       const free = ((i / count) + stagePhase) * Math.PI * 2 + Math.PI / 2;
       const ang = free + shortestTurn(Math.PI / 2 - free) * pull;  // the front of the ring is at +90 degrees
-      const ex = Math.cos(ang) * 215 * k;
-      const ey = Math.sin(ang) * 82 * k;
+      const ex = Math.cos(ang) * 215 * kx;
+      const ey = Math.sin(ang) * 82 * ky;
       const x = ex * Math.cos(tilt) - ey * Math.sin(tilt);
       const y = ex * Math.sin(tilt) + ey * Math.cos(tilt) + pull * 14 * k;
       const depth = (Math.sin(ang) + 1) / 2;                       // 0 at the back, 1 at the front
-      const scale = 0.5 + depth * 0.62 + pull * 0.2;
-      const node = planets[i];
+      const scale = (0.5 + depth * 0.62 + pull * 0.2) * big;
+      const node = planets[n];
       node.style.transform = 'translate(calc(-50% + ' + x.toFixed(1) + 'px), calc(-50% + ' + y.toFixed(1) + 'px)) scale(' + scale.toFixed(3) + ')';
       node.style.zIndex = String(depth > 0.5 ? 10 + Math.round(depth * 10) : Math.round(depth * 10));
       // A planet drifting past the held one at the front fades out of the way instead of covering it.
-      const gap = i === welcomePage ? 2 : Math.abs(shortestTurn(Math.PI / 2 - ang));
+      const gap = page === welcomePage ? 2 : Math.abs(shortestTurn(Math.PI / 2 - ang));
       const clear = Math.min(1, gap / 0.9);
       node.style.opacity = String(((0.35 + depth * 0.65) * (0.2 + 0.8 * clear)).toFixed(3));
       node.style.setProperty('--lab', clear.toFixed(2));
-      node.classList.toggle('on', i === welcomePage);
+      node.classList.toggle('on', page === welcomePage);
     }
   }
 
@@ -2435,6 +2453,7 @@
   async function init() {
     bindEvents();
     bindVibe();
+    bindAgent();
     try {
       const info = await api('/api/state');
       state.hasKey = info.hasKey;
@@ -2473,6 +2492,169 @@
       $('#key-status .txt').textContent = err.message;
       toast(err.message);
     }
+  }
+
+
+  // ---- threads: the board of background threads Aether manages, and the requests that need the person
+  const agent = { data: null, open: false, timer: 0, hadAsks: 0 };
+  const AGENT_ACTIONS = [
+    ['create', 'Start a thread'],
+    ['model', 'Switch a thread\'s model'],
+    ['message', 'Message a thread quietly'],
+    ['delete', 'Delete a thread (it is kept in an archive)'],
+  ];
+  const STATUS_WORDS = { active: 'Running', paused: 'Paused', done: 'Finished' };
+
+  function agentAskText(p) {
+    return p.detail || ('Aether asks to ' + p.action);
+  }
+
+  function renderAgent() {
+    const data = agent.data;
+    if (!data) return;
+    const asks = data.pending || [];
+    const badge = $('#threads-badge');
+    badge.hidden = !asks.length;
+    badge.textContent = String(asks.length);
+    $('#btn-threads').title = asks.length ? 'Threads: ' + asks.length + (asks.length === 1 ? ' request needs' : ' requests need') + ' you' : 'Threads';
+    document.title = asks.length ? '(' + asks.length + ') Aether' : 'Aether';
+    // The one thing that may interrupt: a request waiting for the person.
+    if (asks.length > agent.hadAsks && !agent.open) toast(asks.length === 1 ? 'Aether needs your answer on one thing. Open Threads.' : 'Aether needs your answer on ' + asks.length + ' things. Open Threads.');
+    agent.hadAsks = asks.length;
+    if (!agent.open) return;
+
+    const box = $('#agent-asks');
+    box.hidden = !asks.length;
+    box.replaceChildren(...asks.map((p) => {
+      const row = el('div', 'agent-ask');
+      row.append(el('strong', '', 'Aether needs your answer'), el('span', '', agentAskText(p)));
+      const buttons = el('div', 'agent-ask-buttons');
+      const mk = (label, cls, approve, always) => {
+        const b = el('button', 'btn ' + cls, label);
+        b.type = 'button';
+        b.addEventListener('click', () => agentPost('resolve', { id: p.id, approve, always }));
+        return b;
+      };
+      buttons.append(mk('Allow once', '', true, false), mk('Always allow', 'ghost', true, true), mk('No', 'ghost', false, false));
+      row.appendChild(buttons);
+      return row;
+    }));
+
+    const running = $('#agent-running');
+    if (document.activeElement !== running) running.checked = !!data.running;
+
+    const list = $('#agent-list');
+    $('#agent-empty').hidden = data.threads.length > 0;
+    list.replaceChildren(...data.threads.map(agentCard));
+
+    const perms = $('#agent-perms');
+    perms.replaceChildren(...AGENT_ACTIONS.map(([action, label]) => {
+      const row = el('li', 'agent-perm');
+      row.appendChild(el('span', '', label));
+      const select = el('select', 'pick');
+      select.setAttribute('aria-label', label);
+      fillSelect(select, [['allow', 'Do it'], ['ask', 'Ask me first']]);
+      select.value = (data.permissions && data.permissions[action]) || 'ask';
+      select.addEventListener('change', () => agentPost('permission', { action, value: select.value }));
+      row.appendChild(select);
+      return row;
+    }));
+  }
+
+  function agentCard(t) {
+    const card = el('li', 'agent-thread st-' + t.status);
+    const head = el('div', 'agent-thread-head');
+    head.append(el('strong', 'agent-thread-title', t.title), el('span', 'agent-chip ' + t.status, STATUS_WORDS[t.status] || t.status));
+    const meta = el('div', 'agent-meta muted small');
+    const model = state.models.find((m) => m.id === t.model);
+    meta.textContent = (model ? modelText(model) : t.model) + ' · ' + t.steps + (t.steps === 1 ? ' step' : ' steps');
+    meta.title = t.model;
+    const note = el('p', 'agent-note', t.notes && t.notes.length ? t.notes[t.notes.length - 1] : 'No steps yet.');
+    const actions = el('div', 'agent-actions');
+    const msg = el('input', 'agent-say');
+    msg.type = 'text';
+    msg.maxLength = 500;
+    msg.placeholder = 'Message it quietly';
+    msg.setAttribute('aria-label', 'Message for ' + t.title);
+    const send = el('button', 'btn ghost small-btn', 'Send');
+    send.type = 'button';
+    const sendNow = async () => {
+      const text = msg.value.trim();
+      if (!text) return;
+      if (await agentPost('message', { id: t.id, text })) msg.value = '';
+    };
+    send.addEventListener('click', sendNow);
+    msg.addEventListener('keydown', (event) => { if (event.key === 'Enter') sendNow(); });
+    const toggle = el('button', 'btn ghost small-btn', t.status === 'active' ? 'Pause' : t.status === 'paused' ? 'Resume' : 'Reopen');
+    toggle.type = 'button';
+    toggle.addEventListener('click', () => agentPost('status', { id: t.id, status: t.status === 'active' ? 'paused' : 'active' }));
+    const del = el('button', 'btn danger small-btn', 'Delete');
+    del.type = 'button';
+    del.addEventListener('click', () => agentPost('delete', { id: t.id }));
+    actions.append(msg, send, toggle, del);
+    card.append(head, meta, note, actions);
+    return card;
+  }
+
+  async function refreshAgent() {
+    try {
+      agent.data = await api('/api/agent');
+      renderAgent();
+    } catch (err) {
+      // The board is a side feature: a failed poll just tries again in 5 seconds.
+    }
+  }
+
+  async function agentPost(what, body) {
+    try {
+      const data = await api('/api/agent/' + what, 'POST', body);
+      agent.data = data;
+      if (data.asked) toast('Aether asked for permission first. Answer at the top of the Threads window.');
+      renderAgent();
+      return true;
+    } catch (err) {
+      setNote('#agent-msg', err.message, 'err');
+      toast(err.message);
+      return false;
+    }
+  }
+
+  function openAgent() {
+    agent.open = true;
+    $('#agent-modal').hidden = false;
+    fillSelect($('#agent-model'), state.models.map((m) => [m.id, modelText(m)]));
+    markUnsupported($('#agent-model'));
+    $('#agent-model').value = state.draftModel || (state.models[0] || {}).id || '';
+    setNote('#agent-msg', '');
+    renderAgent();
+    refreshAgent();
+  }
+
+  function closeAgent() {
+    agent.open = false;
+    $('#agent-modal').hidden = true;
+    $('#input').focus();
+  }
+
+  function bindAgent() {
+    $('#btn-threads').addEventListener('click', openAgent);
+    $('#agent-modal').addEventListener('click', (event) => {
+      if (event.target.closest('[data-close]') || event.target === $('#agent-modal')) closeAgent();
+    });
+    $('#agent-running').addEventListener('change', (event) => agentPost('running', { on: event.target.checked }));
+    $('#agent-start').addEventListener('click', async () => {
+      const goal = $('#agent-goal').value.trim();
+      if (!goal) {
+        setNote('#agent-msg', 'Write what the thread should do first.', 'err');
+        return;
+      }
+      if (await agentPost('threads', { goal, model: $('#agent-model').value })) {
+        $('#agent-goal').value = '';
+        setNote('#agent-msg', 'Started.', 'ok');
+      }
+    });
+    refreshAgent();
+    agent.timer = setInterval(refreshAgent, 5000);
   }
 
   window.addEventListener('beforeunload', () => {
