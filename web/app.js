@@ -5,6 +5,7 @@
   'use strict';
 
   const L = window.AetherLib;
+  const UI = window.AetherUi;
   const TOKEN = document.querySelector('meta[name="aether-token"]').content;
   const MAX_FILES = 4;
   const MAX_BYTES = 5 * 1024 * 1024;
@@ -411,6 +412,27 @@
     return '';
   }
 
+  // A panel answered once stays answered after the thread is redrawn. Keys are "message id#block number".
+  const answeredPanels = new Set();
+
+  // key: the message's id for a saved reply, or null while the reply is still streaming (no lock is kept then).
+  function panelStack(blocks, key) {
+    const stack = el('div', 'ui-stack');
+    blocks.forEach((block, index) => {
+      const id = key ? key + '#' + index : null;
+      const handlers = {
+        done: id !== null && answeredPanels.has(id),
+        send(text) {
+          if (!chooseFromPanel(text)) return false;
+          if (id !== null) answeredPanels.add(id);
+          return true;
+        },
+      };
+      stack.appendChild(UI.renderBlock(document, block, handlers));
+    });
+    return stack;
+  }
+
   function messageNode(message, isLast, bot) {
     if (message.role === 'user') {
       const wrap = el('div', 'msg user');
@@ -431,11 +453,13 @@
     const reply = el('div', 'reply');
     reply.appendChild(avatar(bot, 'mark'));
     const body = el('div', 'reply-body');
-    if (message.text) {
+    const parts = message.text ? UI.parse(message.text) : { text: '', blocks: [] };
+    if (parts.text) {
       const md = el('div', 'md');
-      md.innerHTML = L.renderMarkdown(message.text);
+      md.innerHTML = L.renderMarkdown(parts.text);
       body.appendChild(md);
     }
+    if (parts.blocks.length) body.appendChild(panelStack(parts.blocks, message.id));
     if (message.error) body.appendChild(errorNode(message.errorKind, message.error));
     const note = replyNote(message);
     if (note) body.appendChild(el('div', 'reply-note', note));
@@ -575,7 +599,17 @@
       turn.body.appendChild(turn.md);
     }
     const follow = nearBottom();
-    turn.md.innerHTML = L.renderMarkdown(turn.text);
+    const parts = UI.parse(turn.text);
+    turn.md.innerHTML = L.renderMarkdown(parts.text);
+    // Panels are rebuilt only when a block closes, so a field a reader is typing in is not wiped by each word.
+    const key = JSON.stringify(parts.blocks);
+    if (key !== turn.panelKey) {
+      turn.panelKey = key;
+      const fresh = panelStack(parts.blocks, null);
+      if (turn.panels) turn.panels.replaceWith(fresh);
+      else turn.body.appendChild(fresh);
+      turn.panels = fresh;
+    }
     if (follow) keepScrolled(true);
   }
 
@@ -684,19 +718,33 @@
     }
   }
 
-  async function send() {
+  // A tap on a panel or a submitted panel form. It sends its own text and leaves what the reader typed in the box alone.
+  function chooseFromPanel(text) {
+    if (refuseWhileBusy()) return false;
+    if (!canChat()) {
+      if (!keylessModels().length) toast(NO_MODEL_HELP);
+      else openSettings('Add your API key to start chatting.');
+      return false;
+    }
+    send(text);
+    return true;
+  }
+
+  // override: a panel's text. Given one, the composer, its attachments and its restore are left alone.
+  async function send(override) {
     if (state.busy) return;
-    if (workActive()) {
+    const fromPanel = typeof override === 'string';
+    if (!fromPanel && workActive()) {
       await sayToWork();
       return;
     }
     const input = $('#input');
-    const text = input.value.trim();
-    if (state.pending.some((p) => p.uploading)) {
+    const text = (fromPanel ? override : input.value).trim();
+    if (!fromPanel && state.pending.some((p) => p.uploading)) {
       toast('Wait for the image to finish uploading.');
       return;
     }
-    const attachments = state.pending.filter((p) => p.id);
+    const attachments = fromPanel ? [] : state.pending.filter((p) => p.id);
     if (!text && !attachments.length) return;
     if (!canChat()) {
       openSettings(keylessModels().length ? 'Add your API key to start chatting.' : NO_KEY_HELP);
@@ -711,13 +759,16 @@
     }
     if (!state.chat) return;
     const sentText = input.value;
-    input.value = '';
-    autosize();
-    clearPending();
+    if (!fromPanel) {
+      input.value = '';
+      autosize();
+      clearPending();
+    }
     const sentAtts = attachments.map((a) => ({ id: a.id, name: a.name, mediaType: a.mediaType }));
     state.chat.messages.push({ id: 'local', role: 'user', text, attachments: sentAtts });
     const turn = startTurnUI(true);
     const restore = () => {
+      if (fromPanel) return;  // the reader's own draft was never touched
       input.value = sentText;
       autosize();
       state.pending = snapshot;

@@ -794,6 +794,7 @@ void App::handle(const HttpRequest& req, HttpResponse& res) {
                 else if (name == "app.js") res.send(200, "application/javascript; charset=utf-8", assets_.app_js);
                 else if (name == "lib.js") res.send(200, "application/javascript; charset=utf-8", assets_.lib_js);
                 else if (name == "orb.js") res.send(200, "application/javascript; charset=utf-8", assets_.orb_js);
+                else if (name == "ui.js") res.send(200, "application/javascript; charset=utf-8", assets_.ui_js);
                 else not_found(res);
             } else if (path.rfind("/api/", 0) == 0) {
                 if (!allowed(req, res, true)) return;
