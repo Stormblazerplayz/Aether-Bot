@@ -323,6 +323,18 @@ class ChatTests(ServerCase):
         self.assertEqual(app.get("/api/chats/..%5Csettings")[0], 404)
         self.assertEqual(app.post("/api/chats/%s/explode" % chat["id"])[0], 404)
 
+    def test_status_file_refreshes_on_its_own_timer(self):
+        # No page polls /api/state here: the timer thread alone must write status.json and keep refreshing it.
+        path = self.app.data / "status.json"
+        deadline = time.time() + 10
+        while not path.exists() and time.time() < deadline:
+            time.sleep(0.2)
+        self.assertTrue(path.exists(), "status.json was never written")
+        first = json.loads(path.read_text(encoding="utf-8"))["updated"]
+        time.sleep(6.5)
+        second = json.loads(path.read_text(encoding="utf-8"))["updated"]
+        self.assertGreater(second, first, "status.json did not refresh without a page")
+
     def test_state_lists_models_and_bots(self):
         state = self.app.get("/api/state")[1]
         self.assertEqual([m["id"] for m in state["models"]],

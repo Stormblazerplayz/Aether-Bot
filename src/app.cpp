@@ -429,6 +429,12 @@ bool fatal_work_error(const std::string& kind) {
 
 App::~App() {
     {
+        std::lock_guard<std::mutex> guard(status_lock_);
+        status_quit_ = true;
+    }
+    status_wake_.notify_all();
+    if (status_thread_.joinable()) status_thread_.join();
+    {
         std::lock_guard<std::mutex> guard(brief_lock_);
         brief_quit_ = true;
     }
@@ -883,6 +889,21 @@ bool App::start(std::string& error) {
     }
     brief_thread_ = std::thread([this] { brief_loop(); });
 
+    // The status file: a small timer thread, so status.json is refreshed every 5 seconds whatever page is showing.
+    {
+        std::lock_guard<std::mutex> guard(status_lock_);
+        status_quit_ = false;
+    }
+    status_thread_ = std::thread([this] {
+        std::unique_lock<std::mutex> lock(status_lock_);
+        while (!status_quit_) {
+            lock.unlock();
+            write_status_file();
+            lock.lock();
+            status_wake_.wait_for(lock, std::chrono::seconds(5), [this] { return status_quit_; });
+        }
+    });
+
     // Work that was going when Aether closed (or crashed) carries on, unless its timer ran out meanwhile.
     std::string saved;
     Json j;
@@ -1038,16 +1059,22 @@ Json App::state() {
     body.set("models", std::move(models));
     body.set("bots", std::move(bots));
     body.set("colors", std::move(colors));
-    // Nimbus reads this file. It is written here, while the page polls, and only when something changed.
+    write_status_file();  // Nimbus reads status.json; the page polling also keeps it fresh
+    return body;
+}
+
+// Writes status.json when something changed or 5 seconds have passed. Called by the page's poll and by a timer thread,
+// so the file stays fresh with no page open or while the welcome is showing.
+void App::write_status_file() {
     try {
         const std::string title = store_.main_chat().get_str("title");
         const uint64_t now = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                                        std::chrono::system_clock::now().time_since_epoch()).count());
+        std::lock_guard<std::mutex> guard(status_lock_);
         write_status(store_.root() / "status.json", active_.size() > 0, title, now, status_writer_);
     } catch (const std::exception&) {
         // A status file that cannot be written must not break the page.
     }
-    return body;
 }
 
 Json App::bot_view(const Json& bot) const {

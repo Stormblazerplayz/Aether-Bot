@@ -102,6 +102,11 @@ private:
     std::mutex brief_lock_;
     std::condition_variable brief_wake_;
     std::thread brief_thread_;
+    std::mutex status_lock_;               // guards status_writer_ and the timer's stop flag
+    std::condition_variable status_wake_;
+    std::thread status_thread_;            // writes status.json every few seconds, whatever page is showing
+    bool status_quit_ = false;
+    void write_status_file();
     bool brief_quit_ = false;             // Aether is closing
     std::string brief_day_;               // the day a brief was last written this run ("YYYY-MM-DD")
     int memory_budget_mb();               // RAM cap for a model on this PC, from settings.json
