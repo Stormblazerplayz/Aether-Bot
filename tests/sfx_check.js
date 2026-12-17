@@ -155,7 +155,7 @@ const STUBS = () => {
     let energy = 0;
     for (const v of s) { peak = Math.max(peak, Math.abs(v)); energy += v * v; }
     const secs = s.length / rate;
-    check(name + ': short (' + secs.toFixed(2) + ' s) and quiet (peak ' + peak.toFixed(3) + ')', secs > 0.08 && secs < (name === 'error' ? 1.1 : 0.8) && name === 'typing' ? (peak > 0.09 && peak <= 0.1001) : (peak > 0.2 && peak <= 0.2201));
+    check(name + ': short (' + secs.toFixed(2) + ' s) and quiet (peak ' + peak.toFixed(3) + ')', secs > 0.08 && secs < (name === 'error' ? 1.1 : 0.8) && name === 'typing' ? (peak > 0.19 && peak <= 0.2001) : (peak > 0.2 && peak <= 0.2201));
     check(name + ': not silent, starts and ends at zero', energy > 1 && s[0] === 0 && Math.abs(s[s.length - 1]) < 0.001);
     let jump = 0;
     for (let i = 1; i < s.length; i++) jump = Math.max(jump, Math.abs(s[i] - s[i - 1]));
@@ -255,7 +255,8 @@ const STUBS = () => {
     });
     check('the call strip sits in the header between the title and the model', geo.strip.l >= geo.title.r - 1 && geo.strip.r <= geo.model.l + 1 && geo.strip.t >= geo.bar.t && geo.strip.b <= geo.bar.b, geo);
     check('the middle dot gives way to the strip, and End call lives in it', geo.pulse === 'none' && geo.pill);
-    await page.screenshot({ path: path.join(SHOTS, 'call-strip.png'), clip: { x: 0, y: 0, width: 1280, height: 120 } });
+    console.log('WAVE', JSON.stringify(await page.evaluate(() => { const w = document.querySelector('#cs-wave'); const b = w.getBoundingClientRect(); const i = w.querySelector('i').getBoundingClientRect(); return [b.width, b.height, i.width, i.height, getComputedStyle(w).display]; })));
+    await page.screenshot({ path: path.join(SHOTS, 'call-strip.png') });
     check('Aether was told the call started, and the chat shows a divider', log.notes[0] === 'Voice call started' && (await page.locator('.msg.note').first().innerText()).includes('Voice call started'), log.notes);
     // ending the call
     await page.click('#call-pill');

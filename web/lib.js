@@ -376,9 +376,9 @@
     callStart: { notes: [[0, 523, 0.12, 0.8, 0.25], [0.1, 659, 0.12, 0.8, 0.25], [0.2, 880, 0.3, 0.9, 0.3]] },
     callEnd: { notes: [[0, 784, 0.12, 0.8, 0.25], [0.1, 587, 0.12, 0.8, 0.25], [0.2, 392, 0.3, 0.8, 0.25]] },
     toggle: { notes: [[0, 740, 0.07, 0.7, 0.1]] },
-    // Soft keyboard clicks while a reply is being written: [start seconds, level, pitch 0.8..1.2]. Made from a puff of
-    // noise and a low "thock", so no tone is heard. Quieter than the rest (peak 0.1).
-    typing: { peak: 0.1, clicks: [[0, 0.8, 1.05], [0.075, 0.6, 0.9], [0.15, 0.9, 1.15], [0.205, 0.55, 0.85], [0.31, 0.85, 1], [0.375, 0.6, 1.2]] },
+    // Soft keyboard clicks while a reply is being written: [start seconds, level, pitch 0.8..1.2]. One plain click per key (a single short puff
+    // of soft noise, nothing layered). Peak 0.2.
+    typing: { peak: 0.2, clicks: [[0, 0.8, 1.05], [0.075, 0.6, 0.9], [0.15, 0.9, 1.15], [0.205, 0.55, 0.85], [0.31, 0.85, 1], [0.375, 0.6, 1.2]] },
   };
   const SFX_NAMES = Object.keys(SFX);
   const SFX_PEAK = 0.22;
@@ -396,17 +396,14 @@
     const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 2147483648 - 1; };
     for (const [start, level, pitch] of def.clicks || []) {
       const first = Math.floor(start * sr);
-      const count = Math.floor(0.032 * sr);
-      let prev = 0;
+      const count = Math.floor(0.03 * sr);
+      let low = 0;
       for (let i = 0; i < count && first + i < out.length; i++) {
         const t = i / sr;
-        const rise = Math.min(1, t / 0.0008);
-        const edge = rnd();
-        const puff = (edge - prev * 0.6) * Math.exp(-t / 0.0022);     // a short, bright tick
-        prev = edge;
-        const thock = Math.sin(2 * Math.PI * 170 * pitch * t) * Math.exp(-t / 0.009) * 0.9;  // the key bottoming out
+        const rise = Math.min(1, t / 0.001);
+        low += (rnd() - low) * 0.2;                                   // soft noise: one plain click, nothing layered
         const tail = Math.min(1, (count - i) / (0.004 * sr));
-        out[first + i] += (puff * 0.55 + thock) * rise * tail * level;
+        out[first + i] += low * Math.exp(-t / 0.0045) * rise * tail * level;
       }
     }
     for (const [start, freq, len, level, bright, decay] of def.notes || []) {

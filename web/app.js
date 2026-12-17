@@ -3305,7 +3305,7 @@
     svg.classList.add('pop');
     const calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (!calm) call.boilTimer = setInterval(paint, 140);
-    call.emojiTimer = setTimeout(hideEmoji, 9000);
+    call.emojiTimer = setTimeout(hideEmoji, 4000);  // a brief reaction, never a face that stays
   }
 
   function hideEmoji() {
@@ -3364,7 +3364,7 @@
 
   function renderCallClock() {
     const sec = Math.max(0, Math.floor((Date.now() - (call.startedAt || Date.now())) / 1000));
-    $('#cs-sub').textContent = callLength(sec) + ' \u00b7 talk over me';
+    $('#cs-sub').textContent = callLength(sec) + (call.speaking ? ' \u00b7 speaking' : ' \u00b7 listening');
   }
 
   function callLength(sec) {
