@@ -28,6 +28,7 @@
 #include "store.h"
 #include "tools.h"
 #include "turn.h"
+#include "status.h"
 #include "upstream.h"
 #include "vault.h"
 #include "work.h"
@@ -118,6 +119,7 @@ private:
     std::set<std::string> hosts_;
     std::set<std::string> origins_;
     ActiveStreams active_;
+    StatusWriter status_writer_;  // what status.json last said, so it is written only on change
     std::mutex key_lock_;
     std::optional<std::string> key_;
     HttpServer server_;

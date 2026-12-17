@@ -17,7 +17,7 @@ add_subdirectory(engine)
 add_library(aether_core STATIC
   src/app.cpp src/claude_cli.cpp src/claude_plan.cpp src/connectors.cpp src/http.cpp src/json.cpp
   src/local_engine.cpp src/local_models.cpp src/gguf_types.cpp src/history.cpp src/messages.cpp src/ollama.cpp
-  src/search.cpp src/store.cpp src/turn.cpp src/upstream.cpp src/util.cpp src/vault.cpp src/vibe.cpp src/loopback.cpp src/tools.cpp src/tools_win.cpp src/work.cpp src/hearing.cpp src/hearing_win.cpp src/brief.cpp)
+  src/search.cpp src/store.cpp src/turn.cpp src/upstream.cpp src/util.cpp src/vault.cpp src/vibe.cpp src/loopback.cpp src/tools.cpp src/tools_win.cpp src/work.cpp src/hearing.cpp src/hearing_win.cpp src/brief.cpp src/status.cpp)
 target_include_directories(aether_core PUBLIC src)
 target_link_libraries(aether_core PUBLIC tide_engine ws2_32 winhttp bcrypt crypt32 ole32)
 
@@ -74,6 +74,10 @@ target_link_libraries(aether_tools_tests PRIVATE aether_core)
 # Work mode: saved state, timer, restart, step prompts, the repeat check.
 add_executable(aether_work_tests tests/cpp/test_work.cpp)
 target_link_libraries(aether_work_tests PRIVATE aether_core)
+
+# Status file for Nimbus: the text, the write rules and the busy flag.
+add_executable(aether_status_tests tests/cpp/test_status.cpp)
+target_link_libraries(aether_status_tests PRIVATE aether_core)
 
 # About you: the cleaned profile, the system prompt lines, the greeting and the saved settings file.
 add_executable(aether_profile_tests tests/cpp/test_profile.cpp)

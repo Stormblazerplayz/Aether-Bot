@@ -10,7 +10,10 @@
 #include "claude_plan.h"
 #include "config.h"
 #include "local_engine.h"
+#include <chrono>
+
 #include "messages.h"
+#include "status.h"
 #include "ollama.h"
 #include "search.h"
 #include "gguf_types.h"
@@ -1035,6 +1038,15 @@ Json App::state() {
     body.set("models", std::move(models));
     body.set("bots", std::move(bots));
     body.set("colors", std::move(colors));
+    // Nimbus reads this file. It is written here, while the page polls, and only when something changed.
+    try {
+        const std::string title = store_.main_chat().get_str("title");
+        const uint64_t now = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                       std::chrono::system_clock::now().time_since_epoch()).count());
+        write_status(store_.root() / "status.json", active_.size() > 0, title, now, status_writer_);
+    } catch (const std::exception&) {
+        // A status file that cannot be written must not break the page.
+    }
     return body;
 }
 
