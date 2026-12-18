@@ -1239,3 +1239,6 @@ body.in-call .auto-row { display: none; }
   -webkit-backdrop-filter: blur(18px) saturate(140%); backdrop-filter: blur(18px) saturate(140%);
   -webkit-mask-image: var(--composer-holes, none); mask-image: var(--composer-holes, none);
   -webkit-mask-size: 100% 100%; mask-size: 100% 100%; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; }
+
+/* Hidden sidebar: the rail keeps its compact pill size (it was stretching to the full window height). */
+.app.side-closed .sidebar { align-self: start; height: auto; min-height: 0; padding: 12px 6px; gap: 10px; border-radius: 30px; margin-top: 4px; }

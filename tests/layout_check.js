@@ -79,6 +79,13 @@ function startApi(port) {
         thread: r('#empty') || r('#thread'),
       };
     });
+    const railOpen = await page.evaluate(() => Math.round(document.getElementById('sidebar').getBoundingClientRect().height));
+    await page.click('#btn-sidebar');
+    await page.waitForTimeout(900);
+    const railShut = await page.evaluate(() => ({ closed: document.getElementById('app').classList.contains('side-closed'), h: Math.round(document.getElementById('sidebar').getBoundingClientRect().height) }));
+    check('hiding the sidebar keeps the rail its compact pill height', railShut.closed && railShut.h === railOpen && railShut.h < 400, { railOpen, railShut });
+    await page.click('#btn-sidebar');
+    await page.waitForTimeout(700);
     check('the header has no glass class', !m.glassClass, m);
     check('the header has no background', m.barBg === 'rgba(0, 0, 0, 0)' || m.barBg === 'transparent', m.barBg);
     check('the header has no border', m.barBorder === '0px', m.barBorder);
