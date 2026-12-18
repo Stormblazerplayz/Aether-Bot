@@ -821,7 +821,7 @@
   function addSeeMore(wrap, bubble, message) {
     const lines = String(message.text).split('\n').reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 55)), 0);
     if (lines <= 12) return;
-    const key = message.id || message.text.slice(0, 40);
+    const key = message.text.length + ':' + message.text.slice(0, 80);  // not the id: a sent message gets its real id after the reply arrives
     const btn = el('button', 'see-more');
     btn.type = 'button';
     const apply = () => {
