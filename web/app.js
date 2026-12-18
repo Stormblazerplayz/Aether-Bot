@@ -5268,6 +5268,45 @@
   // A tiny tick while the PERSON scrolls: one every 56 pixels, never more than about 15 a second. Scrolling the page makes
   // by itself (a reply being written keeps the bottom in view) is told apart by whether the wheel, a finger, a key or the
   // scroll bar was used just before, so only real scrolling ticks. It follows the sound switch and has its own choice.
+  // ---- autocorrect in the message box (on by default; Settings can turn it off)
+  const AUTOCORRECT_KEY = 'aether.autocorrect';
+  const autoFix = { on: true, last: null };
+  try { autoFix.on = localStorage.getItem(AUTOCORRECT_KEY) !== '0'; } catch (err) { /* storage is off: stays on */ }
+  function bindAutocorrect() {
+    const input = $('#input');
+    if (!input) return;
+    input.addEventListener('input', (event) => {
+      if (!autoFix.on || event.isComposing || event.inputType !== 'insertText') { if (event.inputType !== 'insertText') autoFix.last = null; return; }
+      const caret = input.selectionStart;
+      if (caret !== input.selectionEnd) return;
+      const fix = L.autocorrect(input.value, caret);
+      if (!fix) { autoFix.last = null; return; }
+      input.value = fix.text;
+      input.setSelectionRange(fix.caret, fix.caret);
+      autoFix.last = fix;
+      autosize();
+    });
+    input.addEventListener('keydown', (event) => {
+      const undo = event.key === 'Backspace' || ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'z');
+      if (!undo || !autoFix.last) return;
+      const back = L.undoCorrection(input.value, input.selectionStart, autoFix.last);
+      autoFix.last = null;
+      if (!back || input.selectionStart !== input.selectionEnd) return;
+      event.preventDefault();
+      input.value = back.text;
+      input.setSelectionRange(back.caret, back.caret);
+      autosize();
+    });
+    const box = $('#autocorrect-on');
+    if (box) {
+      box.checked = autoFix.on;
+      box.addEventListener('change', () => {
+        autoFix.on = box.checked;
+        autoFix.last = null;
+        try { localStorage.setItem(AUTOCORRECT_KEY, autoFix.on ? '1' : '0'); } catch (err) { /* storage is off */ }
+      });
+    }
+  }
   const SCROLL_KEY = 'aether.scrollSound';
   const SCROLL_CHOICES = ['scroll1', 'scroll2', 'scroll3', 'off'];
   const scrolling = { choice: 'scroll1', until: 0, held: false, acc: 0, lastAt: 0, last: new WeakMap() };
@@ -5999,6 +6038,7 @@
       try { localStorage.setItem(SOUND_KEY, sound.on ? '1' : '0'); } catch (err) { /* storage is off */ }
       if (sound.on) playSound('toggle');
     });
+    bindAutocorrect();
     const scrollPick = $('#scroll-sound');
     scrollPick.value = scrolling.choice;
     scrollPick.addEventListener('change', () => {

@@ -1809,7 +1809,7 @@ body.hd .modal-card.small .modal-head { padding-top: 0; }
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13.5" r="7"/><path d="M9.5 3h5M12 3v3.5M12 9.5v4l2.6 1.6M18.6 7l1.4-1.4"/></svg>
           </button>
           <input id="file-input" type="file" accept="image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm,video/quicktime,video/ogg,.mp4,.m4v,.mov,.webm,.ogv" multiple hidden>
-          <textarea id="input" rows="1" placeholder="Message" aria-label="Message" autocomplete="off"></textarea>
+          <textarea id="input" rows="1" placeholder="Message" aria-label="Message" autocomplete="off" spellcheck="true"></textarea>
           <button id="btn-send" class="send" type="button" aria-label="Send message" title="Send">
             <svg class="i-send" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
             <svg class="i-stop" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
@@ -2059,6 +2059,7 @@ body.hd .modal-card.small .modal-head { padding-top: 0; }
       <label class="welcome-check"><input id="sound-on" type="checkbox"> Soft sounds when you send, when Aether answers, and when it needs you</label>
       <label class="welcome-check"><input id="water-on" type="checkbox"> Soft water sounds under Aether's voice in a call</label>
       <label class="field-inline" for="scroll-sound">Scrolling sound <select id="scroll-sound"><option value="scroll1">Tick</option><option value="scroll2">Soft click</option><option value="scroll3">Tock</option><option value="off">Off</option></select></label>
+      <label class="welcome-check"><input id="autocorrect-on" type="checkbox"> Fix common typos as I type (Backspace right after takes a fix back)</label>
       <label class="welcome-check"><input id="wake-on" type="checkbox"> Start a call when I say "Hey Aether"</label>
       <label class="welcome-check"><input id="wake-min" type="checkbox" checked> Bring Aether up when I say it, even if the window is minimized</label>
       <p class="note muted">Off until you switch it on. It listens through the microphone with the same hearing model as the mic button, on this PC only: the sound is never saved or sent anywhere, and anything that is not the wake phrase is thrown away. Nothing new is downloaded.</p>
@@ -2747,7 +2748,7 @@ body.hd .modal-card.small .modal-head { padding-top: 0; }
       { name: 'calculator', description: 'Work out a maths expression with + - * / ( ) and decimals.', inputSchema: { type: 'object', properties: { expression: { type: 'string' } }, required: ['expression'] },
         execute: ({ expression }) => { if (!toolOn('calculator')) return { error: off('calculator', 'Calculator') }; const e = String(expression || ''); if (!/^[0-9+\-*/().\s%^]+$/.test(e)) return { error: 'Only numbers and + - * / ( ) can be calculated.' }; try { const v = Function('"use strict"; return (' + e.replace(/\^/g, '**') + ')')(); return Number.isFinite(v) ? { result: v } : { error: 'That does not give a number.' }; } catch (x) { return { error: 'That is not a valid sum.' }; } } },
       { name: 'whats_new', description: 'The list of changes in the Aether build that is running. Use it when asked what is new or what an update changed, then explain in your own words (short, plain, grouped, one or two things to try); never paste the list or invent changes.', inputSchema: { type: 'object', properties: { builds: { type: 'integer' } } },
-        execute: ({ builds }) => { if (!toolOn('whats_new')) return { error: off('whats_new', "What's new") }; const all = "BUILD 2026-12-18\n- Updates stay in the same window: Aether is now a small window program plus a swappable core. A new core is swapped in while the window stays open, and the page keeps its place. A reply in progress is finished first. If a new core cannot start, the old one keeps running.\n- Plan limits window: a bar at the top predicts when you run out, for 5 hours and for 7 days, from the pace so far. Blue means you will not run out before the reset, yellow means close, red means you run out first.\n- Look: the orb is drawn by hand in pencil, like the reaction emojis, and the update screen uses the Sketch look.\n- Orb animations: it has its own motion when you are typing (three ticks on the right), when Aether is working on something (pencil dots circling), when you are away for five minutes (slow, dim, floating Zs), and when the morning brief arrives (rays pulsing out and in all around).\n- Windows notifications: Aether can pop up a Windows notification when you asked to be told something or a job finishes. It is a tool you can switch off in Settings.\n- Hey Aether works while the window is minimized, and there is a Settings switch for it.\n- When Aether finishes a reply while you are in another window, the top bezel pulses and the title shows a dot.\n- Morning brief: you can now choose the days of the week it is written, as well as the time. No days picked means no brief.\n- Your chat is kept across updates: the chat is backed up on every start, Aether keeps the same local port so the window remembers you, and a real chat is never cleared as if it were a first run. Before this, some launches wiped the chat.\n- Aether reaches out first again with its hello when the chat is empty.\n- A thank-you like 'ok thanks' now gets a short answer or a reaction instead of silence.\n- The streaming cursor is a thin blinking line instead of a block.\n- Sound search pages through results with an offset and reports the real total.\n- Claude plan models and Coreshell notes are listed and ready; the 7-day limit follows the reset Claude reports.\n- Also in this build: the model library (every 3D model Aether makes is saved and searchable) and a computer tool (off until you switch it on).\n\nBUILD 2026-12-17\n- Pins: click any picture to comment on one spot; Aether can send sounds, videos, GIFs and files inline.\n- Sound library with search, plus the bundled Brawl Bots and Aether sounds, and a scrolling sound you can pick.\n- Connectors: Aether can use MCP servers, and Coreshell notes are built in.\n- Your own instructions box in Settings, and a pin size slider.\n- The Threads board: Aether can run background threads, ask permission before deleting, and gives a morning brief.\n- A new welcome screen, a pill sidebar and cleaner model names.\n".split('\n\n'); const n = Math.max(1, Math.min(5, Number(builds) || 1)); logTool('whats_new', 'read the change list'); return { runningBuild: "2026-12-18", changes: all.slice(0, n).join('\n\n') }; } },
+        execute: ({ builds }) => { if (!toolOn('whats_new')) return { error: off('whats_new', "What's new") }; const all = "BUILD 2026-12-18\n- Autocorrect in the send bar: common typos are fixed as you type a space or punctuation. Backspace or Ctrl+Z right after a fix takes it back. Code, links, paths and app names are left alone. A Settings switch turns it off.\n- Long messages you send fold with a See more button and a fade at the bottom.\n- Onboarding has a Pick my look page (theme and orb), and Aether searches your notes folders for how you like to work (Setting Up Your Aether) before its first hello.\n- Updates stay in the same window: Aether is now a small window program plus a swappable core. A new core is swapped in while the window stays open, and the page keeps its place. A reply in progress is finished first. If a new core cannot start, the old one keeps running.\n- Plan limits window: a bar at the top predicts when you run out, for 5 hours and for 7 days, from the pace so far. Blue means you will not run out before the reset, yellow means close, red means you run out first.\n- Look: the orb is drawn by hand in pencil, like the reaction emojis, and the update screen uses the Sketch look.\n- Orb animations: it has its own motion when you are typing (three ticks on the right), when Aether is working on something (pencil dots circling), when you are away for five minutes (slow, dim, floating Zs), and when the morning brief arrives (rays pulsing out and in all around).\n- Windows notifications: Aether can pop up a Windows notification when you asked to be told something or a job finishes. It is a tool you can switch off in Settings.\n- Hey Aether works while the window is minimized, and there is a Settings switch for it.\n- When Aether finishes a reply while you are in another window, the top bezel pulses and the title shows a dot.\n- Morning brief: you can now choose the days of the week it is written, as well as the time. No days picked means no brief.\n- Your chat is kept across updates: the chat is backed up on every start, Aether keeps the same local port so the window remembers you, and a real chat is never cleared as if it were a first run. Before this, some launches wiped the chat.\n- Aether reaches out first again with its hello when the chat is empty.\n- A thank-you like 'ok thanks' now gets a short answer or a reaction instead of silence.\n- The streaming cursor is a thin blinking line instead of a block.\n- Sound search pages through results with an offset and reports the real total.\n- Claude plan models and Coreshell notes are listed and ready; the 7-day limit follows the reset Claude reports.\n- Also in this build: the model library (every 3D model Aether makes is saved and searchable) and a computer tool (off until you switch it on).\n\nBUILD 2026-12-17\n- Pins: click any picture to comment on one spot; Aether can send sounds, videos, GIFs and files inline.\n- Sound library with search, plus the bundled Brawl Bots and Aether sounds, and a scrolling sound you can pick.\n- Connectors: Aether can use MCP servers, and Coreshell notes are built in.\n- Your own instructions box in Settings, and a pin size slider.\n- The Threads board: Aether can run background threads, ask permission before deleting, and gives a morning brief.\n- A new welcome screen, a pill sidebar and cleaner model names.\n".split('\n\n'); const n = Math.max(1, Math.min(5, Number(builds) || 1)); logTool('whats_new', 'read the change list'); return { runningBuild: "2026-12-18", changes: all.slice(0, n).join('\n\n') }; } },
       { name: 'get_time', description: 'The current date and time on this PC.', inputSchema: { type: 'object', properties: {} },
         execute: () => { if (!toolOn('get_time')) return { error: off('get_time', 'Date and time') }; return { now: new Date().toLocaleString(), iso: new Date().toISOString() }; } },
       { name: 'todo', description: 'Keep a to-do list: action add, done, list or remove.', inputSchema: { type: 'object', properties: { action: { type: 'string' }, text: { type: 'string' } }, required: ['action'] },
@@ -3580,6 +3581,63 @@ body.hd .modal-card.small .modal-head { padding-top: 0; }
     scroll2: { peak: 0.05, clicks: [[0, 1, 0]] },                              // Soft click: a dry paper-like click
     scroll3: { peak: 0.05, notes: [[0, [400, 310], 0.05, 1, 0.05, 7]] },      // Tock: a low, woody tock
   };
+
+  // ---- autocorrect for the message box: fixes common typos when a word ends (space or punctuation). Pure functions,
+  // so they are easy to test. Never touches code, links, file paths, numbers or the names of Storm's apps.
+  const FIXES = {
+    teh: 'the', hte: 'the', adn: 'and', taht: 'that', waht: 'what', tihs: 'this', jsut: 'just', yuo: 'you', wnat: 'want',
+    dont: "don't", cant: "can't", wont: "won't", doesnt: "doesn't", didnt: "didn't", isnt: "isn't", wasnt: "wasn't",
+    couldnt: "couldn't", shouldnt: "shouldn't", wouldnt: "wouldn't", havent: "haven't", hasnt: "hasn't", arent: "aren't",
+    werent: "weren't", thats: "that's", whats: "what's", youre: "you're", theyre: "they're", im: "I'm", ive: "I've",
+    thier: 'their', recieve: 'receive', definately: 'definitely', seperate: 'separate', occured: 'occurred', untill: 'until',
+    wich: 'which', becuase: 'because', beacuse: 'because', alot: 'a lot', wierd: 'weird', freind: 'friend', truely: 'truly',
+    tommorow: 'tomorrow', tomorow: 'tomorrow', goverment: 'government', accomodate: 'accommodate', begining: 'beginning',
+    calender: 'calendar', embarass: 'embarrass', existance: 'existence', foward: 'forward', happend: 'happened',
+    knowlege: 'knowledge', neccessary: 'necessary', noticable: 'noticeable', publically: 'publicly', refered: 'referred',
+    sucessful: 'successful', suprise: 'surprise', writting: 'writing', i: 'I', "i'm": "I'm", "i'll": "I'll", "i've": "I've", "i'd": "I'd",
+  };
+  const PROTECTED = ['aether', 'aurora', 'starx', 'nimbus', 'coreshell', 'squall', 'farside', 'lightning', 'forge', 'claude', 'haiku', 'sonnet'];
+  // text: everything typed so far; caret: where the cursor is, just after the character that ended the word.
+  // Returns null (no fix) or { text, caret, from, to, ender }.
+  function autocorrect(text, caret) {
+    if (caret < 2 || caret > text.length) return null;
+    const ender = text[caret - 1];
+    if (!/[ \t.,!?;:)\]]/.test(ender)) return null;
+    let start = caret - 1;
+    while (start > 0 && /[A-Za-z']/.test(text[start - 1])) start--;
+    const word = text.slice(start, caret - 1);
+    if (!word) return null;
+    const lowerWord = word.toLowerCase();
+    if (PROTECTED.includes(lowerWord)) return null;
+    // Only a plain word: the chunk around it (up to spaces) must be letters, so links, paths, emails, ids and numbers are left alone.
+    let chunkStart = start;
+    while (chunkStart > 0 && !/\s/.test(text[chunkStart - 1])) chunkStart--;
+    const chunk = text.slice(chunkStart, start) + word;
+    if (/[\/\\@_#0-9=<>{}`$~|-]|\.[a-z]|:\/\//i.test(chunk.replace(/^[("'\[]+/, ''))) return null;
+    // Not inside code: an odd number of ``` fences before the word, or an open single backtick on this line.
+    const before = text.slice(0, start);
+    if ((before.match(/```/g) || []).length % 2 === 1) return null;
+    const lineStart = before.lastIndexOf('\n') + 1;
+    if ((before.slice(lineStart).match(/`/g) || []).length % 2 === 1) return null;
+    const fix = FIXES[lowerWord];
+    if (!fix) return null;
+    // A lone "i" only when it stands alone (not the "I" of an acronym or after an apostrophe).
+    if (lowerWord === 'i' && word !== 'i') return null;
+    if (lowerWord === 'i' && start > 0 && /['A-Za-z0-9]/.test(text[start - 1])) return null;
+    // Keep a capital start: "Teh" -> "The", "Dont" -> "Don't".
+    let out = fix;
+    if (word[0] !== word[0].toLowerCase() && out[0] === out[0].toLowerCase()) out = out[0].toUpperCase() + out.slice(1);
+    if (out === word) return null;
+    const next = text.slice(0, start) + out + text.slice(caret - 1);
+    return { text: next, caret: start + out.length + 1, from: word, to: out, ender, start };
+  }
+  // Takes a fix back: the original word returns where the fixed word is. Used by Backspace or Ctrl+Z right after a fix.
+  function undoCorrection(text, caret, fix) {
+    if (!fix || caret !== fix.start + fix.to.length + 1) return null;
+    if (text.slice(fix.start, fix.start + fix.to.length) !== fix.to) return null;
+    return { text: text.slice(0, fix.start) + fix.from + text.slice(fix.start + fix.to.length), caret: fix.start + fix.from.length + 1 };
+  }
+
   const SFX_NAMES = Object.keys(SFX);
 
   // Auto model: which Claude model suits one message. Returns { tier: 'haiku'|'sonnet'|'opus'|'fable', why }.
@@ -3774,7 +3832,7 @@ body.hd .modal-card.small .modal-head { padding-top: 0; }
     };
   }
 
-  return { parsePcDirective, stripReplyDirectives, createBargeGate, parseVoiceReply, autoPickTier, autoModelFor, voiceEmojis: VOICE_EMOJIS, escapeHtml, safeHref, renderMarkdown, createLineParser, cleanModelName, sfxSamples, renderSfx, wavBytes, sfxNames: SFX_NAMES, speechChunks };
+  return { parsePcDirective, stripReplyDirectives, createBargeGate, parseVoiceReply, autoPickTier, autoModelFor, voiceEmojis: VOICE_EMOJIS, escapeHtml, safeHref, renderMarkdown, createLineParser, cleanModelName, sfxSamples, renderSfx, autocorrect, undoCorrection, wavBytes, sfxNames: SFX_NAMES, speechChunks };
 });
 
 </script>
@@ -10006,6 +10064,45 @@ body.hd .modal-card.small .modal-head { padding-top: 0; }
   // A tiny tick while the PERSON scrolls: one every 56 pixels, never more than about 15 a second. Scrolling the page makes
   // by itself (a reply being written keeps the bottom in view) is told apart by whether the wheel, a finger, a key or the
   // scroll bar was used just before, so only real scrolling ticks. It follows the sound switch and has its own choice.
+  // ---- autocorrect in the message box (on by default; Settings can turn it off)
+  const AUTOCORRECT_KEY = 'aether.autocorrect';
+  const autoFix = { on: true, last: null };
+  try { autoFix.on = localStorage.getItem(AUTOCORRECT_KEY) !== '0'; } catch (err) { /* storage is off: stays on */ }
+  function bindAutocorrect() {
+    const input = $('#input');
+    if (!input) return;
+    input.addEventListener('input', (event) => {
+      if (!autoFix.on || event.isComposing || event.inputType !== 'insertText') { if (event.inputType !== 'insertText') autoFix.last = null; return; }
+      const caret = input.selectionStart;
+      if (caret !== input.selectionEnd) return;
+      const fix = L.autocorrect(input.value, caret);
+      if (!fix) { autoFix.last = null; return; }
+      input.value = fix.text;
+      input.setSelectionRange(fix.caret, fix.caret);
+      autoFix.last = fix;
+      autosize();
+    });
+    input.addEventListener('keydown', (event) => {
+      const undo = event.key === 'Backspace' || ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'z');
+      if (!undo || !autoFix.last) return;
+      const back = L.undoCorrection(input.value, input.selectionStart, autoFix.last);
+      autoFix.last = null;
+      if (!back || input.selectionStart !== input.selectionEnd) return;
+      event.preventDefault();
+      input.value = back.text;
+      input.setSelectionRange(back.caret, back.caret);
+      autosize();
+    });
+    const box = $('#autocorrect-on');
+    if (box) {
+      box.checked = autoFix.on;
+      box.addEventListener('change', () => {
+        autoFix.on = box.checked;
+        autoFix.last = null;
+        try { localStorage.setItem(AUTOCORRECT_KEY, autoFix.on ? '1' : '0'); } catch (err) { /* storage is off */ }
+      });
+    }
+  }
   const SCROLL_KEY = 'aether.scrollSound';
   const SCROLL_CHOICES = ['scroll1', 'scroll2', 'scroll3', 'off'];
   const scrolling = { choice: 'scroll1', until: 0, held: false, acc: 0, lastAt: 0, last: new WeakMap() };
@@ -10737,6 +10834,7 @@ body.hd .modal-card.small .modal-head { padding-top: 0; }
       try { localStorage.setItem(SOUND_KEY, sound.on ? '1' : '0'); } catch (err) { /* storage is off */ }
       if (sound.on) playSound('toggle');
     });
+    bindAutocorrect();
     const scrollPick = $('#scroll-sound');
     scrollPick.value = scrolling.choice;
     scrollPick.addEventListener('change', () => {

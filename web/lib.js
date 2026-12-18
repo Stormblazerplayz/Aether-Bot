@@ -413,6 +413,63 @@
     scroll2: { peak: 0.05, clicks: [[0, 1, 0]] },                              // Soft click: a dry paper-like click
     scroll3: { peak: 0.05, notes: [[0, [400, 310], 0.05, 1, 0.05, 7]] },      // Tock: a low, woody tock
   };
+
+  // ---- autocorrect for the message box: fixes common typos when a word ends (space or punctuation). Pure functions,
+  // so they are easy to test. Never touches code, links, file paths, numbers or the names of Storm's apps.
+  const FIXES = {
+    teh: 'the', hte: 'the', adn: 'and', taht: 'that', waht: 'what', tihs: 'this', jsut: 'just', yuo: 'you', wnat: 'want',
+    dont: "don't", cant: "can't", wont: "won't", doesnt: "doesn't", didnt: "didn't", isnt: "isn't", wasnt: "wasn't",
+    couldnt: "couldn't", shouldnt: "shouldn't", wouldnt: "wouldn't", havent: "haven't", hasnt: "hasn't", arent: "aren't",
+    werent: "weren't", thats: "that's", whats: "what's", youre: "you're", theyre: "they're", im: "I'm", ive: "I've",
+    thier: 'their', recieve: 'receive', definately: 'definitely', seperate: 'separate', occured: 'occurred', untill: 'until',
+    wich: 'which', becuase: 'because', beacuse: 'because', alot: 'a lot', wierd: 'weird', freind: 'friend', truely: 'truly',
+    tommorow: 'tomorrow', tomorow: 'tomorrow', goverment: 'government', accomodate: 'accommodate', begining: 'beginning',
+    calender: 'calendar', embarass: 'embarrass', existance: 'existence', foward: 'forward', happend: 'happened',
+    knowlege: 'knowledge', neccessary: 'necessary', noticable: 'noticeable', publically: 'publicly', refered: 'referred',
+    sucessful: 'successful', suprise: 'surprise', writting: 'writing', i: 'I', "i'm": "I'm", "i'll": "I'll", "i've": "I've", "i'd": "I'd",
+  };
+  const PROTECTED = ['aether', 'aurora', 'starx', 'nimbus', 'coreshell', 'squall', 'farside', 'lightning', 'forge', 'claude', 'haiku', 'sonnet'];
+  // text: everything typed so far; caret: where the cursor is, just after the character that ended the word.
+  // Returns null (no fix) or { text, caret, from, to, ender }.
+  function autocorrect(text, caret) {
+    if (caret < 2 || caret > text.length) return null;
+    const ender = text[caret - 1];
+    if (!/[ \t.,!?;:)\]]/.test(ender)) return null;
+    let start = caret - 1;
+    while (start > 0 && /[A-Za-z']/.test(text[start - 1])) start--;
+    const word = text.slice(start, caret - 1);
+    if (!word) return null;
+    const lowerWord = word.toLowerCase();
+    if (PROTECTED.includes(lowerWord)) return null;
+    // Only a plain word: the chunk around it (up to spaces) must be letters, so links, paths, emails, ids and numbers are left alone.
+    let chunkStart = start;
+    while (chunkStart > 0 && !/\s/.test(text[chunkStart - 1])) chunkStart--;
+    const chunk = text.slice(chunkStart, start) + word;
+    if (/[\/\\@_#0-9=<>{}`$~|-]|\.[a-z]|:\/\//i.test(chunk.replace(/^[("'\[]+/, ''))) return null;
+    // Not inside code: an odd number of ``` fences before the word, or an open single backtick on this line.
+    const before = text.slice(0, start);
+    if ((before.match(/```/g) || []).length % 2 === 1) return null;
+    const lineStart = before.lastIndexOf('\n') + 1;
+    if ((before.slice(lineStart).match(/`/g) || []).length % 2 === 1) return null;
+    const fix = FIXES[lowerWord];
+    if (!fix) return null;
+    // A lone "i" only when it stands alone (not the "I" of an acronym or after an apostrophe).
+    if (lowerWord === 'i' && word !== 'i') return null;
+    if (lowerWord === 'i' && start > 0 && /['A-Za-z0-9]/.test(text[start - 1])) return null;
+    // Keep a capital start: "Teh" -> "The", "Dont" -> "Don't".
+    let out = fix;
+    if (word[0] !== word[0].toLowerCase() && out[0] === out[0].toLowerCase()) out = out[0].toUpperCase() + out.slice(1);
+    if (out === word) return null;
+    const next = text.slice(0, start) + out + text.slice(caret - 1);
+    return { text: next, caret: start + out.length + 1, from: word, to: out, ender, start };
+  }
+  // Takes a fix back: the original word returns where the fixed word is. Used by Backspace or Ctrl+Z right after a fix.
+  function undoCorrection(text, caret, fix) {
+    if (!fix || caret !== fix.start + fix.to.length + 1) return null;
+    if (text.slice(fix.start, fix.start + fix.to.length) !== fix.to) return null;
+    return { text: text.slice(0, fix.start) + fix.from + text.slice(fix.start + fix.to.length), caret: fix.start + fix.from.length + 1 };
+  }
+
   const SFX_NAMES = Object.keys(SFX);
 
   // Auto model: which Claude model suits one message. Returns { tier: 'haiku'|'sonnet'|'opus'|'fable', why }.
@@ -607,5 +664,5 @@
     };
   }
 
-  return { parsePcDirective, stripReplyDirectives, createBargeGate, parseVoiceReply, autoPickTier, autoModelFor, voiceEmojis: VOICE_EMOJIS, escapeHtml, safeHref, renderMarkdown, createLineParser, cleanModelName, sfxSamples, renderSfx, wavBytes, sfxNames: SFX_NAMES, speechChunks };
+  return { parsePcDirective, stripReplyDirectives, createBargeGate, parseVoiceReply, autoPickTier, autoModelFor, voiceEmojis: VOICE_EMOJIS, escapeHtml, safeHref, renderMarkdown, createLineParser, cleanModelName, sfxSamples, renderSfx, autocorrect, undoCorrection, wavBytes, sfxNames: SFX_NAMES, speechChunks };
 });
