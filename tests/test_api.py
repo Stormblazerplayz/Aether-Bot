@@ -756,7 +756,7 @@ class ReplyTests(ServerCase):
             ({"text": "   "}, 400, "bad_request"),
             ({"text": 5}, 400, "bad_request"),
             ({"text": "x" * 60001}, 413, "too_large"),
-            ({"text": "a", "attachments": [{"id": "0" * 32}] * 5}, 400, "bad_request"),
+            ({"text": "a", "attachments": [{"id": "0" * 32}] * 25}, 400, "bad_request"),
             ({"text": "a", "attachments": "nope"}, 400, "bad_request"),
             ({"text": "a", "attachments": [{"id": "0" * 32}]}, 400, "bad_attachment"),
             ({"regenerate": True}, 400, "bad_request"),

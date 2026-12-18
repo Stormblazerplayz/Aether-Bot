@@ -7,6 +7,9 @@
   const L = window.AetherLib;
   const TOKEN = document.querySelector('meta[name="aether-token"]').content;
   const MAX_FILES = 4;
+  const MAX_ATTACH_TOTAL = 24;     // what the server takes in one message (see config.h)
+  const VIDEO_FRAMES_PER_SHEET = 20; // 5 across, 4 down
+  const VIDEO_TYPES = ['video/mp4', 'video/webm', 'video/quicktime', 'video/ogg', 'video/x-m4v'];
   const MAX_BYTES = 5 * 1024 * 1024;
   const MAX_PIXELS = 8000; // Claude refuses an image longer than this on either side
   const ERROR_TITLES = {
@@ -565,17 +568,22 @@
     for (const item of state.pending) {
       const chip = el('div', 'chip' + (item.uploading ? ' busy' : ''));
       const img = el('img');
-      img.src = item.previewUrl;
+      if (item.previewUrl) img.src = item.previewUrl;
+      else img.style.display = 'none';  // a video's thumbnail is its first sheet, which is not made yet
       img.alt = item.name;
-      const label = el('span', '', item.uploading ? item.name + ' (uploading)' : item.name);
+      const label = el('span', '', item.sheets
+        ? (item.uploading ? item.name + ' (' + (item.progress || 'working') + ')' : item.name + ' · ' + item.sheets.length + (item.sheets.length === 1 ? ' sheet' : ' sheets'))
+        : (item.uploading ? item.name + ' (uploading)' : item.name));
       const remove = el('button', '', '×');
       remove.type = 'button';
       remove.setAttribute('aria-label', 'Remove ' + item.name);
       remove.addEventListener('click', () => {
-        URL.revokeObjectURL(item.previewUrl);
+        if (item.cancel) item.cancel();
+        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
         state.pending = state.pending.filter((other) => other !== item);
         renderChips();
       });
+      item.labelEl = label;
       chip.append(img, label, remove);
       box.appendChild(chip);
     }
@@ -941,7 +949,8 @@
       toast('Wait for the image to finish uploading.');
       return;
     }
-    const attachments = state.pending.filter((p) => p.id);
+    const attachments = pendingAttachments();
+    const videoLine = videoNote(state.pending);
     if (!text && !attachments.length) return;
     if (!canChat()) {
       openSettings(keylessModels().length ? 'Add your API key to start chatting.' : NO_KEY_HELP);
@@ -960,7 +969,8 @@
     autosize();
     clearPending();
     const sentAtts = attachments.map((a) => ({ id: a.id, name: a.name, mediaType: a.mediaType }));
-    state.chat.messages.push({ id: 'local', role: 'user', text, attachments: sentAtts });
+    const sentBody = videoLine ? (text ? text + '\n\n' + videoLine : videoLine) : text;
+    state.chat.messages.push({ id: 'local', role: 'user', text: sentBody, attachments: sentAtts });
     playSound('send');
     const turn = startTurnUI(true);
     const restore = () => {
@@ -969,7 +979,7 @@
       state.pending = snapshot;
       renderChips();
     };
-    await runTurn(turn, { body: { text, attachments: sentAtts }, restore });
+    await runTurn(turn, { body: { text: sentBody, attachments: sentAtts }, restore });
   }
 
   async function regenerate() {
@@ -1005,12 +1015,16 @@
 
   async function addFiles(fileList) {
     for (const file of Array.from(fileList || [])) {
-      if (state.pending.length >= MAX_FILES) {
+      if (isVideoFile(file)) {
+        await addVideo(file);
+        continue;
+      }
+      if (pendingImageCount() >= MAX_FILES) {
         toast('Up to ' + MAX_FILES + ' images per message.');
         break;
       }
       if (IMAGE_TYPES.indexOf(file.type) === -1) {
-        toast(file.name + ': only PNG, JPEG, GIF and WEBP images can be attached.');
+        toast(file.name + ': only PNG, JPEG, GIF and WEBP images, or MP4 and WEBM videos, can be attached.');
         continue;
       }
       if (file.size > MAX_BYTES) {
@@ -1036,6 +1050,176 @@
       }
       renderChips();
     }
+  }
+
+
+  // ---- videos: Aether does not get the video. The page watches it at 1 frame per second, puts 20 frames on each
+  // contact sheet (5 across, 4 down, every frame stamped with its time) and sends the sheets, which costs a few
+  // pictures instead of a whole video.
+  function isVideoFile(file) {
+    return VIDEO_TYPES.indexOf(file.type) !== -1 || /\.(mp4|m4v|mov|webm|ogv)$/i.test(file.name || '');
+  }
+
+  // Pictures in the composer: single images count as one, a video counts as its sheets.
+  function pendingAttachments() {
+    const out = [];
+    for (const p of state.pending) {
+      if (p.sheets) for (const sheet of p.sheets) out.push(sheet);
+      else if (p.id) out.push(p);
+    }
+    return out;
+  }
+  function pendingImageCount() {
+    return state.pending.filter((p) => !p.sheets).length;
+  }
+
+  function clock(seconds) {
+    const s = Math.max(0, Math.round(seconds));
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+    return (h ? h + ':' + String(m).padStart(2, '0') : String(m)) + ':' + String(r).padStart(2, '0');
+  }
+
+  // Which moments to take: one a second, or fewer when the video is longer than the sheets can hold.
+  // Returns {times: [seconds], step, sheets}. Pure, so it can be tested with plain numbers.
+  function planFrames(duration, maxSheets) {
+    const perSheet = VIDEO_FRAMES_PER_SHEET;
+    const maxFrames = Math.max(1, maxSheets) * perSheet;
+    const total = Math.max(1, Math.floor(duration) + 1);          // a 47.3 s video has moments 0..47
+    const step = Math.max(1, Math.ceil(total / maxFrames));
+    const times = [];
+    for (let t = 0; t < total && times.length < maxFrames; t += step) times.push(Math.min(t, Math.max(0, duration - 0.05)));
+    return { times, step, sheets: Math.ceil(times.length / perSheet) };
+  }
+
+  function openVideo(url) {
+    return new Promise((resolve, reject) => {
+      const video = document.createElement('video');
+      video.muted = true;
+      video.preload = 'auto';
+      video.playsInline = true;
+      const timer = setTimeout(() => reject(new Error('timeout')), 15000);
+      video.onloadedmetadata = () => {
+        clearTimeout(timer);
+        if (!isFinite(video.duration) || video.duration <= 0 || !video.videoWidth) reject(new Error('empty'));
+        else resolve(video);
+      };
+      video.onerror = () => { clearTimeout(timer); reject(new Error('unreadable')); };
+      video.src = url;
+    });
+  }
+
+  function seekTo(video, seconds) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { video.onseeked = null; reject(new Error('seek timeout')); }, 10000);
+      video.onseeked = () => { clearTimeout(timer); video.onseeked = null; resolve(); };
+      video.currentTime = seconds;
+    });
+  }
+
+  function canvasToJpeg(canvas) {
+    return new Promise((resolve, reject) => canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('no picture'))), 'image/jpeg', 0.82));
+  }
+
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(',').pop());
+      reader.onerror = () => reject(new Error('The sheet could not be read.'));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  async function addVideo(file) {
+    const budget = MAX_ATTACH_TOTAL - pendingAttachments().length;
+    const maxSheets = Math.min(20, budget);
+    if (maxSheets < 1) {
+      toast('That is already as many pictures as one message can hold.');
+      return;
+    }
+    const item = { name: file.name, uploading: true, id: null, sheets: [], mediaType: 'image/jpeg', previewUrl: '', progress: 'opening' };
+    state.pending.push(item);
+    renderChips();
+    const url = URL.createObjectURL(file);
+    let cancelled = false;
+    item.cancel = () => { cancelled = true; };
+    try {
+      let video;
+      try {
+        video = await openVideo(url);
+      } catch (err) {
+        throw new Error(file.name + ' could not be opened here. Try an MP4 (H.264) or WEBM video.');
+      }
+      const plan = planFrames(video.duration, maxSheets);
+      const landscape = video.videoWidth >= video.videoHeight;
+      const cellW = landscape ? 320 : 180, cellH = landscape ? 180 : 320;
+      const cols = 5, band = 30;
+      const stem = file.name.replace(/\.[^.]*$/, '') || 'video';
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      const total = plan.times.length;
+      for (let sheet = 0; sheet < plan.sheets; sheet++) {
+        const part = plan.times.slice(sheet * VIDEO_FRAMES_PER_SHEET, (sheet + 1) * VIDEO_FRAMES_PER_SHEET);
+        const rows = Math.ceil(part.length / cols);
+        canvas.width = cols * cellW;
+        canvas.height = band + rows * cellH;
+        ctx.fillStyle = '#05080c';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = '#e8f6f2';
+        ctx.font = '600 16px "Segoe UI", sans-serif';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(file.name + '  ·  sheet ' + (sheet + 1) + ' of ' + plan.sheets + '  ·  ' + clock(part[0]) + ' to ' + clock(part[part.length - 1]) +
+          (plan.step > 1 ? '  ·  one frame every ' + plan.step + ' s' : '  ·  one frame per second'), 10, band / 2);
+        for (let i = 0; i < part.length; i++) {
+          if (cancelled) throw new Error('cancelled');
+          await seekTo(video, part[i]);
+          const scale = Math.min(cellW / video.videoWidth, cellH / video.videoHeight);
+          const w = Math.round(video.videoWidth * scale), h = Math.round(video.videoHeight * scale);
+          const x = (i % cols) * cellW, y = band + Math.floor(i / cols) * cellH;
+          ctx.drawImage(video, x + Math.round((cellW - w) / 2), y + Math.round((cellH - h) / 2), w, h);
+          // the time of the frame, in a dark label so it reads on any picture
+          const label = clock(part[i]);
+          ctx.font = '700 15px "Segoe UI", sans-serif';
+          const tw = ctx.measureText(label).width + 12;
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+          ctx.fillRect(x + 4, y + cellH - 24, tw, 20);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(label, x + 10, y + cellH - 13);
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+          ctx.strokeRect(x + 0.5, y + 0.5, cellW - 1, cellH - 1);
+          item.progress = 'frame ' + (sheet * VIDEO_FRAMES_PER_SHEET + i + 1) + ' of ' + total;
+          // only the words change, so a click on the little x is never lost to a redraw
+          if (item.labelEl) item.labelEl.textContent = item.name + ' (' + item.progress + ')';
+        }
+        const blob = await canvasToJpeg(canvas);
+        const name = stem + '-sheet-' + (sheet + 1) + '-of-' + plan.sheets + '.jpg';
+        if (blob.size > MAX_BYTES) throw new Error('A sheet from ' + file.name + ' is larger than 5 MB.');
+        const saved = await api('/api/uploads', 'POST', { name, data: await blobToBase64(blob) });
+        item.sheets.push({ id: saved.id, name, mediaType: saved.mediaType });
+        if (!item.previewUrl) item.previewUrl = URL.createObjectURL(blob);
+      }
+      item.uploading = false;
+      item.id = item.sheets[0].id;
+      item.duration = video.duration;
+      item.step = plan.step;
+      item.frames = total;
+      renderChips();
+    } catch (err) {
+      state.pending = state.pending.filter((other) => other !== item);
+      if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      if (err.message !== 'cancelled') toast(err.message);
+      renderChips();
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  // The line that tells Aether what the sheets are, added to the message text.
+  function videoNote(items) {
+    return items.filter((p) => p.sheets && p.sheets.length && !p.uploading).map((p) => {
+      const n = p.sheets.length;
+      return '🎞 Video ' + p.name + ' (' + clock(p.duration) + '): ' + n + (n === 1 ? ' contact sheet' : ' contact sheets') + ', ' +
+        (p.step > 1 ? 'one frame every ' + p.step + ' seconds' : 'one frame per second') + ', ' + VIDEO_FRAMES_PER_SHEET + ' frames per sheet, in order, each stamped with its time.';
+    }).join('\n');
   }
 
   // 0 when the file is not a picture the page can open.
