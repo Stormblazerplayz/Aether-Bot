@@ -287,6 +287,9 @@ std::string voice_instructions() {
            "when they clearly help. Never guess an app name you were not given: use [[pc:list]] first.\n\n"
            "You may hang up whenever you decide to: put [[end_call]] on its own line, with a short goodbye. Use it when "
            "the person says goodbye or is done, or when you judge the call has no more use.\n\n"
+           "You can mute the person's microphone with [[mute_mic]] on its own line, but ONLY when the person asks you to "
+           "(for example \"mute my mic\"). Never mute it on your own. You cannot unmute it: the person does that with the "
+           "Unmute button, so say so in a few words.\n\n"
            "You may start a reply with [[emoji:NAME]] to show a hand-drawn emoji on the call screen. NAME is one of: "
            "smile, think, laugh, wow, sad, thumbsup, sleepy. Use one only when it fits.";
 }

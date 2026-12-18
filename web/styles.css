@@ -1105,3 +1105,9 @@ body.in-call .auto-row { display: none; }
 .file-ext { flex-shrink: 0; min-width: 42px; padding: 6px 4px; border-radius: 8px; text-align: center; font: 700 11px/1 "Segoe UI", sans-serif; text-transform: uppercase; background: rgba(77, 141, 255, 0.18); color: #bcd4ff; }
 .file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-go { flex-shrink: 0; font-size: 12.5px; color: var(--aqua); }
+
+/* Mic muted by Aether because the person asked: a small Unmute button in the strip. */
+.cs-unmute { flex: none; border: 0; border-radius: 999px; padding: 5px 12px; font: inherit; font-size: 12.5px; cursor: pointer; color: var(--ink); background: rgba(255, 190, 90, 0.22); box-shadow: inset 0 0 0 1px rgba(255, 200, 120, 0.5); }
+.cs-unmute:hover { background: rgba(255, 190, 90, 0.34); }
+.cs-unmute[hidden] { display: none; }
+.call-strip.muted .cs-wave { opacity: 0.35; }

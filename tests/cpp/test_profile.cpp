@@ -118,6 +118,7 @@ int main() {
         CHECK(!e.silent && e.reaction.empty() && e.text == "Use [[wiki links]] like this. Array[[1]] stays.");
         CHECK(parse_reply_directives("").text.empty());
         CHECK(reply_directive_instructions().find("[[no_reply]]") != std::string::npos);
+        CHECK(voice_instructions().find("[[mute_mic]]") != std::string::npos && voice_instructions().find("ONLY when the person asks") != std::string::npos);
     }
 
     // The window tools' pure parts: safe names, aliases and where a window goes.

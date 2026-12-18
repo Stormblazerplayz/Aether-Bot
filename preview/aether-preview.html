@@ -376,13 +376,45 @@ body:has(.modal:not([hidden])) .toast, body:has(.welcome-screen:not([hidden])) .
 }
 
 /* connectors (Settings) */
-.connector-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
-.connector { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; }
+.connector-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.connector { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255, 255, 255, 0.025); }
+.connector.bad { border-color: rgba(255, 122, 138, 0.4); }
+.connector-top { display: flex; align-items: center; gap: 12px; }
+.conn-switch { appearance: none; -webkit-appearance: none; width: 38px; height: 22px; border-radius: 99px; flex-shrink: 0; position: relative; cursor: pointer; background: rgba(255, 255, 255, 0.12); border: 1px solid var(--line); transition: background 0.2s; margin: 0; }
+.conn-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #dff; transition: transform 0.2s; }
+.conn-switch:checked { background: var(--aqua); }
+.conn-switch:checked::after { transform: translateX(16px); background: #04141a; }
+.conn-switch:disabled { opacity: 0.6; cursor: progress; }
+.conn-switch:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .connector-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
-.connector-text strong { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.connector-text span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.connector-text strong { font-weight: 600; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.connector-text span.muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .small-btn { padding: 4px 10px; font-size: 12.5px; }
-.connector-form { margin-top: 8px; }
+.conn-status { margin: 0 0 0 50px; font-size: 12.5px; color: var(--muted); }
+.conn-status.ready { color: var(--green); }
+.conn-status.starting { color: var(--amber); }
+.conn-status.error { color: var(--danger); }
+.connector > .note { margin: 0 0 0 50px; overflow-wrap: anywhere; }
+.conn-tools { margin: 2px 0 0 50px; }
+.conn-tools summary { cursor: pointer; font-size: 13px; color: var(--ink2); }
+.conn-tool-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; max-height: 280px; overflow-y: auto; }
+.conn-tool { display: flex; align-items: center; gap: 10px; padding: 7px 9px; border-radius: 9px; background: rgba(255, 255, 255, 0.03); }
+.conn-tool-text { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.conn-tool-text strong { font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.conn-tool-text span.muted { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.tool-tag.ok { color: var(--green); border-color: rgba(124, 245, 160, 0.4); background: rgba(124, 245, 160, 0.08); }
+.conn-mode { flex-shrink: 0; padding: 5px 8px; border-radius: 9px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.06); color: var(--ink); font: inherit; font-size: 12.5px; }
+.conn-add { margin-top: 12px; border: 1px dashed var(--line); border-radius: 12px; padding: 8px 12px; }
+.conn-add summary { cursor: pointer; font-weight: 600; color: var(--ink2); }
+.connector-form { margin-top: 10px; display: grid; gap: 8px; }
+.connector-form .field-row { margin: 0; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; width: max-content; max-width: 100%; }
+.seg-btn { padding: 7px 14px; border: 0; background: transparent; color: var(--ink2); font: inherit; font-size: 13px; cursor: pointer; }
+.seg-btn.on { background: rgba(57, 229, 196, 0.16); color: var(--aqua); font-weight: 600; }
+.conn-examples { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; }
+.conn-ask-args { overflow-wrap: anywhere; max-height: 30vh; overflow-y: auto; padding: 8px 10px; border-radius: 9px; background: rgba(255, 255, 255, 0.04); }
+#conn-ask { z-index: 120; }
+#conn-ask .modal-foot { flex-wrap: wrap; }
 
 /* First-run welcome: a few short pages, reopened from Settings. */
 /* A full-window step: nothing behind it can be reached, and a click on the dimmed part does nothing. */
@@ -1026,6 +1058,69 @@ html, body { overflow-x: hidden; }
 .up-actions[hidden] { display: none; }
 @media (prefers-reduced-motion: reduce) { .up-orb, .up-orb::after, .update-btn, .up-steps li.now .up-mark { animation: none; } }
 
+/* Auto model: a small switch under the model picker. */
+.model-col { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; min-width: 0; }
+.auto-row { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); cursor: pointer; user-select: none; max-width: 100%; min-width: 0; }
+.auto-row input { position: absolute; opacity: 0; pointer-events: none; }
+.auto-sw { width: 26px; height: 15px; border-radius: 999px; background: rgba(255, 255, 255, 0.12); position: relative; flex: none; transition: background 0.2s; }
+.auto-sw::after { content: ''; position: absolute; left: 2px; top: 2px; width: 11px; height: 11px; border-radius: 50%; background: #cfd8dc; transition: transform 0.25s cubic-bezier(0.3, 1.6, 0.5, 1), background 0.2s; }
+.auto-row input:checked + .auto-sw { background: rgba(57, 229, 196, 0.45); }
+.auto-row input:checked + .auto-sw::after { transform: translateX(11px); background: #fff; }
+.auto-row input:focus-visible + .auto-sw { outline: 2px solid rgba(93, 240, 209, 0.7); outline-offset: 2px; }
+.auto-row input:checked ~ .auto-label { color: var(--ink); }
+.auto-note { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.auto-note:empty { display: none; }
+.auto-row[hidden] { display: none; }
+body.in-call .auto-row { display: none; }
+@media (max-width: 560px) { .auto-note { display: none; } }
+/* Settings buttons: a calm hover, no glow */
+.modal-sec .btn, .modal-sec .btn:hover { box-shadow: none; }
+.modal-sec .btn:hover { transform: none; filter: brightness(1.08); }
+
+/* pinned comments on an image */
+.att-wrap { position: relative; display: inline-block; line-height: 0; border-radius: 12px; }
+.att-wrap img { max-width: 180px; max-height: 140px; object-fit: contain; background: rgba(0, 0, 0, 0.25); }
+.att-row img.zoomable { cursor: zoom-in; }
+.att-row img.zoomable:hover { border-color: rgba(57, 229, 196, 0.5); }
+:root { --pin-scale: 1; }
+.pin-dot { position: absolute; width: calc(18px * var(--pin-scale)); height: calc(18px * var(--pin-scale)); margin: calc(-9px * var(--pin-scale)) 0 0 calc(-9px * var(--pin-scale)); border-radius: 50%; background: var(--amber); color: #2a1d00; border: 2px solid #fff; font: 700 calc(10px * var(--pin-scale))/calc(14px * var(--pin-scale)) "Segoe UI", sans-serif; text-align: center; pointer-events: none; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); }
+.pin-dot.draft { background: var(--aqua); color: #04141a; animation: pin-pulse 1.2s ease-in-out infinite; }
+.pin-dot.small { width: calc(14px * var(--pin-scale)); height: calc(14px * var(--pin-scale)); margin: calc(-7px * var(--pin-scale)) 0 0 calc(-7px * var(--pin-scale)); font-size: calc(8px * var(--pin-scale)); line-height: calc(10px * var(--pin-scale)); border-width: 1.5px; }
+@keyframes pin-pulse { 50% { transform: scale(1.18); } }
+.pin-card { width: min(980px, 94vw); max-height: 94vh; display: flex; flex-direction: column; }
+.pin-body { display: flex; gap: 14px; min-height: min(62vh, 440px); flex: 1; overflow: hidden; align-items: flex-start; }
+.pin-stage { position: relative; flex: 1; min-width: 0; align-self: flex-start; display: flex; align-items: flex-start; justify-content: center; overflow: auto; border-radius: 12px; background: rgba(0, 0, 0, 0.3); }
+.pin-stage .pin-wrap { position: relative; line-height: 0; cursor: crosshair; }
+.pin-stage img { max-width: 100%; max-height: 62vh; display: block; user-select: none; }
+.pin-side { width: min(calc(250px * var(--pin-scale)), 46vw); flex-shrink: 0; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; max-height: min(62vh, 440px); }
+.pin-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.pin-list li { display: flex; gap: 8px; align-items: flex-start; padding: 7px 9px; border-radius: 10px; background: rgba(255, 255, 255, 0.04); font-size: calc(13.5px * var(--pin-scale)); overflow-wrap: anywhere; }
+.pin-list .pin-dot { position: static; flex-shrink: 0; margin: 1px 0 0; }
+.pin-form textarea, .pin-form .field-label { font-size: calc(14px * var(--pin-scale)); }
+.pin-size { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+.pin-size input { flex: 0 1 180px; accent-color: var(--aqua); }
+.pin-size output { min-width: 3.2em; }
+.pin-list .pin-text { flex: 1; min-width: 0; }
+.pin-list button { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 16px; line-height: 1; padding: 0 2px; }
+.pin-list button:hover { color: var(--danger); }
+.pin-form textarea { width: 100%; resize: vertical; border-radius: 12px; }
+@media (max-width: 720px) { .pin-body { flex-direction: column; overflow-y: auto; } .pin-side { width: auto; } }
+.reply-pic { margin: 6px 0; max-width: 100%; }
+.reply-pic img { max-width: min(420px, 100%); max-height: 320px; border-radius: 12px; border: 1px solid var(--line); cursor: zoom-in; }
+.reply-audio { display: block; width: min(360px, 100%); margin: 6px 0; }
+.reply-video { display: block; max-width: min(460px, 100%); max-height: 320px; margin: 6px 0; border-radius: 12px; border: 1px solid var(--line); background: #000; }
+.file-card { display: flex; align-items: center; gap: 10px; width: min(360px, 100%); margin: 6px 0; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255, 255, 255, 0.04); color: var(--ink); text-decoration: none; }
+.file-card:hover { border-color: rgba(57, 229, 196, 0.5); }
+.file-ext { flex-shrink: 0; min-width: 42px; padding: 6px 4px; border-radius: 8px; text-align: center; font: 700 11px/1 "Segoe UI", sans-serif; text-transform: uppercase; background: rgba(77, 141, 255, 0.18); color: #bcd4ff; }
+.file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-go { flex-shrink: 0; font-size: 12.5px; color: var(--aqua); }
+
+/* Mic muted by Aether because the person asked: a small Unmute button in the strip. */
+.cs-unmute { flex: none; border: 0; border-radius: 999px; padding: 5px 12px; font: inherit; font-size: 12.5px; cursor: pointer; color: var(--ink); background: rgba(255, 190, 90, 0.22); box-shadow: inset 0 0 0 1px rgba(255, 200, 120, 0.5); }
+.cs-unmute:hover { background: rgba(255, 190, 90, 0.34); }
+.cs-unmute[hidden] { display: none; }
+.call-strip.muted .cs-wave { opacity: 0.35; }
+
 </style>
 </head>
 <body>
@@ -1076,6 +1171,7 @@ html, body { overflow-x: hidden; }
         <span class="cs-text"><strong>Voice call</strong><span id="cs-sub" class="cs-sub">0:00 · listening</span></span>
         <span class="sr" aria-live="polite"><span id="call-you"></span><span id="call-aether"></span></span>
         <span id="cs-confirm" class="cs-confirm" hidden><span class="cs-confirm-text">Close <b id="cs-confirm-name"></b>?</span><button id="cs-confirm-yes" class="cs-yes" type="button">Close</button><button id="cs-confirm-no" class="cs-no" type="button">Keep</button></span>
+        <button id="cs-unmute" class="cs-unmute" type="button" title="Turn your microphone back on" hidden>Unmute</button>
         <span id="cs-wave" class="cs-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
         <button id="call-pill" class="call-pill" type="button" title="End the voice call" hidden><svg class="call-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg><span class="call-text">End call</span><svg class="call-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg></button>
       </div>
@@ -1105,7 +1201,7 @@ html, body { overflow-x: hidden; }
       <div class="top-controls">
         <button id="wake-pill" class="wake-pill" type="button" title="Waiting for &quot;Hey Aether&quot;. Click to turn it off." hidden><span class="wake-dot" aria-hidden="true"></span>Hey Aether</button>
         <button id="listen-pill" class="listen-pill" type="button" title="Aether is listening. Click to stop." hidden><span class="rec-dot" aria-hidden="true"></span>Listening</button>
-        <div class="model-pick"><div id="model-tabs" class="model-tabs" role="tablist" aria-label="Kind of model"><button type="button" role="tab" data-tab="claude" aria-selected="true">Claude</button><button type="button" role="tab" data-tab="local" aria-selected="false">On this PC</button></div><label class="pick-wrap"><span class="sr">Model</span><select id="model-select" class="pick"></select></label></div>
+        <div class="model-col"><div class="model-pick"><div id="model-tabs" class="model-tabs" role="tablist" aria-label="Kind of model"><button type="button" role="tab" data-tab="claude" aria-selected="true">Claude</button><button type="button" role="tab" data-tab="local" aria-selected="false">On this PC</button></div><label class="pick-wrap"><span class="sr">Model</span><select id="model-select" class="pick"></select></label></div><label class="auto-row" id="auto-row" title="Aether picks the best Claude model for each message"><input id="auto-model" type="checkbox"><span class="auto-sw" aria-hidden="true"></span><span class="auto-label">Auto model</span><span id="auto-note" class="auto-note" aria-live="polite"></span></label></div>
       </div>
     </header>
 
@@ -1141,13 +1237,13 @@ html, body { overflow-x: hidden; }
       <div id="composer" class="composer glass">
         <div id="chips" class="chips" hidden></div>
         <div class="row">
-          <button id="btn-attach" class="icon-btn" type="button" aria-label="Attach images" title="Attach images">
+          <button id="btn-attach" class="icon-btn" type="button" aria-label="Attach images or videos" title="Attach images or videos">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5 12.5 20a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.7 3.7 0 0 1 5.2 5.2L10 17.6a1.8 1.8 0 0 1-2.6-2.6l7.8-7.8"/></svg>
           </button>
           <button id="btn-work" class="icon-btn" type="button" aria-label="Keep working on a goal" title="Keep working on a goal">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13.5" r="7"/><path d="M9.5 3h5M12 3v3.5M12 9.5v4l2.6 1.6M18.6 7l1.4-1.4"/></svg>
           </button>
-          <input id="file-input" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+          <input id="file-input" type="file" accept="image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm,video/quicktime,video/ogg,.mp4,.m4v,.mov,.webm,.ogv" multiple hidden>
           <textarea id="input" rows="1" placeholder="Message" aria-label="Message" autocomplete="off"></textarea>
           <button id="btn-send" class="send" type="button" aria-label="Send message" title="Send">
             <svg class="i-send" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
@@ -1238,21 +1334,56 @@ html, body { overflow-x: hidden; }
     <section class="modal-sec"><h3>Threads: silent checking and wake-ups</h3><p class="muted">Aether checks each thread's result quietly and wakes itself every 30 minutes. A planned feature: try it here first.</p><button id="pv-open-wake" class="btn ghost" type="button">Open the preview</button></section>
     <section class="modal-sec" id="connectors-sec">
       <h3>Connectors</h3>
-      <p class="muted">Apps and your own servers that Aether can use. A server stays off until connections are switched on in a later step.</p>
+      <p class="muted">Connect apps and servers of your own (MCP) so Aether can use their tools. A new connector starts off. A tool that could change something asks you first, every time, until you say always.</p>
       <ul id="connector-list" class="connector-list" aria-live="polite"></ul>
-      <form id="connector-form" class="connector-form" autocomplete="off">
-        <div class="field-row">
-          <input id="conn-name" type="text" maxlength="40" placeholder="Name, e.g. Notes" aria-label="Connector name">
-        </div>
-        <div class="field-row">
-          <input id="conn-command" type="text" maxlength="260" placeholder="Command, e.g. npx or C:\tools\server.exe" aria-label="Command that starts the server">
-        </div>
-        <div class="field-row">
-          <input id="conn-args" type="text" maxlength="1000" placeholder="Arguments (optional)" aria-label="Arguments">
-          <button class="btn ghost" type="submit">Add server</button>
-        </div>
-      </form>
+      <details id="conn-add" class="conn-add">
+        <summary>Add a connector</summary>
+        <form id="connector-form" class="connector-form" autocomplete="off">
+          <div class="seg" role="group" aria-label="Kind of connector">
+            <button id="conn-kind-stdio" class="seg-btn on" type="button" data-kind="stdio" aria-pressed="true">Program on this PC</button>
+            <button id="conn-kind-http" class="seg-btn" type="button" data-kind="http" aria-pressed="false">Web address</button>
+          </div>
+          <div class="field-row">
+            <input id="conn-name" type="text" maxlength="40" placeholder="Name, e.g. Notes" aria-label="Connector name">
+          </div>
+          <div id="conn-stdio-fields">
+            <div class="field-row">
+              <input id="conn-command" type="text" maxlength="260" placeholder="Command, e.g. npx or C:\tools\server.exe" aria-label="Command that starts the server">
+            </div>
+            <div class="field-row">
+              <input id="conn-args" type="text" maxlength="1000" placeholder="Arguments (optional), e.g. -y some-server" aria-label="Arguments">
+            </div>
+          </div>
+          <div id="conn-http-fields" hidden>
+            <div class="field-row">
+              <input id="conn-url" type="text" maxlength="500" placeholder="https://example.com/mcp" aria-label="Web address of the server">
+            </div>
+            <div class="field-row">
+              <input id="conn-token" type="password" maxlength="4000" placeholder="Token (optional). Kept encrypted on this PC." aria-label="Token">
+            </div>
+          </div>
+          <div class="field-row">
+            <button class="btn" type="submit">Add connector</button>
+            <span class="muted small">It stays off until you switch it on.</span>
+          </div>
+          <div class="conn-examples">
+            <span class="muted small">Examples (need Node.js; the first start downloads the server):</span>
+            <button type="button" class="btn ghost slim" data-example="files">Files in a folder</button>
+            <button type="button" class="btn ghost slim" data-example="memory">Memory</button>
+          </div>
+        </form>
+      </details>
       <p id="conn-msg" class="note" role="status"></p>
+    </section>
+    <section class="modal-sec" id="zoom-sec">
+      <h3>Zoom meetings</h3>
+      <p class="muted">Paste a Zoom invitation link and Aether opens it in the Zoom app on this PC, as the person signed in there. Aether does not get a Zoom account of its own, and it never signs in for you. While you are in the meeting, Aether can listen through the sound it hears from this PC (see Hearing below).</p>
+      <form id="zoom-form" class="field-row" autocomplete="off">
+        <input id="zoom-link" type="text" maxlength="600" placeholder="https://zoom.us/j/123456789?pwd=..." aria-label="Zoom invitation link">
+        <button class="btn" type="submit">Open in Zoom</button>
+      </form>
+      <p class="muted small">You can also ask Aether in the chat to join a meeting once you switch on <strong>Join Zoom meetings</strong> under Tools.</p>
+      <p id="zoom-msg" class="note" role="status"></p>
     </section>
     <section class="modal-sec" id="tools-sec">
       <h3>Tools</h3>
@@ -1296,6 +1427,7 @@ html, body { overflow-x: hidden; }
     <section class="modal-sec" id="sound-sec">
       <h3>Sounds and voice</h3>
       <label class="welcome-check"><input id="sound-on" type="checkbox"> Soft sounds when you send, when Aether answers, and when it needs you</label>
+      <label class="welcome-check"><input id="water-on" type="checkbox"> Soft water sounds under Aether's voice in a call</label>
       <label class="welcome-check"><input id="wake-on" type="checkbox"> Start a call when I say "Hey Aether"</label>
       <p class="note muted">Off until you switch it on. It listens through the microphone with the same hearing model as the mic button, on this PC only: the sound is never saved or sent anywhere, and anything that is not the wake phrase is thrown away. Nothing new is downloaded.</p>
       <label class="welcome-check"><input id="pc-on" type="checkbox"> Let Aether open, close, resize and minimize apps, and look at my screen, during a voice call</label>
@@ -1345,6 +1477,12 @@ html, body { overflow-x: hidden; }
         </fieldset>
         <div class="field-row"><button id="set-profile-save" class="btn ghost" type="button">Save about you</button><span id="set-profile-msg" class="note muted" role="status"></span></div>
       </div>
+    </section>
+    <section class="modal-sec">
+      <h3>Your own instructions</h3>
+      <p class="note muted">Your own system prompt. Aether reads it before every reply, in every chat and for every bot, so write the rules you always want. It stays on this PC.</p>
+      <textarea id="set-system" rows="6" maxlength="20000" placeholder="For example: Always explain things like I'm twelve. Never use big words."></textarea>
+      <div class="field-row"><button id="set-system-save" class="btn ghost" type="button">Save instructions</button><button id="set-system-clear" class="btn ghost" type="button">Clear</button><span id="set-system-count" class="note muted"></span><span id="set-system-msg" class="note muted" role="status"></span></div>
     </section>
     <section class="modal-sec">
       <h3>This chat</h3>
@@ -1507,6 +1645,48 @@ html, body { overflow-x: hidden; }
   </div>
 </div>
 
+<div id="pin-view" class="modal" hidden>
+  <div class="modal-card pin-card glass" role="dialog" aria-modal="true" aria-labelledby="pin-title">
+    <header class="modal-head">
+      <h2 id="pin-title">Comment on a spot</h2>
+      <button id="pin-close" class="icon-btn" type="button" aria-label="Close">&times;</button>
+    </header>
+    <p class="muted small" id="pin-help">Click the picture where you mean, then write your comment.</p>
+    <label class="pin-size muted small">Comment size <input id="pin-size" type="range" min="70" max="200" step="10" value="100" aria-label="Size of the circles and comments"> <output id="pin-size-out" for="pin-size">100%</output></label>
+    <div class="pin-body">
+      <div id="pin-stage" class="pin-stage"><img id="pin-img" alt="" draggable="false"></div>
+      <div class="pin-side">
+        <ol id="pin-list" class="pin-list"></ol>
+        <form id="pin-form" class="pin-form" hidden>
+          <label class="field-label" for="pin-note" id="pin-note-label">Pin</label>
+          <textarea id="pin-note" rows="3" maxlength="300" placeholder="What about this spot?"></textarea>
+          <div class="field-row">
+            <button class="btn" type="submit">Add comment</button>
+            <button id="pin-cancel" class="btn ghost" type="button">Cancel</button>
+          </div>
+        </form>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <span id="pin-msg" class="note" role="status"></span>
+      <button id="pin-send" class="btn" type="button" disabled>Send to Aether</button>
+    </div>
+  </div>
+</div>
+
+<div id="conn-ask" class="modal" hidden>
+  <div class="modal-card small glass" role="alertdialog" aria-modal="true" aria-labelledby="conn-ask-title">
+    <h3 id="conn-ask-title">Let Aether use this tool?</h3>
+    <p id="conn-ask-text"></p>
+    <p id="conn-ask-args" class="muted small conn-ask-args"></p>
+    <div class="modal-foot">
+      <button id="conn-ask-no" class="btn ghost" type="button">Don't allow</button>
+      <button id="conn-ask-always" class="btn ghost" type="button">Always allow</button>
+      <button id="conn-ask-yes" class="btn" type="button">Allow once</button>
+    </div>
+  </div>
+</div>
+
 <div id="confirm" class="modal" hidden>
   <div class="modal-card small glass" role="alertdialog" aria-modal="true" aria-labelledby="confirm-text">
     <p id="confirm-text"></p>
@@ -1558,8 +1738,14 @@ html, body { overflow-x: hidden; }
   // ---- the pretend PC
   const sim = {
     hasKey: false,
-    settings: { profile: {}, memoryBudgetMb: 8192, morningBrief: { enabled: false, hour: 8, minute: 0 } },
-    connectors: [{ id: 'c1', name: 'Files', command: 'npx', args: '@modelcontextprotocol/server-filesystem C:\\Users\\Me\\Documents', on: false }],
+    settings: { systemPrompt: '', profile: {}, memoryBudgetMb: 8192, morningBrief: { enabled: false, hour: 8, minute: 0 } },
+    connectors: [{ id: 'c1', name: 'Coreshell', type: 'coreshell', vault: 'C:\\Users\\Me\\Documents\\Coreshell\\Vault', enabled: true, state: 'ready', serverName: 'Coreshell notes', tools: [
+      { name: 'search', description: 'Find words in your notes.', readOnly: true, mode: 'allow' },
+      { name: 'read', description: 'Open one note.', readOnly: true, mode: 'allow' },
+      { name: 'list', description: 'List the notes in a folder.', readOnly: true, mode: 'allow' },
+      { name: 'create', description: 'Make a new note. A copy is kept.', mode: 'ask' },
+      { name: 'edit', description: 'Change a note. A copy is kept.', mode: 'ask' },
+      { name: 'append', description: 'Add text at the end of a note.', mode: 'ask' }] }],
     tools: [['web_search', 'Web search', false, true], ['read_page', 'Read a web page', false, true], ['calculator', 'Calculator', false, true],
       ['get_time', 'Date and time', false, true], ['notes', 'Notes', false, true], ['todo', 'To-do list', false, true], ['list_files', 'List files', false, true],
       ['read_file', 'Read files', false, true], ['write_file', 'Write files', true, false], ['run_command', 'Run commands', true, false], ['threads', 'Threads', false, true]]
@@ -1601,6 +1787,7 @@ html, body { overflow-x: hidden; }
       return 'On it. I started a thread for that, and it works in the background. You can watch it in the Tasks panel on the right.\n\nIt should take about 10 minutes (1 of about 4 steps done).';
     }
     if (/notes/.test(t)) return sim.notes.length ? 'You have ' + sim.notes.length + ' notes:\n\n- ' + sim.notes.map((n) => n.text.split('\n')[0]).join('\n- ') : 'You have no notes yet.';
+    if (/send me|show me a (sound|picture|file)|play a sound|send (a|the) (sound|picture|file)/.test(t)) return 'Here you go: a little chime, a picture, and a file.\n\n![chime](/api/media/0123456789abcdef0123456789abcdef.wav)\n\n![a picture](/api/uploads/fedcba9876543210fedcba9876543210)\n\n![notes.txt](/api/media/aaaaaaaaaaaaaaaabbbbbbbbbbbbbbbb.txt)';
     if (/story/.test(t)) return 'A fox ran across the frozen river at dawn, chasing a white rabbit. The rabbit dodged under a fallen log and vanished into the snow. Then the fox sat down, tired, and watched the sun climb higher.';
     if (/two plus two|2\s*\+\s*2/.test(t)) return 'Two plus two is four.';
     if (/code|script|function/.test(t)) return 'Here is a small example:\n\n```js\nfunction add(a, b) {\n  return a + b;\n}\nconsole.log(add(2, 2)); // 4\n```\n\nWant me to explain it line by line?';
@@ -1617,6 +1804,8 @@ html, body { overflow-x: hidden; }
     if (/(minimi[sz]e) (\w+)/.test(t)) return '[[pc:minimize ' + t.match(/minimi[sz]e (\w+)/)[1] + ']]\nMinimized.';
     if (/(left|right)/.test(t) && /(\w+) (to the )?(left|right)/.test(t)) { const m = t.match(/(\w+) (?:to the |on the )?(left|right)/); return '[[pc:resize ' + m[1] + ' ' + m[2] + ']]\nDone.'; }
     if (/screen|look at/.test(t)) return '[[pc:look]]\nLet me look.';
+    if (/\bmute\b/.test(t)) return '[[mute_mic]] Okay, your mic is muted. Press Unmute when you want me to hear you again.';
+    if (/quiet please|sneaky/.test(t)) return '[[mute_mic]] I muted you.';
     if (/bye|hang up|that is all/.test(t)) return 'Bye for now! [[end_call]]';
     if (/story/.test(t)) return '[[emoji:laugh]] ' + brain('story') + ' The fox laughed so hard that the whole forest woke up. By noon every animal had heard the story and told it again. And that is how the legend of the quickest rabbit began.';
     if (/two plus two/.test(t)) return '[[emoji:smile]] Two plus two is four.';
@@ -1679,6 +1868,15 @@ html, body { overflow-x: hidden; }
     return { text: clean, reaction, silent: silent || (!clean && !!reaction), model };
   }
 
+  // A short pretend chime (a WAV made here), for the "send me a sound" example.
+  function pretendWav() {
+    const sr = 22050, n = Math.floor(sr * 0.5), buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+    const w = (o, str) => { for (let i = 0; i < str.length; i++) v.setUint8(o + i, str.charCodeAt(i)); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) { const t = i / sr; v.setInt16(44 + i * 2, Math.sin(2 * Math.PI * (660 + 330 * t) * t) * Math.exp(-t * 6) * 9000, true); }
+    return buf;
+  }
   async function route(path, method, data) {
     const chat = () => JSON.parse(JSON.stringify(sim.chat));
     if (path === '/api/state') return json({ version: 'preview', hasKey: sim.hasKey, keyError: null, colors: ['aqua', 'blue', 'green', 'violet', 'amber', 'rose'], models: modelList(), bots: sim.bots });
@@ -1775,8 +1973,32 @@ html, body { overflow-x: hidden; }
     }
     if (path === '/api/brief') return json({ day: new Date().toISOString().slice(0, 10) });
     if (path === '/api/connectors' && method === 'GET') return json({ connectors: sim.connectors });
-    if (path === '/api/connectors' && method === 'POST') { if (!data.name || !data.command) return err('Give the server a name and a command.'); sim.connectors.push({ id: nid('c'), name: data.name, command: data.command, args: data.args || '', on: false }); return json({ connectors: sim.connectors }); }
+    if (path === '/api/connectors' && method === 'POST') {
+      if (!data.name) return err('Give the connector a name.');
+      if (data.type === 'http' ? !data.url : !data.command) return err(data.type === 'http' ? 'Give the web address.' : 'Give the program to run.');
+      const c = { id: nid('c'), name: data.name, type: data.type === 'http' ? 'http' : 'stdio', command: data.command || '', args: data.args || '', url: data.url || '', enabled: false, state: 'off', tools: [] };
+      sim.connectors.push(c);
+      return json({ id: c.id, connectors: sim.connectors });
+    }
     if (path === '/api/connectors/remove') { sim.connectors = sim.connectors.filter((c) => c.id !== data.id); return json({ connectors: sim.connectors }); }
+    if (path === '/api/connectors/enable') {
+      const c = sim.connectors.find((x) => x.id === data.id);
+      if (c) {
+        c.enabled = !!data.on;
+        if (!c.enabled) { c.state = 'off'; c.tools = []; }
+        else { c.state = 'starting'; setTimeout(() => { if (c.enabled) { c.state = 'ready'; c.serverName = c.name; c.tools = [{ name: 'list_files', description: 'List files in a folder (pretend).', readOnly: true, mode: 'ask' }, { name: 'read_file', description: 'Read one file (pretend).', readOnly: true, mode: 'ask' }]; } }, 1200); }
+      }
+      return json({ connectors: sim.connectors });
+    }
+    if (path === '/api/connectors/tool') { const c = sim.connectors.find((x) => x.id === data.id); const t = c && c.tools.find((x) => x.name === data.tool); if (t) t.mode = data.mode; return json({ connectors: sim.connectors }); }
+    if (path === '/api/connectors/asks') return json({ asks: [] });
+    if (path === '/api/connectors/answer') return json({ ok: true });
+    if (path === '/api/zoom/join') return json({ ok: true, note: 'Pretend: Aether would join the Zoom meeting now.' });
+    if (path.startsWith('/api/media/')) {
+      const ext = (path.split('.').pop() || '').toLowerCase();
+      if (ext === 'wav') return new Response(pretendWav(), { headers: { 'content-type': 'audio/wav' } });
+      return new Response('Pretend file made in the preview.', { headers: { 'content-type': 'application/octet-stream' } });
+    }
     if (path === '/api/tools') {
       if (method === 'POST') {
         if (data.workFolder !== undefined) { if (!/^[A-Za-z]:\\/.test(data.workFolder)) return err('Type the full path, like C:\\Aether\\work.'); sim.workFolder = data.workFolder; }
@@ -1786,6 +2008,7 @@ html, body { overflow-x: hidden; }
     }
     if (path === '/api/settings') {
       if (method === 'POST') {
+        if (typeof data.systemPrompt === 'string') sim.settings.systemPrompt = data.systemPrompt.trim().slice(0, 20000);
         if (data.profile) sim.settings.profile = Object.assign({}, sim.settings.profile, data.profile);
         if (data.memoryBudgetMb !== undefined) sim.settings.memoryBudgetMb = data.memoryBudgetMb;
         if (data.morningBrief) sim.settings.morningBrief = Object.assign({}, sim.settings.morningBrief, data.morningBrief);
@@ -1847,7 +2070,7 @@ html, body { overflow-x: hidden; }
 
   // ---- the helper panel: say things to the pretend microphone, and see the pretend desktop
   let panel = null;
-  const PHRASES = ['What is two plus two?', 'Please open my notes and read them to me', 'Open notepad', 'Put notepad on the left', 'Close notepad', 'What is on my screen?', 'Tell me a story', 'Start a task to watch my downloads', 'This is a hard problem', 'Bye for now'];
+  const PHRASES = ['What is two plus two?', 'Please open my notes and read them to me', 'Open notepad', 'Put notepad on the left', 'Close notepad', 'Mute my mic', 'What is on my screen?', 'Tell me a story', 'Start a task to watch my downloads', 'This is a hard problem', 'Bye for now'];
   function refreshPanel() {
     if (!panel) return;
     const list = panel.querySelector('.pv-win');
@@ -1932,6 +2155,9 @@ html, body { overflow-x: hidden; }
     }
   }
 
+  const AUDIO_EXT = ['mp3', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'aac', 'flac'];
+  const VIDEO_EXT = ['mp4', 'm4v', 'webm', 'ogv', 'mov'];
+
   function inline(raw) {
     const holders = [];
     const hold = (html) => {
@@ -1942,6 +2168,19 @@ html, body { overflow-x: hidden; }
 
     // Code spans first: nothing inside them is formatted.
     text = text.replace(/`([^`\n]+)`/g, (_, code) => hold('<code>' + escapeHtml(code) + '</code>'));
+
+    // A file Aether sent itself: ![name](/api/uploads/<id>) is a picture, ![name](/api/media/<id>.<ext>) a sound, a video
+    // or a file to download. Pictures and files from anywhere else are never loaded; they stay text.
+    text = text.replace(/!\[([^\]\n]*)\]\(\/api\/(uploads|media)\/([0-9a-f]{32})(?:\.([A-Za-z0-9]{1,8}))?\)/g, (_, alt, folder, id, ext) => {
+      const name = escapeHtml(alt);
+      if (folder === 'uploads' && !ext) return hold('<img class="reply-img" data-upload="' + id + '" alt="' + name + '">');
+      if (folder !== 'media' || !ext) return hold(name);
+      const e = ext.toLowerCase();
+      const file = id + '.' + e;
+      if (AUDIO_EXT.indexOf(e) !== -1) return hold('<audio class="reply-audio" data-media="' + file + '" controls preload="metadata"></audio>');
+      if (VIDEO_EXT.indexOf(e) !== -1) return hold('<video class="reply-video" data-media="' + file + '" controls preload="metadata"></video>');
+      return hold('<a class="file-card" href="#" data-media="' + file + '" data-name="' + name + '"><span class="file-ext">' + escapeHtml(e) + '</span><span class="file-name">' + name + '</span><span class="file-go">Download</span></a>');
+    });
 
     // [label](url), where the url may hold one level of brackets, as Wikipedia's do.
     text = text.replace(/\[([^\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g, (_, label, url) => {
@@ -2260,8 +2499,38 @@ html, body { overflow-x: hidden; }
     typing1: { peak: 0.14, notes: [[0, [190, 105], 0.07, 1, 0.08, 5.5]] },   // soft muted thock
     typing2: { peak: 0.1, notes: [[0, [2100, 1700], 0.03, 1, 0, 7]] },       // light tap
     typing3: { peak: 0.12, notes: [[0, [520, 430], 0.05, 1, 0.05, 6.5]] },   // gentle low tick
+    // Water sounds under Aether's voice in a call: small bubbles (a quick rising blip) and a soft ripple (a slow low sweep).
+    bubble1: { peak: 0.07, notes: [[0, [420, 1100], 0.09, 1, 0, 4]] },
+    bubble2: { peak: 0.06, notes: [[0, [560, 1500], 0.07, 1, 0, 5]] },
+    bubble3: { peak: 0.06, notes: [[0, [330, 820], 0.12, 1, 0, 3.5], [0.05, [900, 1700], 0.05, 0.4, 0, 6]] },
+    ripple: { peak: 0.05, notes: [[0, [300, 190], 0.28, 1, 0, 2.6], [0.04, [452, 285], 0.24, 0.5, 0, 3]] },
   };
   const SFX_NAMES = Object.keys(SFX);
+
+  // Auto model: which Claude model suits one message. Returns { tier: 'haiku'|'sonnet'|'opus'|'fable', why }.
+  function autoPickTier(text, opts) {
+    const t = String(text || '').trim();
+    const o = opts || {};
+    const len = t.length;
+    const lower = t.toLowerCase();
+    const hardWords = /\b(debug|refactor|architecture|algorithm|prove|analy[sz]e|research|compare|optimi[sz]e|migrate|design a|write a (?:full|complete)|step[- ]by[- ]step|code review|security|implement)\b/;
+    const bigWords = /\b(whole app|entire (?:app|project|codebase)|from scratch|full game|every file|all of it)\b/;
+    const codeLike = /```|function\s*\(|=>|#include|\bclass\s+\w+/.test(t);
+    if (len > 4000 || bigWords.test(lower) || (o.attachments > 2 && len > 400)) return { tier: 'fable', why: 'a very big job' };
+    if (len > 1200 || (codeLike && len > 300) || (hardWords.test(lower) && len > 80)) return { tier: 'opus', why: 'hard or long work' };
+    if (len <= 90 && !codeLike && !hardWords.test(lower) && !o.attachments && !/\b(write|make|build|create|explain|plan)\b/.test(lower)) return { tier: 'haiku', why: 'quick chat' };
+    return { tier: 'sonnet', why: 'a normal message' };
+  }
+
+  // The same model family and kind (plan or API) as `current`, in the wanted tier. Empty when `current` is not a Claude model.
+  function autoModelFor(current, tier) {
+    const ids = { haiku: 'claude-haiku-5-5', sonnet: 'claude-sonnet-5-5', opus: 'claude-opus-5-5', fable: 'claude-fable-5-2' };
+    const m = String(current || '');
+    const plan = m.indexOf('claude-plan:') === 0;
+    const base = plan ? m.slice(12) : m;
+    if (base.indexOf('claude-') !== 0 || !ids[tier]) return '';
+    return (plan ? 'claude-plan:' : '') + ids[tier];
+  }
   const SFX_PEAK = 0.22;
 
   // The samples of one sound (floats -1..1). Every note has a soft 6 ms rise and an exponential fade, so nothing clicks.
@@ -2382,11 +2651,13 @@ html, body { overflow-x: hidden; }
     let main = false;
     let emoji = null;
     let endCall = false;
+    let muteMic = false;
     const pc = [];
-    const speak = String(text || '').replace(/\[\[\s*(main|end_?call|emoji\s*:\s*[a-z]+|pc\s*:[^\]\[]{1,60})\s*\]\]/gi, (all, what) => {
+    const speak = String(text || '').replace(/\[\[\s*(main|end_?call|mute_?mic|emoji\s*:\s*[a-z]+|pc\s*:[^\]\[]{1,60})\s*\]\]/gi, (all, what) => {
       const w = what.toLowerCase().replace(/\s+/g, '');
       if (w === 'main') main = true;
       else if (w === 'end_call' || w === 'endcall') endCall = true;
+      else if (w === 'mute_mic' || w === 'mutemic') muteMic = true;
       else if (w.startsWith('pc:')) {
         const found = parsePcDirective(what.replace(/^pc\s*:/i, ''));
         if (found && pc.length < 3) pc.push(found);
@@ -2396,7 +2667,7 @@ html, body { overflow-x: hidden; }
       }
       return ' ';
     }).replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, ' ').trim();
-    return { main, emoji, speak, pc, endCall };
+    return { main, emoji, speak, pc, endCall, muteMic };
   }
 
   // [[react:NAME]] and [[no_reply]] are directives to the app, never text: drop them (and a half-written one at the end).
@@ -2428,7 +2699,7 @@ html, body { overflow-x: hidden; }
     };
   }
 
-  return { parsePcDirective, stripReplyDirectives, createBargeGate, parseVoiceReply, voiceEmojis: VOICE_EMOJIS, escapeHtml, safeHref, renderMarkdown, createLineParser, cleanModelName, sfxSamples, renderSfx, wavBytes, sfxNames: SFX_NAMES, speechChunks };
+  return { parsePcDirective, stripReplyDirectives, createBargeGate, parseVoiceReply, autoPickTier, autoModelFor, voiceEmojis: VOICE_EMOJIS, escapeHtml, safeHref, renderMarkdown, createLineParser, cleanModelName, sfxSamples, renderSfx, wavBytes, sfxNames: SFX_NAMES, speechChunks };
 });
 
 </script>
@@ -2708,6 +2979,9 @@ html, body { overflow-x: hidden; }
     window.addEventListener('pagehide', () => { if (Object.keys(pending.set).length || pending.remove.length) flush(); });
   })();
   const MAX_FILES = 4;
+  const MAX_ATTACH_TOTAL = 24;     // what the server takes in one message (see config.h)
+  const VIDEO_FRAMES_PER_SHEET = 20; // 5 across, 4 down
+  const VIDEO_TYPES = ['video/mp4', 'video/webm', 'video/quicktime', 'video/ogg', 'video/x-m4v'];
   const MAX_BYTES = 5 * 1024 * 1024;
   const MAX_PIXELS = 8000; // Claude refuses an image longer than this on either side
   const ERROR_TITLES = {
@@ -2788,7 +3062,8 @@ html, body { overflow-x: hidden; }
   }
 
   function loadThumb(id, img, name) {
-    img.addEventListener('load', () => keepScrolled(false));
+    // A picture that finishes loading makes the thread taller; if the reader was at the bottom, stay there.
+    img.addEventListener('load', () => keepScrolled(threadStuck));
     thumbUrl(id).then((url) => {
       if (url) {
         img.src = url;
@@ -2982,9 +3257,11 @@ html, body { overflow-x: hidden; }
     return thread.scrollHeight - thread.scrollTop - thread.clientHeight < 160;
   }
 
+  let threadStuck = true;  // the reader is at the bottom of the thread (kept by the scroll listener below)
   function keepScrolled(force) {
     const thread = $('#thread');
     if (force || nearBottom()) thread.scrollTop = thread.scrollHeight;
+    if (force === true) threadStuck = true;  // asked to go to the bottom: stay there while pictures load
   }
 
   function copyText(text, button) {
@@ -3021,6 +3298,226 @@ html, body { overflow-x: hidden; }
       cancel.onclick = () => finish(false);
       modal.onclick = (event) => { if (event.target === modal) finish(false); };
     });
+  }
+
+  // Sounds, videos and files Aether sent: fetched with the page's token, then played or saved from memory.
+  const mediaUrls = new Map();
+  function mediaUrl(file) {
+    if (!mediaUrls.has(file)) {
+      mediaUrls.set(file, fetch('/api/media/' + file, { headers: { 'X-Aether-Token': TOKEN } })
+        .then((res) => (res.ok ? res.blob() : Promise.reject(new Error('gone'))))
+        .then((blob) => URL.createObjectURL(blob))
+        .catch(() => { mediaUrls.delete(file); return null; }));
+    }
+    return mediaUrls.get(file);
+  }
+
+  function hydrateMedia(root) {
+    for (const node of root.querySelectorAll('[data-media]')) {
+      const file = node.dataset.media;
+      node.removeAttribute('data-media');
+      if (node.tagName === 'A') {
+        node.addEventListener('click', async (event) => {
+          event.preventDefault();
+          const url = await mediaUrl(file);
+          if (!url) { toast('That file is no longer available.'); return; }
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = node.dataset.name || file;
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+        });
+      } else {
+        node.addEventListener('loadeddata', () => keepScrolled(threadStuck));
+        mediaUrl(file).then((url) => {
+          if (url) node.src = url;
+          else node.replaceWith(el('span', 'muted small', '(that file is no longer available)'));
+        });
+      }
+    }
+  }
+
+  // Pictures Aether put in a reply: loaded with the page's token, clickable for pins, with the pins already made on them.
+  function hydrateImages(root) {
+    hydrateMedia(root);
+    for (const img of root.querySelectorAll('img[data-upload]')) {
+      const id = img.dataset.upload;
+      img.removeAttribute('data-upload');
+      img.classList.add('zoomable');
+      img.title = 'Click to comment on a spot';
+      loadThumb(id, img, img.alt);
+      const att = { id, name: img.alt || 'picture', mediaType: '' };
+      img.addEventListener('click', () => openPinView(att));
+      const frame = el('span', 'att-wrap reply-pic');
+      img.replaceWith(frame);
+      frame.appendChild(img);
+      // the last time the person pinned this picture
+      let pins = [];
+      for (const m of (state.chat && state.chat.messages) || []) {
+        for (const a of m.attachments || []) if (a.id === id && a.pins && a.pins.length) pins = a.pins;
+      }
+      pins.forEach((pin, i) => frame.appendChild(pinDot(pin, i + 1, 'small')));
+    }
+  }
+
+  // ---- pinned comments: click an image in the chat, drop pins on the spots you mean, send them with the picture
+  const pinView = { att: null, pins: [], draft: null, url: null };
+
+  function pinDot(pin, number, size) {
+    const dot = el('span', 'pin-dot' + (size ? ' ' + size : '') + (number === 0 ? ' draft' : ''), number ? String(number) : '');
+    dot.style.left = pin.x + '%';
+    dot.style.top = pin.y + '%';
+    if (pin.note) dot.title = pin.note;
+    return dot;
+  }
+
+  function drawPins() {
+    const wrap = $('#pin-stage .pin-wrap');
+    for (const dot of wrap.querySelectorAll('.pin-dot')) dot.remove();
+    pinView.pins.forEach((pin, i) => wrap.appendChild(pinDot(pin, i + 1)));
+    if (pinView.draft) wrap.appendChild(pinDot(pinView.draft, 0));
+    const list = $('#pin-list');
+    list.textContent = '';
+    pinView.pins.forEach((pin, i) => {
+      const li = el('li');
+      const text = el('span', 'pin-text', pin.note || '(no words)');
+      const remove = el('button', '', '×');
+      remove.type = 'button';
+      remove.setAttribute('aria-label', 'Remove pin ' + (i + 1));
+      remove.addEventListener('click', () => {
+        pinView.pins.splice(i, 1);
+        drawPins();
+      });
+      li.append(pinDot(pin, i + 1), text, remove);
+      list.appendChild(li);
+    });
+    $('#pin-send').disabled = !pinView.pins.length;
+    $('#pin-send').textContent = pinView.pins.length > 1 ? 'Send ' + pinView.pins.length + ' comments to Aether' : 'Send to Aether';
+  }
+
+  async function openPinView(att) {
+    if (!att.id) return;
+    pinView.att = att;
+    pinView.pins = [];
+    pinView.draft = null;
+    $('#pin-form').hidden = true;
+    setNote('#pin-msg', '');
+    const stage = $('#pin-stage');
+    stage.textContent = '';
+    const wrap = el('div', 'pin-wrap');
+    const img = el('img');
+    img.id = 'pin-img';
+    img.alt = att.name || 'image';
+    img.draggable = false;
+    wrap.appendChild(img);
+    stage.appendChild(wrap);
+    wrap.addEventListener('click', (event) => {
+      const box = img.getBoundingClientRect();
+      if (!box.width || !box.height) return;
+      const x = Math.min(100, Math.max(0, ((event.clientX - box.left) / box.width) * 100));
+      const y = Math.min(100, Math.max(0, ((event.clientY - box.top) / box.height) * 100));
+      if (pinView.pins.length >= 10) {
+        setNote('#pin-msg', 'Ten pins is the most for one picture.', 'err');
+        return;
+      }
+      pinView.draft = { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 };
+      $('#pin-note-label').textContent = 'Pin ' + (pinView.pins.length + 1) + ' at ' + Math.round(x) + '% across, ' + Math.round(y) + '% down';
+      $('#pin-note').value = '';
+      $('#pin-form').hidden = false;
+      setNote('#pin-msg', '');
+      drawPins();
+      $('#pin-note').focus();
+    });
+    $('#pin-view').hidden = false;
+    drawPins();
+    const url = await thumbUrl(att.id);
+    if (url) img.src = url;
+    else setNote('#pin-msg', 'That picture is no longer available.', 'err');
+  }
+
+  function closePinView() {
+    $('#pin-view').hidden = true;
+    pinView.att = null;
+    pinView.draft = null;
+  }
+
+  function addPinComment() {
+    if (!pinView.draft) return;
+    pinView.pins.push({ x: pinView.draft.x, y: pinView.draft.y, note: $('#pin-note').value.trim() });
+    pinView.draft = null;
+    $('#pin-form').hidden = true;
+    drawPins();
+  }
+
+  // A zoomed-in square around one pin, as a PNG, so the model sees the spot up close.
+  function cropAround(img, pin) {
+    const w = img.naturalWidth, h = img.naturalHeight;
+    const side = Math.max(64, Math.round(Math.min(w, h) * 0.4));
+    const sw = Math.min(side, w), sh = Math.min(side, h);
+    const sx = Math.min(w - sw, Math.max(0, Math.round((pin.x / 100) * w - sw / 2)));
+    const sy = Math.min(h - sh, Math.max(0, Math.round((pin.y / 100) * h - sh / 2)));
+    const scale = Math.min(1, 512 / Math.max(sw, sh));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(sw * scale));
+    canvas.height = Math.max(1, Math.round(sh * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+    // a small ring where the pin is, so the spot is not lost in the crop
+    const cx = ((pin.x / 100) * w - sx) * scale, cy = ((pin.y / 100) * h - sy) * scale;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#ffcf70';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 12, 0, Math.PI * 2);
+    ctx.stroke();
+    return canvas.toDataURL('image/png').split(',')[1];
+  }
+
+  function pinMessageText(att, pins, crops) {
+    const name = att.name || 'image';
+    const lines = [pins.length === 1 ? 'Comment on `' + name + '`:' : 'Comments on `' + name + '`:'];
+    pins.forEach((p, i) => {
+      lines.push('Pin ' + (i + 1) + ' (at ' + Math.round(p.x) + '% from the left, ' + Math.round(p.y) + '% from the top): ' + (p.note || '(no words)'));
+    });
+    lines.push('', 'The first picture is the whole image. ' + (crops ? 'After it come close-ups of the first ' + crops + (crops === 1 ? ' pin' : ' pins') + ', in order, each with a yellow ring on the spot.' : ''));
+    return lines.join('\n');
+  }
+
+  async function sendPins() {
+    const att = pinView.att;
+    const pins = pinView.pins.slice();
+    if (!att || !pins.length) return;
+    if (state.busy) {
+      setNote('#pin-msg', 'Aether is still answering. Try again in a moment.', 'err');
+      return;
+    }
+    if (!canChat()) {
+      closePinView();
+      openSettings(keylessModels().length ? 'Add your API key to start chatting.' : NO_KEY_HELP);
+      return;
+    }
+    $('#pin-send').disabled = true;
+    setNote('#pin-msg', 'Cutting out the spots…');
+    try {
+      const img = $('#pin-img');
+      if (!img.naturalWidth) throw new Error('The picture has not finished loading.');
+      const sentAtts = [{ id: att.id, name: att.name, mediaType: att.mediaType, pins: pins }];
+      // The whole picture plus a close-up per pin, up to the most images one message may carry.
+      for (let i = 0; i < pins.length && sentAtts.length < MAX_FILES; i++) {
+        const saved = await api('/api/uploads', 'POST', { name: 'close-up of pin ' + (i + 1) + '.png', data: cropAround(img, pins[i]) });
+        sentAtts.push({ id: saved.id, name: saved.name || 'close-up of pin ' + (i + 1) + '.png', mediaType: saved.mediaType });
+      }
+      const text = pinMessageText(att, pins, sentAtts.length - 1);
+      closePinView();
+      if (!state.chat) await loadMainChat();
+      state.chat.messages.push({ id: 'local', role: 'user', text, attachments: sentAtts });
+      playSound('send');
+      const turn = startTurnUI(true);
+      await runTurn(turn, { body: { text, attachments: sentAtts }, restore: null });
+    } catch (err) {
+      setNote('#pin-msg', err.message, 'err');
+      $('#pin-send').disabled = false;
+    }
   }
 
   // Aether keeps one chat. Its saved copy is fetched here and everything else reads from state.chat.
@@ -3063,6 +3560,38 @@ html, body { overflow-x: hidden; }
     $('#hero-title').textContent = title;
     $('#hero-sub').textContent = 'Chat with ' + bot.name + ' on this PC.';
     updateKeyStatus();   // the side status always names the model the picker shows
+    updateAutoRow();
+  }
+
+  // ---- Auto model: Aether picks the best Claude model for each message (only while a Claude model is in use).
+  const AUTO_KEY = 'aether.auto';
+  const TIER_NAME = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus', fable: 'Fable' };
+  const auto = { on: false };
+  try { auto.on = localStorage.getItem(AUTO_KEY) === '1'; } catch (err) { /* storage is off */ }
+  function currentModelId() { return state.chat ? state.chat.model : state.draftModel || currentBot().model; }
+  function updateAutoRow() {
+    const row = $('#auto-row');
+    if (!row) return;
+    const claude = !!L.autoModelFor(currentModelId(), 'sonnet');
+    row.hidden = !claude;
+    $('#auto-model').checked = auto.on;
+    if (!auto.on) $('#auto-note').textContent = '';
+  }
+  // Before a message goes out: choose the tier, switch the chat to it, and say so. Never changes a model that is not Claude.
+  async function autoPickFor(text, attachments) {
+    if (!auto.on || !state.chat) return;
+    const pick = L.autoPickTier(text, { attachments: attachments.length });
+    const model = L.autoModelFor(state.chat.model, pick.tier);
+    if (!model) return;
+    $('#auto-note').textContent = 'picked ' + TIER_NAME[pick.tier] + ' \u00b7 ' + pick.why;
+    if (model === state.chat.model) return;
+    try {
+      const updated = await api('/api/chats/' + state.chat.id + '/update', 'POST', { model });
+      if (state.chat && state.chat.id === updated.id) state.chat.model = updated.model;
+      state.modelTab = '';
+      fillModelPicker(state.chat.model);
+      updateKeyStatus();
+    } catch (err) { /* keep the current model; the message still goes out */ }
   }
 
   function renderChips() {
@@ -3072,17 +3601,22 @@ html, body { overflow-x: hidden; }
     for (const item of state.pending) {
       const chip = el('div', 'chip' + (item.uploading ? ' busy' : ''));
       const img = el('img');
-      img.src = item.previewUrl;
+      if (item.previewUrl) img.src = item.previewUrl;
+      else img.style.display = 'none';  // a video's thumbnail is its first sheet, which is not made yet
       img.alt = item.name;
-      const label = el('span', '', item.uploading ? item.name + ' (uploading)' : item.name);
+      const label = el('span', '', item.sheets
+        ? (item.uploading ? item.name + ' (' + (item.progress || 'working') + ')' : item.name + ' · ' + item.sheets.length + (item.sheets.length === 1 ? ' sheet' : ' sheets'))
+        : (item.uploading ? item.name + ' (uploading)' : item.name));
       const remove = el('button', '', '×');
       remove.type = 'button';
       remove.setAttribute('aria-label', 'Remove ' + item.name);
       remove.addEventListener('click', () => {
-        URL.revokeObjectURL(item.previewUrl);
+        if (item.cancel) item.cancel();
+        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
         state.pending = state.pending.filter((other) => other !== item);
         renderChips();
       });
+      item.labelEl = label;
       chip.append(img, label, remove);
       box.appendChild(chip);
     }
@@ -3145,10 +3679,15 @@ html, body { overflow-x: hidden; }
       if (message.attachments && message.attachments.length) {
         const row = el('div', 'att-row');
         for (const att of message.attachments) {
-          const img = el('img');
+          const img = el('img', 'zoomable');
           img.alt = att.name || 'image';
+          img.title = 'Click to comment on a spot';
           loadThumb(att.id, img, att.name);
-          row.appendChild(img);
+          img.addEventListener('click', () => openPinView(att));
+          const frame = el('span', 'att-wrap');
+          frame.appendChild(img);
+          for (const [i, pin] of (att.pins || []).entries()) frame.appendChild(pinDot(pin, i + 1, 'small'));
+          row.appendChild(frame);
         }
         wrap.appendChild(row);
       }
@@ -3176,6 +3715,7 @@ html, body { overflow-x: hidden; }
     if (message.text) {
       const md = el('div', 'md');
       md.innerHTML = L.renderMarkdown(message.text);
+      hydrateImages(md);
       body.appendChild(md);
     }
     if (message.error) body.appendChild(errorNode(message.errorKind, message.error));
@@ -3323,6 +3863,7 @@ html, body { overflow-x: hidden; }
     }
     const follow = nearBottom();
     turn.md.innerHTML = L.renderMarkdown(turn.text);
+    hydrateImages(turn.md);
     if (follow) keepScrolled(true);
   }
 
@@ -3471,7 +4012,8 @@ html, body { overflow-x: hidden; }
       toast('Wait for the image to finish uploading.');
       return;
     }
-    const attachments = state.pending.filter((p) => p.id);
+    const attachments = pendingAttachments();
+    const videoLine = videoNote(state.pending);
     if (!text && !attachments.length) return;
     if (!canChat()) {
       openSettings(keylessModels().length ? 'Add your API key to start chatting.' : NO_KEY_HELP);
@@ -3485,12 +4027,14 @@ html, body { overflow-x: hidden; }
       return;
     }
     if (!state.chat) return;
+    await autoPickFor(text, attachments);
     const sentText = input.value;
     input.value = '';
     autosize();
     clearPending();
     const sentAtts = attachments.map((a) => ({ id: a.id, name: a.name, mediaType: a.mediaType }));
-    state.chat.messages.push({ id: 'local', role: 'user', text, attachments: sentAtts });
+    const sentBody = videoLine ? (text ? text + '\n\n' + videoLine : videoLine) : text;
+    state.chat.messages.push({ id: 'local', role: 'user', text: sentBody, attachments: sentAtts });
     playSound('send');
     const turn = startTurnUI(true);
     const restore = () => {
@@ -3499,7 +4043,7 @@ html, body { overflow-x: hidden; }
       state.pending = snapshot;
       renderChips();
     };
-    await runTurn(turn, { body: { text, attachments: sentAtts }, restore });
+    await runTurn(turn, { body: { text: sentBody, attachments: sentAtts }, restore });
   }
 
   async function regenerate() {
@@ -3535,12 +4079,16 @@ html, body { overflow-x: hidden; }
 
   async function addFiles(fileList) {
     for (const file of Array.from(fileList || [])) {
-      if (state.pending.length >= MAX_FILES) {
+      if (isVideoFile(file)) {
+        await addVideo(file);
+        continue;
+      }
+      if (pendingImageCount() >= MAX_FILES) {
         toast('Up to ' + MAX_FILES + ' images per message.');
         break;
       }
       if (IMAGE_TYPES.indexOf(file.type) === -1) {
-        toast(file.name + ': only PNG, JPEG, GIF and WEBP images can be attached.');
+        toast(file.name + ': only PNG, JPEG, GIF and WEBP images, or MP4 and WEBM videos, can be attached.');
         continue;
       }
       if (file.size > MAX_BYTES) {
@@ -3568,6 +4116,176 @@ html, body { overflow-x: hidden; }
     }
   }
 
+
+  // ---- videos: Aether does not get the video. The page watches it at 1 frame per second, puts 20 frames on each
+  // contact sheet (5 across, 4 down, every frame stamped with its time) and sends the sheets, which costs a few
+  // pictures instead of a whole video.
+  function isVideoFile(file) {
+    return VIDEO_TYPES.indexOf(file.type) !== -1 || /\.(mp4|m4v|mov|webm|ogv)$/i.test(file.name || '');
+  }
+
+  // Pictures in the composer: single images count as one, a video counts as its sheets.
+  function pendingAttachments() {
+    const out = [];
+    for (const p of state.pending) {
+      if (p.sheets) for (const sheet of p.sheets) out.push(sheet);
+      else if (p.id) out.push(p);
+    }
+    return out;
+  }
+  function pendingImageCount() {
+    return state.pending.filter((p) => !p.sheets).length;
+  }
+
+  function clock(seconds) {
+    const s = Math.max(0, Math.round(seconds));
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+    return (h ? h + ':' + String(m).padStart(2, '0') : String(m)) + ':' + String(r).padStart(2, '0');
+  }
+
+  // Which moments to take: one a second, or fewer when the video is longer than the sheets can hold.
+  // Returns {times: [seconds], step, sheets}. Pure, so it can be tested with plain numbers.
+  function planFrames(duration, maxSheets) {
+    const perSheet = VIDEO_FRAMES_PER_SHEET;
+    const maxFrames = Math.max(1, maxSheets) * perSheet;
+    const total = Math.max(1, Math.floor(duration) + 1);          // a 47.3 s video has moments 0..47
+    const step = Math.max(1, Math.ceil(total / maxFrames));
+    const times = [];
+    for (let t = 0; t < total && times.length < maxFrames; t += step) times.push(Math.min(t, Math.max(0, duration - 0.05)));
+    return { times, step, sheets: Math.ceil(times.length / perSheet) };
+  }
+
+  function openVideo(url) {
+    return new Promise((resolve, reject) => {
+      const video = document.createElement('video');
+      video.muted = true;
+      video.preload = 'auto';
+      video.playsInline = true;
+      const timer = setTimeout(() => reject(new Error('timeout')), 15000);
+      video.onloadedmetadata = () => {
+        clearTimeout(timer);
+        if (!isFinite(video.duration) || video.duration <= 0 || !video.videoWidth) reject(new Error('empty'));
+        else resolve(video);
+      };
+      video.onerror = () => { clearTimeout(timer); reject(new Error('unreadable')); };
+      video.src = url;
+    });
+  }
+
+  function seekTo(video, seconds) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { video.onseeked = null; reject(new Error('seek timeout')); }, 10000);
+      video.onseeked = () => { clearTimeout(timer); video.onseeked = null; resolve(); };
+      video.currentTime = seconds;
+    });
+  }
+
+  function canvasToJpeg(canvas) {
+    return new Promise((resolve, reject) => canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('no picture'))), 'image/jpeg', 0.82));
+  }
+
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(',').pop());
+      reader.onerror = () => reject(new Error('The sheet could not be read.'));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  async function addVideo(file) {
+    const budget = MAX_ATTACH_TOTAL - pendingAttachments().length;
+    const maxSheets = Math.min(20, budget);
+    if (maxSheets < 1) {
+      toast('That is already as many pictures as one message can hold.');
+      return;
+    }
+    const item = { name: file.name, uploading: true, id: null, sheets: [], mediaType: 'image/jpeg', previewUrl: '', progress: 'opening' };
+    state.pending.push(item);
+    renderChips();
+    const url = URL.createObjectURL(file);
+    let cancelled = false;
+    item.cancel = () => { cancelled = true; };
+    try {
+      let video;
+      try {
+        video = await openVideo(url);
+      } catch (err) {
+        throw new Error(file.name + ' could not be opened here. Try an MP4 (H.264) or WEBM video.');
+      }
+      const plan = planFrames(video.duration, maxSheets);
+      const landscape = video.videoWidth >= video.videoHeight;
+      const cellW = landscape ? 320 : 180, cellH = landscape ? 180 : 320;
+      const cols = 5, band = 30;
+      const stem = file.name.replace(/\.[^.]*$/, '') || 'video';
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      const total = plan.times.length;
+      for (let sheet = 0; sheet < plan.sheets; sheet++) {
+        const part = plan.times.slice(sheet * VIDEO_FRAMES_PER_SHEET, (sheet + 1) * VIDEO_FRAMES_PER_SHEET);
+        const rows = Math.ceil(part.length / cols);
+        canvas.width = cols * cellW;
+        canvas.height = band + rows * cellH;
+        ctx.fillStyle = '#05080c';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = '#e8f6f2';
+        ctx.font = '600 16px "Segoe UI", sans-serif';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(file.name + '  ·  sheet ' + (sheet + 1) + ' of ' + plan.sheets + '  ·  ' + clock(part[0]) + ' to ' + clock(part[part.length - 1]) +
+          (plan.step > 1 ? '  ·  one frame every ' + plan.step + ' s' : '  ·  one frame per second'), 10, band / 2);
+        for (let i = 0; i < part.length; i++) {
+          if (cancelled) throw new Error('cancelled');
+          await seekTo(video, part[i]);
+          const scale = Math.min(cellW / video.videoWidth, cellH / video.videoHeight);
+          const w = Math.round(video.videoWidth * scale), h = Math.round(video.videoHeight * scale);
+          const x = (i % cols) * cellW, y = band + Math.floor(i / cols) * cellH;
+          ctx.drawImage(video, x + Math.round((cellW - w) / 2), y + Math.round((cellH - h) / 2), w, h);
+          // the time of the frame, in a dark label so it reads on any picture
+          const label = clock(part[i]);
+          ctx.font = '700 15px "Segoe UI", sans-serif';
+          const tw = ctx.measureText(label).width + 12;
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+          ctx.fillRect(x + 4, y + cellH - 24, tw, 20);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(label, x + 10, y + cellH - 13);
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+          ctx.strokeRect(x + 0.5, y + 0.5, cellW - 1, cellH - 1);
+          item.progress = 'frame ' + (sheet * VIDEO_FRAMES_PER_SHEET + i + 1) + ' of ' + total;
+          // only the words change, so a click on the little x is never lost to a redraw
+          if (item.labelEl) item.labelEl.textContent = item.name + ' (' + item.progress + ')';
+        }
+        const blob = await canvasToJpeg(canvas);
+        const name = stem + '-sheet-' + (sheet + 1) + '-of-' + plan.sheets + '.jpg';
+        if (blob.size > MAX_BYTES) throw new Error('A sheet from ' + file.name + ' is larger than 5 MB.');
+        const saved = await api('/api/uploads', 'POST', { name, data: await blobToBase64(blob) });
+        item.sheets.push({ id: saved.id, name, mediaType: saved.mediaType });
+        if (!item.previewUrl) item.previewUrl = URL.createObjectURL(blob);
+      }
+      item.uploading = false;
+      item.id = item.sheets[0].id;
+      item.duration = video.duration;
+      item.step = plan.step;
+      item.frames = total;
+      renderChips();
+    } catch (err) {
+      state.pending = state.pending.filter((other) => other !== item);
+      if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      if (err.message !== 'cancelled') toast(err.message);
+      renderChips();
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  // The line that tells Aether what the sheets are, added to the message text.
+  function videoNote(items) {
+    return items.filter((p) => p.sheets && p.sheets.length && !p.uploading).map((p) => {
+      const n = p.sheets.length;
+      return '🎞 Video ' + p.name + ' (' + clock(p.duration) + '): ' + n + (n === 1 ? ' contact sheet' : ' contact sheets') + ', ' +
+        (p.step > 1 ? 'one frame every ' + p.step + ' seconds' : 'one frame per second') + ', ' + VIDEO_FRAMES_PER_SHEET + ' frames per sheet, in order, each stamped with its time.';
+    }).join('\n');
+  }
+
   // 0 when the file is not a picture the page can open.
   function longestSide(url) {
     return new Promise((resolve) => {
@@ -3588,55 +4306,209 @@ html, body { overflow-x: hidden; }
   }
 
   // ---- settings and the key
+  // ---- connectors (MCP servers): a list with a switch each, their tools, and the permission question
+  let connData = [];
+  const connOpen = new Set();  // connectors whose tool list is open, kept across redraws
+  let connTimer = null;
+  const CONN_STATE = {
+    off: 'Off',
+    starting: 'Starting…',
+    ready: 'Connected',
+    error: 'Could not start',
+  };
+
+  function connDetail(c) {
+    if (c.type === 'coreshell') return 'Notes in ' + (c.vault || '');
+    return c.type === 'http' ? c.url : [c.command, c.args].filter(Boolean).join(' ');
+  }
+
+  function toolRow(c, tool) {
+    const row = el('li', 'conn-tool');
+    const text = el('div', 'conn-tool-text');
+    const name = el('strong', '', tool.name);
+    if (tool.readOnly) name.appendChild(el('span', 'tool-tag ok', 'Only reads'));
+    text.append(name, el('span', 'muted small', tool.description || 'No description.'));
+    const pick = el('select', 'conn-mode');
+    pick.setAttribute('aria-label', 'What happens when Aether wants to use ' + tool.name);
+    for (const [value, label] of [['allow', 'Always allow'], ['ask', 'Ask first'], ['block', 'Blocked']]) {
+      const option = el('option', '', label);
+      option.value = value;
+      pick.appendChild(option);
+    }
+    pick.value = tool.mode;
+    pick.addEventListener('change', async () => {
+      try {
+        const data = await api('/api/connectors/tool', 'POST', { id: c.id, tool: tool.name, mode: pick.value });
+        renderConnectors(data.connectors);
+      } catch (err) {
+        pick.value = tool.mode;
+        setNote('#conn-msg', err.message, 'err');
+      }
+    });
+    row.append(text, pick);
+    return row;
+  }
+
+  function connItem(c) {
+    const li = el('li', 'connector' + (c.state === 'error' ? ' bad' : ''));
+    const top = el('div', 'connector-top');
+    const sw = el('input');
+    sw.type = 'checkbox';
+    sw.checked = !!c.enabled;
+    sw.className = 'conn-switch';
+    sw.setAttribute('aria-label', 'Switch ' + c.name + ' on or off');
+    sw.addEventListener('change', async () => {
+      sw.disabled = true;
+      try {
+        const data = await api('/api/connectors/enable', 'POST', { id: c.id, on: sw.checked });
+        renderConnectors(data.connectors);
+        if (sw.checked) scheduleConnRefresh();
+      } catch (err) {
+        sw.checked = !sw.checked;
+        sw.disabled = false;
+        setNote('#conn-msg', err.message, 'err');
+      }
+    });
+    const text = el('div', 'connector-text');
+    const title = el('strong', '', c.name);
+    title.appendChild(el('span', 'tool-tag', c.type === 'coreshell' ? 'Built in' : c.type === 'http' ? 'Web address' : 'Program'));
+    text.append(title, el('span', 'muted small', connDetail(c)));
+    const remove = el('button', 'btn ghost danger small-btn', 'Remove');
+    remove.type = 'button';
+    remove.addEventListener('click', async () => {
+      if (!(await confirmBox('Remove ' + c.name + '? Aether stops using it and forgets its token.', 'Remove'))) return;
+      try {
+        const data = await api('/api/connectors/remove', 'POST', { id: c.id });
+        connOpen.delete(c.id);
+        renderConnectors(data.connectors);
+        setNote('#conn-msg', 'Removed ' + c.name + '.');
+      } catch (err) {
+        setNote('#conn-msg', err.message, 'err');
+      }
+    });
+    top.append(sw, text, remove);
+    li.appendChild(top);
+
+    const status = el('p', 'conn-status ' + c.state);
+    const tools = c.tools || [];
+    let line = CONN_STATE[c.state] || c.state;
+    if (c.state === 'ready') line += (c.serverName ? ' to ' + c.serverName : '') + ' · ' + tools.length + (tools.length === 1 ? ' tool' : ' tools');
+    status.textContent = line;
+    li.appendChild(status);
+    if (c.state === 'error' && c.error) li.appendChild(el('p', 'note err small', c.error));
+
+    if (c.state === 'ready' && tools.length) {
+      const details = el('details', 'conn-tools');
+      details.open = connOpen.has(c.id);
+      details.addEventListener('toggle', () => {
+        if (details.open) connOpen.add(c.id);
+        else connOpen.delete(c.id);
+      });
+      details.appendChild(el('summary', '', 'Tools (' + tools.length + ')'));
+      const list = el('ul', 'conn-tool-list');
+      for (const t of tools) list.appendChild(toolRow(c, t));
+      details.appendChild(list);
+      li.appendChild(details);
+    }
+    return li;
+  }
+
   function renderConnectors(list) {
+    connData = list || [];
     const ul = $('#connector-list');
     ul.textContent = '';
-    if (!list.length) {
-      const empty = document.createElement('li');
-      empty.className = 'muted small';
-      empty.textContent = 'No servers added yet.';
-      ul.appendChild(empty);
-      return;
+    if (!connData.length) {
+      ul.appendChild(el('li', 'muted small', 'No connectors yet. Add one below.'));
+    } else {
+      for (const c of connData) ul.appendChild(connItem(c));
     }
-    for (const c of list) {
-      const li = document.createElement('li');
-      li.className = 'connector';
-      const text = document.createElement('div');
-      text.className = 'connector-text';
-      const name = document.createElement('strong');
-      name.textContent = c.name;
-      const cmd = document.createElement('span');
-      cmd.className = 'muted small';
-      cmd.textContent = [c.command, c.args].filter(Boolean).join(' ');
-      text.append(name, cmd);
-      const off = document.createElement('span');
-      off.className = 'muted small';
-      off.textContent = 'Off';
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'btn ghost danger small-btn';
-      remove.textContent = 'Remove';
-      remove.addEventListener('click', async () => {
-        try {
-          const data = await api('/api/connectors/remove', 'POST', { id: c.id });
-          renderConnectors(data.connectors);
-          setNote('#conn-msg', 'Removed ' + c.name + '.');
-        } catch (err) {
-          setNote('#conn-msg', err.message, 'err');
-        }
-      });
-      li.append(text, off, remove);
-      ul.appendChild(li);
-    }
+    startAskPolling();
   }
 
   async function loadConnectors() {
     try {
       const data = await api('/api/connectors');
       renderConnectors(data.connectors);
+      if (connData.some((c) => c.state === 'starting')) scheduleConnRefresh();
     } catch (err) {
       setNote('#conn-msg', err.message, 'err');
     }
+  }
+
+  // A server that is starting is looked at again until it is ready or has failed.
+  function scheduleConnRefresh() {
+    clearTimeout(connTimer);
+    connTimer = setTimeout(() => {
+      if (!$('#settings').hidden) loadConnectors();
+    }, 1200);
+  }
+
+  let askBusy = false;
+  let askTimer = null;
+  function startAskPolling() {
+    const wanted = connData.some((c) => c.enabled);
+    if (wanted && !askTimer) askTimer = setInterval(pollAsks, 1500);
+    if (!wanted && askTimer) {
+      clearInterval(askTimer);
+      askTimer = null;
+    }
+  }
+
+  async function pollAsks() {
+    if (askBusy || document.hidden) return;
+    let data;
+    try {
+      data = await api('/api/connectors/asks');
+    } catch (err) {
+      return;
+    }
+    const next = (data.asks || [])[0];
+    if (!next) return;
+    askBusy = true;
+    try {
+      const answer = await askConnector(next);
+      await api('/api/connectors/answer', 'POST', { id: next.id, allow: answer !== 'no', always: answer === 'always' });
+    } catch (err) {
+      // The question ran out of time before it was answered; nothing to do.
+    }
+    askBusy = false;
+  }
+
+  function askConnector(ask) {
+    return new Promise((resolve) => {
+      const modal = $('#conn-ask');
+      $('#conn-ask-text').textContent = 'Aether wants to use “' + ask.tool + '” from ' + ask.connector + '.';
+      $('#conn-ask-args').textContent = 'It would send: ' + ask.summary;
+      modal.hidden = false;
+      const finish = (value) => {
+        modal.hidden = true;
+        for (const id of ['yes', 'always', 'no']) $('#conn-ask-' + id).onclick = null;
+        resolve(value);
+      };
+      $('#conn-ask-yes').onclick = () => finish('yes');
+      $('#conn-ask-always').onclick = () => finish('always');
+      $('#conn-ask-no').onclick = () => finish('no');
+      $('#conn-ask-no').focus();
+    });
+  }
+
+  const CONN_EXAMPLES = {
+    files: { name: 'Files', command: 'npx', args: '-y @modelcontextprotocol/server-filesystem "C:\\Users"' },
+    memory: { name: 'Memory', command: 'npx', args: '-y @modelcontextprotocol/server-memory' },
+  };
+
+  function setConnKind(kind) {
+    for (const b of document.querySelectorAll('#connector-form .seg-btn')) {
+      const on = b.dataset.kind === kind;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    $('#conn-stdio-fields').hidden = kind !== 'stdio';
+    $('#conn-http-fields').hidden = kind !== 'http';
+  }
+
+  function connKind() {
+    return $('#conn-kind-http').classList.contains('on') ? 'http' : 'stdio';
   }
 
   function openSettings(message) {
@@ -3667,8 +4539,32 @@ html, body { overflow-x: hidden; }
       $('#set-name').value = profile.name || '';
       $('#set-use').value = profile.use || '';
       for (const box of document.querySelectorAll('input[name="set-style"]')) box.checked = box.value === profile.style;
+      $('#set-system').value = data.systemPrompt || '';
+      systemSaved = $('#set-system').value;
+      updateSystemCount();
     } catch (err) {
       setNote('#set-profile-msg', err.message, 'err');
+    }
+  }
+
+  // Your own instructions: one text box, saved on its own, sent by the server with every reply.
+  let systemSaved = '';
+  function updateSystemCount() {
+    const box = $('#set-system');
+    const changed = box.value !== systemSaved;
+    $('#set-system-count').textContent = box.value.length + ' / 20000' + (changed ? ' · not saved yet' : '');
+  }
+
+  async function saveSystemPrompt(text) {
+    try {
+      const data = await api('/api/settings', 'POST', { systemPrompt: text });
+      const saved = (data && typeof data.systemPrompt === 'string') ? data.systemPrompt : text.trim();
+      $('#set-system').value = saved;
+      systemSaved = saved;
+      updateSystemCount();
+      setNote('#set-system-msg', saved ? 'Saved. Aether uses it from the next reply.' : 'Cleared.', 'ok');
+    } catch (err) {
+      setNote('#set-system-msg', err.message, 'err');
     }
   }
 
@@ -4023,6 +4919,9 @@ html, body { overflow-x: hidden; }
     $('#btn-sidebar').addEventListener('click', toggleSidebar);
     $('#btn-settings').addEventListener('click', () => openSettings());
     $('#set-profile-save').addEventListener('click', saveSettingsProfile);
+    $('#set-system').addEventListener('input', () => { updateSystemCount(); setNote('#set-system-msg', ''); });
+    $('#set-system-save').addEventListener('click', () => saveSystemPrompt($('#set-system').value));
+    $('#set-system-clear').addEventListener('click', () => { $('#set-system').value = ''; saveSystemPrompt(''); });
     $('#welcome-next').addEventListener('click', () => welcomeStep(1));
     $('#welcome-back').addEventListener('click', () => welcomeStep(-1));
     $('#welcome-skip').addEventListener('click', () => closeWelcome(false));
@@ -4037,22 +4936,84 @@ html, body { overflow-x: hidden; }
       closeSettings();
       openWelcome();
     });
+    for (const b of document.querySelectorAll('#connector-form .seg-btn')) {
+      b.addEventListener('click', () => setConnKind(b.dataset.kind));
+    }
+    for (const b of document.querySelectorAll('#connector-form [data-example]')) {
+      b.addEventListener('click', () => {
+        const ex = CONN_EXAMPLES[b.dataset.example];
+        setConnKind('stdio');
+        $('#conn-name').value = ex.name;
+        $('#conn-command').value = ex.command;
+        $('#conn-args').value = ex.args;
+        setNote('#conn-msg', 'Check the folder in the arguments, then press Add connector.');
+      });
+    }
     $('#connector-form').addEventListener('submit', async (event) => {
       event.preventDefault();
       setNote('#conn-msg', '');
+      const kind = connKind();
       try {
-        await api('/api/connectors', 'POST', {
+        const added = await api('/api/connectors', 'POST', {
           name: $('#conn-name').value,
+          type: kind,
           command: $('#conn-command').value,
           args: $('#conn-args').value,
+          url: $('#conn-url').value,
+          token: $('#conn-token').value,
         });
-        $('#conn-name').value = '';
-        $('#conn-command').value = '';
-        $('#conn-args').value = '';
+        for (const id of ['name', 'command', 'args', 'url', 'token']) $('#conn-' + id).value = '';
+        connOpen.add(added.id);
         await loadConnectors();
-        setNote('#conn-msg', 'Added. It is off until you switch it on.');
+        setNote('#conn-msg', 'Added. Switch it on when you want Aether to use it.', 'ok');
       } catch (err) {
         setNote('#conn-msg', err.message, 'err');
+      }
+    });
+    // Only the reader scrolling up un-sticks the thread. Redrawing the thread or a picture loading also moves it, so a
+    // scroll counts only just after the reader used the wheel, touch, keys or the scrollbar.
+    let lastTop = 0;
+    let lastInput = 0;
+    for (const type of ['wheel', 'touchstart', 'touchmove', 'keydown', 'mousedown']) {
+      $('#thread').addEventListener(type, () => { lastInput = performance.now(); }, { passive: true });
+    }
+    $('#thread').addEventListener('scroll', () => {
+      const top = $('#thread').scrollTop;
+      if (nearBottom()) threadStuck = true;
+      else if (top < lastTop && performance.now() - lastInput < 800) threadStuck = false;
+      lastTop = top;
+    }, { passive: true });
+    $('#pin-close').addEventListener('click', closePinView);
+    $('#pin-view').addEventListener('click', (event) => { if (event.target === $('#pin-view')) closePinView(); });
+    $('#pin-form').addEventListener('submit', (event) => { event.preventDefault(); addPinComment(); });
+    // how big the circles and their comments are, remembered
+    const applyPinSize = (percent) => {
+      const v = Math.max(70, Math.min(200, Math.round(percent / 10) * 10 || 100));
+      document.documentElement.style.setProperty('--pin-scale', String(v / 100));
+      $('#pin-size').value = String(v);
+      $('#pin-size-out').textContent = v + '%';
+      return v;
+    };
+    let savedPinSize = 100;
+    try { savedPinSize = Number(localStorage.getItem('aether.pinSize')) || 100; } catch (err) { /* private window */ }
+    applyPinSize(savedPinSize);
+    $('#pin-size').addEventListener('input', () => {
+      const v = applyPinSize(Number($('#pin-size').value));
+      try { localStorage.setItem('aether.pinSize', String(v)); } catch (err) { /* not remembered */ }
+    });
+    $('#pin-cancel').addEventListener('click', () => { pinView.draft = null; $('#pin-form').hidden = true; drawPins(); });
+    $('#pin-note').addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); addPinComment(); }
+    });
+    $('#pin-send').addEventListener('click', sendPins);
+    $('#zoom-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      setNote('#zoom-msg', '');
+      try {
+        await api('/api/zoom/join', 'POST', { link: $('#zoom-link').value });
+        setNote('#zoom-msg', 'Asked Zoom to join. Press Join in the Zoom window if it asks.', 'ok');
+      } catch (err) {
+        setNote('#zoom-msg', err.message, 'err');
       }
     });
     $('#chat-title').addEventListener('dblclick', renameTitle);
@@ -4467,6 +5428,7 @@ html, body { overflow-x: hidden; }
 
   // ---- tools: the switches Settings and the welcome share
   const TOOLS_RISKY_TEXT = {
+    zoom_join: 'Let Aether open Zoom meetings from links you give it? It joins as you, through the Zoom app on this PC, and Zoom may turn your microphone on.',
     write_file: 'Let Aether write and change files in its work folder? It cannot reach anything outside that folder.',
     run_command: 'Let Aether run commands on this PC? They run hidden, in its work folder, and are stopped after a time limit. '
       + 'A command can change anything your Windows account can, so only switch this on when you trust the model.',
@@ -5065,6 +6027,7 @@ html, body { overflow-x: hidden; }
   // mode: undefined (a clip to send), 'monitor' (level only, while Aether speaks: never written down) or 'wake'
   // (listening for "Hey Aether": the words are checked and thrown away unless they are the wake phrase).
   async function startHearing(auto, mode) {
+    if (call.on && call.muted) return false;  // Aether muted the mic because the person asked; only the Unmute button undoes it
     if (hear.state === 'recording' || hear.state === 'transcribing') return false;
     try {
       hear.monitor = mode === 'monitor';
@@ -5678,6 +6641,7 @@ html, body { overflow-x: hidden; }
       // The welcome comes first; the hello follows when it closes.
       if (firstRun) welcomeGreetAfter = true;
       else await greetNewChat();
+      loadConnectors();  // servers that were left on are starting; this also begins listening for their questions
       await pollWork();
     } catch (err) {
       updateKeyStatus();
@@ -6244,7 +7208,7 @@ html, body { overflow-x: hidden; }
   }
 
   // ---- voice call: always-listening plus reading each reply aloud with a voice already installed in Windows
-  const call = { on: false, speaking: false, queue: [], pulse: 0, voiceId: '', voiceFor: '', thinking: false, waiting: [], abort: null, emojiTimer: 0, boilTimer: 0 };
+  const call = { on: false, speaking: false, queue: [], pulse: 0, voiceId: '', voiceFor: '', thinking: false, muted: false, waiting: [], abort: null, emojiTimer: 0, boilTimer: 0 };
 
   function voiceList() {
     return window.speechSynthesis && window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
@@ -6257,10 +7221,33 @@ html, body { overflow-x: hidden; }
     return voices.find((v) => v.voiceURI === saved) || voices.find((v) => v.localService && /^en/i.test(v.lang)) || voices.find((v) => /^en/i.test(v.lang)) || null;
   }
 
+  // Water sounds: while Aether speaks in a call, small bubbles and soft ripples play at random, quietly, like the orb is water.
+  const WATER_KEY = 'aether.water';
+  const water = { on: true, timer: 0, last: '' };
+  try { water.on = localStorage.getItem(WATER_KEY) !== '0'; } catch (err) { /* storage is off */ }
+  function stopWater() { clearTimeout(water.timer); water.timer = 0; }
+  function startWater() {
+    if (water.timer || !water.on) return;
+    const tick = () => {
+      water.timer = 0;
+      if (!call.on || !call.speaking || !water.on || !sound.on) return;
+      const pool = ['bubble1', 'bubble2', 'bubble3', 'bubble1', 'bubble2', 'ripple'].filter((n) => n !== water.last);
+      const name = pool[Math.floor(Math.random() * pool.length)];
+      water.last = name;
+      playSound(name, { rate: 0.85 + Math.random() * 0.4, gain: 0.6 + Math.random() * 0.4 });
+      water.timer = setTimeout(tick, 140 + Math.random() * 280);
+    };
+    water.timer = setTimeout(tick, 60);
+  }
+  window.AetherWater = water;
+
   function renderCall() {
+    if (call.on && call.speaking) startWater(); else stopWater();
     $('#call-pill').hidden = !call.on;
     $('#call-strip').hidden = !call.on;
     $('#call-strip').classList.toggle('speaking', call.speaking);
+    $('#call-strip').classList.toggle('muted', call.on && call.muted);
+    $('#cs-unmute').hidden = !(call.on && call.muted);
     document.body.classList.toggle('in-call', call.on);
     renderWake();
     if (!call.on) wakeLoop(1500);
@@ -6332,7 +7319,7 @@ html, body { overflow-x: hidden; }
     const aether = $('#call-aether').textContent;
     const sec = Math.max(0, Math.floor((Date.now() - (call.startedAt || Date.now())) / 1000));
     const looking = call.lookUntil && Date.now() < call.lookUntil;
-    const text = looking ? '\u25cf Looking at your screen' : aether ? 'Aether: ' + aether : you ? 'You: ' + you : callLength(sec) + (call.speaking ? ' \u00b7 speaking' : ' \u00b7 listening');
+    const text = looking ? '\u25cf Looking at your screen' : aether ? 'Aether: ' + aether : you ? 'You: ' + you : callLength(sec) + (call.muted ? ' \u00b7 mic muted' : call.speaking ? ' \u00b7 speaking' : ' \u00b7 listening');
     sub.textContent = text;
     sub.title = text;
   }
@@ -6442,6 +7429,23 @@ html, body { overflow-x: hidden; }
     }
   }
 
+  // Muting the mic on a call. Aether may do it only when the person asks (checked here, not just in its instructions).
+  const MUTE_ASK_RE = /\b(mute|silence)\b.{0,20}\b(me|my|mic|microphone)\b|\b(mute|silence) (me|the mic|my mic|my microphone|it)\b|\bturn (off|down) (my|the) (mic|microphone)\b|\bstop listening( to me)?\b/i;
+  async function muteMic(on) {
+    call.muted = !!on;
+    if (on) {
+      clearTimeout(hear.waitTimer);
+      try {
+        await stopMonitor();  // the loudness watch used while Aether speaks
+        if (hear.state === 'recording') await stopHearing(false);
+      } catch (err) { /* it had already stopped */ }
+    } else {
+      nextListen();
+    }
+    renderCall();
+    renderCallSub();
+  }
+
   // The person's words on the call: a yes or no answers a pending "close it?" and goes no further.
   async function callUtterance(words) {
     if (call.thinking) {
@@ -6481,6 +7485,10 @@ html, body { overflow-x: hidden; }
             autosize();
             await send();
           }
+        }
+        if (reply.muteMic && call.on) {
+          // Only when the person asked in these very words. A mute Aether decided on by itself is ignored.
+          if (MUTE_ASK_RE.test(words)) await muteMic(true);
         }
         if (reply.endCall && call.on) {
           if (call.speaking) call.endAfter = true;
@@ -6645,16 +7653,21 @@ html, body { overflow-x: hidden; }
   }
 
   // ---- barge-in: while Aether speaks, the microphone is only watched for loudness (nothing is recorded for writing down).
+  let monitorWanted = false;  // true from the moment the loudness watch is asked for until it is asked to stop
   async function startMonitor() {
+    monitorWanted = true;
     hear.gate = L.createBargeGate();
     // A clip that was being recorded may hold Aether's voice: it is thrown away, never written down.
     if (hear.state === 'recording' && !hear.monitor) await stopHearing(false);
     if (hear.state === 'idle' || hear.state === 'done' || hear.state === 'error') {
       if (await startHearing(false, 'monitor')) pollHearing();
+      // Speech ended (or the mic was muted) while the watch was still starting: it must not stay on, or it blocks listening.
+      if ((!monitorWanted || !call.on) && hear.state === 'recording') { await stopHearing(false); hear.monitor = false; hear.gate = null; }
     }
   }
 
   async function stopMonitor() {
+    monitorWanted = false;
     if (hear.monitor && hear.state === 'recording') await stopHearing(false);
     hear.monitor = false;
     hear.gate = null;
@@ -6723,6 +7736,7 @@ html, body { overflow-x: hidden; }
     call.lookUntil = 0;
     callEnded();
     call.on = false;
+    call.muted = false;
     if (call.abort) call.abort.abort();
     call.waiting = [];
     callCaption('', '');
@@ -6745,6 +7759,22 @@ html, body { overflow-x: hidden; }
     });
     $('#btn-call').addEventListener('click', startCall);
     $('#call-pill').addEventListener('click', endCall);
+    $('#cs-unmute').addEventListener('click', () => { muteMic(false); playSound('toggle'); });
+    const autoBox = $('#auto-model');
+    autoBox.checked = auto.on;
+    autoBox.addEventListener('change', () => {
+      auto.on = autoBox.checked;
+      try { localStorage.setItem(AUTO_KEY, auto.on ? '1' : '0'); } catch (err) { /* storage is off */ }
+      $('#auto-note').textContent = auto.on ? 'picks for each message' : '';
+      playSound('toggle');
+    });
+    const waterBox = $('#water-on');
+    waterBox.checked = water.on;
+    waterBox.addEventListener('change', () => {
+      water.on = waterBox.checked;
+      try { localStorage.setItem(WATER_KEY, water.on ? '1' : '0'); } catch (err) { /* storage is off */ }
+      if (water.on) playSound('bubble1'); else stopWater();
+    });
     const soundBox = $('#sound-on');
     soundBox.checked = sound.on;
     soundBox.addEventListener('change', () => {
@@ -6850,7 +7880,7 @@ html, body { overflow-x: hidden; }
 #pvw input[type=range]{ width:180px; accent-color:#39e5c4; vertical-align:middle; }
 #pvw .small{ font-size:12.5px; color:var(--muted); }
 #pvw .mainchat{ margin-top:12px; }
-#pvw .badge{position:static;top:auto;right:auto;left:auto;bottom:auto;min-width:0;height:auto;line-height:1.4;transform:none;background:transparent;box-shadow:none}
+#pvw .badge{display:inline-block;position:static;top:auto;right:auto;left:auto;bottom:auto;min-width:0;height:auto;line-height:1.4;transform:none;background:transparent;box-shadow:none}
 #pvw .badge.ok{background:transparent}
 #pvw .row{display:flex}
 #pvw .bubble{box-shadow:none}

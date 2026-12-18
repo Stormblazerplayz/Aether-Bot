@@ -15,8 +15,14 @@
   // ---- the pretend PC
   const sim = {
     hasKey: false,
-    settings: { profile: {}, memoryBudgetMb: 8192, morningBrief: { enabled: false, hour: 8, minute: 0 } },
-    connectors: [{ id: 'c1', name: 'Files', command: 'npx', args: '@modelcontextprotocol/server-filesystem C:\\Users\\Me\\Documents', on: false }],
+    settings: { systemPrompt: '', profile: {}, memoryBudgetMb: 8192, morningBrief: { enabled: false, hour: 8, minute: 0 } },
+    connectors: [{ id: 'c1', name: 'Coreshell', type: 'coreshell', vault: 'C:\\Users\\Me\\Documents\\Coreshell\\Vault', enabled: true, state: 'ready', serverName: 'Coreshell notes', tools: [
+      { name: 'search', description: 'Find words in your notes.', readOnly: true, mode: 'allow' },
+      { name: 'read', description: 'Open one note.', readOnly: true, mode: 'allow' },
+      { name: 'list', description: 'List the notes in a folder.', readOnly: true, mode: 'allow' },
+      { name: 'create', description: 'Make a new note. A copy is kept.', mode: 'ask' },
+      { name: 'edit', description: 'Change a note. A copy is kept.', mode: 'ask' },
+      { name: 'append', description: 'Add text at the end of a note.', mode: 'ask' }] }],
     tools: [['web_search', 'Web search', false, true], ['read_page', 'Read a web page', false, true], ['calculator', 'Calculator', false, true],
       ['get_time', 'Date and time', false, true], ['notes', 'Notes', false, true], ['todo', 'To-do list', false, true], ['list_files', 'List files', false, true],
       ['read_file', 'Read files', false, true], ['write_file', 'Write files', true, false], ['run_command', 'Run commands', true, false], ['threads', 'Threads', false, true]]
@@ -58,6 +64,7 @@
       return 'On it. I started a thread for that, and it works in the background. You can watch it in the Tasks panel on the right.\n\nIt should take about 10 minutes (1 of about 4 steps done).';
     }
     if (/notes/.test(t)) return sim.notes.length ? 'You have ' + sim.notes.length + ' notes:\n\n- ' + sim.notes.map((n) => n.text.split('\n')[0]).join('\n- ') : 'You have no notes yet.';
+    if (/send me|show me a (sound|picture|file)|play a sound|send (a|the) (sound|picture|file)/.test(t)) return 'Here you go: a little chime, a picture, and a file.\n\n![chime](/api/media/0123456789abcdef0123456789abcdef.wav)\n\n![a picture](/api/uploads/fedcba9876543210fedcba9876543210)\n\n![notes.txt](/api/media/aaaaaaaaaaaaaaaabbbbbbbbbbbbbbbb.txt)';
     if (/story/.test(t)) return 'A fox ran across the frozen river at dawn, chasing a white rabbit. The rabbit dodged under a fallen log and vanished into the snow. Then the fox sat down, tired, and watched the sun climb higher.';
     if (/two plus two|2\s*\+\s*2/.test(t)) return 'Two plus two is four.';
     if (/code|script|function/.test(t)) return 'Here is a small example:\n\n```js\nfunction add(a, b) {\n  return a + b;\n}\nconsole.log(add(2, 2)); // 4\n```\n\nWant me to explain it line by line?';
@@ -74,6 +81,8 @@
     if (/(minimi[sz]e) (\w+)/.test(t)) return '[[pc:minimize ' + t.match(/minimi[sz]e (\w+)/)[1] + ']]\nMinimized.';
     if (/(left|right)/.test(t) && /(\w+) (to the )?(left|right)/.test(t)) { const m = t.match(/(\w+) (?:to the |on the )?(left|right)/); return '[[pc:resize ' + m[1] + ' ' + m[2] + ']]\nDone.'; }
     if (/screen|look at/.test(t)) return '[[pc:look]]\nLet me look.';
+    if (/\bmute\b/.test(t)) return '[[mute_mic]] Okay, your mic is muted. Press Unmute when you want me to hear you again.';
+    if (/quiet please|sneaky/.test(t)) return '[[mute_mic]] I muted you.';
     if (/bye|hang up|that is all/.test(t)) return 'Bye for now! [[end_call]]';
     if (/story/.test(t)) return '[[emoji:laugh]] ' + brain('story') + ' The fox laughed so hard that the whole forest woke up. By noon every animal had heard the story and told it again. And that is how the legend of the quickest rabbit began.';
     if (/two plus two/.test(t)) return '[[emoji:smile]] Two plus two is four.';
@@ -136,6 +145,15 @@
     return { text: clean, reaction, silent: silent || (!clean && !!reaction), model };
   }
 
+  // A short pretend chime (a WAV made here), for the "send me a sound" example.
+  function pretendWav() {
+    const sr = 22050, n = Math.floor(sr * 0.5), buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+    const w = (o, str) => { for (let i = 0; i < str.length; i++) v.setUint8(o + i, str.charCodeAt(i)); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) { const t = i / sr; v.setInt16(44 + i * 2, Math.sin(2 * Math.PI * (660 + 330 * t) * t) * Math.exp(-t * 6) * 9000, true); }
+    return buf;
+  }
   async function route(path, method, data) {
     const chat = () => JSON.parse(JSON.stringify(sim.chat));
     if (path === '/api/state') return json({ version: 'preview', hasKey: sim.hasKey, keyError: null, colors: ['aqua', 'blue', 'green', 'violet', 'amber', 'rose'], models: modelList(), bots: sim.bots });
@@ -232,8 +250,32 @@
     }
     if (path === '/api/brief') return json({ day: new Date().toISOString().slice(0, 10) });
     if (path === '/api/connectors' && method === 'GET') return json({ connectors: sim.connectors });
-    if (path === '/api/connectors' && method === 'POST') { if (!data.name || !data.command) return err('Give the server a name and a command.'); sim.connectors.push({ id: nid('c'), name: data.name, command: data.command, args: data.args || '', on: false }); return json({ connectors: sim.connectors }); }
+    if (path === '/api/connectors' && method === 'POST') {
+      if (!data.name) return err('Give the connector a name.');
+      if (data.type === 'http' ? !data.url : !data.command) return err(data.type === 'http' ? 'Give the web address.' : 'Give the program to run.');
+      const c = { id: nid('c'), name: data.name, type: data.type === 'http' ? 'http' : 'stdio', command: data.command || '', args: data.args || '', url: data.url || '', enabled: false, state: 'off', tools: [] };
+      sim.connectors.push(c);
+      return json({ id: c.id, connectors: sim.connectors });
+    }
     if (path === '/api/connectors/remove') { sim.connectors = sim.connectors.filter((c) => c.id !== data.id); return json({ connectors: sim.connectors }); }
+    if (path === '/api/connectors/enable') {
+      const c = sim.connectors.find((x) => x.id === data.id);
+      if (c) {
+        c.enabled = !!data.on;
+        if (!c.enabled) { c.state = 'off'; c.tools = []; }
+        else { c.state = 'starting'; setTimeout(() => { if (c.enabled) { c.state = 'ready'; c.serverName = c.name; c.tools = [{ name: 'list_files', description: 'List files in a folder (pretend).', readOnly: true, mode: 'ask' }, { name: 'read_file', description: 'Read one file (pretend).', readOnly: true, mode: 'ask' }]; } }, 1200); }
+      }
+      return json({ connectors: sim.connectors });
+    }
+    if (path === '/api/connectors/tool') { const c = sim.connectors.find((x) => x.id === data.id); const t = c && c.tools.find((x) => x.name === data.tool); if (t) t.mode = data.mode; return json({ connectors: sim.connectors }); }
+    if (path === '/api/connectors/asks') return json({ asks: [] });
+    if (path === '/api/connectors/answer') return json({ ok: true });
+    if (path === '/api/zoom/join') return json({ ok: true, note: 'Pretend: Aether would join the Zoom meeting now.' });
+    if (path.startsWith('/api/media/')) {
+      const ext = (path.split('.').pop() || '').toLowerCase();
+      if (ext === 'wav') return new Response(pretendWav(), { headers: { 'content-type': 'audio/wav' } });
+      return new Response('Pretend file made in the preview.', { headers: { 'content-type': 'application/octet-stream' } });
+    }
     if (path === '/api/tools') {
       if (method === 'POST') {
         if (data.workFolder !== undefined) { if (!/^[A-Za-z]:\\/.test(data.workFolder)) return err('Type the full path, like C:\\Aether\\work.'); sim.workFolder = data.workFolder; }
@@ -243,6 +285,7 @@
     }
     if (path === '/api/settings') {
       if (method === 'POST') {
+        if (typeof data.systemPrompt === 'string') sim.settings.systemPrompt = data.systemPrompt.trim().slice(0, 20000);
         if (data.profile) sim.settings.profile = Object.assign({}, sim.settings.profile, data.profile);
         if (data.memoryBudgetMb !== undefined) sim.settings.memoryBudgetMb = data.memoryBudgetMb;
         if (data.morningBrief) sim.settings.morningBrief = Object.assign({}, sim.settings.morningBrief, data.morningBrief);
@@ -304,7 +347,7 @@
 
   // ---- the helper panel: say things to the pretend microphone, and see the pretend desktop
   let panel = null;
-  const PHRASES = ['What is two plus two?', 'Please open my notes and read them to me', 'Open notepad', 'Put notepad on the left', 'Close notepad', 'What is on my screen?', 'Tell me a story', 'Start a task to watch my downloads', 'This is a hard problem', 'Bye for now'];
+  const PHRASES = ['What is two plus two?', 'Please open my notes and read them to me', 'Open notepad', 'Put notepad on the left', 'Close notepad', 'Mute my mic', 'What is on my screen?', 'Tell me a story', 'Start a task to watch my downloads', 'This is a hard problem', 'Bye for now'];
   function refreshPanel() {
     if (!panel) return;
     const list = panel.querySelector('.pv-win');

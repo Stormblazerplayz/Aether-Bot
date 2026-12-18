@@ -3107,6 +3107,7 @@
   // mode: undefined (a clip to send), 'monitor' (level only, while Aether speaks: never written down) or 'wake'
   // (listening for "Hey Aether": the words are checked and thrown away unless they are the wake phrase).
   async function startHearing(auto, mode) {
+    if (call.on && call.muted) return false;  // Aether muted the mic because the person asked; only the Unmute button undoes it
     if (hear.state === 'recording' || hear.state === 'transcribing') return false;
     try {
       hear.monitor = mode === 'monitor';
@@ -4287,7 +4288,7 @@
   }
 
   // ---- voice call: always-listening plus reading each reply aloud with a voice already installed in Windows
-  const call = { on: false, speaking: false, queue: [], pulse: 0, voiceId: '', voiceFor: '', thinking: false, waiting: [], abort: null, emojiTimer: 0, boilTimer: 0 };
+  const call = { on: false, speaking: false, queue: [], pulse: 0, voiceId: '', voiceFor: '', thinking: false, muted: false, waiting: [], abort: null, emojiTimer: 0, boilTimer: 0 };
 
   function voiceList() {
     return window.speechSynthesis && window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
@@ -4325,6 +4326,8 @@
     $('#call-pill').hidden = !call.on;
     $('#call-strip').hidden = !call.on;
     $('#call-strip').classList.toggle('speaking', call.speaking);
+    $('#call-strip').classList.toggle('muted', call.on && call.muted);
+    $('#cs-unmute').hidden = !(call.on && call.muted);
     document.body.classList.toggle('in-call', call.on);
     renderWake();
     if (!call.on) wakeLoop(1500);
@@ -4396,7 +4399,7 @@
     const aether = $('#call-aether').textContent;
     const sec = Math.max(0, Math.floor((Date.now() - (call.startedAt || Date.now())) / 1000));
     const looking = call.lookUntil && Date.now() < call.lookUntil;
-    const text = looking ? '\u25cf Looking at your screen' : aether ? 'Aether: ' + aether : you ? 'You: ' + you : callLength(sec) + (call.speaking ? ' \u00b7 speaking' : ' \u00b7 listening');
+    const text = looking ? '\u25cf Looking at your screen' : aether ? 'Aether: ' + aether : you ? 'You: ' + you : callLength(sec) + (call.muted ? ' \u00b7 mic muted' : call.speaking ? ' \u00b7 speaking' : ' \u00b7 listening');
     sub.textContent = text;
     sub.title = text;
   }
@@ -4506,6 +4509,23 @@
     }
   }
 
+  // Muting the mic on a call. Aether may do it only when the person asks (checked here, not just in its instructions).
+  const MUTE_ASK_RE = /\b(mute|silence)\b.{0,20}\b(me|my|mic|microphone)\b|\b(mute|silence) (me|the mic|my mic|my microphone|it)\b|\bturn (off|down) (my|the) (mic|microphone)\b|\bstop listening( to me)?\b/i;
+  async function muteMic(on) {
+    call.muted = !!on;
+    if (on) {
+      clearTimeout(hear.waitTimer);
+      try {
+        await stopMonitor();  // the loudness watch used while Aether speaks
+        if (hear.state === 'recording') await stopHearing(false);
+      } catch (err) { /* it had already stopped */ }
+    } else {
+      nextListen();
+    }
+    renderCall();
+    renderCallSub();
+  }
+
   // The person's words on the call: a yes or no answers a pending "close it?" and goes no further.
   async function callUtterance(words) {
     if (call.thinking) {
@@ -4545,6 +4565,10 @@
             autosize();
             await send();
           }
+        }
+        if (reply.muteMic && call.on) {
+          // Only when the person asked in these very words. A mute Aether decided on by itself is ignored.
+          if (MUTE_ASK_RE.test(words)) await muteMic(true);
         }
         if (reply.endCall && call.on) {
           if (call.speaking) call.endAfter = true;
@@ -4709,16 +4733,21 @@
   }
 
   // ---- barge-in: while Aether speaks, the microphone is only watched for loudness (nothing is recorded for writing down).
+  let monitorWanted = false;  // true from the moment the loudness watch is asked for until it is asked to stop
   async function startMonitor() {
+    monitorWanted = true;
     hear.gate = L.createBargeGate();
     // A clip that was being recorded may hold Aether's voice: it is thrown away, never written down.
     if (hear.state === 'recording' && !hear.monitor) await stopHearing(false);
     if (hear.state === 'idle' || hear.state === 'done' || hear.state === 'error') {
       if (await startHearing(false, 'monitor')) pollHearing();
+      // Speech ended (or the mic was muted) while the watch was still starting: it must not stay on, or it blocks listening.
+      if ((!monitorWanted || !call.on) && hear.state === 'recording') { await stopHearing(false); hear.monitor = false; hear.gate = null; }
     }
   }
 
   async function stopMonitor() {
+    monitorWanted = false;
     if (hear.monitor && hear.state === 'recording') await stopHearing(false);
     hear.monitor = false;
     hear.gate = null;
@@ -4787,6 +4816,7 @@
     call.lookUntil = 0;
     callEnded();
     call.on = false;
+    call.muted = false;
     if (call.abort) call.abort.abort();
     call.waiting = [];
     callCaption('', '');
@@ -4809,6 +4839,7 @@
     });
     $('#btn-call').addEventListener('click', startCall);
     $('#call-pill').addEventListener('click', endCall);
+    $('#cs-unmute').addEventListener('click', () => { muteMic(false); playSound('toggle'); });
     const autoBox = $('#auto-model');
     autoBox.checked = auto.on;
     autoBox.addEventListener('change', () => {

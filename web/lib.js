@@ -550,11 +550,13 @@
     let main = false;
     let emoji = null;
     let endCall = false;
+    let muteMic = false;
     const pc = [];
-    const speak = String(text || '').replace(/\[\[\s*(main|end_?call|emoji\s*:\s*[a-z]+|pc\s*:[^\]\[]{1,60})\s*\]\]/gi, (all, what) => {
+    const speak = String(text || '').replace(/\[\[\s*(main|end_?call|mute_?mic|emoji\s*:\s*[a-z]+|pc\s*:[^\]\[]{1,60})\s*\]\]/gi, (all, what) => {
       const w = what.toLowerCase().replace(/\s+/g, '');
       if (w === 'main') main = true;
       else if (w === 'end_call' || w === 'endcall') endCall = true;
+      else if (w === 'mute_mic' || w === 'mutemic') muteMic = true;
       else if (w.startsWith('pc:')) {
         const found = parsePcDirective(what.replace(/^pc\s*:/i, ''));
         if (found && pc.length < 3) pc.push(found);
@@ -564,7 +566,7 @@
       }
       return ' ';
     }).replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, ' ').trim();
-    return { main, emoji, speak, pc, endCall };
+    return { main, emoji, speak, pc, endCall, muteMic };
   }
 
   // [[react:NAME]] and [[no_reply]] are directives to the app, never text: drop them (and a half-written one at the end).

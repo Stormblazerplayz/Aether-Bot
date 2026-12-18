@@ -217,6 +217,8 @@ async function runScenario(name, scenario, port, run) {
 
   // C. A saved key: Claude is listed too, but the default is still the local model.
   await runScenario('C key saved', { hasKey: true, models: [...LOCAL_MODELS, ...CLAUDE_MODELS] }, 18767, async (page) => {
+    await page.waitForFunction(() => document.querySelector('#key-status .txt').textContent !== 'Checking key');
+    await page.waitForTimeout(600);  // let the page finish its first reads before clicking a tab
     const localOptions = await page.$$eval('#model-select option', (os) => os.map((o) => o.value));
     check('C: the On this PC tab lists only local models', localOptions.length > 0 && localOptions.every((o) => o.startsWith('local:')), localOptions);
     await page.evaluate(() => document.querySelector('#model-tabs [data-tab=claude]').click());
