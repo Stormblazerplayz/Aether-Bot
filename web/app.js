@@ -3445,6 +3445,11 @@
     const follow = nearBottom();
     const text = work.data.live || '';
     const stepNo = String(work.data.steps + 1);
+    // No empty "Work step" box with dots while nothing is written yet: the Working bar already says it is busy.
+    if (!text) {
+      if (old) old.remove();
+      return;
+    }
     // The card is built once per step and only its text is refreshed: replacing it every second made it flicker and
     // reset (the "refresh loop"): animations restarted, open tool rows folded, selected text was lost.
     if (old && old.dataset.step === stepNo) {

@@ -1687,6 +1687,10 @@ mark.hl-blue   { --hl-bg: rgba(80, 150, 255, 0.28); --hl-line: #2f6fe0; }
 mark.hl-purple { --hl-bg: rgba(170, 110, 255, 0.28); --hl-line: #8a4fe0; }
 mark.hl-orange { --hl-bg: rgba(255, 150, 60, 0.30); --hl-line: #e07a1a; }
 
+/* An empty Tasks or Notes pane shrinks to its content instead of a big empty box; the other pane takes the room. */
+.right-col > .tasks:has(.tasks-empty) { max-height: 270px; }
+.right-col > .notes:has(.tasks-empty) { max-height: 200px; }
+
 </style>
 </head>
 <body>
@@ -8254,6 +8258,11 @@ mark.hl-orange { --hl-bg: rgba(255, 150, 60, 0.30); --hl-line: #e07a1a; }
     const follow = nearBottom();
     const text = work.data.live || '';
     const stepNo = String(work.data.steps + 1);
+    // No empty "Work step" box with dots while nothing is written yet: the Working bar already says it is busy.
+    if (!text) {
+      if (old) old.remove();
+      return;
+    }
     // The card is built once per step and only its text is refreshed: replacing it every second made it flicker and
     // reset (the "refresh loop"): animations restarted, open tool rows folded, selected text was lost.
     if (old && old.dataset.step === stepNo) {

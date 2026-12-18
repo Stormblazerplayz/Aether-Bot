@@ -18,6 +18,9 @@ const { chromium } = require('playwright');
   await p.click('#work-start');
   await p.waitForTimeout(800);
   await p.evaluate(() => { window.__sim.work.inStep = true; window.__sim.work.live = ''; });
+  await p.waitForTimeout(3500);
+  check('no empty Work step box while nothing is written', (await p.$$('#thread .work-live')).length === 0);
+  await p.evaluate(() => { window.__sim.work.live = 'Plan\n\n1. Find the project.'; });
   await p.waitForSelector('#thread .work-live', { timeout: 6000 });
   await p.waitForTimeout(2500);  // the first poll may swap in the step-tagged card once
   await p.evaluate(() => { document.querySelector('#thread .work-live').__mark = 'same'; });
