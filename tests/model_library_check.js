@@ -203,6 +203,7 @@ async function main() {
   const cards = JSON.parse(r.body).models;
   check('Forge 3D saved a card for each of the 3 prompts', cards.length === 3, cards.map((c) => c.name));
   check('each card has parts, triangles, a size, tags and a picture', cards.every((c) => c.parts >= 1 && c.tris > 0 && c.size.length === 3 && c.tags.length >= 1 && /^data:image\/jpeg/.test(c.thumb)), cards.map((c) => [c.parts, c.tris, c.tags.length, c.thumb.length]));
+  check('Forge drew each picture itself (version 2, a real size)', cards.every((c) => c.thumbV === 2 && c.thumb.length > 4000), cards.map((c) => [c.thumbV, c.thumb.length]));
   check('the cards are named from the prompts', cards.map((c) => c.name).sort().join() === 'A bowl,A coffee mug,A wooden chair', cards.map((c) => c.name));
   const files = fs.readdirSync(path.join(data, 'models'));
   check('6 files on disk (card + mesh each)', files.length === 6, files);
@@ -215,12 +216,17 @@ async function main() {
   check('the same model again is not saved twice', JSON.parse(r.body).models.length === 3, JSON.parse(r.body).models.map((c) => c.name));
 
   // ---- the library page ----
+  const oldCard = JSON.parse((await request('GET', base + '/lab/_models')).body).models[0];
+  await request('PUT', base + '/lab/_models/' + oldCard.id, W2, JSON.stringify({ meta: { ...oldCard, thumb: 'data:image/jpeg;base64,/9j/AAAA', thumbV: 0 }, model: JSON.parse((await request('GET', base + '/lab/_models/' + oldCard.id)).body) }));
   await page.locator('.lab-item', { hasText: 'Model library' }).click();
   await sleep(2500);
   const lib = () => page.frames().find((f) => f.url().includes('frame.html') && f.url().includes('model-library'));
   await lib().waitForSelector('.tile', { timeout: 15000 });
   check('the library shows 3 tiles', (await lib().locator('.tile').count()) === 3);
   check('it says where the models are kept', /Aether data folder/.test(await lib().locator('.where').textContent()));
+  await sleep(1500);
+  const after = JSON.parse((await request('GET', base + '/lab/_models')).body).models;
+  check('an old small picture is redrawn by the library (version 2, bigger)', after.every((c) => c.thumbV === 2) && after.find((c) => c.id === oldCard.id).thumb.length > 4000, after.map((c) => [c.thumbV, c.thumb.length]));
   await page.screenshot({ path: path.join(SHOTS, 'lib_02_grid.png') });
   await lib().locator('.search').fill('chair');
   await sleep(200);

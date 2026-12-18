@@ -2364,7 +2364,11 @@ function saveToLibrary(prompt) {
     if (!objects.size) return;
     let parts;
     try { parts = captureLibraryParts(); } catch { return; }
-    Library.save({ prompt: prompt || lastPrompt || '', parts, thumb: captureThumb(), source: 'forge' }).then((r) => {
+    (() => {
+      let thumb = '', thumbV = 0;
+      try { thumb = Library.renderThumb(THREE, { parts }); thumbV = Library.THUMB_VERSION; } catch { thumb = captureThumb(); }
+      return Library.save({ prompt: prompt || lastPrompt || '', parts, thumb, thumbV, source: 'forge' });
+    })().then((r) => {
       if (r && r.isNew) toast('Saved to your model library: ' + r.card.name, false, { ms: 2200 });
       document.getElementById('btnLibrary')?.classList.toggle('has', !!r);
     }).catch((err) => toast('Could not save to the library: ' + (err && err.message || err), true));

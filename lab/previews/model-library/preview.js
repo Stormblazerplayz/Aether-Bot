@@ -113,6 +113,25 @@ function viewerShow(model, host) {
   if (!V.raf) V.raf = requestAnimationFrame(viewerFrame);
 }
 
+// ---------- pictures: every card gets a well-lit picture made from its own mesh ----------
+let thumbBusy = false;
+async function upgradeThumbs() {
+  if (thumbBusy) return;
+  thumbBusy = true;
+  try {
+    for (const c of S.cards.slice()) {
+      if ((c.thumbV | 0) >= Lib.THUMB_VERSION) continue;
+      try {
+        const url = Lib.renderThumb(THREE, await Lib.get(c.id));
+        Object.assign(c, await Lib.update(c.id, { thumb: url, thumbV: Lib.THUMB_VERSION }));
+        const tile = grid.querySelector('.tile[data-id="' + c.id + '"] .pic');
+        if (tile) { tile.className = 'pic'; tile.textContent = ''; tile.style.backgroundImage = 'url("' + url + '")'; }
+      } catch (err) { c.thumbV = Lib.THUMB_VERSION; }  // a model that cannot be drawn is not retried this visit
+      await new Promise((r) => setTimeout(r, 0));
+    }
+  } finally { thumbBusy = false; }
+}
+
 // ---------- render ----------
 function visible() { return Lib.search(S.cards, S.q, { tag: S.tag, favOnly: S.fav, sort: S.sort }); }
 
@@ -226,7 +245,7 @@ async function select2() {
   try { const model = await Lib.get(c.id); const host = side.querySelector('.view'); if (host && S.sel === c.id) viewerShow(model, host); } catch { /* shown by select */ }
 }
 
-function renderAll() { renderChips(); renderGrid(); renderSide(); if (S.sel) select2(); }
+function renderAll() { renderChips(); renderGrid(); renderSide(); if (S.sel) select2(); upgradeThumbs(); }
 
 // ---------- actions ----------
 function safeFile(n) { return String(n || 'model').replace(/[^A-Za-z0-9 _-]+/g, '').trim().replace(/\s+/g, '_').slice(0, 60) || 'model'; }
@@ -271,6 +290,6 @@ setInterval(async () => {
   try {
     const next = await Lib.list();
     const sig = (a) => a.map((c) => c.id + ':' + c.updated + ':' + c.fav + ':' + c.name).join('|');
-    if (sig(next) !== sig(S.cards)) { S.cards = next; if (S.sel && !card(S.sel)) S.sel = ''; renderChips(); renderGrid(); if (!S.sel) renderSide(); }
+    if (sig(next) !== sig(S.cards)) { S.cards = next; if (S.sel && !card(S.sel)) S.sel = ''; renderChips(); renderGrid(); if (!S.sel) renderSide(); upgradeThumbs(); }
   } catch { /* try again next time */ }
 }, 2500);

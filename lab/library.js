@@ -12,7 +12,7 @@
 const STOP = new Set(['a', 'an', 'the', 'of', 'and', 'or', 'with', 'for', 'to', 'in', 'on', 'at', 'by', 'from', 'that', 'this',
   'make', 'me', 'build', 'create', 'generate', 'model', 'give', 'some', 'please', 'it', 'its', 'is', 'are', 'be', 'into', 'my', 'small', 'big']);
 
-export const LIMITS = { name: 80, tag: 24, tags: 12, note: 400, prompt: 600, thumb: 40000 };
+export const LIMITS = { name: 80, tag: 24, tags: 12, note: 400, prompt: 600, thumb: 70000 };
 
 const round4 = (n) => Math.round(n * 10000) / 10000;
 
@@ -108,6 +108,7 @@ export function makeRecord(input, now = Date.now()) {
     tris: m.tris,
     verts: m.verts,
     size: m.size,
+    thumbV: input.thumbV | 0,
     thumb: typeof input.thumb === 'string' && input.thumb.length <= LIMITS.thumb && input.thumb.startsWith('data:image/') ? input.thumb : '',
     note: String(input.note || '').slice(0, LIMITS.note),
   };
@@ -179,7 +180,7 @@ export function toThree(THREE, model, opts = {}) {
     g.setAttribute('position', new THREE.Float32BufferAttribute(p.vertices, 3));
     g.setIndex(p.indices);
     g.computeVertexNormals();
-    const mat = new THREE.MeshStandardMaterial({ color: palette[i % palette.length], roughness: 0.55, metalness: 0.08, flatShading: !!opts.flat });
+    const mat = new THREE.MeshStandardMaterial({ color: p.color ? new THREE.Color(p.color) : palette[i % palette.length], roughness: 0.55, metalness: 0.08, flatShading: !!opts.flat });
     const mesh = new THREE.Mesh(g, mat);
     mesh.name = p.name || 'part ' + (i + 1);
     group.add(mesh);
@@ -191,6 +192,44 @@ export function toThree(THREE, model, opts = {}) {
   const holder = new THREE.Group();
   holder.add(group);
   return holder;
+}
+
+
+export const THUMB_VERSION = 2;
+let thumbRig = null;
+
+/** A picture of a stored model: its own little 3D view, well lit and framed to fill the picture. Returns a JPEG data URL. */
+export function renderThumb(THREE, model, w = 320, h = 240) {
+  if (!thumbRig) {
+    const canvas = document.createElement('canvas');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, preserveDrawingBuffer: true });
+    renderer.setClearColor(0x142231, 1);
+    const scene = new THREE.Scene();
+    scene.add(new THREE.HemisphereLight(0xe4efff, 0x2a3445, 1.15));
+    const key = new THREE.DirectionalLight(0xffffff, 2.4); key.position.set(3, 5, 4); scene.add(key);
+    const rim = new THREE.DirectionalLight(0x8fbaff, 1.1); rim.position.set(-4, 2, -3); scene.add(rim);
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(1, 40), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.3 }));
+    floor.rotation.x = -Math.PI / 2; floor.position.y = -0.002; scene.add(floor);
+    thumbRig = { canvas, renderer, scene, floor, cam: new THREE.PerspectiveCamera(34, w / h, 0.01, 1000) };
+  }
+  const r = thumbRig;
+  r.renderer.setSize(w, h, false);
+  r.cam.aspect = w / h; r.cam.updateProjectionMatrix();
+  const holder = toThree(THREE, model);
+  r.scene.add(holder);
+  const box = new THREE.Box3().setFromObject(holder);
+  const size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+  const radius = Math.max(1e-4, size.length() / 2);
+  r.floor.scale.setScalar(Math.max(size.x, size.z) * 0.8 || 1);
+  const dist = (radius / Math.sin((r.cam.fov * Math.PI) / 360)) * 1.0;
+  const yaw = 0.72, pitch = 0.38;
+  r.cam.position.set(c.x + Math.sin(yaw) * Math.cos(pitch) * dist, c.y + Math.sin(pitch) * dist, c.z + Math.cos(yaw) * Math.cos(pitch) * dist);
+  r.cam.lookAt(c);
+  r.renderer.render(r.scene, r.cam);
+  const url = r.canvas.toDataURL('image/jpeg', 0.82);
+  r.scene.remove(holder);
+  holder.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+  return url;
 }
 
 // ---------------------------------------------------------------- storage (needs the page)
@@ -312,6 +351,7 @@ export async function update(id, patch) {
   if (patch.note !== undefined) card.note = String(patch.note).slice(0, LIMITS.note);
   if (patch.fav !== undefined) card.fav = !!patch.fav;
   if (patch.uses !== undefined) card.uses = patch.uses | 0;
+  if (patch.thumb !== undefined && typeof patch.thumb === 'string' && patch.thumb.length <= LIMITS.thumb && patch.thumb.startsWith('data:image/')) { card.thumb = patch.thumb; card.thumbV = patch.thumbV | 0; }
   if (patch.touch) card.updated = Date.now();
   if ((await pick()) === 'server') {
     const model = await get(id);
