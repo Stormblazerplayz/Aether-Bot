@@ -403,6 +403,10 @@
     bubble2: { peak: 0.06, notes: [[0, [560, 1500], 0.07, 1, 0, 5]] },
     bubble3: { peak: 0.06, notes: [[0, [330, 820], 0.12, 1, 0, 3.5], [0.05, [900, 1700], 0.05, 0.4, 0, 6]] },
     ripple: { peak: 0.05, notes: [[0, [300, 190], 0.28, 1, 0, 2.6], [0.04, [452, 285], 0.24, 0.5, 0, 3]] },
+    // Scrolling: one tiny tick every so many pixels, even quieter than hover (peak 0.05). The person picks one of three.
+    scroll1: { peak: 0.05, notes: [[0, [980, 840], 0.04, 1, 0.04, 6.5]] },    // Tick: a small round tick
+    scroll2: { peak: 0.05, clicks: [[0, 1, 0]] },                              // Soft click: a dry paper-like click
+    scroll3: { peak: 0.05, notes: [[0, [400, 310], 0.05, 1, 0.05, 7]] },      // Tock: a low, woody tock
   };
   const SFX_NAMES = Object.keys(SFX);
 

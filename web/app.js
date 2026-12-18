@@ -3832,6 +3832,7 @@
   async function init() {
     bindEvents();
     bindHoverSound();
+    bindScrollSound();
     bindVibe();
     bindAgent();
     try {
@@ -4508,6 +4509,48 @@
     }
   }
 
+  // A tiny tick while the PERSON scrolls: one every 56 pixels, never more than about 15 a second. Scrolling the page makes
+  // by itself (a reply being written keeps the bottom in view) is told apart by whether the wheel, a finger, a key or the
+  // scroll bar was used just before, so only real scrolling ticks. It follows the sound switch and has its own choice.
+  const SCROLL_KEY = 'aether.scrollSound';
+  const SCROLL_CHOICES = ['scroll1', 'scroll2', 'scroll3', 'off'];
+  const scrolling = { choice: 'scroll1', until: 0, held: false, acc: 0, lastAt: 0, last: new WeakMap() };
+  try { const saved = localStorage.getItem(SCROLL_KEY); if (SCROLL_CHOICES.includes(saved)) scrolling.choice = saved; } catch (err) { /* storage is off */ }
+  function bindScrollSound() {
+    const touch = () => { scrolling.until = Date.now() + 250; };
+    document.addEventListener('wheel', touch, { capture: true, passive: true });
+    document.addEventListener('touchmove', touch, { capture: true, passive: true });
+    document.addEventListener('keydown', (event) => {
+      const tag = event.target && event.target.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', ' '].includes(event.key)) touch();
+    }, true);
+    document.addEventListener('pointerdown', (event) => {
+      const t = event.target;
+      // A press on a scroll bar: the click lands to the right of the element's content.
+      if (t && t.clientWidth && t.scrollHeight > t.clientHeight && event.offsetX >= t.clientWidth) scrolling.held = true;
+    }, true);
+    const release = () => { scrolling.held = false; };
+    document.addEventListener('pointerup', release, true);
+    document.addEventListener('pointercancel', release, true);
+    document.addEventListener('scroll', (event) => {
+      const t = event.target === document ? document.scrollingElement : event.target;
+      if (!t) return;
+      const y = t.scrollTop;
+      const before = scrolling.last.get(t);
+      scrolling.last.set(t, y);
+      if (before === undefined || !sound.on || scrolling.choice === 'off') return;
+      if (!scrolling.held && Date.now() > scrolling.until) { scrolling.acc = 0; return; }
+      scrolling.acc += Math.abs(y - before);
+      if (scrolling.acc < 56) return;
+      const now = Date.now();
+      if (now - scrolling.lastAt < 65) return;
+      scrolling.acc = 0;
+      scrolling.lastAt = now;
+      playSound(scrolling.choice, { rate: 0.94 + Math.random() * 0.12, gain: 0.8 + Math.random() * 0.2 });
+    }, true);
+  }
+
   // A soft tick when the mouse moves onto a button. Only a real mouse (not touch), never twice within 70 ms (a quick
   // sweep across several buttons stays gentle), never twice on the same button in a row, and it follows the sound switch.
   const HOVER_SELECTOR = 'button, [role="button"], a[href], summary, select, label.switch, .chip, .pill';
@@ -5115,6 +5158,13 @@
       sound.on = soundBox.checked;
       try { localStorage.setItem(SOUND_KEY, sound.on ? '1' : '0'); } catch (err) { /* storage is off */ }
       if (sound.on) playSound('toggle');
+    });
+    const scrollPick = $('#scroll-sound');
+    scrollPick.value = scrolling.choice;
+    scrollPick.addEventListener('change', () => {
+      scrolling.choice = SCROLL_CHOICES.includes(scrollPick.value) ? scrollPick.value : 'scroll1';
+      try { localStorage.setItem(SCROLL_KEY, scrolling.choice); } catch (err) { /* storage is off */ }
+      if (scrolling.choice !== 'off') playSound(scrolling.choice);  // so the person hears what they picked
     });
     const pick = $('#voice-pick');
     const fillVoices = () => {

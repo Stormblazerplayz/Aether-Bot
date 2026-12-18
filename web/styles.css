@@ -1197,3 +1197,5 @@ body.in-call .auto-row { display: none; }
   background: radial-gradient(circle at 34% 30%, rgba(255, 255, 255, 0.92) 0 7%, rgba(255, 255, 255, 0) 8%), conic-gradient(from 200deg, #39e5c4, #4d8dff, #7cf5a0, #39e5c4);
   box-shadow: 0 0 14px rgba(57, 229, 196, 0.35); animation: breathe 6s ease-in-out infinite; }
 .avatar.big .aether-dot { box-shadow: 0 0 40px rgba(57, 229, 196, 0.4); }
+.field-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 8px 0; font-size: 14px; color: var(--ink2); }
+.field-inline select { padding: 7px 10px; border-radius: 12px; background: #0e1f29; border: 1px solid var(--line); color: var(--ink); font: inherit; }
