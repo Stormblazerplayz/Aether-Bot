@@ -1589,6 +1589,31 @@ body.hd .modal-card.small { padding: 24px 28px; }
 .core-ball[data-orb="neon"] { background: radial-gradient(circle at 34% 28%, #fff 0%, #ff6bf0 26%, #7a3cff 62%, #1a0a4a 100%); box-shadow: 0 0 70px rgba(255, 90, 240, 0.5), 0 0 140px rgba(122, 60, 255, 0.35), inset -8px -10px 18px rgba(10, 0, 40, 0.5); }
 .welcome-look .look-label { margin: 10px 0 6px; font-size: 12px; opacity: 0.75; }
 .welcome-look .look-row { display: flex; flex-wrap: wrap; gap: 6px; }
+/* Keep working: a see-through glass popover above the paperclip and timer, no dark backdrop and no blur */
+#work-modal.popover { display: block; background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; padding: 0; }
+#work-modal.popover .modal-card { position: fixed !important; margin: 0; overflow-y: auto; -webkit-backdrop-filter: none; backdrop-filter: none;
+  background-color: rgba(8, 22, 30, 0.58); text-shadow: 0 0 6px rgba(4, 12, 18, 0.9), 0 0 2px rgba(4, 12, 18, 0.9); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25); }
+#work-modal.popover .modal-head { background: none; }
+#work-modal.popover .modal-sec { background: rgba(255, 255, 255, 0.03); }
+#work-modal.popover .modal-sec .muted { color: var(--ink2); }
+body[data-theme] #work-modal.popover .modal-card { background-color: color-mix(in srgb, var(--paper-solid) 60%, transparent); text-shadow: 0 0 6px var(--paper-solid), 0 0 2px var(--paper-solid); }
+body.hd #work-modal.popover .modal-card.ink-host { box-shadow: 5px 6px 0 rgba(0, 0, 0, 0.18) !important; }
+body.hd #work-modal.popover .modal-head { margin: -4px -26px 0; }
+/* compact, and solid enough that its own words win over the chat behind it */
+#work-modal.popover .modal-card { padding: 14px 20px 16px; background-color: rgba(8, 22, 30, 0.8); -webkit-backdrop-filter: blur(1.5px); backdrop-filter: blur(1.5px); }
+body[data-theme] #work-modal.popover .modal-card { background-color: color-mix(in srgb, var(--paper-solid) 82%, transparent); }
+#work-modal.popover .modal-sec { padding: 8px 2px; margin-top: 4px; border: 0; border-top: 2px dashed var(--stroke-soft, rgba(255,255,255,0.18)); border-radius: 0; background: none; }
+body.hd #work-modal.popover .modal-sec.ink-host { border-top: 2px dashed var(--stroke-soft) !important; padding: 8px 2px; margin-top: 4px; }
+#work-modal.popover .modal-sec > .ink-svg { display: none !important; }
+body.hd #work-modal.popover .modal-head h2 { font-size: 28px; }
+body.hd #work-modal.popover .modal-sec h3 { font-size: 22px; margin: 0 0 2px; }
+body.hd #work-modal.popover .modal-sec p, body.hd #work-modal.popover .field-label, body.hd #work-modal.popover .modal-sec .muted { font-size: 15.5px; line-height: 1.3; margin-top: 2px; }
+body.hd #work-modal.popover .modal-sec textarea { rows: 3; min-height: 78px; height: 84px; padding: 6px 12px; font-size: 17px; line-height: 27px; }
+body.hd #work-modal.popover .time-chip { padding: 4px 12px; font-size: 16px; }
+body.hd #work-modal.popover .time-chips { gap: 6px; }
+body.hd #work-modal.popover .btn { padding: 6px 16px; font-size: 17px; }
+body.hd #work-modal.popover .modal-head { padding-bottom: 4px; }
+body.hd #work-modal.popover .modal-foot { padding-top: 6px; }
 
 </style>
 </head>
@@ -7791,7 +7816,8 @@ body.hd .modal-card.small { padding: 24px 28px; }
     setNote('#work-msg', '');
     $('#work-tools-line').textContent = 'Checking which tools are on...';
     $('#work-modal').hidden = false;
-    setTimeout(() => $('#work-goal-input').focus(), 30);
+    placeWorkPopover();
+    setTimeout(() => { placeWorkPopover(); $('#work-goal-input').focus(); }, 30);
     const data = await loadTools();
     const on = data ? data.tools.filter((t) => t.on).map((t) => t.label) : [];
     $('#work-tools-line').textContent = on.length
@@ -7799,8 +7825,25 @@ body.hd .modal-card.small { padding: 24px 28px; }
       : 'No tools are on, so Aether can only think and write. Switch some on in Settings.';
   }
 
+  // Keep working is a glass popover that opens right above the paperclip and timer buttons, so the chat stays readable behind it.
+  function placeWorkPopover() {
+    const modal = $('#work-modal'), card = modal.querySelector('.modal-card');
+    const composer = $('#composer'), anchor = $('#btn-attach');
+    const c = composer && composer.getBoundingClientRect(), a = anchor && anchor.getBoundingClientRect();
+    if (modal.hidden || !c || !a || !c.width) { card.style.left = card.style.bottom = card.style.maxHeight = ''; modal.classList.remove('popover'); return; }
+    modal.classList.add('popover');
+    const width = Math.min(560, window.innerWidth - 16);
+    card.style.width = width + 'px';
+    card.style.left = Math.max(8, Math.min(a.left - 12, window.innerWidth - width - 8)) + 'px';
+    card.style.bottom = Math.max(8, window.innerHeight - c.top + 10) + 'px';
+    card.style.maxHeight = Math.max(160, c.top - 24) + 'px';
+  }
+  window.addEventListener('resize', () => { if (!$('#work-modal').hidden) placeWorkPopover(); });
+
   function closeWorkModal() {
     $('#work-modal').hidden = true;
+    const card = $('#work-modal .modal-card');
+    card.style.left = card.style.bottom = card.style.maxHeight = card.style.width = '';
   }
 
   async function startWork() {
@@ -8037,7 +8080,7 @@ body.hd .modal-card.small { padding: 24px 28px; }
     $('#work-close').addEventListener('click', closeWorkBar);
     $('#work-again').addEventListener('click', () => openWorkModal(work.data && work.data.goal));
     $('#work-modal').addEventListener('click', (event) => {
-      if (event.target.closest('[data-close]')) closeWorkModal();
+      if (event.target.closest('[data-close]') || event.target === $('#work-modal')) closeWorkModal();
     });
     $('#work-goal-input').addEventListener('keydown', (event) => {
       if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
