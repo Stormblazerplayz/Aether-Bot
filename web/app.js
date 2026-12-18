@@ -4758,7 +4758,7 @@
     if (!parts.length) {
       const none = tasksUi.tab === 'suggested' ? 'Nothing suggested right now.'
         : tasksUi.tab === 'scheduled' ? 'No thread is running. Add a task above.'
-        : q ? 'No task matches.' : 'No tasks yet. Add one above and Aether starts on it.';
+        : q ? 'No task matches.' : 'No tasks yet. Add one and Aether starts on it.';
       parts.push(el('div', 'tasks-empty', none));
     }
     body.replaceChildren(...parts);
@@ -5120,7 +5120,7 @@
     if (!body) return;
     body.textContent = '';
     if (!notesUi.list.length) {
-      body.appendChild(el('div', 'tasks-empty', 'No notes yet. Press + to write one. Aether can write notes here too.'));
+      body.appendChild(el('div', 'tasks-empty', 'No notes yet. Press + to write one.'));
       return;
     }
     let focusAfter = null;

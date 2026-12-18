@@ -1678,6 +1678,8 @@ mark.hl-blue   { --hl-bg: rgba(80, 150, 255, 0.28); --hl-line: #2f6fe0; }
 mark.hl-purple { --hl-bg: rgba(170, 110, 255, 0.28); --hl-line: #8a4fe0; }
 mark.hl-orange { --hl-bg: rgba(255, 150, 60, 0.30); --hl-line: #e07a1a; }
 
-/* An empty Tasks or Notes pane shrinks to its content instead of a big empty box; the other pane takes the room. */
-.right-col > .tasks:has(.tasks-empty) { max-height: 270px; }
-.right-col > .notes:has(.tasks-empty) { max-height: 200px; }
+/* An empty Tasks or Notes pane is only as tall as its content (no fixed height, so nothing is clipped and no scrollbar shows). */
+.right-col > .tasks:has(.tasks-empty), .right-col > .notes:has(.tasks-empty) { flex: 0 0 auto; max-height: none; overflow: visible; }
+.right-col > .tasks:has(.tasks-empty) .tasks-body, .right-col > .notes:has(.tasks-empty) .notes-body { overflow: visible; flex: 0 0 auto; padding-bottom: 12px; }
+.right-col > .tasks:has(.tasks-empty) ~ .split-grip, .right-col:has(.tasks-empty) > .split-grip { display: none; }
+.right-col > .notes:has(.tasks-empty) { margin-top: 12px; }
