@@ -903,6 +903,11 @@ body.in-call .topbar .pulse { display: none; }
 .cs-confirm-text { margin-right: auto; }
 .cs-confirm-text { overflow: hidden; text-overflow: ellipsis; }
 
+/* ---- Preview Lab: the lab page fills the window; it has its own Close button ---- */
+.lab-modal { position: fixed; inset: 0; z-index: 70; background: #060d16; }
+.lab-modal[hidden] { display: none; }
+.lab-modal iframe { width: 100%; height: 100%; border: 0; display: block; background: #060d16; }
+
 /* The model picker: two tabs (Claude / On this PC) and the list of that kind. */
 .model-pick { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .model-tabs { display: inline-flex; padding: 3px; border-radius: 999px; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.08); flex: none; }
@@ -1417,3 +1422,31 @@ body[data-theme] .welcome-dot { background: var(--stroke-soft); }
 body[data-theme] .welcome-dot.on { background: var(--aqua); }
 body[data-theme] .planet-name, body[data-theme] .planet:not(.on) .planet-name, body[data-theme] .planet.on .planet-name { color: var(--ink2); text-shadow: none; }
 body[data-theme] .planet.on .planet-name { color: var(--ink); }
+/* ---- Models tab: the model library in the bottom pane ---- */
+.models-body { gap: 8px; }
+.mdl-top { display: flex; gap: 6px; align-items: center; }
+.mdl-search { flex: 1; min-width: 0; height: 32px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.05); color: var(--ink); font: inherit; font-size: 13px; padding: 0 13px; }
+.mdl-search:focus-visible, .mdl-field:focus-visible { outline: 2px solid var(--aqua, #39e5c4); outline-offset: 1px; }
+.mdl-star { flex: none; width: 32px; height: 32px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.05); color: var(--muted); font-size: 14px; cursor: pointer; }
+.mdl-star.on { color: #ffcf70; border-color: rgba(255, 207, 112, 0.5); background: rgba(255, 207, 112, 0.12); }
+.mdl-btn { height: 30px; padding: 0 12px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.05); color: var(--ink); font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap; }
+.mdl-btn:hover { background: rgba(57, 229, 196, 0.12); border-color: rgba(94, 234, 212, 0.45); }
+.mdl-btn.on { background: rgba(57, 229, 196, 0.2); box-shadow: inset 0 0 0 1px rgba(93, 240, 209, 0.4); }
+.mdl-btn.danger { color: #ff9aa6; border-color: rgba(255, 122, 138, 0.35); }
+.mdl-btn.danger:hover { background: rgba(255, 122, 138, 0.14); }
+.mdl-chips { display: flex; gap: 5px; overflow-x: auto; padding-bottom: 2px; flex: none; scrollbar-width: thin; }
+.mdl-chip { flex: none; height: 24px; padding: 0 10px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.09); background: rgba(255, 255, 255, 0.04); color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.mdl-chip.on { color: var(--ink); background: rgba(57, 229, 196, 0.18); border-color: rgba(94, 234, 212, 0.5); }
+.mdl { border-radius: 14px; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.07); flex: none; }
+.mdl.open { border-color: rgba(93, 240, 209, 0.4); }
+.mdl-head { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 10px 7px 7px; border: 0; background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; border-radius: 14px; }
+.mdl-head:focus-visible { outline: 2px solid var(--aqua, #39e5c4); outline-offset: -2px; }
+.mdl-pic { flex: none; width: 56px; height: 42px; border-radius: 9px; background: #142231 center/contain no-repeat; }
+.mdl-text { flex: 1; min-width: 0; }
+.mdl-text strong { display: block; font-weight: 600; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mdl-text small { color: var(--muted); font-size: 11.5px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mdl-more { padding: 2px 10px 10px; display: flex; flex-direction: column; gap: 7px; }
+.mdl-big { width: 100%; aspect-ratio: 4 / 3; max-height: 150px; border-radius: 10px; background: #142231 center/contain no-repeat; }
+.mdl-field { width: 100%; height: 30px; border-radius: 9px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.04); color: var(--ink); font: inherit; font-size: 13px; padding: 0 10px; }
+.mdl-prompt { color: var(--muted); font-size: 12px; font-style: italic; overflow-wrap: anywhere; }
+.mdl-acts { display: flex; gap: 6px; flex-wrap: wrap; }

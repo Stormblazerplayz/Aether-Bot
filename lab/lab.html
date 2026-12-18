@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aether Preview Lab</title>
+<link rel="stylesheet" href="/lab/lab.css">
+</head>
+<body>
+<div class="lab">
+  <header class="lab-bar">
+    <div class="lab-title"><span class="lab-flask" aria-hidden="true"></span><strong>Preview Lab</strong><span class="lab-sub">try it here first, then it goes into Aether</span></div>
+    <div class="lab-tools">
+      <span id="lab-status" class="lab-status" role="status">Ready</span>
+      <label class="lab-check" title="Reload the preview by itself whenever a file in the lab folder is saved"><input id="lab-auto" type="checkbox" checked> Auto reload</label>
+      <button id="lab-reload" class="lab-btn" type="button" title="Reload the preview (Ctrl+R)">Reload</button>
+      <button id="lab-mute" class="lab-btn" type="button" aria-pressed="false" title="Mute the preview sounds">Sound on</button>
+      <button id="lab-close" class="lab-btn close" type="button" title="Back to Aether (Esc)">Close</button>
+    </div>
+  </header>
+  <div class="lab-body">
+    <nav id="lab-list" class="lab-list" aria-label="Previews"></nav>
+    <main class="lab-stage">
+      <div id="lab-empty" class="lab-empty" hidden></div>
+      <iframe id="lab-frame" title="Preview" allow="autoplay"></iframe>
+    </main>
+  </div>
+</div>
+<script src="/static/lib.js"></script>
+<script src="/lab/lab.js"></script>
+</body>
+</html>

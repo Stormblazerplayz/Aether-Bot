@@ -58,6 +58,9 @@ public:
     void stop();  // cancels replies in progress and stops the server
 
     std::string url() const;  // http://127.0.0.1:port/
+    // The Preview Lab: a folder of plain web files served at /lab/ straight from disk, so a new feature can be
+    // tried by saving a file (no rebuild). Empty or missing folder = no Lab.
+    void set_lab_dir(const std::filesystem::path& dir) { lab_dir_ = dir; }
     const std::filesystem::path& data_dir() const { return store_.root(); }
 
 private:
@@ -67,6 +70,10 @@ private:
     void sounds_post(HttpResponse& res, const std::string& path, const Json& body);
     Json sounds_json(const std::string& query, const std::string& source, size_t limit);
     void handle(const HttpRequest& req, HttpResponse& res);
+    void serve_lab(const HttpRequest& req, HttpResponse& res);
+    void serve_lab_models(const HttpRequest& req, HttpResponse& res);
+    std::mutex models_lock_;
+    bool lab_ready() const;
     bool allowed(const HttpRequest& req, HttpResponse& res, bool api) const;
     void api_get(const HttpRequest& req, HttpResponse& res);
     void handle_mcp(const HttpRequest& req, HttpResponse& res);  // Aether's own tools, for Claude Code on the plan route
@@ -167,6 +174,7 @@ private:
     Upstream upstream_;
     Assets assets_;
     std::string token_;
+    std::filesystem::path lab_dir_;
     std::set<std::string> hosts_;
     std::set<std::string> origins_;
     ActiveStreams active_;

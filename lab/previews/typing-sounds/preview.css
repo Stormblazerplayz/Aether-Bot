@@ -1,0 +1,12 @@
+.ts textarea { width: 100%; min-height: 120px; resize: vertical; border-radius: 14px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.04); color: var(--ink); font: inherit; font-size: 15px; padding: 12px 14px; }
+.ts .keys { display: flex; gap: 14px; margin: 16px 0; flex-wrap: wrap; }
+.ts .cap { width: 150px; padding: 12px 14px; border-radius: 16px; border: 1px solid var(--line); background: rgba(13, 29, 40, 0.62); transition: transform 0.08s, border-color 0.1s, box-shadow 0.1s, background 0.1s; cursor: pointer; text-align: left; color: var(--ink); font: inherit; }
+.ts .cap b { display: block; font-size: 14px; }
+.ts .cap span { color: var(--muted); font-size: 12px; }
+.ts .cap.hit { transform: translateY(3px) scale(0.98); border-color: var(--aqua); background: rgba(57, 229, 196, 0.16); box-shadow: 0 0 20px rgba(57, 229, 196, 0.3); }
+.ts .cap:focus-visible { outline: 2px solid var(--aqua); outline-offset: 2px; }
+.ts .log { font-family: Consolas, monospace; font-size: 12.5px; color: var(--ink2); min-height: 20px; word-break: break-word; }
+.ts .edit { margin-top: 22px; }
+.ts .edit textarea { min-height: 96px; font-family: Consolas, monospace; font-size: 12.5px; }
+.ts .bad { color: var(--danger); font-size: 12.5px; min-height: 18px; }
+.ts h3 { margin: 22px 0 4px; font-size: 15px; }

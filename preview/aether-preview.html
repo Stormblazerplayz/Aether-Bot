@@ -912,6 +912,11 @@ body.in-call .topbar .pulse { display: none; }
 .cs-confirm-text { margin-right: auto; }
 .cs-confirm-text { overflow: hidden; text-overflow: ellipsis; }
 
+/* ---- Preview Lab: the lab page fills the window; it has its own Close button ---- */
+.lab-modal { position: fixed; inset: 0; z-index: 70; background: #060d16; }
+.lab-modal[hidden] { display: none; }
+.lab-modal iframe { width: 100%; height: 100%; border: 0; display: block; background: #060d16; }
+
 /* The model picker: two tabs (Claude / On this PC) and the list of that kind. */
 .model-pick { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .model-tabs { display: inline-flex; padding: 3px; border-radius: 999px; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.08); flex: none; }
@@ -1426,6 +1431,34 @@ body[data-theme] .welcome-dot { background: var(--stroke-soft); }
 body[data-theme] .welcome-dot.on { background: var(--aqua); }
 body[data-theme] .planet-name, body[data-theme] .planet:not(.on) .planet-name, body[data-theme] .planet.on .planet-name { color: var(--ink2); text-shadow: none; }
 body[data-theme] .planet.on .planet-name { color: var(--ink); }
+/* ---- Models tab: the model library in the bottom pane ---- */
+.models-body { gap: 8px; }
+.mdl-top { display: flex; gap: 6px; align-items: center; }
+.mdl-search { flex: 1; min-width: 0; height: 32px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.05); color: var(--ink); font: inherit; font-size: 13px; padding: 0 13px; }
+.mdl-search:focus-visible, .mdl-field:focus-visible { outline: 2px solid var(--aqua, #39e5c4); outline-offset: 1px; }
+.mdl-star { flex: none; width: 32px; height: 32px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.05); color: var(--muted); font-size: 14px; cursor: pointer; }
+.mdl-star.on { color: #ffcf70; border-color: rgba(255, 207, 112, 0.5); background: rgba(255, 207, 112, 0.12); }
+.mdl-btn { height: 30px; padding: 0 12px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.05); color: var(--ink); font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap; }
+.mdl-btn:hover { background: rgba(57, 229, 196, 0.12); border-color: rgba(94, 234, 212, 0.45); }
+.mdl-btn.on { background: rgba(57, 229, 196, 0.2); box-shadow: inset 0 0 0 1px rgba(93, 240, 209, 0.4); }
+.mdl-btn.danger { color: #ff9aa6; border-color: rgba(255, 122, 138, 0.35); }
+.mdl-btn.danger:hover { background: rgba(255, 122, 138, 0.14); }
+.mdl-chips { display: flex; gap: 5px; overflow-x: auto; padding-bottom: 2px; flex: none; scrollbar-width: thin; }
+.mdl-chip { flex: none; height: 24px; padding: 0 10px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.09); background: rgba(255, 255, 255, 0.04); color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.mdl-chip.on { color: var(--ink); background: rgba(57, 229, 196, 0.18); border-color: rgba(94, 234, 212, 0.5); }
+.mdl { border-radius: 14px; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.07); flex: none; }
+.mdl.open { border-color: rgba(93, 240, 209, 0.4); }
+.mdl-head { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 10px 7px 7px; border: 0; background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; border-radius: 14px; }
+.mdl-head:focus-visible { outline: 2px solid var(--aqua, #39e5c4); outline-offset: -2px; }
+.mdl-pic { flex: none; width: 56px; height: 42px; border-radius: 9px; background: #142231 center/contain no-repeat; }
+.mdl-text { flex: 1; min-width: 0; }
+.mdl-text strong { display: block; font-weight: 600; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mdl-text small { color: var(--muted); font-size: 11.5px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mdl-more { padding: 2px 10px 10px; display: flex; flex-direction: column; gap: 7px; }
+.mdl-big { width: 100%; aspect-ratio: 4 / 3; max-height: 150px; border-radius: 10px; background: #142231 center/contain no-repeat; }
+.mdl-field { width: 100%; height: 30px; border-radius: 9px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.04); color: var(--ink); font: inherit; font-size: 13px; padding: 0 10px; }
+.mdl-prompt { color: var(--muted); font-size: 12px; font-style: italic; overflow-wrap: anywhere; }
+.mdl-acts { display: flex; gap: 6px; flex-wrap: wrap; }
 
 </style>
 </head>
@@ -1452,6 +1485,9 @@ body[data-theme] .planet.on .planet-name { color: var(--ink); }
       <button id="btn-threads" class="icon-btn" type="button" aria-label="Threads" title="Threads">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.4"/><circle cx="5" cy="6" r="1.8"/><circle cx="19" cy="7" r="1.8"/><circle cx="17" cy="19" r="1.8"/><path d="M10 11 6.3 7.2M14 11l3.6-3M13.2 14l2.6 3.7"/></svg>
         <span id="threads-badge" class="badge" hidden>0</span>
+      </button>
+      <button id="btn-lab" class="icon-btn" type="button" aria-label="Preview Lab" title="Preview Lab: try new features before they go in (Ctrl+Shift+L)" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6.2L4.6 18.4A2 2 0 0 0 6.3 21.4h11.4a2 2 0 0 0 1.7-3L14 9.2V3"/><path d="M7.6 15h8.8"/></svg>
       </button>
       <button id="btn-settings" class="icon-btn" type="button" aria-label="Settings" title="Settings">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
@@ -1605,9 +1641,10 @@ body[data-theme] .planet.on .planet-name { color: var(--ink); }
   <div id="split-grip" class="split-grip" role="separator" aria-orientation="horizontal" aria-label="Drag to resize Tasks and Notes" tabindex="0" title="Drag to resize"><span></span></div>
   <aside id="notes" class="notes glass" aria-label="Notes">
     <header class="tasks-head">
-      <div class="rtabs" id="rtabs" role="tablist" aria-label="Notes, sounds and dashboards">
+      <div class="rtabs" id="rtabs" role="tablist" aria-label="Notes, sounds, 3D models and dashboards">
         <button type="button" role="tab" data-rtab="notes" aria-selected="true" class="on">Notes</button>
         <button type="button" role="tab" data-rtab="sounds" aria-selected="false">Sounds</button>
+        <button type="button" role="tab" data-rtab="models" aria-selected="false">Models</button>
         <button type="button" role="tab" data-rtab="dash" aria-selected="false">Dashboards</button>
       </div>
       <span class="tasks-head-btns">
@@ -1618,6 +1655,7 @@ body[data-theme] .planet.on .planet-name { color: var(--ink); }
     </header>
     <div id="notes-body" class="notes-body"></div>
     <div id="sounds-body" class="notes-body" hidden></div>
+    <div id="models-body" class="notes-body models-body" hidden></div>
     <div id="dash-body" class="notes-body" hidden></div>
   </aside>
 </div>
@@ -1653,6 +1691,10 @@ body[data-theme] .planet.on .planet-name { color: var(--ink); }
     <header class="dash-head"><strong id="dash-title">Dashboard</strong><button id="dash-close" class="icon-btn" type="button" aria-label="Close dashboard"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
     <div id="dash-stage" class="dash-stage"></div>
   </div>
+</div>
+
+<div id="lab-modal" class="lab-modal" hidden>
+  <iframe id="lab-frame" title="Preview Lab" allow="autoplay"></iframe>
 </div>
 
 <div id="settings" class="modal" hidden>
@@ -8425,6 +8467,7 @@ body[data-theme] .planet.on .planet-name { color: var(--ink); }
       state.models = info.models;
       state.colors = info.colors;
       state.bots = info.bots;
+      bindLab(!!info.lab);
       $('#about').textContent = 'Aether ' + info.version;
       restoreDraftModel();
       fillModels();
@@ -8646,6 +8689,32 @@ body[data-theme] .planet.on .planet-name { color: var(--ink); }
     agent.open = false;
     $('#agent-modal').hidden = true;
     $('#input').focus();
+  }
+
+  // ---- Preview Lab: a page of the Lab folder shown over the app, so a new feature can be tried before it goes in ----
+  function setLab(open) {
+    const box = $('#lab-modal');
+    if (!box || (open && $('#btn-lab').hidden)) return;
+    const frame = $('#lab-frame');
+    if (open && !frame.getAttribute('src')) frame.src = '/lab/lab.html';
+    box.hidden = !open;
+    if (open) frame.focus(); else $('#input').focus();
+  }
+
+  function bindLab(available) {
+    $('#btn-lab').hidden = !available;
+    if (!available || bindLab.done) return;
+    bindLab.done = true;
+    $('#btn-lab').addEventListener('click', () => setLab($('#lab-modal').hidden));
+    document.addEventListener('keydown', (event) => {
+      if (event.ctrlKey && event.shiftKey && (event.key === 'L' || event.key === 'l')) {
+        event.preventDefault();
+        setLab($('#lab-modal').hidden);
+      }
+    });
+    window.addEventListener('message', (event) => {
+      if (event.origin === location.origin && event.data && event.data.aetherLab === 'close') setLab(false);
+    });
   }
 
   function bindAgent() {
@@ -8896,10 +8965,12 @@ body[data-theme] .planet.on .planet-name { color: var(--ink); }
     for (const b of document.querySelectorAll('#rtabs button')) { const on = b.dataset.rtab === tab; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); }
     $('#notes-body').hidden = tab !== 'notes';
     $('#sounds-body').hidden = tab !== 'sounds';
+    $('#models-body').hidden = tab !== 'models';
     $('#dash-body').hidden = tab !== 'dash';
     $('#notes-new').hidden = tab !== 'notes';
     if (tab === 'notes') loadNotes();
     if (tab === 'sounds') renderSoundHistory();
+    if (tab === 'models') loadModels();
     if (tab === 'dash') loadDashboards();
   }
   function agoText(ms) {
@@ -8957,7 +9028,137 @@ body[data-theme] .planet.on .planet-name { color: var(--ink); }
       $('#dash-modal').hidden = false;
     } catch (err) { toast(err.message); }
   }
+
+  // ---- Models: every 3D model Forge 3D makes is kept in the model library (<data>\models); this tab searches it ----
+  const MODELS = { Lib: null, cards: [], q: '', tag: '', fav: false, open: '', confirm: '', loaded: false, token: 0 };
+  function openLabAt(previewId, selectId) {
+    try { localStorage.setItem('aetherLab.last', previewId); } catch (err) { /* storage off */ }
+    try { if (selectId) sessionStorage.setItem('aether.lib.select', selectId); } catch (err) { /* storage off */ }
+    setLab(true);
+    try { const w = $('#lab-frame').contentWindow; if (w && w.AetherLab) w.AetherLab.open(previewId); } catch (err) { /* the lab opens by itself */ }
+  }
+  async function loadModels() {
+    const body = $('#models-body');
+    const my = ++MODELS.token;
+    if (!MODELS.loaded) body.replaceChildren(el('div', 'tasks-empty', 'Loading your models...'));
+    try {
+      if (!MODELS.Lib) MODELS.Lib = await import('/lab/library.js?v=1');
+      const cards = await MODELS.Lib.list();
+      if (my !== MODELS.token) return;
+      MODELS.cards = cards;
+      MODELS.loaded = true;
+    } catch (err) {
+      if (my !== MODELS.token) return;
+      body.replaceChildren(el('div', 'tasks-empty', MODELS.Lib ? 'The model library could not be read: ' + err.message : 'The model library needs the lab folder next to Aether.exe.'));
+      return;
+    }
+    renderModels();
+  }
+  function modelsVisible() {
+    return MODELS.Lib.search(MODELS.cards, MODELS.q, { tag: MODELS.tag, favOnly: MODELS.fav, sort: 'new' });
+  }
+  function modelsSaveError(err) { toast(err && err.message ? err.message : 'That did not work.'); }
+  function renderModels() {
+    const body = $('#models-body');
+    const keep = body.querySelector('.mdl-search');
+    const hadFocus = keep && document.activeElement === keep;
+    const L = MODELS.Lib;
+    body.textContent = '';
+    if (!MODELS.cards.length) {
+      const empty = el('div', 'tasks-empty', 'No models yet. When Forge 3D makes a 3D model, it is saved here by itself.');
+      body.appendChild(empty);
+      const go = el('button', 'mdl-btn on', 'Open Forge 3D');
+      go.type = 'button';
+      go.addEventListener('click', () => openLabAt('@forge'));
+      body.appendChild(go);
+      return;
+    }
+    const top = el('div', 'mdl-top');
+    const search = el('input', 'mdl-search');
+    search.type = 'search'; search.placeholder = 'Search models'; search.value = MODELS.q; search.setAttribute('aria-label', 'Search models');
+    search.addEventListener('input', () => { MODELS.q = search.value; renderModels(); });
+    const fav = el('button', 'mdl-star' + (MODELS.fav ? ' on' : ''), '\u2605');
+    fav.type = 'button'; fav.title = 'Only favourites'; fav.setAttribute('aria-pressed', String(MODELS.fav));
+    fav.addEventListener('click', () => { MODELS.fav = !MODELS.fav; renderModels(); });
+    const labBtn = el('button', 'mdl-btn', 'See in 3D');
+    labBtn.type = 'button'; labBtn.title = 'Open the model library with the 3D viewer';
+    labBtn.addEventListener('click', () => openLabAt('model-library'));
+    top.append(search, fav, labBtn);
+    body.appendChild(top);
+    const tags = L.allTags(MODELS.cards).slice(0, 14);
+    if (tags.length) {
+      const chips = el('div', 'mdl-chips');
+      for (const t of tags) {
+        const b = el('button', 'mdl-chip' + (MODELS.tag === t.tag ? ' on' : ''), t.tag);
+        b.type = 'button';
+        b.addEventListener('click', () => { MODELS.tag = MODELS.tag === t.tag ? '' : t.tag; renderModels(); });
+        chips.appendChild(b);
+      }
+      body.appendChild(chips);
+    }
+    const rows = modelsVisible();
+    if (!rows.length) {
+      body.appendChild(el('div', 'tasks-empty', 'Nothing matches. Try fewer words.'));
+    }
+    for (const c of rows) body.appendChild(modelRow(c));
+    if (hadFocus) { const s = body.querySelector('.mdl-search'); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }
+  }
+  function modelRow(c) {
+    const L = MODELS.Lib;
+    const wrap = el('div', 'mdl' + (MODELS.open === c.id ? ' open' : ''));
+    const head = el('button', 'mdl-head');
+    head.type = 'button';
+    head.setAttribute('aria-expanded', String(MODELS.open === c.id));
+    const pic = el('span', 'mdl-pic');
+    if (c.thumb) pic.style.backgroundImage = 'url("' + c.thumb + '")';
+    const text = el('span', 'mdl-text');
+    text.append(el('strong', '', (c.fav ? '\u2605 ' : '') + c.name), el('small', '', c.parts + (c.parts === 1 ? ' part' : ' parts') + ' \u00b7 ' + c.tris.toLocaleString() + ' triangles \u00b7 ' + agoText(c.updated)));
+    head.append(pic, text);
+    head.addEventListener('click', () => { MODELS.open = MODELS.open === c.id ? '' : c.id; MODELS.confirm = ''; renderModels(); });
+    wrap.appendChild(head);
+    if (MODELS.open !== c.id) return wrap;
+    const more = el('div', 'mdl-more');
+    if (c.thumb) { const big = el('div', 'mdl-big'); big.style.backgroundImage = 'url("' + c.thumb + '")'; more.appendChild(big); }
+    const name = el('input', 'mdl-field'); name.value = c.name; name.maxLength = L.LIMITS.name; name.setAttribute('aria-label', 'Name');
+    name.addEventListener('change', async () => { try { Object.assign(c, await L.update(c.id, { name: name.value })); renderModels(); } catch (err) { modelsSaveError(err); } });
+    const tags = el('input', 'mdl-field'); tags.value = (c.tags || []).join(', '); tags.placeholder = 'Tags, separated by commas'; tags.setAttribute('aria-label', 'Tags');
+    tags.addEventListener('change', async () => { try { Object.assign(c, await L.update(c.id, { tags: tags.value.split(',') })); renderModels(); } catch (err) { modelsSaveError(err); } });
+    more.append(name, tags);
+    if (c.prompt) more.appendChild(el('div', 'mdl-prompt', c.prompt));
+    const acts = el('div', 'mdl-acts');
+    const mk = (text, cls, fn) => { const b = el('button', 'mdl-btn ' + (cls || ''), text); b.type = 'button'; b.addEventListener('click', fn); acts.appendChild(b); };
+    mk('See in 3D', 'on', () => openLabAt('model-library', c.id));
+    mk('Open in Forge', '', () => { try { sessionStorage.setItem('aether.lib.open', c.id); } catch (err) { /* storage off */ } openLabAt('@forge'); });
+    mk(c.fav ? '\u2605 Favourite' : '\u2606 Favourite', '', async () => { try { Object.assign(c, await L.update(c.id, { fav: !c.fav })); renderModels(); } catch (err) { modelsSaveError(err); } });
+    mk('Save OBJ', '', async () => {
+      try {
+        const text = L.toOBJ(await L.get(c.id), c.name);
+        const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+        const a = document.createElement('a'); a.href = url; a.download = (c.name.replace(/[^A-Za-z0-9 _-]+/g, '').trim().replace(/\s+/g, '_') || 'model') + '.obj';
+        document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+      } catch (err) { modelsSaveError(err); }
+    });
+    if (MODELS.confirm === c.id) {
+      mk('Yes, delete', 'danger', async () => { try { await L.remove(c.id); MODELS.cards = MODELS.cards.filter((x) => x.id !== c.id); MODELS.open = ''; MODELS.confirm = ''; renderModels(); } catch (err) { modelsSaveError(err); } });
+      mk('Keep it', '', () => { MODELS.confirm = ''; renderModels(); });
+    } else {
+      mk('Delete', 'danger', () => { MODELS.confirm = c.id; renderModels(); });
+    }
+    more.appendChild(acts);
+    wrap.appendChild(more);
+    return wrap;
+  }
   function bindRtabs() {
+    // new models made in Forge 3D show up while the tab is open (never while a name or tag is being typed)
+    setInterval(() => {
+      const typing = document.activeElement && document.activeElement.closest && document.activeElement.closest('#models-body .mdl-field');
+      if (rtab === 'models' && MODELS.loaded && !typing && !document.hidden) {
+        MODELS.Lib.list().then((next) => {
+          const sig = (a) => a.map((c) => c.id + ':' + c.updated + ':' + c.fav + ':' + c.name + ':' + (c.tags || []).join()).join('|');
+          if (rtab === 'models' && sig(next) !== sig(MODELS.cards)) { MODELS.cards = next; renderModels(); }
+        }).catch(() => { /* next time */ });
+      }
+    }, 4000);
     $('#rtabs').addEventListener('click', (event) => { const b = event.target.closest('button[data-rtab]'); if (b) setRtab(b.dataset.rtab); });
     $('#dash-close').addEventListener('click', () => { $('#dash-modal').hidden = true; $('#dash-stage').replaceChildren(); });
     $('#dash-modal').addEventListener('click', (event) => { if (event.target === $('#dash-modal')) $('#dash-close').click(); });
