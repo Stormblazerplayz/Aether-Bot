@@ -51,7 +51,9 @@ Visual Studio 2022 Build Tools with C++, and CMake 3.24 or newer.
 powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
-That makes `Aether.exe` in the project folder. Run it, open Settings, paste your key.
+That makes `Aether.exe` (the window) and `Aether.core.dll` (everything else) in the project folder. Keep them together. Run `Aether.exe`, open Settings, paste your key.
+
+Building while Aether is open swaps the new core into the open window, with no new window (see `docs/core-swap.md`).
 
 ## Use your Claude plan (optional)
 

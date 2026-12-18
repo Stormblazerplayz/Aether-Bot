@@ -64,6 +64,14 @@ public:
     void set_lab_dir(const std::filesystem::path& dir) { lab_dir_ = dir; }
     const std::filesystem::path& data_dir() const { return store_.root(); }
 
+    // The host keeps one session token across core swaps so the page that is open keeps working. Call before start().
+    void set_token(const std::string& token) { if (!token.empty()) token_ = token; }
+    const std::string& token() const { return token_; }
+    size_t busy() const { return active_.size(); }  // replies being written right now
+    // Where "swap the core" requests go (the host). The page's update button calls POST /api/core/swap.
+    void set_swap_handler(std::function<void(const std::string&)> fn) { swap_handler_ = std::move(fn); }
+    void set_core_id(std::string id) { core_id_ = std::move(id); }
+
 private:
     void seed_coreshell(const std::filesystem::path& data_dir);
     void seed_sounds(const std::filesystem::path& data_dir);
@@ -185,6 +193,8 @@ private:
     Assets assets_;
     std::string token_;
     std::filesystem::path lab_dir_;
+    std::function<void(const std::string&)> swap_handler_;
+    std::string core_id_;
     std::set<std::string> hosts_;
     std::set<std::string> origins_;
     ActiveStreams active_;

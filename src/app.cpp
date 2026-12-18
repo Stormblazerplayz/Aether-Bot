@@ -1740,6 +1740,7 @@ Json App::state() {
     body.set("version", config::kVersion);
     body.set("lab", lab_ready());
     body.set("build", whats_new::kBuild);
+    body.set("core", core_id_);
     body.set("hasKey", has_key);
     body.set("keyError", std::move(key_error));
     body.set("models", std::move(models));
@@ -2007,6 +2008,22 @@ void App::api_get(const HttpRequest& req, HttpResponse& res) {
 void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) {
     const std::string& path = req.path;
     if (path == "/api/key") return save_key(res, body);
+    if (path == "/api/core/swap") {
+        // The page asks the host to swap in a newer core that was already put in <data>\core\. Only a plain file name
+        // of a .dll that is there: nothing else can be loaded this way.
+        const std::string file = body.get_str("file");
+        std::error_code ec;
+        const bool plain = !file.empty() && file.size() < 100 && file.find_first_of("/\\:") == std::string::npos &&
+                           file.size() > 4 && file.compare(file.size() - 4, 4, ".dll") == 0 && file.find("..") == std::string::npos;
+        if (!plain || !std::filesystem::is_regular_file(store_.root() / "core" / widen(file), ec)) {
+            return send_error(res, 400, "That core file is not in the core folder.", "bad_request");
+        }
+        if (!swap_handler_) return send_error(res, 409, "This Aether has no host to swap the core.", "unavailable");
+        swap_handler_(file);
+        Json ok = Json::object();
+        ok.set("requested", true);
+        return send_json(res, 202, ok);
+    }
     if (path == "/api/key/clear") {
         std::lock_guard<std::mutex> guard(key_lock_);
         vault_.clear();
