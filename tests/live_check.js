@@ -68,7 +68,7 @@ const lastReply = (p) => p.evaluate(() => { const m = [...document.querySelector
     check('state: usage numbers with reset times are in what the model sees', /5-hour limit 41% used, resets/.test(c) && /7-day limit 63% used, resets/.test(c), c.slice(0, 600));
     check('state: model, tools, threads, notes, sounds and windows are listed', /Model in use: Sonnet 5.5/.test(c) && /Tools you have \(exactly the ones you can call\): [a-z_, ]*web_search/.test(c) && /Threads \(background work\)/.test(c) && /Notes \(2\)/.test(c) && /Sound library: 10[0-9] sounds/.test(c) && /Open windows:/.test(c), c.slice(0, 1200));
     check('tone: never talk down, no preview talk', /never talk down/.test(c) && /Never talk about "previews"/.test(c) && !/12 year old/.test(c) && !/simple enough/.test(c));
-    check('tools: the model got the real tool set', JSON.stringify(await p.evaluate(() => window.__lastTools)) === JSON.stringify(['list_files', 'make_folder', 'move_file', 'read_file', 'pc_action', 'threads', 'notes', 'search_sounds', 'web_search', 'read_page', 'calculator', 'get_time', 'todo', 'write_file', 'run_command']));
+    check('tools: the model got the real tool set', JSON.stringify(await p.evaluate(() => window.__lastTools)) === JSON.stringify(['list_files', 'make_folder', 'move_file', 'read_file', 'pc_action', 'threads', 'notes', 'search_sounds', 'notify', 'web_search', 'read_page', 'calculator', 'get_time', 'todo', 'write_file', 'run_command']));
     // the About-you answers and the custom instructions reach the model
     await p.evaluate(async () => { const h = { 'X-Aether-Token': 'preview', 'content-type': 'application/json' }; await fetch('/api/settings', { method: 'POST', headers: h, body: JSON.stringify({ systemPrompt: 'Answer like a senior engineer. No emojis.', profile: { name: 'Storm', use: 'building games and apps', style: 'short' } }) }); });
     await ask(p, 'status?');
@@ -93,6 +93,7 @@ const lastReply = (p) => p.evaluate(() => { const m = [...document.querySelector
     const extra = await p.evaluate(async () => {
       const sim = window.AetherPreview.sim;
       const T = (n) => window.__toolObjs.find((t) => t.name === n);
+      const nt = await T('notify').execute({ title: 'Done', text: 'Your thread finished.' }), nt2 = await T('notify').execute({ text: 'again' });
       const a = await T('search_sounds').execute({ query: 'brawl', limit: 40 }), b = await T('search_sounds').execute({ query: 'brawl', limit: 40, offset: 40 });
       const w = await T('write_file').execute({ path: 'C:\\Aether\\work\\hi.txt', text: 'hello' });
       const calc = await T('calculator').execute({ expression: '(2+3)*4' });
@@ -100,12 +101,13 @@ const lastReply = (p) => p.evaluate(() => { const m = [...document.querySelector
       const ws = await T('web_search').execute({ query: 'weather' });
       const pc = []; for (const [a, n, g] of [['open', 'notepad'], ['resize', 'notepad', 'left'], ['minimize', 'notepad'], ['close', 'notepad'], ['list']]) pc.push(JSON.stringify(await T('pc_action').execute({ action: a, name: n, arg: g })));
       const th = await T('threads').execute({ goal: 'Check the news every morning' });
-      return { rd: rd.text, rel: rel.text, ws: ws.error || ws.summary, pc, th: th.ok === true && sim.board.threads.some((t) => /news every morning/.test(t.title)), work: !!sim.fs['c:\\aether\\work'], wk: sim.workFolder, total: a.total_matches, n1: a.results.length, n2: b.results.length, more: a.more, off: b.offset, w: w.ok, calc: calc.result };
+      return { nt: nt.ok === true && !!document.querySelector('.win-toast') && /Done: Your thread finished/.test(document.querySelector('.win-toast').textContent), nt2: !!nt2.error, rd: rd.text, rel: rel.text, ws: ws.error || ws.summary, pc, th: th.ok === true && sim.board.threads.some((t) => /news every morning/.test(t.title)), work: !!sim.fs['c:\\aether\\work'], wk: sim.workFolder, total: a.total_matches, n1: a.results.length, n2: b.results.length, more: a.more, off: b.offset, w: w.ok, calc: calc.result };
     });
     check('sounds: search gives the total and pages through it', extra.total > 40 && extra.n1 === 40 && extra.n2 > 0 && extra.more === true && extra.off === 40, extra);
     check('read_file reads back what write_file wrote (full and short path)', extra.rd === 'hello' && extra.rel === 'hello', extra);
     check('web_search says plainly when search is not offered, never fake results', /not available/.test(extra.ws), extra.ws);
     check('pc_action: open, move left, minimize, close and list all work', extra.pc.length === 5 && extra.pc.slice(0, 4).every((x) => /"ok":true/.test(x)) && /Notepad/.test(extra.pc[0]) && /left/.test(extra.pc[1]) && /Minimized/.test(extra.pc[2]) && /Closed/.test(extra.pc[3]), extra.pc);
+    check('notify: shows a Windows toast, and a second one right away is refused', extra.nt === true && extra.nt2 === true, extra);
     check('threads: a background thread is started', extra.th === true, extra);
     check('write_file and calculator work', extra.w === true && extra.calc === 20, extra);
     check('work folder: C:\\Aether\\work exists in the pretend PC', extra.work && extra.wk === 'C:\\Aether\\work', extra);

@@ -25,7 +25,7 @@
       { name: 'append', description: 'Add text at the end of a note.', mode: 'ask' }] }],
     tools: [['web_search', 'Web search', false, true], ['read_page', 'Read a web page', false, true], ['calculator', 'Calculator', false, true],
       ['get_time', 'Date and time', false, true], ['notes', 'Notes', false, true], ['todo', 'To-do list', false, true], ['list_files', 'List files', false, true],
-      ['read_file', 'Read files', false, true], ['write_file', 'Write files', true, true], ['run_command', 'Run commands', true, true], ['threads', 'Threads', false, true]]
+      ['read_file', 'Read files', false, true], ['write_file', 'Write files', true, true], ['run_command', 'Run commands', true, true], ['threads', 'Threads', false, true], ['notify', 'Windows notifications', false, true]]
       .map(([name, label, risky, on]) => ({ name, label, about: label + ' for Aether.', risky, on })),
     workFolder: 'C:\\Aether\\work',
     bots: [{ id: LIGHTNING, name: 'Aether', color: 'aqua', model: PLAN + 'claude-sonnet-5-5', builtin: 'lightning', instructions: '' }],
@@ -281,6 +281,25 @@
   const absPath = (p) => { const n = norm(p); return /^[A-Za-z]:/.test(n) ? n : norm(sim.workFolder) + '\\' + n.replace(/^\\+/, ''); };
   const FILE_ERR = (pth) => 'No such folder: ' + pth;
   const toolOn = (names) => { const t = sim.tools.find((x) => x.name === names); return !t || t.on; };
+  // A pretend Windows notification (bottom right, like the Action Center toast). The real app sends a real one.
+  function showWinToast(title, text) {
+    let host = document.getElementById('win-toast-host');
+    if (!host) {
+      host = document.createElement('div'); host.id = 'win-toast-host';
+      host.style.cssText = 'position:fixed;right:14px;bottom:14px;z-index:99999;display:flex;flex-direction:column;gap:8px;pointer-events:none;font-family:Segoe UI,system-ui,sans-serif';
+      document.body.appendChild(host);
+    }
+    const t = document.createElement('div'); t.className = 'win-toast';
+    t.style.cssText = 'width:330px;box-sizing:border-box;padding:12px 14px;border-radius:8px;background:#2b2b2b;color:#fff;border:1px solid #444;box-shadow:0 8px 24px rgba(0,0,0,.5);display:grid;grid-template-columns:34px 1fr;gap:4px 12px;align-items:start;transition:transform .35s ease,opacity .35s ease;transform:translateX(120%);opacity:0';
+    const ic = document.createElement('i'); ic.style.cssText = 'grid-row:1/3;width:34px;height:34px;border-radius:50%;background:radial-gradient(circle at 34% 30%,#fff 0 7%,rgba(255,255,255,0) 8%),conic-gradient(from 200deg,#39e5c4,#4d8dff,#7cf5a0,#39e5c4)';
+    const h = document.createElement('div'); h.style.cssText = 'font-size:12px;color:#bbb'; h.textContent = 'Aether';
+    const b = document.createElement('div'); b.style.cssText = 'font-size:14px;line-height:1.35;word-break:break-word'; b.textContent = (title ? title + ': ' : '') + text;
+    t.append(ic, h, b); host.appendChild(t);
+    requestAnimationFrame(() => { t.style.transform = 'none'; t.style.opacity = '1'; });
+    setTimeout(() => { t.style.transform = 'translateX(120%)'; t.style.opacity = '0'; setTimeout(() => t.remove(), 400); }, 6000);
+    return t;
+  }
+  window.__showWinToast = showWinToast;
   const logTool = (name, what) => { sim.toolLog.push({ name, what }); return what; };
   // Real web search through the artifact's sample capability (webSearch). If it is not offered, say so plainly.
   async function webAsk(prompt, what) {
@@ -315,6 +334,8 @@
         execute: ({ text }) => { sim.notes.unshift({ id: nid('n'), text: String(text), ts: now() }); logTool('notes', String(text).split('\n')[0].slice(0, 40)); return { ok: true }; } },
       { name: 'search_sounds', description: 'Search the sound library by words. Gives the total number of matches and pages with offset (limit up to 40).', inputSchema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'integer' }, offset: { type: 'integer' } }, required: ['query'] },
         execute: ({ query, limit, offset }) => { const lim = Math.max(1, Math.min(40, Number(limit) || 10)), off2 = Math.max(0, Number(offset) || 0); const all = libSearch(query, '', 100000); return { total_matches: all.length, library_size: sim.lib.length, offset: off2, results: all.slice(off2, off2 + lim).map((x) => ({ name: x.name, source: x.source, tags: x.tags.join(', ') })), more: off2 + lim < all.length }; } },
+      { name: 'notify', description: 'Send a Windows notification (a toast in the corner of the screen). Use it when the person asked to be told something, or when a background job finishes or needs them, and they may not be looking at this window. Short title and one or two sentences. Never spam.', inputSchema: { type: 'object', properties: { title: { type: 'string' }, text: { type: 'string' } }, required: ['text'] },
+        execute: ({ title, text }) => { if (!toolOn('notify')) return { error: off('notify', 'Windows notifications') }; const tt = String(text || '').slice(0, 220); if (!tt) return { error: 'The notification has no text.' }; sim.notified = sim.notified || []; if (sim.notified.length && Date.now() - sim.notified[sim.notified.length - 1].at < 3000) return { error: 'Too many notifications at once. Wait a few seconds.' }; sim.notified.push({ title: String(title || '').slice(0, 60), text: tt, at: Date.now() }); showWinToast(String(title || '').slice(0, 60), tt); logTool('notify', tt.slice(0, 40)); return { ok: true, shown: true }; } },
       { name: 'web_search', description: 'Search the web for current facts. Returns a summary and the sources.', inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
         execute: async ({ query }) => { if (!toolOn('web_search')) return { error: off('web_search', 'Web search') }; return webAsk('Search the web and answer with what you find for: ' + query + '. Give the 4 best results, each with a title and one line, and say what is most current.', query); } },
       { name: 'read_page', description: 'Look up what a web page says, from its address.', inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] },
