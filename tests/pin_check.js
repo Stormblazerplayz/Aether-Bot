@@ -232,9 +232,6 @@ function startApi(port) {
     check('the reply\'s picture goes back with its pin and the words', second.attachments[0].id === 'a'.repeat(32) && second.attachments[0].pins.length === 1 && second.attachments[0].pins[0].note === 'Brighter please' && second.text.includes('screen.png'));
     await page.waitForFunction(() => document.querySelector('.reply-pic .pin-dot'));
     check('the pin now shows on the picture Aether sent', (await page.locator('.reply-pic .pin-dot').allInnerTexts()).join() === '1' && (await page.locator('.reply-pic img[alt="screen.png"]').locator('xpath=..').locator('.pin-dot').count()) === 1);
-    await page.locator('.reply-pic').first().scrollIntoViewIfNeeded();
-    await page.waitForTimeout(300);
-    await page.screenshot({ path: path.join(SHOTS, 'pin-aether-image.png') });
     // sounds, videos, GIFs and files Aether sent
     await page.waitForFunction(() => { const a = document.querySelector('audio.reply-audio'); return a && a.src.startsWith('blob:') && a.readyState >= 1; });
     check('a sound shows a player, loaded with the page token, and it has a length', await page.locator('audio.reply-audio').evaluate((a) => a.controls && a.duration > 0.3 && a.duration < 0.5));
@@ -244,6 +241,9 @@ function startApi(port) {
     const [download] = await Promise.all([page.waitForEvent('download'), page.locator('.file-card').click()]);
     check('the card downloads the file under its own name', download.suggestedFilename() === 'report.pdf' && fs.readFileSync(await download.path(), 'utf8') === '%PDF-1.4 test report');
     check('the files were fetched from Aether, not from anywhere else', log.media.length >= 3 && log.media.every((m) => /^\/api\/media\/b{32}\.(wav|mp4|pdf)$/.test(m)));
+    await page.locator('.reply-pic img[alt="screen.png"]').evaluate((i) => i.scrollIntoView({ block: 'center' }));
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: path.join(SHOTS, 'pin-aether-image.png') });
     await page.locator('audio.reply-audio').scrollIntoViewIfNeeded();
     await page.screenshot({ path: path.join(SHOTS, 'aether-sends-media.png') });
     // an old message's picture can be pinned again, with the earlier pins not carried over
