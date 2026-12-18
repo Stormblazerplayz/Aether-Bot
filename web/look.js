@@ -192,7 +192,8 @@
 
   function adopt(el, mode, sel) {
     if (seen.has(el)) return;
-    const info = { id: ++uid, mode, sel, svg: null, sib: /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName), heavy: /\b(modal-card|dd-list)\b/.test(el.className), hatch: mode === 'box' && /(bubble|reply-body|tasks|notes|composer|modal-card|dd-list)/.test(el.className + ' ' + el.id) };
+    const info = { id: ++uid, mode, sel, svg: null, sib: /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.classList.contains('modal-card'),   // a scrolling dialog keeps its drawing next to it, not inside, so it cannot lag or be cut off
+    heavy: /\b(modal-card|dd-list)\b/.test(el.className), hatch: mode === 'box' && /(bubble|reply-body|tasks|notes|composer|modal-card|dd-list)/.test(el.className + ' ' + el.id) };
     seen.set(el, info);
     el.classList.add('ink-host');
     const anchor = info.sib ? el.parentElement : el;
@@ -226,6 +227,7 @@
     if (lab) btn.setAttribute('aria-label', lab);
     const text = document.createElement('span'); text.className = 'dd-text'; btn.appendChild(text);
     const list = document.createElement('div'); list.className = 'dd-list'; list.setAttribute('role', 'listbox'); list.hidden = true;
+    const scroller = document.createElement('div'); scroller.className = 'dd-scroll'; list.appendChild(scroller);
     wrap.appendChild(btn); wrap.appendChild(list);
     sel.insertAdjacentElement('afterend', wrap);
     const d = { sel, wrap, btn, list, text, last: null };
@@ -243,15 +245,15 @@
     const open = () => {
       if (btn.disabled) return;
       closeDd(false);
-      list.textContent = '';
+      scroller.textContent = '';
       Array.from(sel.children).forEach((c) => {
-        const add = (o, indent) => { const it = document.createElement('button'); it.type = 'button'; it.className = 'dd-item' + (o.selected ? ' on' : '') + (indent ? ' in' : ''); it.setAttribute('role', 'option'); it.setAttribute('aria-selected', o.selected ? 'true' : 'false'); it.disabled = o.disabled; it.textContent = o.textContent.trim() || '\u00a0'; it.addEventListener('click', () => choose(o)); list.appendChild(it); };
-        if (c.tagName === 'OPTGROUP') { const g = document.createElement('div'); g.className = 'dd-group'; g.textContent = c.label; list.appendChild(g); Array.from(c.children).forEach((o) => add(o, true)); } else add(c, false);
+        const add = (o, indent) => { const it = document.createElement('button'); it.type = 'button'; it.className = 'dd-item' + (o.selected ? ' on' : '') + (indent ? ' in' : ''); it.setAttribute('role', 'option'); it.setAttribute('aria-selected', o.selected ? 'true' : 'false'); it.disabled = o.disabled; it.textContent = o.textContent.trim() || '\u00a0'; it.addEventListener('click', () => choose(o)); scroller.appendChild(it); };
+        if (c.tagName === 'OPTGROUP') { const g = document.createElement('div'); g.className = 'dd-group'; g.textContent = c.label; scroller.appendChild(g); Array.from(c.children).forEach((o) => add(o, true)); } else add(c, false);
       });
       const r = btn.getBoundingClientRect(), below = window.innerHeight - r.bottom - 12, above = r.top - 12;
       const up = below < 160 && above > below;
       list.style.minWidth = Math.max(r.width, 140) + 'px';
-      list.style.maxHeight = Math.max(120, Math.min(300, up ? above : below)) + 'px';
+      scroller.style.maxHeight = Math.max(96, Math.min(300, up ? above : below) - 24) + 'px';
       list.style.left = Math.max(8, Math.min(r.left, window.innerWidth - Math.max(r.width, 140) - 12)) + 'px';
       if (up) { list.style.top = 'auto'; list.style.bottom = (window.innerHeight - r.top + 6) + 'px'; } else { list.style.bottom = 'auto'; list.style.top = (r.bottom + 6) + 'px'; }
       list.hidden = false; btn.setAttribute('aria-expanded', 'true'); openDd = d;

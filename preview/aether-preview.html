@@ -1518,7 +1518,7 @@ body.hd .dd-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--aqua
 body.hd .dd-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body.hd .dd-btn::after { content: ""; flex: none; width: 8px; height: 8px; margin: -4px 2px 0 0; border: solid var(--stroke, currentColor); border-width: 0 2.5px 2.5px 0; border-radius: 1px 1px 3px 1px; transform: rotate(45deg); }
 body.hd .dd-btn[aria-expanded="true"]::after { transform: rotate(-135deg); margin-top: 4px; }
-body.hd .dd-list { position: fixed; z-index: 2000; overflow-y: auto; padding: 12px 10px; border: 0; border-radius: 20px 24px 20px 26px; background: var(--paper-solid, #0b1b24) repeating-linear-gradient(135deg, var(--hatch-fill, rgba(255,255,255,0.06)) 0 1px, transparent 1px 7px);
+body.hd .dd-list { position: fixed; z-index: 2000; padding: 12px 10px; border: 0; border-radius: 20px 24px 20px 26px; background: var(--paper-solid, #0b1b24) repeating-linear-gradient(135deg, var(--hatch-fill, rgba(255,255,255,0.06)) 0 1px, transparent 1px 7px);
   box-shadow: 6px 8px 0 rgba(0, 0, 0, 0.22); }
 body.hd .dd-list[hidden] { display: none; }
 body.hd .dd-item { display: block; width: 100%; padding: 7px 14px; border: 0; border-radius: 12px; background: transparent; color: var(--ink); font: inherit; font-size: 17px; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1626,6 +1626,23 @@ body.hd #work-modal.popover .time-chip { padding: 3px 0; font-size: 0; }
 body.hd #work-modal.popover .time-chip::before { font-size: 15px; }
 body.hd #work-modal.popover .btn { padding: 4px 14px; font-size: 16px; }
 body.hd #work-modal.popover.show-info .modal-sec > p.muted, body.hd #work-modal.popover.show-info #work-tools-line { font-size: 15px; }
+
+/* the settings window: wide, two columns of tool cards, the scrollbar kept clear of the pen line */
+#settings .modal-card { width: min(700px, 92vw); }
+.modal-card { overflow-x: hidden; }
+body.hd .modal-card { border-right: 14px solid transparent !important; border-bottom-width: 4px; }
+body.hd .modal-card::-webkit-scrollbar-corner { background: transparent; }
+body.hd .modal-card::-webkit-scrollbar-track { margin: 18px 0; }
+body.hd .dd-list { overflow: hidden; }
+body.hd .dd-scroll { overflow-y: auto; }
+body.hd .dd-scroll::-webkit-scrollbar { width: 10px; }
+body[data-theme] .modal-head, body.hd .modal-head { z-index: 6; background: linear-gradient(180deg, var(--paper-solid, #0b1b24) 0, var(--paper-solid, #0b1b24) 78%, transparent); }
+#work-modal.popover .modal-head { background: none; }
+body.hd .modal-card, body[data-theme] .modal-card { padding-top: 0; }
+body.hd .modal-card .modal-head, body[data-theme] .modal-card .modal-head { margin: 0 -26px; padding: 22px 26px 14px; }
+body.hd #work-modal.popover .modal-card { padding-top: 12px; }
+body.hd #work-modal.popover .modal-head { margin: 0 -20px; padding: 2px 20px 0; }
+body.hd .modal-card.small .modal-head { padding-top: 0; }
 
 </style>
 </head>
@@ -4427,7 +4444,8 @@ body.hd #work-modal.popover.show-info .modal-sec > p.muted, body.hd #work-modal.
 
   function adopt(el, mode, sel) {
     if (seen.has(el)) return;
-    const info = { id: ++uid, mode, sel, svg: null, sib: /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName), heavy: /\b(modal-card|dd-list)\b/.test(el.className), hatch: mode === 'box' && /(bubble|reply-body|tasks|notes|composer|modal-card|dd-list)/.test(el.className + ' ' + el.id) };
+    const info = { id: ++uid, mode, sel, svg: null, sib: /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.classList.contains('modal-card'),   // a scrolling dialog keeps its drawing next to it, not inside, so it cannot lag or be cut off
+    heavy: /\b(modal-card|dd-list)\b/.test(el.className), hatch: mode === 'box' && /(bubble|reply-body|tasks|notes|composer|modal-card|dd-list)/.test(el.className + ' ' + el.id) };
     seen.set(el, info);
     el.classList.add('ink-host');
     const anchor = info.sib ? el.parentElement : el;
@@ -4461,6 +4479,7 @@ body.hd #work-modal.popover.show-info .modal-sec > p.muted, body.hd #work-modal.
     if (lab) btn.setAttribute('aria-label', lab);
     const text = document.createElement('span'); text.className = 'dd-text'; btn.appendChild(text);
     const list = document.createElement('div'); list.className = 'dd-list'; list.setAttribute('role', 'listbox'); list.hidden = true;
+    const scroller = document.createElement('div'); scroller.className = 'dd-scroll'; list.appendChild(scroller);
     wrap.appendChild(btn); wrap.appendChild(list);
     sel.insertAdjacentElement('afterend', wrap);
     const d = { sel, wrap, btn, list, text, last: null };
@@ -4478,15 +4497,15 @@ body.hd #work-modal.popover.show-info .modal-sec > p.muted, body.hd #work-modal.
     const open = () => {
       if (btn.disabled) return;
       closeDd(false);
-      list.textContent = '';
+      scroller.textContent = '';
       Array.from(sel.children).forEach((c) => {
-        const add = (o, indent) => { const it = document.createElement('button'); it.type = 'button'; it.className = 'dd-item' + (o.selected ? ' on' : '') + (indent ? ' in' : ''); it.setAttribute('role', 'option'); it.setAttribute('aria-selected', o.selected ? 'true' : 'false'); it.disabled = o.disabled; it.textContent = o.textContent.trim() || '\u00a0'; it.addEventListener('click', () => choose(o)); list.appendChild(it); };
-        if (c.tagName === 'OPTGROUP') { const g = document.createElement('div'); g.className = 'dd-group'; g.textContent = c.label; list.appendChild(g); Array.from(c.children).forEach((o) => add(o, true)); } else add(c, false);
+        const add = (o, indent) => { const it = document.createElement('button'); it.type = 'button'; it.className = 'dd-item' + (o.selected ? ' on' : '') + (indent ? ' in' : ''); it.setAttribute('role', 'option'); it.setAttribute('aria-selected', o.selected ? 'true' : 'false'); it.disabled = o.disabled; it.textContent = o.textContent.trim() || '\u00a0'; it.addEventListener('click', () => choose(o)); scroller.appendChild(it); };
+        if (c.tagName === 'OPTGROUP') { const g = document.createElement('div'); g.className = 'dd-group'; g.textContent = c.label; scroller.appendChild(g); Array.from(c.children).forEach((o) => add(o, true)); } else add(c, false);
       });
       const r = btn.getBoundingClientRect(), below = window.innerHeight - r.bottom - 12, above = r.top - 12;
       const up = below < 160 && above > below;
       list.style.minWidth = Math.max(r.width, 140) + 'px';
-      list.style.maxHeight = Math.max(120, Math.min(300, up ? above : below)) + 'px';
+      scroller.style.maxHeight = Math.max(96, Math.min(300, up ? above : below) - 24) + 'px';
       list.style.left = Math.max(8, Math.min(r.left, window.innerWidth - Math.max(r.width, 140) - 12)) + 'px';
       if (up) { list.style.top = 'auto'; list.style.bottom = (window.innerHeight - r.top + 6) + 'px'; } else { list.style.bottom = 'auto'; list.style.top = (r.bottom + 6) + 'px'; }
       list.hidden = false; btn.setAttribute('aria-expanded', 'true'); openDd = d;
