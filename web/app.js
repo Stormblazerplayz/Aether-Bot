@@ -3146,7 +3146,8 @@
     setNote('#work-msg', '');
     $('#work-tools-line').textContent = 'Checking which tools are on...';
     $('#work-modal').hidden = false;
-    setTimeout(() => $('#work-goal-input').focus(), 30);
+    placeWorkPopover();
+    setTimeout(() => { placeWorkPopover(); $('#work-goal-input').focus(); }, 30);
     const data = await loadTools();
     const on = data ? data.tools.filter((t) => t.on).map((t) => t.label) : [];
     $('#work-tools-line').textContent = on.length
@@ -3154,8 +3155,25 @@
       : 'No tools are on, so Aether can only think and write. Switch some on in Settings.';
   }
 
+  // Keep working is a glass popover that opens right above the paperclip and timer buttons, so the chat stays readable behind it.
+  function placeWorkPopover() {
+    const modal = $('#work-modal'), card = modal.querySelector('.modal-card');
+    const composer = $('#composer'), anchor = $('#btn-attach');
+    const c = composer && composer.getBoundingClientRect(), a = anchor && anchor.getBoundingClientRect();
+    if (modal.hidden || !c || !a || !c.width) { card.style.left = card.style.bottom = card.style.maxHeight = ''; modal.classList.remove('popover'); return; }
+    modal.classList.add('popover');
+    const width = Math.min(560, window.innerWidth - 16);
+    card.style.width = width + 'px';
+    card.style.left = Math.max(8, Math.min(a.left - 12, window.innerWidth - width - 8)) + 'px';
+    card.style.bottom = Math.max(8, window.innerHeight - c.top + 10) + 'px';
+    card.style.maxHeight = Math.max(160, c.top - 24) + 'px';
+  }
+  window.addEventListener('resize', () => { if (!$('#work-modal').hidden) placeWorkPopover(); });
+
   function closeWorkModal() {
     $('#work-modal').hidden = true;
+    const card = $('#work-modal .modal-card');
+    card.style.left = card.style.bottom = card.style.maxHeight = card.style.width = '';
   }
 
   async function startWork() {
@@ -3392,7 +3410,7 @@
     $('#work-close').addEventListener('click', closeWorkBar);
     $('#work-again').addEventListener('click', () => openWorkModal(work.data && work.data.goal));
     $('#work-modal').addEventListener('click', (event) => {
-      if (event.target.closest('[data-close]')) closeWorkModal();
+      if (event.target.closest('[data-close]') || event.target === $('#work-modal')) closeWorkModal();
     });
     $('#work-goal-input').addEventListener('keydown', (event) => {
       if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
