@@ -5020,6 +5020,34 @@
     call.emojiTimer = setTimeout(hideEmoji, 4000);  // a brief reaction, never a face that stays
   }
 
+  // ---- the orb drawn by hand, like the emojis: a wobbly pencil outline, a scribbled shine and a few shading lines,
+  // redrawn from a new seed a few times a second so it shivers like a flip-book.
+  function drawOrbSketch(seed) {
+    const rng = sketchRng(seed);
+    let out = strokes([ring(24, 24, 16.6, 16.4, rng, rng() * 2)], rng, 0.9, true);
+    out += strokes([arcPts(24, 24, 11.5, 3.55, 4.55, 5)], rng, 0.6, false);                    // the shine, up on the left
+    out += strokes([[[13.5, 14.2], [15.6, 12.2]]], rng, 0.5, false);
+    out += strokes([[[30, 36.5], [35, 31.5]], [[26.5, 38.4], [34.4, 34.5]], [[33, 28.5], [36.8, 26]]], rng, 0.6, false);  // shade
+    return out;
+  }
+
+  window.AetherSketch = { drawEmoji, drawOrbSketch };  // the drawings, for the checks and the emoji sheet
+
+  function startOrbSketch() {
+    const svg = document.querySelector('#pulse svg');
+    if (!svg || svg.querySelector('#orb-sketch')) return;
+    const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    g.id = 'orb-sketch';
+    g.setAttribute('class', 'orb-sketch');
+    g.setAttribute('aria-hidden', 'true');
+    svg.appendChild(g);
+    let frame = 0;
+    const paint = () => { g.innerHTML = drawOrbSketch(7000 + (frame++ % 4)); };
+    paint();
+    const calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!calm) setInterval(() => { if (!document.hidden) paint(); }, 170);
+  }
+
   function hideEmoji() {
     clearInterval(call.boilTimer);
     clearTimeout(call.emojiTimer);
@@ -5158,6 +5186,7 @@
     $('#call-pill').addEventListener('click', endCall);
     $('#cs-unmute').addEventListener('click', () => { muteMic(false); playSound('toggle'); });
     bindRtabs();
+    startOrbSketch();
     const autoBox = $('#auto-model');
     autoBox.checked = auto.on;
     autoBox.addEventListener('change', () => {

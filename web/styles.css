@@ -1198,3 +1198,9 @@ body.in-call .auto-row { display: none; }
 @keyframes bezel-glow { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
 @keyframes bezel-slide { to { background-position: 200% 0; } }
 @media (prefers-reduced-motion: reduce) { .bezel-pulse { animation: none; opacity: 0.9; } }
+
+/* The orb, hand drawn like the emojis: pencil outline, scribbled shine, shading lines. */
+.orb-sketch path { fill: none; stroke: #e6f6ff; stroke-width: 1.15; stroke-linecap: round; stroke-linejoin: round; }
+.orb-sketch .thin { stroke-width: 0.7; opacity: 0.6; }
+.pulse-dot .pulse-shine { opacity: 0; }
+.pulse-dot .pulse-base { stroke: none; }
