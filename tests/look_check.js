@@ -161,7 +161,7 @@ const fitScript = () => Array.from(document.querySelectorAll('.ink-svg')).filter
   check('a value set by the page itself shows on the drawn button', prog[0] === prog[1], prog);
 
   await page.click('#btn-work'); await page.waitForTimeout(600);
-  const dlg = await page.evaluate(() => { const c = document.querySelector('#work-modal .modal-card'), v = c.querySelector(':scope > .ink-svg'), ta = document.getElementById('work-goal-input'), tv = Array.from(ta.parentElement.querySelectorAll(':scope > .ink-svg')).find((x) => x._host === ta);
+  const dlg = await page.evaluate(() => { const c = document.querySelector('#work-modal .modal-card'), v = Array.from(c.parentElement.querySelectorAll(':scope > .ink-svg')).find((x) => x._host === c), ta = document.getElementById('work-goal-input'), tv = Array.from(ta.parentElement.querySelectorAll(':scope > .ink-svg')).find((x) => x._host === ta);
     const t = (e) => e.querySelector('.ink-line').getBBox(); return { card: !!v, ticks: (v.querySelector('.ink-hatch').getAttribute('d').match(/M/g) || []).length, ta: !!tv && tv._host === ta, secs: c.querySelectorAll('.modal-sec > .ink-svg').length, chips: c.querySelectorAll('.time-chip > .ink-svg').length, btns: c.querySelectorAll('.modal-foot .btn > .ink-svg').length }; });
   check('the Keep working dialog is inked: card with heavy hatch, text box, sections, time pills, buttons', dlg.card && dlg.ticks >= 12 && dlg.ta && dlg.secs >= 2 && dlg.chips >= 5 && dlg.btns === 2, dlg);
   const pop = await page.evaluate(() => { const c = document.querySelector('#work-modal .modal-card').getBoundingClientRect(), a = document.getElementById('btn-attach').getBoundingClientRect(), k = document.getElementById('composer').getBoundingClientRect(), m = getComputedStyle(document.getElementById('work-modal'));
@@ -175,15 +175,15 @@ const fitScript = () => Array.from(document.querySelectorAll('.ink-svg')).filter
     document.getElementById('work-info').click(); const shown = getComputedStyle(document.getElementById('work-tools-line')).display; document.getElementById('work-info').click();
     return { w: r.width / k.width, h: r.height, rows: tops.size, h0, h1, intro, tools, shown }; });
   check('Keep working is small: about a third of the bar wide, one line to type that grows, one row of times, the long text behind the ? button', small.w < 0.45 && small.h < 260 && small.rows === 1 && small.h0 < 50 && small.h1 > small.h0 + 20 && small.intro === 'none' && small.tools === 'none' && small.shown === 'block', small);
-  const heavy = await page.evaluate(() => { const area = (p) => { const L = p.getTotalLength(); return L; }; const w = (el) => { const p = el.querySelector(':scope > .ink-svg .f1 .ink-line'); return p.getAttribute('d').length; }; return [w(document.querySelector('#work-modal .modal-card')), w(document.getElementById('composer'))]; });
   const fitD = (await page.evaluate(fitScript)).filter((f) => f.dw > 0.6 || f.dh > 0.6 || f.vbw > 0.6 || f.vbh > 0.6 || !f.inside);
   check('every outline in the dialog fits its box', fitD.length === 0, fitD.slice(0, 3));
   await page.click('#work-modal [data-close]'); await page.waitForTimeout(300);
 
   await page.click('#btn-settings'); await page.waitForTimeout(500);
   await page.evaluate(() => { document.querySelector('#settings .modal-card').scrollTop = 300; }); await page.waitForTimeout(300);
-  const sc = await page.evaluate(() => { const c = document.querySelector('#settings .modal-card'), v = c.querySelector(':scope > .ink-svg'); return [c.scrollTop, parseFloat(v.style.top), c.clientTop]; });
-  check('a scrolling dialog keeps its outline in view', sc[0] > 100 && Math.abs(sc[1] - (sc[0] - sc[2])) < 1, sc);
+  const sc = await page.evaluate(() => { const c = document.querySelector('#settings .modal-card'), v = Array.from(c.parentElement.querySelectorAll(':scope > .ink-svg')).find((x) => x._host === c), hd = c.querySelector('.modal-head'), cr = c.getBoundingClientRect(), vr = v.getBoundingClientRect();
+    return { scrolled: c.scrollTop, still: Math.abs(vr.top - cr.top) < 1 && Math.abs(vr.height - cr.height) < 1, inside: !c.contains(v), noX: c.scrollWidth <= c.clientWidth && getComputedStyle(c).overflowX === 'hidden', headBg: getComputedStyle(hd).backgroundImage.includes('gradient'), headTop: Math.round(hd.getBoundingClientRect().top - cr.top), z: getComputedStyle(hd).zIndex, over: +getComputedStyle(v).zIndex > +getComputedStyle(hd).zIndex }; });
+  check('a scrolling dialog: outline stays put outside the scroller, no sideways scrollbar, header sits at the very top', sc.scrolled > 100 && sc.still && sc.inside && sc.noX && sc.headBg && sc.headTop <= 2 && +sc.z >= 5 && sc.over, sc);
   const tick = await page.evaluate(() => { const c = document.getElementById('look-hd'), r = document.getElementById('look-wob'); return [getComputedStyle(c).appearance, getComputedStyle(c).borderTopWidth, getComputedStyle(r).appearance]; });
   check('tick boxes and sliders are drawn, not native', tick[0] === 'none' && parseFloat(tick[1]) >= 2 && tick[2] === 'none', tick);
   const selects = await page.evaluate(() => Array.from(document.querySelectorAll('#settings select')).map((s) => !!s.nextElementSibling && s.nextElementSibling.classList.contains('dd-wrap')));
