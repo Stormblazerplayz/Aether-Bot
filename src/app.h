@@ -18,6 +18,7 @@
 #include <set>
 #include <string>
 
+#include "notes_scan.h"
 #include "brief.h"
 #include "connectors.h"
 #include "hearing.h"
@@ -158,6 +159,15 @@ private:
     std::atomic<bool> sounds_stop_{false};
     std::atomic<bool> sounds_busy_{false};
     std::mutex sounds_lock_;
+    // The look for notes on how the person likes to work (first run): one background scan at a time.
+    std::thread notes_scan_thread_;
+    std::mutex notes_scan_lock_;
+    bool notes_scan_running_ = false;
+    bool notes_scan_done_ = false;
+    notes_scan::Result notes_scan_result_;
+    long long notes_scan_ms_ = 0;
+    void notes_scan_start(HttpResponse& res);
+    void notes_scan_get(HttpResponse& res);
     Connectors connectors_;
     std::shared_ptr<mcp::Hub> hub_;  // the connectors' servers; its tools reach the model through tools_
     struct PendingAsk {

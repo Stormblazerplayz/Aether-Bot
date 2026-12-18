@@ -685,6 +685,23 @@
 <div id="bezel-pulse" class="bezel-pulse" aria-hidden="true" hidden></div>
 
 <!-- The update screen: shown over everything while Aether swaps itself for the new version. The window never closes. -->
+<div id="setup-screen" class="update-screen setup-screen" role="dialog" aria-modal="true" aria-labelledby="setup-title" hidden>
+  <div class="up-card glass">
+    <div class="up-orb setup-orb" aria-hidden="true"><span class="setup-ball"></span><span class="setup-ring"></span></div>
+    <h2 id="setup-title" class="up-title">Setting Up Your Aether</h2>
+    <p id="setup-sub" class="up-sub">Looking for notes on this PC about how you like to work. I only read small text files, never passwords or keys, and nothing leaves this PC.</p>
+    <div class="up-bar" aria-hidden="true"><span id="setup-fill"></span></div>
+    <div id="setup-review" class="setup-review" hidden>
+      <p class="muted small">Here is what I found. Untick any note you don't want me to use, and edit the text below.</p>
+      <ul id="setup-list" class="setup-list"></ul>
+      <label class="welcome-field"><span>What I will remember about how you work</span><textarea id="setup-text" rows="6" maxlength="2000"></textarea></label>
+    </div>
+    <div class="up-actions">
+      <button id="setup-use" class="btn" type="button" hidden>Use this</button>
+      <button id="setup-skip" class="btn ghost" type="button">Skip</button>
+    </div>
+  </div>
+</div>
 <div id="update-screen" class="update-screen" role="dialog" aria-modal="true" aria-labelledby="up-title" hidden>
   <div class="up-card glass">
     <div class="up-orb" aria-hidden="true"><svg class="up-art" viewBox="0 0 120 120" aria-hidden="true"><defs><radialGradient id="upg" cx="35%" cy="30%" r="75%"><stop offset="0" stop-color="#d9fff6"/><stop offset=".45" stop-color="#39e5c4"/><stop offset="1" stop-color="#2f6fe0"/></radialGradient>

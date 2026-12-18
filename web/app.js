@@ -2861,7 +2861,99 @@
     updateKeyStatus();
   }
 
+  // ---- Setting Up Your Aether: a read-only look for notes on how the person likes to work (first run only)
+  const setup = { started: false, done: null, timer: 0 };
+  function startNotesScan() {
+    if (setup.started) return;
+    setup.started = true;
+    api('/api/notes_scan', 'POST', {}).catch(() => { setup.done = { found: [], summary: '' }; });
+  }
+  async function pollNotesScan() {
+    try {
+      const r = await api('/api/notes_scan');
+      if (r.done && !r.running) { setup.done = r; return true; }
+    } catch (err) {
+      setup.done = { found: [], summary: '' };
+      return true;
+    }
+    return false;
+  }
+  // Shows the screen while the look runs (at most 15 s), then the review. Resolves when the person has chosen.
+  function runSetup() {
+    return new Promise((resolve) => {
+      if (!setup.started) return resolve();
+      const screen = $('#setup-screen');
+      const fill = $('#setup-fill');
+      let shown = 0;
+      screen.hidden = false;
+      const finish = async (save) => {
+        clearInterval(setup.timer);
+        if (save) {
+          const picked = $('#setup-text').value.trim();
+          if (picked) {
+            try {
+              const cur = (await api('/api/settings')).profile || {};
+              await api('/api/settings', 'POST', { profile: Object.assign({}, cur, { notes: picked }) });
+            } catch (err) { toast(err.message); }
+          }
+        }
+        screen.hidden = true;
+        resolve();
+      };
+      const review = (r) => {
+        const found = (r && r.found) || [];
+        if (!found.length) { finish(false); return; }
+        $('#setup-title').textContent = 'Here is what I found';
+        $('#setup-sub').textContent = 'These notes are about how you like to work.';
+        $('.setup-screen .up-bar').hidden = true;
+        const list = $('#setup-list');
+        list.replaceChildren(...found.map((f, i) => {
+          const li = document.createElement('li');
+          const lab = document.createElement('label');
+          const box = document.createElement('input');
+          box.type = 'checkbox'; box.checked = true; box.dataset.i = String(i);
+          const name = document.createElement('strong'); name.textContent = f.name;
+          const where = document.createElement('small'); where.textContent = f.path;
+          lab.append(box, name, where);
+          li.appendChild(lab);
+          return li;
+        }));
+        const rebuild = () => {
+          const keep = Array.from(list.querySelectorAll('input:checked')).map((b) => found[Number(b.dataset.i)]);
+          const lines = [];
+          for (const f of keep) for (const l of String(f.excerpt || '').split('\n')) {
+            const t = l.trim().replace(/^[-*]\s*/, '');
+            if (t.length >= 12 && t.length <= 200 && !t.startsWith('#') && !t.startsWith('```') && !t.startsWith('---') && lines.length < 40) lines.push('- ' + t);
+          }
+          $('#setup-text').value = lines.join('\n').slice(0, 1500);
+        };
+        $('#setup-text').value = (r.summary || '').slice(0, 1500);
+        list.onchange = rebuild;
+        $('#setup-review').hidden = false;
+        $('#setup-use').hidden = false;
+        $('#setup-skip').textContent = 'Skip';
+      };
+      $('#setup-use').onclick = () => finish(true);
+      $('#setup-skip').onclick = () => finish(false);
+      const tick = async () => {
+        shown += 1;
+        fill.style.width = Math.min(92, 8 + shown * 6) + '%';
+        if (setup.done || (await pollNotesScan())) {
+          clearInterval(setup.timer);
+          fill.style.width = '100%';
+          setTimeout(() => review(setup.done), 250);
+        } else if (shown > 50) {  // 15 s: stop looking, carry on without notes
+          clearInterval(setup.timer);
+          finish(false);
+        }
+      };
+      setup.timer = setInterval(tick, 300);
+      tick();
+    });
+  }
+
   function openWelcome() {
+    startNotesScan();
     welcomePage = 0;
     for (let i = 0; i < WELCOME_PAGES.length; i++) planetPull[i] = i === 0 ? 1 : 0;
     $('#welcome-never').checked = welcomeHidden();
@@ -2882,7 +2974,8 @@
     setWelcomeHidden(save ? $('#welcome-never').checked : true);
     if (welcomeGreetAfter) {
       welcomeGreetAfter = false;
-      greetNewChat();
+      // The look for notes finishes first (the screen says "Setting Up Your Aether"), then the first hello knows them.
+      runSetup().then(() => greetNewChat());
     }
   }
 

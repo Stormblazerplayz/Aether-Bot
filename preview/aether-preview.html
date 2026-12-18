@@ -1644,6 +1644,22 @@ body.hd #work-modal.popover .time-chip::before { font-size: 15px; }
 body.hd #work-modal.popover .btn { padding: 4px 14px; font-size: 16px; }
 body.hd #work-modal.popover.show-info .modal-sec > p.muted, body.hd #work-modal.popover.show-info #work-tools-line { font-size: 15px; }
 
+/* Setting Up Your Aether: the look for notes on how the person works. */
+.setup-screen { z-index: 450; }
+.setup-orb { position: relative; width: 96px; height: 96px; margin: 0 auto 6px; }
+.setup-ball { position: absolute; inset: 14px; border-radius: 50%; background: radial-gradient(circle at 34% 28%, #eafffa 0%, #5ff3d6 26%, #2a8fd0 64%, #0c3b6e 100%);
+  box-shadow: 0 0 40px rgba(63, 230, 200, 0.4); animation: setup-wob 1.6s ease-in-out infinite; }
+.setup-ring { position: absolute; inset: 0; border-radius: 50%; border: 2px dashed rgba(94, 234, 212, 0.6); animation: setup-spin 6s linear infinite; }
+@keyframes setup-wob { 0%, 100% { transform: scale(1) rotate(0); border-radius: 50%; } 25% { transform: scale(1.06, 0.95); } 50% { transform: scale(0.96, 1.05) rotate(4deg); } 75% { transform: scale(1.04, 0.97); } }
+@keyframes setup-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .setup-ball, .setup-ring { animation: none; } }
+.setup-review { text-align: left; max-width: 460px; margin: 8px auto; }
+.setup-review[hidden] { display: none; }
+.setup-list { list-style: none; margin: 6px 0 10px; padding: 0; max-height: 150px; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
+.setup-list label { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; align-items: center; font-size: 14px; cursor: pointer; }
+.setup-list small { grid-column: 2; opacity: 0.6; font-size: 11.5px; overflow-wrap: anywhere; }
+#setup-text { width: 100%; resize: vertical; }
+
 </style>
 </head>
 <body>
@@ -2325,6 +2341,23 @@ body.hd #work-modal.popover.show-info .modal-sec > p.muted, body.hd #work-modal.
 <div id="bezel-pulse" class="bezel-pulse" aria-hidden="true" hidden></div>
 
 <!-- The update screen: shown over everything while Aether swaps itself for the new version. The window never closes. -->
+<div id="setup-screen" class="update-screen setup-screen" role="dialog" aria-modal="true" aria-labelledby="setup-title" hidden>
+  <div class="up-card glass">
+    <div class="up-orb setup-orb" aria-hidden="true"><span class="setup-ball"></span><span class="setup-ring"></span></div>
+    <h2 id="setup-title" class="up-title">Setting Up Your Aether</h2>
+    <p id="setup-sub" class="up-sub">Looking for notes on this PC about how you like to work. I only read small text files, never passwords or keys, and nothing leaves this PC.</p>
+    <div class="up-bar" aria-hidden="true"><span id="setup-fill"></span></div>
+    <div id="setup-review" class="setup-review" hidden>
+      <p class="muted small">Here is what I found. Untick any note you don't want me to use, and edit the text below.</p>
+      <ul id="setup-list" class="setup-list"></ul>
+      <label class="welcome-field"><span>What I will remember about how you work</span><textarea id="setup-text" rows="6" maxlength="2000"></textarea></label>
+    </div>
+    <div class="up-actions">
+      <button id="setup-use" class="btn" type="button" hidden>Use this</button>
+      <button id="setup-skip" class="btn ghost" type="button">Skip</button>
+    </div>
+  </div>
+</div>
 <div id="update-screen" class="update-screen" role="dialog" aria-modal="true" aria-labelledby="up-title" hidden>
   <div class="up-card glass">
     <div class="up-orb" aria-hidden="true"><svg class="up-art" viewBox="0 0 120 120" aria-hidden="true"><defs><radialGradient id="upg" cx="35%" cy="30%" r="75%"><stop offset="0" stop-color="#d9fff6"/><stop offset=".45" stop-color="#39e5c4"/><stop offset="1" stop-color="#2f6fe0"/></radialGradient>
@@ -3026,6 +3059,13 @@ body.hd #work-modal.popover.show-info .modal-sec > p.muted, body.hd #work-modal.
     if (path === '/api/key') { sim.hasKey = !!String(data.key || '').trim(); return json({ ok: true }); }
     if (path === '/api/key/clear') { sim.hasKey = false; return json({ ok: true }); }
     if (path === '/api/key/test') return json({ ok: true, model: data.model });
+    if (path === '/api/notes_scan') {
+      if (method === 'POST') { sim.scanAt = Date.now(); return json({ running: true }); }
+      const done = sim.scanAt && Date.now() - sim.scanAt > 1500;
+      return json({ running: !done, done: !!done, entries: 812, truncated: false, ms: 1500,
+        found: done ? [{ path: 'C:\\Users\\Me\\Documents\\Projects\\working-preferences.md', name: 'working-preferences.md', bytes: 900, excerpt: '- Keep replies short and plain.\n- Test before saying it works.' }, { path: 'C:\\Users\\Me\\.claude\\CLAUDE.md', name: 'CLAUDE.md', bytes: 400, excerpt: '- Never close an app I am using.' }] : [],
+        summary: done ? '- Keep replies short and plain.\n- Test before saying it works.\n- Never close an app I am using.' : '' });
+    }
     if (path === '/api/work') { const w = sim.work; return json({ active: w.active, status: w.status, steps: w.steps, notes: w.notes, queued: w.queued, now: Date.now(), timeLeftMs: w.active ? Math.max(0, w.minutes * 60000 - (Date.now() - w.startedAt)) : -1, goal: w.goal || '', inStep: !!(w.active && w.inStep), live: w.active && w.inStep ? (w.live || '') : '' }); }
     if (path === '/api/work/start') { Object.assign(sim.work, { active: true, status: 'working', steps: 0, notes: ['Started: ' + data.goal], goal: data.goal, minutes: data.minutes || 30, startedAt: Date.now() }); return route('/api/work', 'GET', {}); }
     if (path === '/api/work/stop') { sim.work.active = false; sim.work.status = 'idle'; return route('/api/work', 'GET', {}); }
@@ -7539,7 +7579,99 @@ body.hd #work-modal.popover.show-info .modal-sec > p.muted, body.hd #work-modal.
     updateKeyStatus();
   }
 
+  // ---- Setting Up Your Aether: a read-only look for notes on how the person likes to work (first run only)
+  const setup = { started: false, done: null, timer: 0 };
+  function startNotesScan() {
+    if (setup.started) return;
+    setup.started = true;
+    api('/api/notes_scan', 'POST', {}).catch(() => { setup.done = { found: [], summary: '' }; });
+  }
+  async function pollNotesScan() {
+    try {
+      const r = await api('/api/notes_scan');
+      if (r.done && !r.running) { setup.done = r; return true; }
+    } catch (err) {
+      setup.done = { found: [], summary: '' };
+      return true;
+    }
+    return false;
+  }
+  // Shows the screen while the look runs (at most 15 s), then the review. Resolves when the person has chosen.
+  function runSetup() {
+    return new Promise((resolve) => {
+      if (!setup.started) return resolve();
+      const screen = $('#setup-screen');
+      const fill = $('#setup-fill');
+      let shown = 0;
+      screen.hidden = false;
+      const finish = async (save) => {
+        clearInterval(setup.timer);
+        if (save) {
+          const picked = $('#setup-text').value.trim();
+          if (picked) {
+            try {
+              const cur = (await api('/api/settings')).profile || {};
+              await api('/api/settings', 'POST', { profile: Object.assign({}, cur, { notes: picked }) });
+            } catch (err) { toast(err.message); }
+          }
+        }
+        screen.hidden = true;
+        resolve();
+      };
+      const review = (r) => {
+        const found = (r && r.found) || [];
+        if (!found.length) { finish(false); return; }
+        $('#setup-title').textContent = 'Here is what I found';
+        $('#setup-sub').textContent = 'These notes are about how you like to work.';
+        $('.setup-screen .up-bar').hidden = true;
+        const list = $('#setup-list');
+        list.replaceChildren(...found.map((f, i) => {
+          const li = document.createElement('li');
+          const lab = document.createElement('label');
+          const box = document.createElement('input');
+          box.type = 'checkbox'; box.checked = true; box.dataset.i = String(i);
+          const name = document.createElement('strong'); name.textContent = f.name;
+          const where = document.createElement('small'); where.textContent = f.path;
+          lab.append(box, name, where);
+          li.appendChild(lab);
+          return li;
+        }));
+        const rebuild = () => {
+          const keep = Array.from(list.querySelectorAll('input:checked')).map((b) => found[Number(b.dataset.i)]);
+          const lines = [];
+          for (const f of keep) for (const l of String(f.excerpt || '').split('\n')) {
+            const t = l.trim().replace(/^[-*]\s*/, '');
+            if (t.length >= 12 && t.length <= 200 && !t.startsWith('#') && !t.startsWith('```') && !t.startsWith('---') && lines.length < 40) lines.push('- ' + t);
+          }
+          $('#setup-text').value = lines.join('\n').slice(0, 1500);
+        };
+        $('#setup-text').value = (r.summary || '').slice(0, 1500);
+        list.onchange = rebuild;
+        $('#setup-review').hidden = false;
+        $('#setup-use').hidden = false;
+        $('#setup-skip').textContent = 'Skip';
+      };
+      $('#setup-use').onclick = () => finish(true);
+      $('#setup-skip').onclick = () => finish(false);
+      const tick = async () => {
+        shown += 1;
+        fill.style.width = Math.min(92, 8 + shown * 6) + '%';
+        if (setup.done || (await pollNotesScan())) {
+          clearInterval(setup.timer);
+          fill.style.width = '100%';
+          setTimeout(() => review(setup.done), 250);
+        } else if (shown > 50) {  // 15 s: stop looking, carry on without notes
+          clearInterval(setup.timer);
+          finish(false);
+        }
+      };
+      setup.timer = setInterval(tick, 300);
+      tick();
+    });
+  }
+
   function openWelcome() {
+    startNotesScan();
     welcomePage = 0;
     for (let i = 0; i < WELCOME_PAGES.length; i++) planetPull[i] = i === 0 ? 1 : 0;
     $('#welcome-never').checked = welcomeHidden();
@@ -7560,7 +7692,8 @@ body.hd #work-modal.popover.show-info .modal-sec > p.muted, body.hd #work-modal.
     setWelcomeHidden(save ? $('#welcome-never').checked : true);
     if (welcomeGreetAfter) {
       welcomeGreetAfter = false;
-      greetNewChat();
+      // The look for notes finishes first (the screen says "Setting Up Your Aether"), then the first hello knows them.
+      runSetup().then(() => greetNewChat());
     }
   }
 

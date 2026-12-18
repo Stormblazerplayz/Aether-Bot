@@ -676,6 +676,13 @@
     if (path === '/api/key') { sim.hasKey = !!String(data.key || '').trim(); return json({ ok: true }); }
     if (path === '/api/key/clear') { sim.hasKey = false; return json({ ok: true }); }
     if (path === '/api/key/test') return json({ ok: true, model: data.model });
+    if (path === '/api/notes_scan') {
+      if (method === 'POST') { sim.scanAt = Date.now(); return json({ running: true }); }
+      const done = sim.scanAt && Date.now() - sim.scanAt > 1500;
+      return json({ running: !done, done: !!done, entries: 812, truncated: false, ms: 1500,
+        found: done ? [{ path: 'C:\\Users\\Me\\Documents\\Projects\\working-preferences.md', name: 'working-preferences.md', bytes: 900, excerpt: '- Keep replies short and plain.\n- Test before saying it works.' }, { path: 'C:\\Users\\Me\\.claude\\CLAUDE.md', name: 'CLAUDE.md', bytes: 400, excerpt: '- Never close an app I am using.' }] : [],
+        summary: done ? '- Keep replies short and plain.\n- Test before saying it works.\n- Never close an app I am using.' : '' });
+    }
     if (path === '/api/work') { const w = sim.work; return json({ active: w.active, status: w.status, steps: w.steps, notes: w.notes, queued: w.queued, now: Date.now(), timeLeftMs: w.active ? Math.max(0, w.minutes * 60000 - (Date.now() - w.startedAt)) : -1, goal: w.goal || '', inStep: !!(w.active && w.inStep), live: w.active && w.inStep ? (w.live || '') : '' }); }
     if (path === '/api/work/start') { Object.assign(sim.work, { active: true, status: 'working', steps: 0, notes: ['Started: ' + data.goal], goal: data.goal, minutes: data.minutes || 30, startedAt: Date.now() }); return route('/api/work', 'GET', {}); }
     if (path === '/api/work/stop') { sim.work.active = false; sim.work.status = 'idle'; return route('/api/work', 'GET', {}); }

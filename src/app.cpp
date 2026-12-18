@@ -222,6 +222,75 @@ void App::sounds_get(const HttpRequest& req, HttpResponse& res) {
     res.send(200, media_type(ext), bytes, {{"X-Content-Type-Options", "nosniff"}});
 }
 
+// ---- notes about how the person likes to work: found on this PC at the first run (read-only, capped) ----
+static std::vector<std::filesystem::path> notes_scan_roots() {
+    std::vector<std::filesystem::path> roots;
+    if (const char* custom = std::getenv("AETHER_NOTES_ROOTS")) {  // tests and special setups: folders joined with ';'
+        std::string all(custom);
+        size_t from = 0;
+        while (from <= all.size()) {
+            size_t to = all.find(';', from);
+            if (to == std::string::npos) to = all.size();
+            if (to > from) roots.push_back(std::filesystem::u8path(all.substr(from, to - from)));
+            from = to + 1;
+        }
+        return roots;
+    }
+    if (std::getenv("AETHER_API_BASE")) return roots;  // a test run never reads the real PC
+    if (const char* home = std::getenv("USERPROFILE")) {
+        const std::filesystem::path h = std::filesystem::u8path(home);
+        roots.push_back(h / ".claude");
+        roots.push_back(h / "Documents");
+        roots.push_back(h / "Desktop");
+    }
+    return roots;
+}
+
+void App::notes_scan_start(HttpResponse& res) {
+    std::lock_guard<std::mutex> guard(notes_scan_lock_);
+    if (!notes_scan_running_) {
+        if (notes_scan_thread_.joinable()) notes_scan_thread_.join();
+        notes_scan_running_ = true;
+        notes_scan_done_ = false;
+        notes_scan_result_ = notes_scan::Result();
+        const auto roots = notes_scan_roots();
+        notes_scan_thread_ = std::thread([this, roots] {
+            const auto t0 = std::chrono::steady_clock::now();
+            notes_scan::Result r = notes_scan::scan(roots);
+            std::lock_guard<std::mutex> g(notes_scan_lock_);
+            notes_scan_result_ = std::move(r);
+            notes_scan_ms_ = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+            notes_scan_running_ = false;
+            notes_scan_done_ = true;
+        });
+    }
+    Json out = Json::object();
+    out.set("running", true);
+    send_json(res, 200, out);
+}
+
+void App::notes_scan_get(HttpResponse& res) {
+    std::lock_guard<std::mutex> guard(notes_scan_lock_);
+    Json out = Json::object();
+    out.set("running", notes_scan_running_);
+    out.set("done", notes_scan_done_);
+    Json found = Json::array();
+    for (const notes_scan::Found& f : notes_scan_result_.found) {
+        Json j = Json::object();
+        j.set("path", f.path);
+        j.set("name", f.name);
+        j.set("excerpt", f.excerpt);
+        j.set("bytes", static_cast<long long>(f.bytes));
+        found.push(std::move(j));
+    }
+    out.set("found", std::move(found));
+    out.set("entries", static_cast<long long>(notes_scan_result_.entries));
+    out.set("truncated", notes_scan_result_.truncated);
+    out.set("ms", notes_scan_ms_);
+    out.set("summary", notes_scan::summarize(notes_scan_result_.found, 1500));
+    send_json(res, 200, out);
+}
+
 void App::sounds_post(HttpResponse& res, const std::string& path, const Json& body) {
     if (path == "/api/sounds/remove") {
         if (!sounds_->remove(body.get_str("id"))) return send_error(res, 404, "That sound is not in the library.", "not_found");
@@ -728,6 +797,7 @@ App::~App() {
     stop_status();
     sounds_stop_ = true;
     if (sounds_thread_.joinable()) sounds_thread_.join();
+    if (notes_scan_thread_.joinable()) notes_scan_thread_.join();
     ears_.stop();
     std::vector<std::thread> threads;
     {
@@ -1909,6 +1979,7 @@ void App::api_get(const HttpRequest& req, HttpResponse& res) {
     }
     std::string id, action;
     if (parse_chat_route(path, id, action) && action.empty()) return send_json(res, 200, store_.get_chat(id));
+    if (path == "/api/notes_scan") return notes_scan_get(res);
     if (path == "/api/sounds" || path.rfind("/api/sounds/", 0) == 0) return sounds_get(req, res);
     if (path.rfind("/api/media/", 0) == 0) {
         // A file Aether sent: /api/media/<id>.<ext>. Pictures, sounds and videos play inline; anything else only downloads.
@@ -1944,6 +2015,7 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
     }
     if (path == "/api/key/test") return test_key(res, body);
     if (path == "/api/bots") return create_bot(res, body);
+    if (path == "/api/notes_scan") return notes_scan_start(res);
     if (path.rfind("/api/sounds/", 0) == 0) return sounds_post(res, path, body);
     if (path == "/api/connectors") return add_connector(res, body);
     if (path == "/api/connectors/remove") return remove_connector(res, body);
