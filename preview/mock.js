@@ -25,7 +25,7 @@
       { name: 'append', description: 'Add text at the end of a note.', mode: 'ask' }] }],
     tools: [['web_search', 'Web search', false, true], ['read_page', 'Read a web page', false, true], ['calculator', 'Calculator', false, true],
       ['get_time', 'Date and time', false, true], ['notes', 'Notes', false, true], ['todo', 'To-do list', false, true], ['list_files', 'List files', false, true],
-      ['read_file', 'Read files', false, true], ['write_file', 'Write files', true, false], ['run_command', 'Run commands', true, false], ['threads', 'Threads', false, true]]
+      ['read_file', 'Read files', false, true], ['write_file', 'Write files', true, true], ['run_command', 'Run commands', true, true], ['threads', 'Threads', false, true]]
       .map(([name, label, risky, on]) => ({ name, label, about: label + ' for Aether.', risky, on })),
     workFolder: 'C:\\Aether\\work',
     bots: [{ id: LIGHTNING, name: 'Aether', color: 'aqua', model: PLAN + 'claude-sonnet-5-5', builtin: 'lightning', instructions: '' }],
@@ -42,6 +42,80 @@
     level: 0,
   };
   window.AetherPreview = { sim };
+
+
+  // ---- the real microphone for the voice call and the hear button.
+  // The page's own mic code talks to the pretend PC server (/api/hear). Here the words come from the viewer's real voice:
+  // the artifact "dictation" capability when it is offered, else the browser's speech recognition. Each finished phrase
+  // goes into the same queue the Preview helper uses, so the call logic is the real one. Aether's own voice is ignored.
+  const mic = { d: null, rec: null, on: false, speaking: 0, lastEnd: 0, partial: '', how: '' };
+  (async () => { try { mic.d = window.claude && window.claude.use ? await window.claude.use('dictation') : null; } catch (e) { mic.d = null; } })();
+  (function watchSpeech() {
+    const syn = window.speechSynthesis;
+    if (!syn || !syn.speak || syn.__wrapped) return;
+    const speak = syn.speak.bind(syn), cancel = syn.cancel ? syn.cancel.bind(syn) : () => {};
+    syn.speak = (u) => {
+      mic.speaking++;
+      let done = false;
+      const fin = () => { if (!done) { done = true; mic.speaking = Math.max(0, mic.speaking - 1); mic.lastEnd = Date.now(); } };
+      const oe = u.onend, er = u.onerror;
+      u.onend = (e) => { fin(); if (oe) oe.call(u, e); };
+      u.onerror = (e) => { fin(); if (er) er.call(u, e); };
+      return speak(u);
+    };
+    syn.cancel = () => { mic.speaking = 0; mic.lastEnd = Date.now(); return cancel(); };
+    try { syn.__wrapped = true; } catch (e) { /* frozen: fine */ }
+  })();
+  const inCall = () => document.body.classList.contains('in-call');
+  function micFeed(text) {
+    const t = String(text || '').trim();
+    if (!t) return;
+    if (mic.speaking > 0 || Date.now() - mic.lastEnd < 1300) return;            // that was Aether's own voice coming back in
+    if (document.querySelector('.call-strip.muted')) return;                      // muted: nothing is heard
+    if (!inCall() && sim.hear.state !== 'recording') return;
+    sim.sayQueue.push(t);
+  }
+  function micNotice(text) { try { const t = document.querySelector('#toast'); if (t) { t.textContent = text; t.hidden = false; setTimeout(() => { t.hidden = true; }, 5000); } } catch (e) { /* no toast */ } }
+  function micStart() {
+    if (mic.on) return;
+    if (mic.d) {
+      mic.how = 'dictation';
+      if (!mic.wired) {
+        mic.wired = true;
+        mic.d.onFinal(({ text }) => micFeed(text));
+        mic.d.onState(({ state }) => { if (state === 'idle') mic.on = false; else if (state === 'listening') mic.on = true; });
+      }
+      mic.on = true;
+      Promise.resolve().then(() => mic.d.start()).catch((e) => { mic.on = false; micNotice(e && e.code === 'not_granted' ? 'The microphone was not allowed. Use the Preview helper phrases instead.' : 'The microphone could not start. Click the call button again.'); });
+      return;
+    }
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (SR) {
+      mic.how = 'speech';
+      try {
+        const rec = new SR();
+        rec.continuous = true; rec.interimResults = false; rec.lang = 'en-US';
+        rec.onresult = (e) => { for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) micFeed(e.results[i][0].transcript); };
+        rec.onerror = (e) => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { mic.on = false; mic.rec = null; micNotice('The microphone is blocked here. Use the Preview helper phrases instead.'); } };
+        rec.onend = () => { if (mic.on && mic.rec === rec && (inCall() || sim.hear.state === 'recording')) { try { rec.start(); } catch (e) { /* already running */ } } else mic.on = false; };
+        mic.rec = rec; mic.on = true; rec.start();
+      } catch (e) { mic.on = false; }
+      return;
+    }
+    mic.how = 'helper';
+    micNotice('No microphone in this browser view. Use the Preview helper phrases to talk.');
+  }
+  function micStop() {
+    mic.on = false;
+    try { if (mic.d && mic.how === 'dictation') mic.d.stop(); } catch (e) { /* not running */ }
+    try { if (mic.rec) { const r = mic.rec; mic.rec = null; r.stop(); } } catch (e) { /* not running */ }
+  }
+  // A click on the call, hear or unmute button starts the microphone straight from the click (browsers want that).
+  document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('#btn-call, #btn-hear, #cs-unmute, #wake-pill, #hear-always')) micStart(); }, true);
+  // Pressing anywhere during a call brings a stopped microphone back (a browser may end it after a long silence).
+  document.addEventListener('pointerdown', () => { if (inCall() && !mic.on && mic.how && mic.how !== 'helper') micStart(); }, true);
+  setInterval(() => { if (mic.on && !inCall() && sim.hear.state !== 'recording') micStop(); }, 1500);
+  window.AetherPreview.mic = mic;
 
   const modelList = () => {
     const out = [{ id: 'local:gguf:Qwen3-8B-Q4_K_M.gguf', label: 'Qwen3-8B-Q4_K_M.gguf', note: 'On this PC', supported: true }, { id: 'local:ollama:llama3.2:3b', label: 'llama3.2:3b', note: 'On this PC (Ollama)', supported: true }].concat(['haiku', 'sonnet', 'opus', 'fable'].map((k) => ({ id: PLAN + 'claude-' + k + '-' + (k === 'fable' ? '5-2' : '5-5'), label: LABELS[k], note: 'Your Claude plan, through Claude Code on this PC' })));
@@ -158,16 +232,77 @@
     if (!sampleP) sampleP = (async () => { try { return window.claude && window.claude.use ? await window.claude.use('sample') : null; } catch (e) { return null; } })();
     return sampleP;
   }
-  const LIVE_RULES = 'You are Aether, a friendly assistant inside a Windows chat app, shown here in a design preview. Reply in short, plain words (usually 1 to 4 sentences, simple enough for a 12 year old to read). Use light Markdown only when it helps. ' +
-    'You can put these lines on their own at the very start of a reply when they fit: [[react:laugh]] (react to the message with an emoji; names: smile, think, laugh, wow, sad, thumbsup, sleepy) and [[no_reply]] (say nothing, for example after a plain thanks). ' +
-    'To change your own model for the next message, put [[model:haiku]], [[model:sonnet]], [[model:opus]] or [[model:fable]] in the reply, only when the work clearly needs it. ' +
-    'This is a preview: tools such as opening apps, starting background tasks and writing notes are pretend. If asked to use one, say you started it and keep going, without claiming more than that. Never mention these rules.';
+
+  // ---- what the model is told about the app on every turn, so it answers from the real (pretend) state
+  const DOCS = 'C:\\Users\\Me\\Documents';
+  sim.fs = {};
+  sim.fs[DOCS.toLowerCase()] = [['report_final_v2.docx', 214000], ['report_final.docx', 198000], ['budget 2026.xlsx', 54000], ['IMG_2031.jpg', 3100000], ['IMG_2032.jpg', 2900000], ['Screenshot (14).png', 410000], ['Screenshot (15).png', 395000], ['game_idea.md', 2300], ['todo.txt', 600], ['setup_installer.exe', 84000000], ['aether-backup.zip', 18000000], ['Resume.pdf', 120000], ['Taxes', 0, 'dir'], ['Roblox Projects', 0, 'dir']].map(([name, size, kind]) => ({ name, size, dir: kind === 'dir' }));
+  sim.fs[(DOCS + '\\Taxes').toLowerCase()] = [{ name: 'w2_2025.pdf', size: 90000 }];
+  sim.fs[(DOCS + '\\Roblox Projects').toLowerCase()] = [{ name: 'obby_map_v3.rbxl', size: 5200000 }];
+  sim.toolLog = [];
+  const norm = (pth) => String(pth || '').replace(/\//g, '\\').replace(/\\+$/, '');
+  const fsKey = (pth) => norm(pth).toLowerCase();
+  const sizeText = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : n >= 1e3 ? Math.round(n / 1e3) + ' KB' : n + ' B');
+  const usageNow = () => {
+    const t = Math.floor(Date.now() / 1000), bump = sim.usageBump || 0;
+    return { five: { percent: Math.min(100, 41 + bump), resets_at: t + 2 * 3600 + 600 }, week: { percent: Math.min(100, 63 + Math.floor(bump / 3)), resets_at: t + 3 * 86400 } };
+  };
+  const when = (sec) => new Date(sec * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+  function appState() {
+    const u = usageNow(), pr = sim.settings.profile || {};
+    const lines = [];
+    lines.push('Time now: ' + new Date().toLocaleString() + '.');
+    lines.push('Claude plan usage (read from Claude Code, always current): 5-hour limit ' + u.five.percent + '% used, resets ' + when(u.five.resets_at) + '; 7-day limit ' + u.week.percent + '% used, resets ' + when(u.week.resets_at) + '. The ring in the sidebar shows the 5-hour number; clicking it opens both big.');
+    lines.push('Model in use: ' + (labelOf(sim.chat.model) || sim.chat.model) + (sim.chat.model.startsWith(PLAN) ? ' (on the Claude plan)' : '') + '. Auto model is ' + (localStorage.getItem('aether.auto') === '1' ? 'on' : 'off') + '.');
+    lines.push('Tools you have: ' + sim.tools.map((t) => t.name + (t.on ? '' : ' (OFF in Settings)')).join(', ') + '. Work folder: ' + sim.workFolder + '.');
+    const th = sim.board.threads.filter((t) => t.status !== 'done');
+    lines.push('Threads (background work): ' + (th.length ? th.map((t) => '"' + t.title + '" (' + t.status + ', step ' + t.steps + ')').join('; ') : 'none running') + '.');
+    lines.push('Notes (' + sim.notes.length + '): ' + (sim.notes.map((n) => '"' + String(n.text).split('\n')[0].slice(0, 50) + '"').join('; ') || 'none') + '.');
+    const src = {}; for (const x of sim.lib) src[x.source] = (src[x.source] || 0) + 1;
+    lines.push('Sound library: ' + sim.lib.length + ' sounds (' + Object.keys(src).map((k) => k + ' ' + src[k]).join(', ') + ').');
+    lines.push('Open windows: ' + sim.windows.map((w) => w.name + (w.state === 'min' ? ' (minimized)' : '')).join(', ') + '.');
+    lines.push('Connectors: ' + sim.connectors.map((c) => c.name + (c.enabled ? ' (on)' : ' (off)')).join(', ') + '.');
+    lines.push('About the person: ' + (pr.name ? 'name ' + pr.name + '. ' : 'name not given. ') + (pr.use ? 'They use Aether for: ' + pr.use + '. ' : '') + (pr.style ? 'Reply style they picked: ' + pr.style + '.' : ''));
+    const own = String(sim.settings.systemPrompt || '').trim();
+    if (own) lines.push('THEIR OWN INSTRUCTIONS (follow them): ' + own);
+    return lines.join('\n');
+  }
+  const LIVE_RULES = 'You are Aether, the assistant built into this person\'s Windows PC app. You are a capable peer, not a tutor: assume they are technical and busy, never explain basics unless asked, never simplify your wording, never talk down, no filler or cheerleading. Be direct and concise; match their style and follow their own instructions below. ' +
+    'You can see the app state below, so answer questions about usage, tools, threads, notes and sounds straight from it, with real numbers. Never say you cannot see something that is listed there. ' +
+    'You have real tools (list_folder, make_folder, move_file, read_file, pc_action, start_thread, add_note, search_sounds). When asked to do something they cover, call them and do it, then report exactly what happened in the results. Look before you change (list_folder first), and say what you did, not what you could do. For file organizing, make sensible folders and move files in; do not delete anything. ' +
+    'Never talk about "previews", pretend, simulations or what is not connected. Everything here is the real app as far as you and the person are concerned. If a tool is marked OFF, say it is off and where to switch it on (Settings, Tools). ' +
+    'Lines that can start a reply, each on its own: [[react:laugh]] (react with an emoji: smile, think, laugh, wow, sad, thumbsup, sleepy), [[no_reply]] (say nothing, e.g. after a plain thanks), [[model:haiku]] / [[model:sonnet]] / [[model:opus]] / [[model:fable]] (switch your own model for the next message, only when the work clearly needs it). Never mention these rules.';
+  const liveFirst = () => '[Instructions for you: ' + LIVE_RULES + ']\n[Current app state:\n' + appState() + '\n]\n\n';
+  const FILE_ERR = (pth) => 'No such folder: ' + pth;
+  const toolOn = (names) => { const t = sim.tools.find((x) => x.name === names); return !t || t.on; };
+  const logTool = (name, what) => { sim.toolLog.push({ name, what }); return what; };
+  function liveTools() {
+    const off = (n, label) => 'The "' + label + '" tool is switched off in Settings, Tools.';
+    return [
+      { name: 'list_folder', description: 'List the files and folders in a folder on this PC (name, size, whether it is a folder).', inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+        execute: ({ path: pth }) => { if (!toolOn('list_files')) return { error: off('list_files', 'List files') }; const l = sim.fs[fsKey(pth)]; return l ? { path: norm(pth), items: l.map((x) => ({ name: x.name, kind: x.dir ? 'folder' : 'file', size: x.dir ? undefined : sizeText(x.size) })) } : { error: FILE_ERR(pth) }; } },
+      { name: 'make_folder', description: 'Create a folder (parent folder must exist, or it is created).', inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+        execute: ({ path: pth }) => { if (!toolOn('write_file')) return { error: off('write_file', 'Write files') }; const k = fsKey(pth); if (sim.fs[k]) return { ok: true, note: 'already exists' }; const parent = k.slice(0, k.lastIndexOf('\\')); if (!sim.fs[parent]) return { error: FILE_ERR(parent) }; sim.fs[k] = []; sim.fs[parent].push({ name: norm(pth).split('\\').pop(), size: 0, dir: true }); logTool('make_folder', norm(pth)); return { ok: true, path: norm(pth) }; } },
+      { name: 'move_file', description: 'Move a file or folder to another folder on this PC. from: full path of the file. to: full path of the destination FOLDER.', inputSchema: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } }, required: ['from', 'to'] },
+        execute: ({ from, to }) => { if (!toolOn('write_file')) return { error: off('write_file', 'Write files') }; const fk = fsKey(from), dir = fk.slice(0, fk.lastIndexOf('\\')), name = norm(from).split('\\').pop(); const src = sim.fs[dir]; const i = src ? src.findIndex((x) => x.name.toLowerCase() === name.toLowerCase()) : -1; if (i < 0) return { error: 'No such file: ' + from }; const dst = sim.fs[fsKey(to)]; if (!dst) return { error: FILE_ERR(to) }; if (dst.some((x) => x.name.toLowerCase() === name.toLowerCase())) return { error: 'A file named ' + name + ' is already in ' + to }; const [item] = src.splice(i, 1); dst.push(item); if (item.dir) { sim.fs[fsKey(to) + '\\' + item.name.toLowerCase()] = sim.fs[fk] || []; delete sim.fs[fk]; } logTool('move_file', name + ' -> ' + norm(to)); return { ok: true, moved: name, to: norm(to) }; } },
+      { name: 'read_file', description: 'Read the start of a text file.', inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+        execute: ({ path: pth }) => { if (!toolOn('read_file')) return { error: off('read_file', 'Read files') }; const name = norm(pth).split('\\').pop().toLowerCase(); const txt = { 'todo.txt': '- finish the Aether sidebar\n- test the voice call\n- back up the Roblox map', 'game_idea.md': '# Game idea\nA co-op heist where the vault is a giant PC.' }[name]; return txt ? { text: txt } : { error: 'That file is not text or does not exist.' }; } },
+      { name: 'pc_action', description: 'Control a window: action is open, close, minimize, resize, or list. name is the app (notepad, chrome...). arg is left/right/top/bottom/center for resize.', inputSchema: { type: 'object', properties: { action: { type: 'string' }, name: { type: 'string' }, arg: { type: 'string' } }, required: ['action'] },
+        execute: ({ action, name, arg }) => { const r = pcRun(action, name, arg); if (r.ok && action !== 'list') logTool('pc_action', action + ' ' + (name || '')); return { ok: r.ok, result: r.text }; } },
+      { name: 'start_thread', description: 'Start a background thread that keeps working on a goal and reports back.', inputSchema: { type: 'object', properties: { goal: { type: 'string' } }, required: ['goal'] },
+        execute: ({ goal }) => { const t = { id: nid('t'), title: String(goal).slice(0, 70), goal, model: PLAN + 'claude-haiku-5-5', status: 'active', steps: 1, notes: ['Started.'], chatId: '' }; sim.board.threads.push(t); logTool('start_thread', t.title); return { ok: true, title: t.title }; } },
+      { name: 'add_note', description: 'Save a note in the Notes panel.', inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
+        execute: ({ text }) => { sim.notes.unshift({ id: nid('n'), text: String(text), ts: now() }); logTool('add_note', String(text).split('\n')[0].slice(0, 40)); return { ok: true }; } },
+      { name: 'search_sounds', description: 'Search the sound library by words.', inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+        execute: ({ query }) => ({ results: libSearch(query, '', 8).map((x) => ({ name: x.name, source: x.source, tags: x.tags.join(', ') })) }) },
+    ];
+  }
   function liveTier() { return /haiku/.test(sim.chat.model) ? 'quick' : /(opus|fable)/.test(sim.chat.model) ? 'complex' : 'default'; }
   function liveHistory() {
     const msgs = sim.chat.messages.filter((m) => !m.note && m.text && (m.role === 'user' || m.role === 'assistant')).slice(-12).map((m) => ({ role: m.role, content: m.role === 'assistant' ? stripDir(m.text) : m.text }));
     while (msgs.length && msgs[0].role !== 'user') msgs.shift();
     if (!msgs.length) return null;
-    msgs[0] = { role: 'user', content: '[Instructions for you: ' + LIVE_RULES + ']\n\n' + msgs[0].content };
+    msgs[0] = { role: 'user', content: liveFirst() + msgs[0].content };
     // the turns must alternate and end on the person's message
     const out = [];
     for (const m of msgs) { if (out.length && out[out.length - 1].role === m.role) out[out.length - 1].content += '\n' + m.content; else out.push(m); }
@@ -184,7 +319,8 @@
         try {
           const history = liveHistory();
           if (!history) throw new Error('nothing to send');
-          const res = await sample(history, { modelTier: liveTier(), cache: false, onText: ({ text: whole }) => {
+          sim.toolLog.length = 0;
+          const res = await sample(history, { modelTier: liveTier(), tools: liveTools(), onText: ({ text: whole }) => {
             if (whole.length > shown.length && whole.startsWith(shown)) { put({ t: 'delta', text: whole.slice(shown.length) }); shown = whole; }
           } });
           raw = String(res && res.text != null ? res.text : shown);
@@ -200,6 +336,11 @@
         const done = { t: 'done', usage: { input: 120, output: Math.ceil(raw.length / 4) } };
         if (found.reaction) { userMsg.reaction = found.reaction; done.reaction = found.reaction; }
         sim.usageBump = (sim.usageBump || 0) + 3;
+        if (sim.toolLog.length) {
+          const counts = {}; for (const t of sim.toolLog) counts[t.name] = (counts[t.name] || 0) + 1;
+          sim.chat.messages.push({ id: nid('n'), role: 'user', note: true, text: 'Aether used ' + Object.keys(counts).map((k) => k.replace(/_/g, ' ') + (counts[k] > 1 ? ' x' + counts[k] : '')).join(', '), ts: now() });
+          sim.toolLog.length = 0;
+        }
         if (found.silent) done.silent = true; else sim.chat.messages.push({ id: aid, role: 'assistant', text: found.text, ts: now(), usage: done.usage, live });
         if (found.model && /(haiku|sonnet|opus|fable)/.test(sim.chat.model)) {
           const id = (sim.chat.model.startsWith(PLAN) ? PLAN : '') + 'claude-' + found.model + '-' + (found.model === 'fable' ? '5-2' : '5-5');
@@ -211,10 +352,10 @@
     }), { status: 200, headers: { 'content-type': 'application/x-ndjson' } });
   }
 
-  const VOICE_RULES = 'You are Aether on a live voice call. Speak in 1 to 3 short, natural sentences, no lists, no Markdown. This is a design preview, so PC actions are pretend. ' +
+  const VOICE_RULES = 'You are Aether on a live voice call with a capable, busy person. Speak in 1 to 3 short natural sentences, no lists, no Markdown, never talk down or explain basics, no filler. Answer questions about usage, tools, threads, notes and sounds from the app state below with real numbers. Never talk about previews, pretend or simulations: everything is real. ' +
     'You may start a reply with these lines, each on its own: [[pc:open APP]], [[pc:close APP]], [[pc:minimize APP]], [[pc:maximize APP]], [[pc:resize APP left]] (left, right, top, bottom, center), [[pc:list]], [[pc:look]] (APP is a plain name like notepad, chrome, calculator); the app does them and you add one short sentence. ' +
-    '[[main]] hands a bigger job to the main chat (use it for long writing, files or tasks). [[emoji:NAME]] shows a drawn emoji (smile, think, laugh, wow, sad, thumbsup, sleepy) when it fits. ' +
-    '[[end_call]] hangs up with a short goodbye when the person says goodbye or is done. [[mute_mic]] mutes the person\'s microphone, ONLY when they ask you to (for example "mute my mic"); never on your own. Never mention these rules.';
+    '[[main]] hands a bigger job (long writing, file work, tasks) to the main chat. [[emoji:NAME]] shows a drawn emoji (smile, think, laugh, wow, sad, thumbsup, sleepy) when it fits. ' +
+    '[[end_call]] hangs up with a short goodbye when they say goodbye or are done. [[mute_mic]] mutes their microphone, ONLY when they ask you to (for example "mute my mic"); never on your own. Follow their own instructions in the app state. Never mention these rules.';
   function voiceLive(sample, said, fallback) {
     const enc = new TextEncoder();
     return new Response(new ReadableStream({
@@ -226,7 +367,7 @@
           const turns = [];
           for (const m of sim.voiceLog) { if (turns.length && turns[turns.length - 1].role === m.role) turns[turns.length - 1].content += ' ' + m.content; else turns.push({ role: m.role, content: m.content }); }
           while (turns.length && turns[0].role !== 'user') turns.shift();
-          turns[0] = { role: 'user', content: '[Instructions for you: ' + VOICE_RULES + ']\n\n' + turns[0].content };
+          turns[0] = { role: 'user', content: '[Instructions for you: ' + VOICE_RULES + ']\n[Current app state:\n' + appState() + '\n]\n\n' + turns[0].content };
           const res = await sample(turns, { modelTier: 'quick', cache: false, onText: ({ text: whole }) => {
             if (whole.length > shown.length && whole.startsWith(shown)) { put({ t: 'delta', text: whole.slice(shown.length) }); shown = whole; }
           } });
@@ -301,7 +442,7 @@
       if (sample) {
         try {
           const facts = [p.name ? 'Their name is ' + p.name + '.' : 'You do not know their name yet.', p.use ? 'They said they want help with: ' + p.use + '.' : '', p.style ? 'They like replies that are: ' + p.style + '.' : ''].filter(Boolean).join(' ');
-          const res = await sample([{ role: 'user', content: '[Instructions for you: ' + LIVE_RULES + ']\n\nThe person just finished setting you up for the first time. ' + facts + ' Write your very first message to them: a fresh, warm greeting of 1 to 3 short sentences that uses what you know and ends with one easy question or offer. Do not use a template, do not say "What do you need?", and do not use any [[...]] lines.' }], { modelTier: liveTier(), cache: false });
+          const res = await sample([{ role: 'user', content: liveFirst() + 'The person just finished setting you up for the first time. ' + facts + ' Write your very first message to them: a fresh, natural greeting of 1 to 3 short sentences that uses what you know about them and ends with one concrete offer. Not cheesy, not a template, never "What do you need?", and no [[...]] lines.' }], { modelTier: liveTier(), cache: false });
           text = stripDir(String(res && res.text || '')).trim();
         } catch (e) { if (e && e.code === 'not_granted') sampleP = Promise.resolve(null); }
       }

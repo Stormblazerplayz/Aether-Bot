@@ -202,7 +202,8 @@
     const node = el('span', 'avatar c-' + (bot.color || 'aqua') + (extra ? ' ' + extra : ''));
     node.setAttribute('aria-hidden', 'true');
     if (bot.builtin === 'lightning') {
-      node.innerHTML = ICON_BOLT;
+      node.classList.add('dot');   // Aether's own dot, the same orb the app used at the top of the rail
+      node.appendChild(el('i', 'aether-dot'));
     } else {
       const first = Array.from((bot.name || '').trim())[0] || '?';
       node.textContent = first.toUpperCase();
@@ -3562,7 +3563,7 @@
   }
 
   // The enlarged view: both rings big, how much is used, and when each one resets.
-  function clockText(sec) {
+  function resetClock(sec) {
     const d = new Date(sec * 1000);
     const now = new Date();
     const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -3576,7 +3577,7 @@
       arc.style.strokeDasharray = (w.known ? w.percent : 0) + ' 100';
       arc.dataset.level = w.known ? levelOf(w.percent) : '';
       $('#lm-' + key + '-num').innerHTML = w.known ? w.percent + '<small>%</small>' : '--';
-      $('#lm-' + key + '-text').textContent = w.known ? w.percent + '% used. ' + resetText(w.resets_at).replace(/^resets/, 'Resets') + ' (' + clockText(w.resets_at) + ').' : 'Not read yet.';
+      $('#lm-' + key + '-text').textContent = w.known ? w.percent + '% used. ' + resetText(w.resets_at).replace(/^resets/, 'Resets') + ' (' + resetClock(w.resets_at) + ').' : 'Not read yet.';
     }
     $('#limit-note').textContent = data.probing ? 'Checking now...' : data.known ? 'These numbers update by themselves: after every reply and every few minutes.' : 'Not read yet. It tries again by itself.';
   }
@@ -5082,6 +5083,17 @@
     $('#call-pill').addEventListener('click', endCall);
     $('#cs-unmute').addEventListener('click', () => { muteMic(false); playSound('toggle'); });
     bindRtabs();
+    // Update screen picture: three looks to choose from (kept in this browser).
+    const LOOK_KEY = 'aether.upd.look';
+    const setLook = (n) => {
+      $('.up-orb').dataset.look = n;
+      for (const b of document.querySelectorAll('.up-looks button')) { const on = b.dataset.look === n; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); }
+      try { localStorage.setItem(LOOK_KEY, n); } catch (err) { /* storage is off */ }
+    };
+    let savedLook = '1';
+    try { savedLook = localStorage.getItem(LOOK_KEY) || '1'; } catch (err) { /* storage is off */ }
+    setLook(['1', '2', '3'].includes(savedLook) ? savedLook : '1');
+    $('.up-looks').addEventListener('click', (event) => { const b = event.target.closest('button[data-look]'); if (b) setLook(b.dataset.look); });
     const autoBox = $('#auto-model');
     autoBox.checked = auto.on;
     autoBox.addEventListener('change', () => {

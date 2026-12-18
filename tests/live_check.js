@@ -17,6 +17,20 @@ async function run(mode, body) {
     const fake = async (input, opts) => {
       window.__calls.push({ input, tier: opts && opts.modelTier });
       if (m === 'fail') throw { code: 'rate_limited', message: 'slow down' };
+      const last = input[input.length - 1].content;
+      window.__lastTools = (opts.tools || []).map((t) => t.name);
+      if (/organize/.test(last)) {                               // act like a model that uses its tools
+        const tool = (n) => opts.tools.find((t) => t.name === n);
+        const DOCS = 'C:\\Users\\Me\\Documents';
+        const listing = await tool('list_folder').execute({ path: DOCS });
+        await tool('make_folder').execute({ path: DOCS + '\\Pictures' });
+        let moved = 0;
+        for (const it of listing.items) if (/\.(jpg|png)$/i.test(it.name)) { const r = await tool('move_file').execute({ from: DOCS + '\\' + it.name, to: DOCS + '\\Pictures' }); if (r.ok) moved++; }
+        const after = await tool('list_folder').execute({ path: DOCS + '\\Pictures' });
+        const text = 'Moved ' + moved + ' pictures into Documents\\Pictures (' + after.items.length + ' there now).';
+        if (opts.onText) opts.onText({ text, delta: text });
+        return { text, truncated: false };
+      }
       const parts = ['Real ', 'Claude ', 'says: ', 'I am the live model.'];
       let whole = '';
       for (const part of parts) { whole += part; if (opts && opts.onText) opts.onText({ text: whole, delta: part }); await new Promise((r) => setTimeout(r, 40)); }
@@ -46,6 +60,31 @@ const lastReply = (p) => p.evaluate(() => { const m = [...document.querySelector
     await ask(p, 'and what about Spain?');
     const calls2 = await p.evaluate(() => window.__calls);
     check('live: the second call carries the earlier turns', calls2.length === 2 && calls2[1].input.length >= 3 && calls2[1].input[calls2[1].input.length - 1].role === 'user', calls2[1] && calls2[1].input.length);
+  });
+  await run('live', async (p) => {
+    // the model is given the app state, real tools, and a no-talking-down tone
+    await ask(p, 'What is the usage?');
+    const c = await p.evaluate(() => window.__calls[0].input[0].content);
+    check('state: usage numbers with reset times are in what the model sees', /5-hour limit 41% used, resets/.test(c) && /7-day limit 63% used, resets/.test(c), c.slice(0, 600));
+    check('state: model, tools, threads, notes, sounds and windows are listed', /Model in use: Sonnet 5.5/.test(c) && /Tools you have: web_search/.test(c) && /Threads \(background work\)/.test(c) && /Notes \(2\)/.test(c) && /Sound library: 100 sounds/.test(c) && /Open windows:/.test(c), c.slice(0, 1200));
+    check('tone: never talk down, no preview talk', /never talk down/.test(c) && /Never talk about "previews"/.test(c) && !/12 year old/.test(c) && !/simple enough/.test(c));
+    check('tools: the model got the real tool set', JSON.stringify(await p.evaluate(() => window.__lastTools)) === JSON.stringify(['list_folder', 'make_folder', 'move_file', 'read_file', 'pc_action', 'start_thread', 'add_note', 'search_sounds']));
+    // the About-you answers and the custom instructions reach the model
+    await p.evaluate(async () => { const h = { 'X-Aether-Token': 'preview', 'content-type': 'application/json' }; await fetch('/api/settings', { method: 'POST', headers: h, body: JSON.stringify({ systemPrompt: 'Answer like a senior engineer. No emojis.', profile: { name: 'Storm', use: 'building games and apps', style: 'short' } }) }); });
+    await ask(p, 'status?');
+    const c2 = await p.evaluate(() => window.__calls[window.__calls.length - 1].input[0].content);
+    check('about-you: name, use and style are in the state', /name Storm/.test(c2) && /building games and apps/.test(c2) && /style they picked: short/.test(c2), c2.slice(-500));
+    check('custom instructions: passed on to the model', /THEIR OWN INSTRUCTIONS \(follow them\): Answer like a senior engineer/.test(c2));
+  });
+  await run('live', async (p) => {
+    // "organize my Documents folder": the model really uses the tools and the pretend PC changes
+    await ask(p, 'organize my Documents folder');
+    const text = await lastReply(p);
+    const fs = await p.evaluate(() => { const sim = window.AetherPreview.sim; const d = sim.fs['c:\\users\\me\\documents'].map((x) => x.name), pic = sim.fs['c:\\users\\me\\documents\\pictures'].map((x) => x.name); return { d, pic }; });
+    check('organize: the reply reports what was done', /Moved 4 pictures/.test(text), text);
+    check('organize: the files really moved in the pretend PC', fs.pic.length === 4 && !fs.d.some((n) => /\.(jpg|png)$/i.test(n)) && fs.d.includes('Pictures'), fs);
+    const notes = await p.evaluate(() => [...document.querySelectorAll('.msg.note')].map((n) => n.innerText));
+    check('organize: the chat shows which tools were used', notes.some((t) => /Aether used make folder, move file x4/.test(t)), notes);
   });
   await run('live', async (p) => {
     // the hello after onboarding comes from the model too

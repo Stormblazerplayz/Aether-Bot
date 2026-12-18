@@ -1024,10 +1024,38 @@ html, body { overflow-x: hidden; }
 .update-screen { position: fixed; inset: 0; z-index: 400; display: grid; place-items: center; padding: 20px; background: radial-gradient(120% 90% at 50% 30%, rgba(7, 32, 42, 0.94), rgba(3, 8, 16, 0.98)); backdrop-filter: blur(14px); }
 .update-screen[hidden] { display: none; }
 .up-card { width: min(400px, 100%); box-sizing: border-box; padding: 30px 28px 24px; border-radius: 26px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; }
-.up-orb { position: relative; width: 74px; height: 74px; margin-bottom: 6px; border-radius: 50%; background: radial-gradient(circle at 36% 30%, #b9ecff, #3f86ff 55%, #1d4fd6); box-shadow: 0 0 34px rgba(63, 134, 255, 0.5); animation: up-breathe 2.2s ease-in-out infinite; }
-.up-orb::after { content: ''; position: absolute; inset: -9px; border-radius: 50%; border: 2px solid transparent; border-top-color: var(--aqua); border-right-color: rgba(57, 229, 196, 0.35); animation: up-spin 1.3s linear infinite; }
-.update-screen.idle .up-orb::after, .update-screen.failed .up-orb::after { animation: none; border-color: rgba(255, 255, 255, 0.12); }
-.update-screen.done .up-orb::after { animation: none; border-color: var(--green); }
+.up-orb { position: relative; width: 120px; height: 120px; margin: -6px 0 2px; }
+.up-art { width: 100%; height: 100%; overflow: visible; }
+.up-art .look { display: none; }
+.up-orb[data-look="1"] .l1, .up-orb[data-look="2"] .l2, .up-orb[data-look="3"] .l3 { display: block; }
+.up-art .ink { fill: none; stroke: url(#upl); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.up-art .ink.thin, .up-art .ring { stroke-width: 1.4; opacity: 0.8; }
+.up-art .ring { fill: none; stroke: rgba(170, 255, 240, 0.35); stroke-width: 1.2; stroke-dasharray: 3 4; }
+.up-art .fillp { fill: url(#upg); stroke: none; }
+.up-art .hl { fill: none; stroke: rgba(255, 255, 255, 0.85); stroke-width: 2.6; stroke-linecap: round; }
+.up-art .spark, .up-art .pl { filter: drop-shadow(0 0 4px rgba(124, 245, 160, 0.9)); }
+.up-art .spark { fill: #7cf5a0; } .up-art .spark.b2 { fill: #ffd27a; }
+/* look 1: a hand-drawn orb that is redrawn a few times a second, with two sketchy orbits and two sparks circling */
+.l1 .boil.a { animation: up-boil-a 0.5s steps(1) infinite; } .l1 .boil.b { animation: up-boil-b 0.5s steps(1) infinite; }
+@keyframes up-boil-a { 0% { opacity: 1; } 50% { opacity: 0; } } @keyframes up-boil-b { 0% { opacity: 0; } 50% { opacity: 1; } }
+.l1 .spin { transform-origin: 60px 60px; animation: up-spin 2.4s linear infinite; } .l1 .spin.rev { animation-duration: 3.4s; animation-direction: reverse; }
+/* look 2: Aether's dot with three planets on their own orbits */
+.l2 .orbit { transform-origin: 60px 60px; } .l2 .o1 { animation: up-spin 4.2s linear infinite; } .l2 .o2 { animation: up-spin 6.8s linear infinite reverse; } .l2 .o3 { animation: up-spin 2.9s linear infinite; }
+.l2 > circle:first-child { transform-origin: 60px 60px; animation: up-breathe 2.2s ease-in-out infinite; }
+/* look 3: the dot with hand-drawn ripples spreading out and stars twinkling */
+.l3 .rip { transform-origin: 60px 60px; opacity: 0; animation: up-ripple 3s ease-out infinite; } .l3 .r2 { animation-delay: 1s; } .l3 .r3 { animation-delay: 2s; }
+@keyframes up-ripple { 0% { transform: scale(0.8); opacity: 0.9; } 100% { transform: scale(2.1); opacity: 0; } }
+.l3 .dotc { transform-origin: 60px 60px; animation: up-breathe 2.2s ease-in-out infinite; }
+.l3 .tw { fill: none; stroke: #ffe9a8; stroke-width: 1.8; stroke-linecap: round; transform-box: fill-box; transform-origin: center; animation: up-twinkle 1.8s ease-in-out infinite; }
+.l3 .t2 { animation-delay: .4s; } .l3 .t3 { animation-delay: .9s; } .l3 .t4 { animation-delay: 1.3s; }
+@keyframes up-twinkle { 0%, 100% { opacity: 0.15; transform: scale(0.6) rotate(0); } 50% { opacity: 1; transform: scale(1.15) rotate(45deg); } }
+/* states: finished stops the motion and turns it green; failed is quiet */
+.update-screen.done .up-art * { animation-play-state: paused; } .update-screen.done .up-art { filter: hue-rotate(-30deg) saturate(1.1); }
+.update-screen.failed .up-art, .update-screen.idle .up-art * { animation-play-state: paused; } .update-screen.failed .up-art { filter: grayscale(0.7) opacity(0.7); }
+.up-looks { display: inline-flex; gap: 4px; padding: 3px; margin-top: 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.08); }
+.up-looks button { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; padding: 4px 10px; border-radius: 999px; cursor: pointer; }
+.up-looks button.on { background: rgba(57, 229, 196, 0.18); color: var(--ink); box-shadow: inset 0 0 0 1px rgba(93, 240, 209, 0.4); }
+@media (prefers-reduced-motion: reduce) { .up-art * { animation: none !important; } .l1 .boil.b { opacity: 0; } }
 @keyframes up-spin { to { transform: rotate(360deg); } }
 @keyframes up-breathe { 50% { transform: scale(1.06); } }
 .up-title { margin: 0; font-size: 21px; font-weight: 650; color: var(--ink); }
@@ -1047,7 +1075,7 @@ html, body { overflow-x: hidden; }
 .up-error[hidden] { display: none; }
 .up-actions { display: flex; gap: 10px; margin-top: 12px; }
 .up-actions[hidden] { display: none; }
-@media (prefers-reduced-motion: reduce) { .up-orb, .up-orb::after, .update-btn, .up-steps li.now .up-mark { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .update-btn, .up-steps li.now .up-mark { animation: none; } }
 
 /* Auto model: a small switch under the model picker. */
 .model-col { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; min-width: 0; }
@@ -1161,3 +1189,11 @@ body.in-call .auto-row { display: none; }
 .limit-num small { font-size: 14px; font-weight: 500; color: var(--muted); }
 .limit-card .note, .limit-card .field-row { padding: 0 22px; text-align: center; justify-content: center; }
 .limit-ring { cursor: pointer; }
+
+/* The rail no longer carries the orb on top; Aether's avatar is that dot. */
+.sidebar .brand { display: none; }
+.avatar.dot, .avatar.dot[class*="c-"] { background: none; box-shadow: none; }
+.avatar .aether-dot { display: block; width: 100%; height: 100%; border-radius: 50%;
+  background: radial-gradient(circle at 34% 30%, rgba(255, 255, 255, 0.92) 0 7%, rgba(255, 255, 255, 0) 8%), conic-gradient(from 200deg, #39e5c4, #4d8dff, #7cf5a0, #39e5c4);
+  box-shadow: 0 0 14px rgba(57, 229, 196, 0.35); animation: breathe 6s ease-in-out infinite; }
+.avatar.big .aether-dot { box-shadow: 0 0 40px rgba(57, 229, 196, 0.4); }
