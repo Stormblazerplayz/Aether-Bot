@@ -2116,6 +2116,7 @@
     $('#mem-budget').addEventListener('change', (event) => saveMemoryBudget(event.target.value));
     $('#brief-on').addEventListener('change', (event) => saveMorningBrief({ enabled: event.target.checked }));
     $('#brief-time').addEventListener('change', briefTimeChanged);
+    $('#brief-days').addEventListener('change', briefDaysChanged);
     bindWork();
     bindHearing();
     $('#head-bot').addEventListener('click', () => openBotEditor(currentBot()));
@@ -2749,6 +2750,19 @@
     const hour = String(brief.hour).padStart(2, '0');
     const minute = String(brief.minute).padStart(2, '0');
     $('#brief-time').value = hour + ':' + minute;
+    const days = Array.isArray(brief.days) ? brief.days : [0, 1, 2, 3, 4, 5, 6];
+    for (const box of document.querySelectorAll('#brief-days input[data-day]')) {
+      box.checked = days.includes(Number(box.dataset.day));
+    }
+  }
+
+  function briefDaysChanged() {
+    const days = [];
+    for (const box of document.querySelectorAll('#brief-days input[data-day]')) {
+      if (box.checked) days.push(Number(box.dataset.day));
+    }
+    days.sort((a, b) => a - b);
+    saveMorningBrief({ days });
   }
 
   async function loadMorningBrief() {
@@ -2764,7 +2778,9 @@
     try {
       const data = await api('/api/settings', 'POST', { morningBrief: change });
       if (data.morningBrief) showBrief(data.morningBrief);
-      setNote('#brief-msg', 'Saved.', 'ok');
+      const none = data.morningBrief && Array.isArray(data.morningBrief.days) && !data.morningBrief.days.length;
+      if (none) setNote('#brief-msg', 'Saved. No days are picked, so no brief will be written.', 'ok');
+      else setNote('#brief-msg', 'Saved.', 'ok');
     } catch (err) {
       setNote('#brief-msg', err.message, 'err');
       loadMorningBrief();

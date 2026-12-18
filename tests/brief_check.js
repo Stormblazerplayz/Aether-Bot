@@ -30,7 +30,7 @@ function check(name, ok, detail) {
 function startApi() {
   const log = { posts: [] };
   // What the PC saved: the defaults, as the App reports them (lastDate is never sent to the page).
-  const settings = { memoryBudgetMb: 8192, defaultMemoryBudgetMb: 8192, morningBrief: { enabled: true, hour: 8, minute: 0 } };
+  const settings = { memoryBudgetMb: 8192, defaultMemoryBudgetMb: 8192, morningBrief: { enabled: true, hour: 8, minute: 0, days: [0, 1, 2, 3, 4, 5, 6] } };
   let failNext = false;
   const server = http.createServer((req, res) => {
     let body = '';
@@ -129,6 +129,34 @@ function startApi() {
     await page.waitForFunction(() => document.querySelector('#brief-msg').textContent.includes('could not be saved'));
     check('a failed save is shown as an error', (await page.textContent('#brief-msg')).includes('could not be saved'));
     check('after a failed save the page goes back to the saved state', await page.isChecked('#brief-on'));
+
+    // days of the week
+    const checkedDays = () => page.$$eval('#brief-days input[data-day]', (b) => b.filter((x) => x.checked).map((x) => Number(x.dataset.day)).sort());
+    check('all seven days are on by default', JSON.stringify(await checkedDays()) === '[0,1,2,3,4,5,6]', await checkedDays());
+    check('the chips read Mon to Sun in order', (await page.$$eval('#brief-days .day-chip span', (s) => s.map((x) => x.textContent).join(','))) === 'Mon,Tue,Wed,Thu,Fri,Sat,Sun');
+    const saved = () => page.waitForFunction(() => /Saved/.test(document.querySelector('#brief-msg').textContent));
+    await page.evaluate(() => { document.querySelector('#brief-msg').textContent = ''; });
+    await page.click('#brief-days input[data-day="0"]', { force: true });  // Sunday off
+    await saved();
+    await page.evaluate(() => { document.querySelector('#brief-msg').textContent = ''; });
+    await page.click('#brief-days input[data-day="6"]', { force: true });  // Saturday off
+    await saved();
+    check('turning Sunday and Saturday off sends the five weekdays', JSON.stringify(api.log.posts.at(-1)) === '{"morningBrief":{"days":[1,2,3,4,5]}}', api.log.posts.at(-1));
+    check('the page shows the five weekdays after the save', JSON.stringify(await checkedDays()) === '[1,2,3,4,5]', await checkedDays());
+    check('a day change leaves the time alone', (await page.inputValue('#brief-time')) === '06:45');
+    await page.locator('#brief-sec').screenshot({ path: path.join(SHOTS, 'morning-brief-days.png') });
+    for (const d of [1, 2, 3, 4, 5]) {
+      await page.evaluate(() => { document.querySelector('#brief-msg').textContent = ''; });
+      await page.click('#brief-days input[data-day="' + d + '"]', { force: true });
+      await saved();
+    }
+    check('with no day picked the page says no brief will be written', (await page.textContent('#brief-msg')).includes('no brief will be written'), await page.textContent('#brief-msg'));
+    check('no day sends an empty list', JSON.stringify(api.log.posts.at(-1)) === '{"morningBrief":{"days":[]}}', api.log.posts.at(-1));
+    api.failNextSave();
+    await page.evaluate(() => { document.querySelector('#brief-msg').textContent = ''; });
+    await page.click('#brief-days input[data-day="3"]', { force: true });
+    await page.waitForFunction(() => document.querySelector('#brief-msg').textContent.includes('could not be saved'));
+    check('a failed day save goes back to the saved days', JSON.stringify(await checkedDays()) === '[]', await checkedDays());
 
     await page.locator('#brief-sec').screenshot({ path: path.join(SHOTS, 'morning-brief-settings.png') });
     check('no page errors', errors.length === 0, errors);

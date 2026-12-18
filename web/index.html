@@ -339,6 +339,16 @@
         <label class="field-label inline" for="brief-time">at</label>
         <input id="brief-time" type="time" step="60" value="08:00" aria-label="Time of the morning brief">
       </div>
+      <div class="field-row brief-days" id="brief-days" role="group" aria-label="Days of the morning brief">
+        <span class="field-label inline">On these days</span>
+        <label class="day-chip"><input type="checkbox" data-day="1"><span>Mon</span></label>
+        <label class="day-chip"><input type="checkbox" data-day="2"><span>Tue</span></label>
+        <label class="day-chip"><input type="checkbox" data-day="3"><span>Wed</span></label>
+        <label class="day-chip"><input type="checkbox" data-day="4"><span>Thu</span></label>
+        <label class="day-chip"><input type="checkbox" data-day="5"><span>Fri</span></label>
+        <label class="day-chip"><input type="checkbox" data-day="6"><span>Sat</span></label>
+        <label class="day-chip"><input type="checkbox" data-day="0"><span>Sun</span></label>
+      </div>
       <p id="brief-msg" class="note" role="status"></p>
     </section>
     <section class="modal-sec" id="sound-sec">

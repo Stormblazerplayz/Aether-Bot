@@ -518,6 +518,12 @@ body.vibing .pulse-dot::after { animation-duration: 2.2s; }
 #brief-sec .field-row input[type="checkbox"] { flex: none; min-width: 0; width: 18px; height: 18px; padding: 0; accent-color: #4d8dff; }
 #brief-time { flex: none; min-width: 0; width: 130px; }
 #brief-sec .field-row .field-label.inline { margin-top: 0; }
+.day-chip { position: relative; display: inline-flex; cursor: pointer; }
+.day-chip input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+#brief-sec .day-chip input[type="checkbox"] { width: 100%; height: 100%; }
+.day-chip span { padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line, rgba(255,255,255,.18)); font-size: 13px; line-height: 1.2; user-select: none; transition: background .12s, border-color .12s; }
+.day-chip input:checked + span { background: rgba(77,141,255,.22); border-color: #4d8dff; }
+.day-chip input:focus-visible + span { outline: 2px solid #4d8dff; outline-offset: 2px; }
 .hint .hear-live { color: #ffc8d0; }
 .hint .ctx-text { margin-left: auto; white-space: nowrap; opacity: 0.85; font-variant-numeric: tabular-nums; cursor: default; }
 @media (prefers-reduced-motion: reduce) {

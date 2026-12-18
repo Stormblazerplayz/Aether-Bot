@@ -493,6 +493,17 @@ void App::update_settings(HttpResponse& res, const Json& body) {
             }
             next.minute = static_cast<int>(m->integer());
         }
+        if (const Json* d = v->find("days")) {
+            if (!d->is_array()) return send_error(res, 400, "Pick the days as a list of numbers 0 to 6.", "bad_request");
+            int mask = 0;
+            for (const Json& item : d->items()) {
+                if (!item.is_number() || item.integer(-1) < 0 || item.integer(-1) > 6) {
+                    return send_error(res, 400, "Each day must be 0 (Sunday) to 6 (Saturday).", "bad_request");
+                }
+                mask |= 1 << static_cast<int>(item.integer());
+            }
+            next.days = mask;
+        }
         std::lock_guard<std::mutex> guard(settings_lock_);
         std::string text;
         Json j;

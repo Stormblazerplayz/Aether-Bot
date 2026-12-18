@@ -527,6 +527,12 @@ body.vibing .pulse-dot::after { animation-duration: 2.2s; }
 #brief-sec .field-row input[type="checkbox"] { flex: none; min-width: 0; width: 18px; height: 18px; padding: 0; accent-color: #4d8dff; }
 #brief-time { flex: none; min-width: 0; width: 130px; }
 #brief-sec .field-row .field-label.inline { margin-top: 0; }
+.day-chip { position: relative; display: inline-flex; cursor: pointer; }
+.day-chip input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+#brief-sec .day-chip input[type="checkbox"] { width: 100%; height: 100%; }
+.day-chip span { padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line, rgba(255,255,255,.18)); font-size: 13px; line-height: 1.2; user-select: none; transition: background .12s, border-color .12s; }
+.day-chip input:checked + span { background: rgba(77,141,255,.22); border-color: #4d8dff; }
+.day-chip input:focus-visible + span { outline: 2px solid #4d8dff; outline-offset: 2px; }
 .hint .hear-live { color: #ffc8d0; }
 .hint .ctx-text { margin-left: auto; white-space: nowrap; opacity: 0.85; font-variant-numeric: tabular-nums; cursor: default; }
 @media (prefers-reduced-motion: reduce) {
@@ -1557,6 +1563,16 @@ body.in-call .auto-row { display: none; }
         <label class="field-label inline" for="brief-time">at</label>
         <input id="brief-time" type="time" step="60" value="08:00" aria-label="Time of the morning brief">
       </div>
+      <div class="field-row brief-days" id="brief-days" role="group" aria-label="Days of the morning brief">
+        <span class="field-label inline">On these days</span>
+        <label class="day-chip"><input type="checkbox" data-day="1"><span>Mon</span></label>
+        <label class="day-chip"><input type="checkbox" data-day="2"><span>Tue</span></label>
+        <label class="day-chip"><input type="checkbox" data-day="3"><span>Wed</span></label>
+        <label class="day-chip"><input type="checkbox" data-day="4"><span>Thu</span></label>
+        <label class="day-chip"><input type="checkbox" data-day="5"><span>Fri</span></label>
+        <label class="day-chip"><input type="checkbox" data-day="6"><span>Sat</span></label>
+        <label class="day-chip"><input type="checkbox" data-day="0"><span>Sun</span></label>
+      </div>
       <p id="brief-msg" class="note" role="status"></p>
     </section>
     <section class="modal-sec" id="sound-sec">
@@ -1895,7 +1911,7 @@ body.in-call .auto-row { display: none; }
   // ---- the pretend PC
   const sim = {
     hasKey: false,
-    settings: { systemPrompt: '', profile: {}, memoryBudgetMb: 8192, morningBrief: { enabled: false, hour: 8, minute: 0 } },
+    settings: { systemPrompt: '', profile: {}, memoryBudgetMb: 8192, morningBrief: { enabled: false, hour: 8, minute: 0, days: [0, 1, 2, 3, 4, 5, 6] } },
     connectors: [{ id: 'c1', name: 'Coreshell', type: 'coreshell', vault: 'C:\\Users\\Me\\Documents\\Coreshell\\Vault', enabled: true, state: 'ready', serverName: 'Coreshell notes', tools: [
       { name: 'search', description: 'Find words in your notes.', readOnly: true, mode: 'allow' },
       { name: 'read', description: 'Open one note.', readOnly: true, mode: 'allow' },
@@ -5723,6 +5739,7 @@ body.in-call .auto-row { display: none; }
     $('#mem-budget').addEventListener('change', (event) => saveMemoryBudget(event.target.value));
     $('#brief-on').addEventListener('change', (event) => saveMorningBrief({ enabled: event.target.checked }));
     $('#brief-time').addEventListener('change', briefTimeChanged);
+    $('#brief-days').addEventListener('change', briefDaysChanged);
     bindWork();
     bindHearing();
     $('#head-bot').addEventListener('click', () => openBotEditor(currentBot()));
@@ -6356,6 +6373,19 @@ body.in-call .auto-row { display: none; }
     const hour = String(brief.hour).padStart(2, '0');
     const minute = String(brief.minute).padStart(2, '0');
     $('#brief-time').value = hour + ':' + minute;
+    const days = Array.isArray(brief.days) ? brief.days : [0, 1, 2, 3, 4, 5, 6];
+    for (const box of document.querySelectorAll('#brief-days input[data-day]')) {
+      box.checked = days.includes(Number(box.dataset.day));
+    }
+  }
+
+  function briefDaysChanged() {
+    const days = [];
+    for (const box of document.querySelectorAll('#brief-days input[data-day]')) {
+      if (box.checked) days.push(Number(box.dataset.day));
+    }
+    days.sort((a, b) => a - b);
+    saveMorningBrief({ days });
   }
 
   async function loadMorningBrief() {
@@ -6371,7 +6401,9 @@ body.in-call .auto-row { display: none; }
     try {
       const data = await api('/api/settings', 'POST', { morningBrief: change });
       if (data.morningBrief) showBrief(data.morningBrief);
-      setNote('#brief-msg', 'Saved.', 'ok');
+      const none = data.morningBrief && Array.isArray(data.morningBrief.days) && !data.morningBrief.days.length;
+      if (none) setNote('#brief-msg', 'Saved. No days are picked, so no brief will be written.', 'ok');
+      else setNote('#brief-msg', 'Saved.', 'ok');
     } catch (err) {
       setNote('#brief-msg', err.message, 'err');
       loadMorningBrief();

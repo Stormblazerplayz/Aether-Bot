@@ -15,7 +15,7 @@
   // ---- the pretend PC
   const sim = {
     hasKey: false,
-    settings: { systemPrompt: '', profile: {}, memoryBudgetMb: 8192, morningBrief: { enabled: false, hour: 8, minute: 0 } },
+    settings: { systemPrompt: '', profile: {}, memoryBudgetMb: 8192, morningBrief: { enabled: false, hour: 8, minute: 0, days: [0, 1, 2, 3, 4, 5, 6] } },
     connectors: [{ id: 'c1', name: 'Coreshell', type: 'coreshell', vault: 'C:\\Users\\Me\\Documents\\Coreshell\\Vault', enabled: true, state: 'ready', serverName: 'Coreshell notes', tools: [
       { name: 'search', description: 'Find words in your notes.', readOnly: true, mode: 'allow' },
       { name: 'read', description: 'Open one note.', readOnly: true, mode: 'allow' },

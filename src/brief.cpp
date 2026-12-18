@@ -47,8 +47,14 @@ std::string date_text(const LocalTime& now) {
            std::to_string(now.year);
 }
 
+bool day_enabled(int days, int weekday) {
+    if (weekday < 0 || weekday > 6) return false;
+    return (days & (1 << weekday)) != 0;
+}
+
 bool due(const Settings& s, const LocalTime& now) {
     if (!s.enabled || !valid_time(s.hour, s.minute)) return false;
+    if (!day_enabled(s.days, now.weekday)) return false;  // not one of the chosen days
     if (s.last_date == day_key(now)) return false;  // one brief a day
     return now.hour * 60 + now.minute >= s.hour * 60 + s.minute;
 }
@@ -101,6 +107,18 @@ Settings from_json(const Json& j) {
         if (m >= 0 && m <= 59) s.minute = static_cast<int>(m);
     }
     if (j.at("lastDate").is_string()) s.last_date = j.at("lastDate").str();
+    const Json& d = j.at("days");
+    if (d.is_array()) {
+        // A list of weekday numbers, 0 = Sunday. One bad entry means the whole list is ignored (every day).
+        int mask = 0;
+        bool ok = true;
+        for (const Json& item : d.items()) {
+            const long long n = item.is_number() ? item.integer(-1) : -1;
+            if (n < 0 || n > 6) { ok = false; break; }
+            mask |= 1 << static_cast<int>(n);
+        }
+        if (ok) s.days = mask;  // an empty list is allowed: no brief on any day
+    }
     return s;
 }
 
@@ -110,6 +128,11 @@ Json to_json(const Settings& s) {
     j.set("hour", Json(s.hour));
     j.set("minute", Json(s.minute));
     j.set("lastDate", Json(s.last_date));
+    Json days = Json::array();
+    for (int w = 0; w < 7; ++w) {
+        if (day_enabled(s.days, w)) days.push(Json(w));
+    }
+    j.set("days", std::move(days));
     return j;
 }
 
