@@ -4,6 +4,7 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <ctime>
 #include <stdexcept>
 
@@ -126,7 +127,36 @@ std::vector<ToolSpec> make_tools() {
                  "![name](/api/...): put that line, exactly as given, in your reply where the file should appear. "
                  "Pictures can be clicked to pin comments on exact spots; sounds and videos play in the chat; other "
                  "files show as a download card. Never put any other address in that form.",
-                 obj_schema({{"path", prop("string", "The file, relative to the work folder")}}, {"path"}), false});
+                 obj_schema({{"path", prop("string", "The file, relative to the work folder")},
+                             {"name", prop("string", "For a sound: a short name to keep it under in the sound library")},
+                             {"tags", prop("string", "For a sound: comma-separated tags, such as \"laser, scifi, short\"")},
+                             {"description", prop("string", "For a sound: one line saying what it sounds like")}},
+                            {"path"}),
+                 false});
+    t.push_back({"sound_search", "Sound library", "Find sounds Aether kept before, to reuse them.",
+                 "Search the sound library: every sound you made or were given is kept there with a name, tags and a "
+                 "description (it also holds all Brawl Bots and Farside sounds and Aether's own interface sounds). Look "
+                 "here BEFORE making a new sound, and reuse a fitting one. Each hit shows an id; give the id to "
+                 "sound_send to play it in the chat. An empty query lists the newest sounds. Words must all match.",
+                 obj_schema({{"query", prop("string", "Words to look for, such as \"explosion\" or \"laser\"")},
+                             {"source", prop("string", "Only this source, such as \"Brawl Bots\" or \"Farside\"")},
+                             {"limit", prop("integer", "How many hits (default 10, at most 40)")}},
+                            {}),
+                 false});
+    t.push_back({"sound_send", "Play a library sound", "Put a sound from the library into the chat.",
+                 "Send a sound from the sound library into the chat by its id (from sound_search). The result gives one "
+                 "line of the form ![name](/api/media/...): put it, exactly as given, in your reply.",
+                 obj_schema({{"id", prop("string", "The sound's id from sound_search")}}, {"id"}), false});
+    t.push_back({"sound_save", "Save a sound", "Add a sound from the work folder to the sound library.",
+                 "Add a sound file from the work folder (wav, mp3, ogg, flac, m4a, aac, opus) to the sound library with a "
+                 "name, tags and a description, so it can be found and reused later. Sounds you send with send_file are "
+                 "saved automatically; use this for a sound you made but did not send.",
+                 obj_schema({{"path", prop("string", "The sound file, relative to the work folder")},
+                             {"name", prop("string", "A short name")},
+                             {"tags", prop("string", "Comma-separated tags")},
+                             {"description", prop("string", "One line saying what it sounds like")}},
+                            {"path", "name"}),
+                 false});
     t.push_back({"zoom_join", "Join Zoom meetings", "Open a Zoom invitation link in the Zoom app on this PC, as the person who is signed in there.",
                  "Join a Zoom meeting from its invitation link by opening it in the Zoom app on this PC. It joins as the "
                  "person signed in to Zoom, not as a separate bot. Only use it when the user asks you to join a meeting "
@@ -877,6 +907,9 @@ std::string ToolBox::note(const std::string& name, const Json& a) {
     if (name == "run_command") return "Ran " + q(a.get_str("command"));
     if (name == "zoom_join") return "Opened a Zoom meeting";
     if (name == "send_file") return "Sent " + q(a.get_str("path"));
+    if (name == "sound_search") return a.get_str("query").empty() ? "Looked through the sound library" : "Searched the sound library for " + q(a.get_str("query"));
+    if (name == "sound_send") return "Played a sound from the library";
+    if (name == "sound_save") return "Saved a sound to the library: " + q(a.get_str("name"));
     if (name.rfind("mcp__", 0) == 0) {
         // mcp__<connector>__<tool>
         size_t cut = name.find("__", 5);
@@ -934,6 +967,12 @@ ToolResult ToolBox::run(const std::string& name, const Json& args) {
             r = run_write_file(args);
         } else if (name == "send_file") {
             r = run_send_file(args);
+        } else if (name == "sound_search") {
+            r = run_sound_search(args);
+        } else if (name == "sound_send") {
+            r = run_sound_send(args);
+        } else if (name == "sound_save") {
+            r = run_sound_save(args);
         } else if (name == "zoom_join") {
             auto url = zoom_join_url(args.get_str("link"), error);
             if (!url) return {false, error};
@@ -1149,6 +1188,75 @@ std::optional<MediaInfo> media_info(const std::string& raw_ext) {
     return MediaInfo{"file", "application/octet-stream"};
 }
 
+static std::vector<std::string> split_tags(const std::string& text) {
+    std::vector<std::string> out;
+    std::string cur;
+    for (char c : text) {
+        if (c == ',' || c == ';' || c == '\n') { if (!trim(cur).empty()) out.push_back(trim(cur)); cur.clear(); }
+        else cur += c;
+    }
+    if (!trim(cur).empty()) out.push_back(trim(cur));
+    return out;
+}
+
+static std::string sound_line(const SoundInfo& s) {
+    std::string tags;
+    for (const auto& t : s.tags) tags += (tags.empty() ? "" : ", ") + t;
+    char len[32] = "";
+    if (s.seconds > 0) std::snprintf(len, sizeof len, ", %.1f s", s.seconds);
+    return "- " + s.name + " [" + s.source + len + "] id " + s.id + (tags.empty() ? "" : " | tags: " + tags) +
+           (s.description.empty() ? "" : " | " + s.description);
+}
+
+ToolResult ToolBox::run_sound_search(const Json& args) {
+    if (!sounds_) return {false, "The sound library is not available here."};
+    long long limit = std::clamp<long long>(args.at("limit").integer(10), 1, 40);
+    auto hits = sounds_->search(args.get_str("query"), args.get_str("source"), static_cast<size_t>(limit));
+    if (hits.empty()) return {true, "No sounds match" + std::string(trim(args.get_str("query")).empty() ? "" : " that") +
+                                       ". The library holds " + std::to_string(sounds_->count()) + " sounds; try fewer or different words."};
+    std::string out = std::to_string(hits.size()) + " sound" + (hits.size() == 1 ? "" : "s") + " (the library holds " +
+                      std::to_string(sounds_->count()) + "). Use sound_send with an id to play one:\n";
+    for (const auto& h : hits) out += sound_line(h) + "\n";
+    return {true, out};
+}
+
+ToolResult ToolBox::run_sound_send(const Json& args) {
+    if (!sounds_) return {false, "The sound library is not available here."};
+    if (!send_file_) return {false, "Sending files is not available here."};
+    const std::string id = trim(args.get_str("id"));
+    if (!is_hex_id(id)) return {false, "That is not a sound id. Use an id from sound_search."};
+    SoundInfo info;
+    auto bytes = sounds_->read(id, &info);
+    if (!bytes) return {false, "There is no sound with that id in the library."};
+    std::string error;
+    auto address = send_file_(*bytes, info.ext, false, error);
+    if (!address) return {false, "The sound could not be sent: " + error};
+    std::string clean;
+    for (char c : info.name) clean += (c == '[' || c == ']' || c == '(' || c == ')' || c == '\n' || c == '\r') ? ' ' : c;
+    return {true, "The sound is ready. Put this line in your reply, exactly as it is, where it should appear:\n![" + clean + "](" + *address + ")"};
+}
+
+ToolResult ToolBox::run_sound_save(const Json& args) {
+    if (!sounds_) return {false, "The sound library is not available here."};
+    std::string error;
+    auto p = path_inside(work_folder(), args.get_str("path"), error);
+    if (!p) return {false, error};
+    std::error_code ec;
+    if (!fs::is_regular_file(*p, ec)) return {false, "There is no file \"" + args.get_str("path") + "\" in the work folder."};
+    std::string ext = p->extension().string();
+    if (!ext.empty()) ext.erase(0, 1);
+    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (!SoundLibrary::audio_ext(ext)) return {false, "That is not a sound file (wav, mp3, ogg, flac, m4a, aac or opus)."};
+    if (fs::file_size(*p, ec) > SoundLibrary::kMaxBytes) return {false, "Sounds must be 25 MB or smaller."};
+    std::string bytes;
+    if (!read_file(*p, bytes)) return {false, "That file could not be read."};
+    bool added = false;
+    auto saved = sounds_->add(bytes, ext, args.get_str("name"), split_tags(args.get_str("tags")), args.get_str("description"),
+                              "Made by Aether", error, &added);
+    if (!saved) return {false, "The sound could not be saved: " + error};
+    return {true, std::string(added ? "Saved" : "That exact sound was already in the library; kept its entry") + ": " + sound_line(*saved)};
+}
+
 ToolResult ToolBox::run_send_file(const Json& args) {
     std::string error;
     auto p = path_inside(work_folder(), args.get_str("path"), error);
@@ -1178,7 +1286,18 @@ ToolResult ToolBox::run_send_file(const Json& args) {
     if (cut != std::string::npos) name = name.substr(cut + 1);
     std::string clean;
     for (char c : name) clean += (c == '[' || c == ']' || c == '(' || c == ')' || c == '\n' || c == '\r') ? ' ' : c;
-    return {true, "The " + info->kind + " is ready. Put this line in your reply, exactly as it is, where it should appear:\n![" + clean + "](" + *address + ")"};
+    std::string kept;
+    if (info->kind == "audio" && sounds_ && SoundLibrary::audio_ext(ext)) {
+        // Every sound Aether makes goes into the library, so it can be found and reused later.
+        std::string stem = p->stem().string();
+        for (char& c : stem) if (c == '_' || c == '-') c = ' ';
+        std::string title = trim(args.get_str("name"));
+        std::string err2;
+        auto saved = sounds_->add(bytes, ext, title.empty() ? stem : title, split_tags(args.get_str("tags")),
+                                  args.get_str("description"), "Made by Aether", err2);
+        if (saved) kept = " It is also kept in the sound library as \"" + saved->name + "\" (id " + saved->id + ").";
+    }
+    return {true, "The " + info->kind + " is ready. Put this line in your reply, exactly as it is, where it should appear:\n![" + clean + "](" + *address + ")" + kept};
 }
 
 ToolResult ToolBox::run_read_file(const Json& args) {

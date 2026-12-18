@@ -1,0 +1,114 @@
+[
+ {
+  "file": "aether-ask.wav",
+  "name": "Aether: Asks permission",
+  "tags": "aether interface ui ask permission question popup",
+  "description": "A soft two-note question when Aether needs a yes or no.",
+  "source": "Aether"
+ },
+ {
+  "file": "aether-callEnd.wav",
+  "name": "Aether: Call ends",
+  "tags": "aether interface ui call end hang up voice",
+  "description": "A falling chime when a voice call ends.",
+  "source": "Aether"
+ },
+ {
+  "file": "aether-callStart.wav",
+  "name": "Aether: Call starts",
+  "tags": "aether interface ui call start voice",
+  "description": "A rising chime when a voice call starts.",
+  "source": "Aether"
+ },
+ {
+  "file": "aether-done.wav",
+  "name": "Aether: Done",
+  "tags": "aether interface ui done finished success complete",
+  "description": "A short bright confirmation when a job finishes.",
+  "source": "Aether"
+ },
+ {
+  "file": "aether-error-soft-1.wav",
+  "name": "Aether: Soft error 1",
+  "tags": "aether interface ui error soft gentle",
+  "description": "A gentle low blip for a small problem.",
+  "source": "Aether"
+ },
+ {
+  "file": "aether-error-soft-2.wav",
+  "name": "Aether: Soft error 2",
+  "tags": "aether interface ui error soft gentle",
+  "description": "A gentle low blip for a small problem, second pitch.",
+  "source": "Aether"
+ },
+ {
+  "file": "aether-error-soft-3.wav",
+  "name": "Aether: Soft error 3",
+  "tags": "aether interface ui error soft gentle",
+  "description": "A gentle low blip for a small problem, third pitch.",
+  "source": "Aether"
+ },
+ {
+  "file": "aether-error.wav",
+  "name": "Aether: Error",
+  "tags": "aether interface ui error fail wrong",
+  "description": "A low double knock when something failed.",
+  "source": "Aether"
+ },
+ {
+  "file": "aether-hover.wav",
+  "name": "Aether: Hover",
+  "tags": "aether interface ui hover tick button ui",
+  "description": "A tiny tick when the pointer moves over a button.",
+  "source": "Aether"
+ },
+ {
+  "file": "aether-receive.wav",
+  "name": "Aether: Message received",
+  "tags": "aether interface ui receive message reply pop",
+  "description": "A soft pop when Aether starts a reply.",
+  "source": "Aether"
+ },
+ {
+  "file": "aether-send.wav",
+  "name": "Aether: Message sent",
+  "tags": "aether interface ui send message swish",
+  "description": "A quick upward swish when you send a message.",
+  "source": "Aether"
+ },
+ {
+  "file": "aether-toggle.wav",
+  "name": "Aether: Toggle",
+  "tags": "aether interface ui toggle switch click ui",
+  "description": "A click when a switch flips.",
+  "source": "Aether"
+ },
+ {
+  "file": "aether-typing-1.wav",
+  "name": "Aether: Typing 1",
+  "tags": "aether interface ui typing key tap",
+  "description": "A soft key tap, variant 1.",
+  "source": "Aether"
+ },
+ {
+  "file": "aether-typing-2.wav",
+  "name": "Aether: Typing 2",
+  "tags": "aether interface ui typing key tap",
+  "description": "A soft key tap, variant 2.",
+  "source": "Aether"
+ },
+ {
+  "file": "aether-typing-3.wav",
+  "name": "Aether: Typing 3",
+  "tags": "aether interface ui typing key tap",
+  "description": "A soft key tap, variant 3.",
+  "source": "Aether"
+ },
+ {
+  "file": "aether-typing.wav",
+  "name": "Aether: Typing",
+  "tags": "aether interface ui typing key tap",
+  "description": "A soft key tap while Aether types.",
+  "source": "Aether"
+ }
+]

@@ -330,6 +330,22 @@
         <div class="field-row"><button id="set-profile-save" class="btn ghost" type="button">Save about you</button><span id="set-profile-msg" class="note muted" role="status"></span></div>
       </div>
     </section>
+    <section class="modal-sec" id="sounds-sec">
+      <h3>Sound library</h3>
+      <p class="note muted">Every sound Aether makes or is given is kept here with a name and tags, so it can find and reuse it. It starts with the Brawl Bots sounds, Aether's own sounds and a copy of the Farside sounds. Aether searches it with the Sound library tool.</p>
+      <p id="sound-stats" class="note muted" role="status"></p>
+      <div class="field-row">
+        <input id="sound-q" type="search" maxlength="80" autocomplete="off" placeholder="Search: explosion, whoosh, click, warp...">
+        <select id="sound-source" aria-label="Show sounds from"><option value="">All sources</option></select>
+      </div>
+      <ul id="sound-list" class="sound-list"></ul>
+      <div class="field-row"><button id="sound-more" class="btn ghost" type="button" hidden>Show more</button></div>
+      <div class="field-row">
+        <input id="sound-folder" type="text" maxlength="400" autocomplete="off" placeholder="Add sounds from a folder, such as C:\Sounds">
+        <button id="sound-add" class="btn ghost" type="button">Add folder</button>
+        <span id="sound-msg" class="note muted" role="status"></span>
+      </div>
+    </section>
     <section class="modal-sec">
       <h3>Your own instructions</h3>
       <p class="note muted">Your own system prompt. Aether reads it before every reply, in every chat and for every bot, so write the rules you always want. It stays on this PC.</p>

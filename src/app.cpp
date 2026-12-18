@@ -133,6 +133,122 @@ void App::seed_coreshell(const std::filesystem::path& data_dir) {
     }
 }
 
+// The first time Aether runs, its library gets the bundled sounds (Brawl Bots, Aether's own), and a copy of the
+// Farside game's sounds if that game's folder is on this PC. Originals are only read, never moved or changed.
+void App::seed_sounds(const std::filesystem::path& data_dir) {
+    const std::filesystem::path pack_marker = data_dir / "sounds-seeded-pack";
+    const std::filesystem::path farside_marker = data_dir / "sounds-seeded-farside";
+    std::error_code ec;
+    const bool need_pack = !assets_.sound_pack.empty() && !std::filesystem::exists(pack_marker, ec);
+    // Test runs (AETHER_API_BASE) never look around the real PC unless a folder is named.
+    std::filesystem::path farside;
+    if (!std::filesystem::exists(farside_marker, ec)) {
+        const std::string named = env_var(L"AETHER_FARSIDE_AUDIO");
+        if (!named.empty()) farside = std::filesystem::u8path(named);
+        else if (env_var(L"AETHER_API_BASE").empty()) {
+            const std::filesystem::path home = std::filesystem::u8path(env_var(L"USERPROFILE"));
+            const std::filesystem::path options[] = {home / "farside-stage" / "games" / "farside" / "audio",
+                                                     home / "Documents" / "Projects" / "Farside" / "games" / "farside" / "audio"};
+            for (const auto& o : options)
+                if (!home.empty() && std::filesystem::is_directory(o, ec)) { farside = o; break; }
+        }
+    }
+    if (!need_pack && farside.empty()) return;
+    sounds_busy_ = true;
+    sounds_thread_ = std::thread([this, need_pack, farside, pack_marker, farside_marker] {
+        try {
+            if (need_pack && sounds_->import_pack(assets_.sound_pack) >= 0) write_file_atomic(pack_marker, "1");
+            if (!farside.empty() && !sounds_stop_) {
+                sounds_->import_folder(farside, "Farside", &sounds_stop_);
+                if (!sounds_stop_) write_file_atomic(farside_marker, "1");
+            }
+        } catch (const std::exception&) {
+        }
+        sounds_busy_ = false;
+    });
+}
+
+namespace {
+std::string query_value(const std::string& query, const std::string& key) {
+    size_t i = 0;
+    while (i <= query.size()) {
+        size_t end = query.find('&', i);
+        if (end == std::string::npos) end = query.size();
+        const std::string pair = query.substr(i, end - i);
+        const size_t eq = pair.find('=');
+        const std::string k = eq == std::string::npos ? pair : pair.substr(0, eq);
+        if (k == key && eq != std::string::npos) {
+            std::string v = pair.substr(eq + 1);
+            for (char& c : v) if (c == '+') c = ' ';
+            return percent_decode(v);
+        }
+        i = end + 1;
+    }
+    return {};
+}
+}  // namespace
+
+Json App::sounds_json(const std::string& query, const std::string& source, size_t limit) {
+    Json out = Json::object();
+    Json list = Json::array();
+    for (const SoundInfo& s : sounds_->search(query, source, limit)) list.push(sounds_->to_json(s));
+    out.set("sounds", list);
+    out.set("total", static_cast<long long>(sounds_->count()));
+    Json sources = Json::object();
+    for (const auto& kv : sounds_->sources()) sources.set(kv.first, static_cast<long long>(kv.second));
+    out.set("sources", sources);
+    out.set("busy", sounds_busy_.load());
+    return out;
+}
+
+void App::sounds_get(const HttpRequest& req, HttpResponse& res) {
+    const std::string& path = req.path;
+    if (path == "/api/sounds") {
+        long long limit = 60;
+        try { limit = std::stoll(query_value(req.query, "limit")); } catch (const std::exception&) {}
+        limit = std::clamp<long long>(limit, 1, 200);
+        return send_json(res, 200, sounds_json(query_value(req.query, "q"), query_value(req.query, "source"), static_cast<size_t>(limit)));
+    }
+    // /api/sounds/<id>.<ext>: the file, for the play buttons.
+    const std::string rest = path.substr(12);
+    const size_t dot = rest.find('.');
+    if (dot == std::string::npos) return not_found(res);
+    const std::string id = rest.substr(0, dot), ext = rest.substr(dot + 1);
+    auto info = sounds_->info(id);
+    auto found = info && info->ext == ext ? sounds_->file(id) : std::nullopt;
+    std::string bytes;
+    if (!found || !read_file(*found, bytes)) return send_error(res, 404, "That sound is gone.", "not_found");
+    res.send(200, media_type(ext), bytes, {{"X-Content-Type-Options", "nosniff"}});
+}
+
+void App::sounds_post(HttpResponse& res, const std::string& path, const Json& body) {
+    if (path == "/api/sounds/remove") {
+        if (!sounds_->remove(body.get_str("id"))) return send_error(res, 404, "That sound is not in the library.", "not_found");
+        return send_json(res, 200, sounds_json("", "", 60));
+    }
+    if (path == "/api/sounds/import") {
+        // Copies the sounds in a folder the person names into the library. The folder itself is not touched.
+        const std::string text = trim(body.get_str("folder"));
+        if (text.empty() || text.size() > 1000) return send_error(res, 400, "Type the folder to add sounds from.", "bad_request");
+        const std::filesystem::path folder = std::filesystem::u8path(text);
+        std::error_code ec;
+        if (!std::filesystem::is_directory(folder, ec)) return send_error(res, 400, "That folder was not found on this PC.", "bad_request");
+        const std::string source = trim(body.get_str("source"));
+        std::lock_guard<std::mutex> guard(sounds_lock_);
+        if (sounds_busy_) return send_error(res, 409, "The library is still adding sounds. Try again in a moment.", "busy");
+        if (sounds_thread_.joinable()) sounds_thread_.join();
+        sounds_busy_ = true;
+        sounds_thread_ = std::thread([this, folder, source] {
+            try { sounds_->import_folder(folder, source.empty() ? "Added by you" : source.substr(0, 40), &sounds_stop_); } catch (const std::exception&) {}
+            sounds_busy_ = false;
+        });
+        Json ok = sounds_json("", "", 60);
+        ok.set("busy", true);
+        return send_json(res, 200, ok);
+    }
+    not_found(res);
+}
+
 App::App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream)
     : store_(data_dir),
       tools_(std::make_shared<ToolBox>(data_dir)),
@@ -149,6 +265,9 @@ App::App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream
     seed_coreshell(data_dir);
     tools_->set_extra(hub_);
     tools_->set_open(open_external_url);
+    sounds_ = std::make_shared<SoundLibrary>(data_dir / "sounds");
+    tools_->set_sounds(sounds_);
+    seed_sounds(data_dir);
     tools_->set_send_file([this](const std::string& bytes, const std::string& ext, bool picture, std::string& error) -> std::optional<std::string> {
         try {
             if (picture) return "/api/uploads/" + store_.save_upload(bytes, ext);
@@ -586,6 +705,8 @@ App::~App() {
     active_.cancel_all();
     if (work_thread_.joinable()) work_thread_.join();
     stop_status();
+    sounds_stop_ = true;
+    if (sounds_thread_.joinable()) sounds_thread_.join();
     ears_.stop();
     std::vector<std::thread> threads;
     {
@@ -1455,6 +1576,7 @@ void App::api_get(const HttpRequest& req, HttpResponse& res) {
     }
     std::string id, action;
     if (parse_chat_route(path, id, action) && action.empty()) return send_json(res, 200, store_.get_chat(id));
+    if (path == "/api/sounds" || path.rfind("/api/sounds/", 0) == 0) return sounds_get(req, res);
     if (path.rfind("/api/media/", 0) == 0) {
         // A file Aether sent: /api/media/<id>.<ext>. Pictures, sounds and videos play inline; anything else only downloads.
         const std::string rest = path.substr(11);
@@ -1489,6 +1611,7 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
     }
     if (path == "/api/key/test") return test_key(res, body);
     if (path == "/api/bots") return create_bot(res, body);
+    if (path.rfind("/api/sounds/", 0) == 0) return sounds_post(res, path, body);
     if (path == "/api/connectors") return add_connector(res, body);
     if (path == "/api/connectors/remove") return remove_connector(res, body);
     if (path == "/api/zoom/join") {

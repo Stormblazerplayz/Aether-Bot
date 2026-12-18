@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "json.h"
+#include "soundlib.h"
 
 namespace aether {
 
@@ -91,6 +92,8 @@ public:
     void set_send_file(SendFileFn fn) { send_file_ = std::move(fn); }
     void set_open(OpenFn fn) { open_ = std::move(fn); }
     void set_agent(AgentFn fn) { agent_ = std::move(fn); }
+    // The sound library the sound tools use (and every sound sent with send_file is added to).
+    void set_sounds(std::shared_ptr<SoundLibrary> sounds) { sounds_ = std::move(sounds); }
     void set_extra(std::shared_ptr<ExtraTools> extra) { extra_ = std::move(extra); }
 
     // Tests only: a clock for the time tool (seconds since 1970, and the minutes east of UTC).
@@ -119,6 +122,10 @@ private:
     OpenFn open_;
     SendFileFn send_file_;
     ToolResult run_send_file(const Json& args);
+    ToolResult run_sound_search(const Json& args);
+    ToolResult run_sound_send(const Json& args);
+    ToolResult run_sound_save(const Json& args);
+    std::shared_ptr<SoundLibrary> sounds_;
     std::shared_ptr<ExtraTools> extra_;
     std::function<std::pair<long long, int>()> clock_;
 };

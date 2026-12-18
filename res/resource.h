@@ -9,3 +9,4 @@
 #define IDR_LIGHTNING 205
 #define IDR_LOADER 206
 #define IDR_ORBJS 207
+#define IDR_SOUNDPACK 208
