@@ -181,7 +181,8 @@ const STUBS = () => {
 
   // ---- the sounds themselves
   const names = L.sfxNames;
-  check('ten sounds are defined', names.length === 10, names);
+  const PEAKS = { hover: 0.07, error: 0.1, typing1: 0.14, typing2: 0.1, typing3: 0.12 };
+  check('twelve sounds are defined', names.length === 12, names);
   for (const name of names) {
     const rate = 44100;
     const s = L.sfxSamples(name, rate);
@@ -189,7 +190,7 @@ const STUBS = () => {
     let energy = 0;
     for (const v of s) { peak = Math.max(peak, Math.abs(v)); energy += v * v; }
     const secs = s.length / rate;
-    check(name + ': short (' + secs.toFixed(2) + ' s) and quiet (peak ' + peak.toFixed(3) + ')', secs > (name === 'hover' ? 0.04 : 0.08) && secs < (name === 'error' ? 1.1 : 0.8) && (name === 'typing' ? (peak > 0.19 && peak <= 0.2001) : name === 'hover' ? (peak > 0.069 && peak <= 0.0701) : (peak > 0.2 && peak <= 0.2201)));
+    check(name + ': short (' + secs.toFixed(2) + ' s) and quiet (peak ' + peak.toFixed(3) + ')', secs > (name === 'hover' || name === 'typing2' ? 0.04 : 0.08) && secs < (name === 'error' ? 1.1 : 0.8) && (PEAKS[name] ? (peak > PEAKS[name] - 0.001 && peak <= PEAKS[name] + 0.0001) : (peak > 0.2 && peak <= 0.2201)));
     check(name + ': not silent, starts and ends at zero', energy > (name === 'hover' ? 0.1 : 1) && s[0] === 0 && Math.abs(s[s.length - 1]) < 0.001);
     let jump = 0;
     for (let i = 1; i < s.length; i++) jump = Math.max(jump, Math.abs(s[i] - s[i - 1]));
@@ -211,7 +212,7 @@ const STUBS = () => {
   for (let i = at - 441; i < at; i++) ringing = Math.max(ringing, Math.abs(er[i]));
   check('the error sound: second tone starts while the first still rings (level ' + ringing.toFixed(3) + ')', ringing > 0.02, ringing);
   check('the error sound has no quiet gap (longest ' + (longestQuiet / 44.1).toFixed(1) + ' ms)', longestQuiet / 44.1 < 5, longestQuiet);
-  check('the error sound is shorter than 0.7 s', er.length / 44100 < 0.7, er.length / 44100);
+  check('the error sound is shorter than 0.8 s', er.length / 44100 < 0.8, er.length / 44100);
   // ---- talking over Aether: the level gate, fed with made-up microphone levels (150 ms apart), like a recorded mix
   const gateRun = (levels) => { const g = L.createBargeGate(); for (let i = 0; i < levels.length; i++) if (g.push(levels[i])) return i; return -1; };
   const noise = (n, base, wobble, seed) => { let a = seed; return Array.from({ length: n }, () => { a = (a * 1103515245 + 12345) % 2147483648; return Math.max(0, base + (a / 2147483648 - 0.5) * wobble); }); };

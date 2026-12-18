@@ -371,16 +371,17 @@
     receive: { notes: [[0, 784, 0.12, 0.9, 0.25], [0.07, 659, 0.2, 0.8, 0.2]] },
     done: { notes: [[0, 523, 0.18, 0.8, 0.3], [0.09, 659, 0.18, 0.8, 0.3], [0.18, 784, 0.34, 0.9, 0.35]] },
     ask: { notes: [[0, 659, 0.3, 0.9, 0.5], [0.17, 880, 0.42, 0.9, 0.5]] },
-    // The error tone, played twice in a row.
-    error: { notes: [[0, [233, 196], 0.26, 0.9, 0.1, 3], [0.1, [175, 147], 0.3, 0.7, 0.1, 3], [0.18, [233, 196], 0.26, 0.9, 0.1, 3], [0.28, [175, 147], 0.3, 0.7, 0.1, 3]] },
+    // The error tone (airy, soft), played twice in a row, the second while the first still rings.
+    error: { peak: 0.1, notes: [[0, [330, 277.2], 0.34, 0.9, 0.02, 3.2], [0.1, [247, 207.5], 0.38, 0.7, 0.02, 3.2], [0.18, [330, 277.2], 0.34, 0.9, 0.02, 3.2], [0.28, [247, 207.5], 0.38, 0.7, 0.02, 3.2]] },
     callStart: { notes: [[0, 523, 0.12, 0.8, 0.25], [0.1, 659, 0.12, 0.8, 0.25], [0.2, 880, 0.3, 0.9, 0.3]] },
     callEnd: { notes: [[0, 784, 0.12, 0.8, 0.25], [0.1, 587, 0.12, 0.8, 0.25], [0.2, 392, 0.3, 0.8, 0.25]] },
     toggle: { notes: [[0, 740, 0.07, 0.7, 0.1]] },
     // The mouse moving over a button: one very short, soft, round tick, much quieter than the others (peak 0.07).
     hover: { peak: 0.07, notes: [[0, [1250, 1050], 0.05, 1, 0.05, 6]] },
-    // Soft keyboard clicks while a reply is being written: [start seconds, level, pitch 0.8..1.2]. One plain click per key (a single short puff
-    // of soft noise, nothing layered). Peak 0.2.
-    typing: { peak: 0.2, clicks: [[0, 0.8, 1.05], [0.075, 0.6, 0.9], [0.15, 0.9, 1.15], [0.205, 0.55, 0.85], [0.31, 0.85, 1], [0.375, 0.6, 1.2]] },
+    // Key presses: three different single sounds, used in turn while a reply is written. Each is one short press.
+    typing1: { peak: 0.14, notes: [[0, [190, 105], 0.07, 1, 0.08, 5.5]] },   // soft muted thock
+    typing2: { peak: 0.1, notes: [[0, [2100, 1700], 0.03, 1, 0, 7]] },       // light tap
+    typing3: { peak: 0.12, notes: [[0, [520, 430], 0.05, 1, 0.05, 6.5]] },   // gentle low tick
   };
   const SFX_NAMES = Object.keys(SFX);
   const SFX_PEAK = 0.22;

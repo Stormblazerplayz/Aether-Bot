@@ -629,8 +629,9 @@
       const delay = k * (38 + Math.random() * 22);
       const rate = 0.9 + Math.random() * 0.22;
       const gain = 0.65 + Math.random() * 0.35;
-      if (delay === 0) playSound('typing', { rate, gain });
-      else setTimeout(() => playSound('typing', { rate, gain }), delay);
+      const kind = 'typing' + (1 + (sound.typingIdx = ((sound.typingIdx || 0) + 1) % 3));  // the three key sounds take turns
+      if (delay === 0) playSound(kind, { rate, gain });
+      else setTimeout(() => playSound(kind, { rate, gain }), delay);
     }
   }
 
