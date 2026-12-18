@@ -155,9 +155,9 @@ static void test_toolbox(const fs::path& dir) {
     CHECK(box.enabled("write_file"));
     CHECK(box.enabled("run_command"));
     CHECK(!box.enabled("zoom_join"));  // opens another program: off until switched on
-    CHECK(all_tools().size() == 16);
+    CHECK(all_tools().size() == 17);
     Json s = box.settings();
-    CHECK(s.at("tools").size() == 16);
+    CHECK(s.at("tools").size() == 17);
     CHECK(box.work_folder() == dir / "work");
 
     // A switched-off tool is refused and never runs.
@@ -189,9 +189,9 @@ static void test_toolbox(const fs::path& dir) {
     std::vector<ToolSpec> list = again.enabled_tools();
     bool has_search = false;
     for (const ToolSpec& t : list) has_search = has_search || t.name == "web_search";
-    CHECK(!has_search && list.size() == 14);
-    CHECK(anthropic_tools(list).size() == 14);
-    CHECK(openai_tools(list).size() == 14);
+    CHECK(!has_search && list.size() == 15);
+    CHECK(anthropic_tools(list).size() == 15);
+    CHECK(openai_tools(list).size() == 15);
     CHECK(openai_tools(list).items()[0].get_str("type") == "function");
 
     // A tools.json from before every tool was on by default (no "v") keeps no old "off": everything starts on.
@@ -250,6 +250,25 @@ static void test_toolbox(const fs::path& dir) {
     });
     ToolResult cmd = box.run("run_command", args({{"command", Json("dir")}, {"timeout_s", Json(5)}}));
     CHECK(cmd.ok && cmd.text == "ran dir for 5" && seen == box.work_folder());
+
+    // Notifications: a hidden PowerShell toast with the words encoded (no quoting can break it), rate limited.
+    std::string note_cmd;
+    box.set_command([&](const std::string& c, const fs::path&, int, std::string&) {
+        note_cmd = c;
+        return std::optional<std::string>("");
+    });
+    ToolResult n1 = box.run("notify", args({{"title", Json("Thread done")}, {"text", Json("It's \"ready\" & <fine>")}}));
+    CHECK(n1.ok && note_cmd.find("powershell.exe") == 0 && note_cmd.find("-EncodedCommand ") != std::string::npos &&
+          note_cmd.find("-WindowStyle Hidden") != std::string::npos && note_cmd.find("ready") == std::string::npos);
+    note_cmd.clear();
+    ToolResult n2 = box.run("notify", args({{"text", Json("again")}}));
+    CHECK(!n2.ok && has(n2.text, "Too many") && note_cmd.empty());
+    CHECK(!box.run("notify", args({{"text", Json("  ")}})).ok);
+    box.set_command([&](const std::string& c, const fs::path& folder, int t, std::string&) {
+        ran = true;
+        seen = folder;
+        return std::optional<std::string>("ran " + c + " for " + std::to_string(t));
+    });
 
     // Calculator and time.
     ToolResult c = box.run("calculator", args({{"expression", Json("12 * 12")}}));

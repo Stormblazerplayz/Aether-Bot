@@ -417,4 +417,27 @@ Json Store::clear_main_chat() {
     return chat;
 }
 
+void Store::backup_chat_on_start() {
+    std::lock_guard<std::recursive_mutex> guard(lock_);
+    const fs::path source = root_ / "chats" / (std::string(config::kMainChatId) + ".json");
+    std::string text;
+    if (!read_file(source, text)) return;
+    Json chat;
+    if (!Json::parse(text, chat) || chat.at("messages").items().empty()) return;
+    std::error_code ec;
+    const fs::path dir = root_ / "backups";
+    fs::create_directories(dir, ec);
+    write_file_atomic(dir / ("chat-" + file_stamp() + ".json"), text);
+    std::vector<fs::path> files;
+    for (const auto& entry : fs::directory_iterator(dir, ec)) {
+        const std::string name = entry.path().filename().string();
+        if (name.rfind("chat-", 0) == 0) files.push_back(entry.path());
+    }
+    std::sort(files.begin(), files.end());
+    while (files.size() > 20) {
+        fs::remove(files.front(), ec);
+        files.erase(files.begin());
+    }
+}
+
 }  // namespace aether

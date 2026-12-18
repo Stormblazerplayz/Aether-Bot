@@ -48,7 +48,8 @@ function startApi(port, scenario) {
   const stamp = new Date().toISOString();
   chats.set(MAIN, { id: MAIN, botId: LIGHTNING, model: CLAUDE, title: 'Aether', messages: [], helloed: false, createdAt: stamp, updatedAt: stamp });
   chats.get(MAIN).model = '';
-  if (scenario.seed) chats.get(MAIN).messages.push({ id: 'old1', role: 'user', text: 'hi', attachments: [] }, { id: 'old2', role: 'user', text: 'hi', attachments: [] });
+  if (scenario.seed === 'hello') chats.get(MAIN).messages.push({ id: 'old1', role: 'user', text: 'hello request', hidden: true, attachments: [] }, { id: 'old2', role: 'assistant', text: 'An old fixed hello.', attachments: [] });
+  else if (scenario.seed) chats.get(MAIN).messages.push({ id: 'old1', role: 'user', text: 'hi', attachments: [] }, { id: 'old2', role: 'user', text: 'hi', attachments: [] });
   const settings = { profile: {} };
   log.chatsMade.push(MAIN);
   const server = http.createServer((req, res) => {
@@ -338,21 +339,21 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
     await page.screenshot({ path: path.join(SHOTS, 'titlebar-narrow.png') });
   }, 820);
 
-  // 7. A first run with old messages: they move to the archive once, the welcome opens on an empty chat, and Aether
-  // greets by itself after the welcome. Settings can edit the About you answers.
-  await scenario('7 first run clears old chat', 18796, LOCAL_MODELS, null, async (page, log) => {
+  // 7. A first run on a chat the person wrote in (a new window profile or address): nothing is cleared, ever.
+  await scenario('7 a real chat is never cleared', 18796, LOCAL_MODELS, null, async (page, log) => {
     await page.waitForSelector('#welcome:not([hidden])');
-    check('7: the old messages were cleared once', log.clears === 1, log.clears);
-    check('7: no old "hi" is left on screen', !(await bodyText(page)).includes('\nhi\n'));
-    check('7: Aether has not greeted yet', log.intros.length === 0, log.intros);
+    check('7: the real chat was NOT cleared', log.clears === 0, log.clears);
     await page.fill('#welcome-name', 'Storm');
     await page.click('#welcome-skip');
-    await page.waitForFunction((g) => document.body.innerText.includes(g), GREETING);
-    check('7: Aether reaches out first', log.intros.length === 1, log.intros);
+    await page.waitForTimeout(800);
+    check('7: the earlier messages are still on screen', (await bodyText(page)).includes('hi'));
+    check('7: no extra hello on a chat that has messages', log.intros.length === 0, log.intros);
     await page.click('#btn-settings');
     await page.fill('#set-name', 'Sam');
     await page.check('input[name="set-style"][value="casual"]');
     await page.click('#set-profile-save');
+    await page.waitForTimeout(1500);
+    console.log('DEBUG msg', await page.evaluate(() => document.querySelector('#set-profile-msg').textContent));
     await page.waitForFunction(() => document.querySelector('#set-profile-msg').textContent === 'Saved.');
     await page.click('[data-close]:visible');
     await page.click('#btn-settings');
@@ -360,6 +361,17 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
     check('7: Settings keeps the saved name', (await page.inputValue('#set-name')) === 'Sam');
     check('7: Settings keeps the style', await page.isChecked('input[name="set-style"][value="casual"]'));
   }, 1100, true);
+
+  // 8. A first run on a chat that holds only an old hello: it moves to the archive once and Aether reaches out first.
+  await scenario('8 old hello only', 18797, LOCAL_MODELS, null, async (page, log) => {
+    await page.waitForSelector('#welcome:not([hidden])');
+    check('8: the old hello was cleared once', log.clears === 1, log.clears);
+    check('8: Aether has not greeted yet', log.intros.length === 0, log.intros);
+    await page.fill('#welcome-name', 'Storm');
+    await page.click('#welcome-skip');
+    await page.waitForFunction((g) => document.body.innerText.includes(g), GREETING);
+    check('8: Aether reaches out first', log.intros.length === 1, log.intros);
+  }, 1100, 'hello');
 
   const failed = results.filter((r) => !r.ok).length;
   if (failed) {

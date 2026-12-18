@@ -49,6 +49,8 @@ public:
     Json main_chat();
     // Empties the main chat after keeping its messages in archive/chat-<time>.json. Never deletes data.
     Json clear_main_chat();
+    // Copies the chat file into backups/ (once per start, only when it holds messages); the newest 20 are kept.
+    void backup_chat_on_start();
     Json list_chats() const;  // newest first
     void delete_chat(const std::string& id);
 

@@ -9,6 +9,7 @@
 // files, run commands) start switched off. File tools only reach inside the work folder.
 #pragma once
 
+#include <chrono>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -108,6 +109,8 @@ private:
     ToolResult run_read_file(const Json& args);
     ToolResult run_write_file(const Json& args);
     ToolResult run_time() const;
+    ToolResult run_notify(const Json& args);
+    std::chrono::steady_clock::time_point last_notify_{};
 
     std::filesystem::path dir_;
     mutable std::mutex lock_;

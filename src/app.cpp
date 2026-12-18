@@ -1138,10 +1138,25 @@ void App::work_loop() {
 }
 
 bool App::start(std::string& error) {
+    // The same port as last time when it is free: the page keeps its saved choices only for the same address.
+    unsigned short preferred = 0;
+    {
+        std::string saved;
+        if (read_file(store_.root() / "port.txt", saved)) {
+            try {
+                const int p = std::stoi(saved);
+                if (p >= 1024 && p <= 65535) preferred = static_cast<unsigned short>(p);
+            } catch (const std::exception&) {
+                preferred = 0;
+            }
+        }
+    }
     if (!server_.start([this](const HttpRequest& req, HttpResponse& res) { handle(req, res); }, config::kMaxJsonBytes,
-                       error)) {
+                       error, preferred)) {
         return false;
     }
+    store_.backup_chat_on_start();  // every start keeps a copy of a chat that has messages, so no update can lose one
+    if (server_.port() != preferred) write_file_atomic(store_.root() / "port.txt", std::to_string(server_.port()));
     if (!status_thread_.joinable()) status_thread_ = std::thread([this] { status_loop(); });
     // Requests are only accepted for these two names. Set before the first request can arrive
     // from a page, since no page knows the port yet.

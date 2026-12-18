@@ -3879,7 +3879,9 @@
       const firstRun = !welcomeHidden();
       // A first run is the first time Aether is seen: any older messages move to the archive (never deleted), so
       // the chat starts empty and Aether reaches out first once the welcome closes.
-      if (firstRun && state.chat && state.chat.messages && state.chat.messages.length) {
+      // Never when the person has written in it: a new window profile or address must not wipe a real chat.
+      const hasRealChat = !!(state.chat && state.chat.messages && state.chat.messages.some((m) => m.role === 'user' && !m.hidden && !m.note));
+      if (firstRun && !hasRealChat && state.chat && state.chat.messages && state.chat.messages.length) {
         try {
           const fresh = await api('/api/chat/clear', 'POST', {});
           state.chat = fresh;

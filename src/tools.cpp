@@ -65,6 +65,14 @@ std::vector<ToolSpec> make_tools() {
                  false});
     t.push_back({"get_time", "Date and time", "Today's date, the time and the weekday on this PC.",
                  "Get the current date, time, weekday and time zone of this PC.", obj_schema({}, {}), false});
+    t.push_back({"notify", "Windows notifications", "Pop up a Windows notification (a toast in the corner of the screen).",
+                 "Send a Windows notification, a small toast in the corner of the screen. Use it when the person asked "
+                 "to be told something, or when a background job finishes or needs them and they may not be looking "
+                 "at this window. A short title and one or two sentences. Never spam: one every few seconds at most.",
+                 obj_schema({{"title", prop("string", "A short title (optional)")},
+                             {"text", prop("string", "What to tell the person, one or two sentences")}},
+                            {"text"}),
+                 false});
     t.push_back({"notes", "Notes", "Notes Aether keeps for you between chats and restarts.",
                  "Keep notes that last between chats and restarts. action save (give title and text; the same title "
                  "replaces that note), list, read (give title), or delete (give title).",
@@ -879,6 +887,7 @@ std::string ToolBox::note(const std::string& name, const Json& a) {
     if (name == "read_page") return "Read " + utf8_prefix(a.get_str("url"), 120);
     if (name == "calculator") return "Worked out " + q(a.get_str("expression"));
     if (name == "get_time") return "Checked the date and time";
+    if (name == "notify") return "Sent a Windows notification";
     if (name == "notes") {
         std::string act = a.get_str("action");
         if (act == "save") return "Saved the note " + q(a.get_str("title"));
@@ -954,6 +963,8 @@ ToolResult ToolBox::run(const std::string& name, const Json& args) {
             r = v ? ToolResult{true, format_number(*v)} : ToolResult{false, error};
         } else if (name == "get_time") {
             r = run_time();
+        } else if (name == "notify") {
+            r = run_notify(args);
         } else if (name == "notes") {
             r = run_notes(args);
         } else if (name == "todo") {
@@ -996,6 +1007,100 @@ ToolResult ToolBox::run(const std::string& name, const Json& args) {
     } catch (const std::exception&) {
         return {false, "The " + spec->label + " tool failed on this PC."};
     }
+}
+
+namespace {
+
+std::string xml_escape(const std::string& text) {
+    std::string out;
+    for (char c : text) {
+        if (c == '&') out += "&amp;";
+        else if (c == '<') out += "&lt;";
+        else if (c == '>') out += "&gt;";
+        else if (c == '"') out += "&quot;";
+        else if (c == '\'') out += "&apos;";
+        else out += c;
+    }
+    return out;
+}
+
+std::string base64(const std::string& bytes) {
+    static const char* kChars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    size_t i = 0;
+    while (i + 2 < bytes.size()) {
+        unsigned v = (static_cast<unsigned char>(bytes[i]) << 16) | (static_cast<unsigned char>(bytes[i + 1]) << 8) |
+                     static_cast<unsigned char>(bytes[i + 2]);
+        out += kChars[(v >> 18) & 63]; out += kChars[(v >> 12) & 63]; out += kChars[(v >> 6) & 63]; out += kChars[v & 63];
+        i += 3;
+    }
+    if (i + 1 == bytes.size()) {
+        unsigned v = static_cast<unsigned char>(bytes[i]) << 16;
+        out += kChars[(v >> 18) & 63]; out += kChars[(v >> 12) & 63]; out += "==";
+    } else if (i + 2 == bytes.size()) {
+        unsigned v = (static_cast<unsigned char>(bytes[i]) << 16) | (static_cast<unsigned char>(bytes[i + 1]) << 8);
+        out += kChars[(v >> 18) & 63]; out += kChars[(v >> 12) & 63]; out += kChars[(v >> 6) & 63]; out += '=';
+    }
+    return out;
+}
+
+// PowerShell takes -EncodedCommand as base64 of UTF-16LE, so no quoting of the person's words can break it.
+std::string utf16le(const std::string& utf8) {
+    std::string out;
+    for (size_t i = 0; i < utf8.size();) {
+        unsigned char c = static_cast<unsigned char>(utf8[i]);
+        unsigned cp = c;
+        size_t n = 1;
+        if (c >= 0xF0 && i + 3 < utf8.size()) { cp = ((c & 7) << 18) | ((utf8[i + 1] & 63) << 12) | ((utf8[i + 2] & 63) << 6) | (utf8[i + 3] & 63); n = 4; }
+        else if (c >= 0xE0 && i + 2 < utf8.size()) { cp = ((c & 15) << 12) | ((utf8[i + 1] & 63) << 6) | (utf8[i + 2] & 63); n = 3; }
+        else if (c >= 0xC0 && i + 1 < utf8.size()) { cp = ((c & 31) << 6) | (utf8[i + 1] & 63); n = 2; }
+        i += n;
+        if (cp >= 0x10000) {
+            cp -= 0x10000;
+            unsigned hi = 0xD800 + (cp >> 10), lo = 0xDC00 + (cp & 0x3FF);
+            out += static_cast<char>(hi & 255); out += static_cast<char>(hi >> 8);
+            out += static_cast<char>(lo & 255); out += static_cast<char>(lo >> 8);
+        } else {
+            out += static_cast<char>(cp & 255); out += static_cast<char>(cp >> 8);
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+ToolResult ToolBox::run_notify(const Json& args) {
+    std::string text = trim(args.get_str("text"));
+    std::string title = trim(args.get_str("title"));
+    if (text.empty()) return {false, "The notification has no text."};
+    text = utf8_prefix(text, 220);
+    title = utf8_prefix(title.empty() ? std::string("Aether") : title, 60);
+    if (!command_) return {false, "Notifications are not available here."};
+    const auto now = std::chrono::steady_clock::now();
+    if (last_notify_.time_since_epoch().count() != 0 && now - last_notify_ < std::chrono::seconds(4))
+        return {false, "Too many notifications at once. Wait a few seconds."};
+    last_notify_ = now;
+    // A toast through Windows' own notification classes, shown under PowerShell's app name (no setup needed).
+    const std::string script =
+        "$ErrorActionPreference='Stop';"
+        "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime] | Out-Null;"
+        "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType=WindowsRuntime] | Out-Null;"
+        "$x=New-Object Windows.Data.Xml.Dom.XmlDocument;"
+        "$x.LoadXml('<toast><visual><binding template=\"ToastGeneric\"><text>" + xml_escape(title) + "</text><text>" +
+        xml_escape(text) + "</text></binding></visual></toast>'.Replace('&apos;',[string][char]39));"
+        "$t=New-Object Windows.UI.Notifications.ToastNotification $x;"
+        "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show($t)";
+    std::string error;
+    const std::string command =
+        "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand " + base64(utf16le(script));
+    fs::path folder = work_folder();
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    auto out = command_(command, folder, 20, error);
+    if (!out) return {false, "The notification could not be sent: " + error};
+    if (out->find("Exception") != std::string::npos || out->find("rror") != std::string::npos)
+        return {false, "Windows did not show the notification: " + utf8_prefix(*out, 200)};
+    return {true, "The notification was shown."};
 }
 
 ToolResult ToolBox::run_time() const {

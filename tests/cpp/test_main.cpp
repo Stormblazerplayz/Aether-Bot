@@ -515,6 +515,22 @@ static void test_main_chat(const fs::path& dir) {
     CHECK(store.say_hello(config::kMainChatId, config::kHelloHiddenText, config::kHelloText));
     CHECK(!store.say_hello(config::kMainChatId, config::kHelloHiddenText, config::kHelloText));
     CHECK(store.get_chat(a.get_str("id")).at("messages").size() == 1);
+
+    // Every start keeps a copy of a chat that has messages (so no update can lose one); an empty chat makes no copy.
+    {
+        const fs::path backups = dir / "backups";
+        int before = 0;
+        for (const auto& e : fs::directory_iterator(backups, ec)) before += e.path().filename().string().rfind("chat-", 0) == 0;
+        store.backup_chat_on_start();
+        int after = 0;
+        for (const auto& e : fs::directory_iterator(backups, ec)) after += e.path().filename().string().rfind("chat-", 0) == 0;
+        CHECK(after == before + 1);
+        store.clear_main_chat();
+        store.backup_chat_on_start();
+        int empty = 0;
+        for (const auto& e : fs::directory_iterator(backups, ec)) empty += e.path().filename().string().rfind("chat-", 0) == 0;
+        CHECK(empty == after);
+    }
 }
 
 int main() {
