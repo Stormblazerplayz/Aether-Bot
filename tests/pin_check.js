@@ -170,6 +170,21 @@ function startApi(port) {
     check('Enter adds the comment: one pin in the list and on the picture', (await page.locator('#pin-list li').count()) === 1 && (await page.locator('#pin-stage .pin-dot:not(.draft)').count()) === 1 && await page.locator('#pin-form').isHidden());
     check('Send is on now', await page.locator('#pin-send').isEnabled());
 
+    // the size of the circles and their comments
+    check('the size starts at 100%', (await page.inputValue('#pin-size')) === '100' && (await page.locator('#pin-size-out').innerText()) === '100%');
+    const dotW = () => page.locator('#pin-stage .pin-dot:not(.draft)').first().evaluate((d) => Math.round(parseFloat(getComputedStyle(d).width)));
+    const textPx = () => page.locator('#pin-list .pin-text').first().evaluate((t) => parseFloat(getComputedStyle(t).fontSize));
+    const w100 = await dotW();
+    const t100 = await textPx();
+    await page.locator('#pin-size').fill('200');
+    check('at 200% the circle and the comment are twice as big', (await dotW()) === w100 * 2 && Math.abs((await textPx()) - t100 * 2) < 0.6 && (await page.locator('#pin-size-out').innerText()) === '200%', [w100, await dotW(), t100, await textPx()]);
+    check('the size is remembered', (await page.evaluate(() => localStorage.getItem('aether.pinSize'))) === '200');
+    await page.screenshot({ path: path.join(SHOTS, 'pin-size-200.png') });
+    await page.locator('#pin-size').fill('70');
+    check('at 70% they are smaller', (await dotW()) < w100 && (await textPx()) < t100);
+    await page.locator('#pin-size').fill('100');
+    check('back at 100% they are as before', (await dotW()) === w100 && Math.abs((await textPx()) - t100) < 0.3 && (await page.evaluate(() => localStorage.getItem('aether.pinSize'))) === '100');
+
     // pin 2 on the sun, then a click that is cancelled, then remove pin 2, then pin 2 again
     pt = at(0.8, 0.22);
     await page.mouse.click(pt.x, pt.y);

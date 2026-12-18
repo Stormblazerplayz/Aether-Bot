@@ -333,6 +333,12 @@
       </div>
     </section>
     <section class="modal-sec">
+      <h3>Your own instructions</h3>
+      <p class="note muted">Your own system prompt. Aether reads it before every reply, in every chat and for every bot, so write the rules you always want. It stays on this PC.</p>
+      <textarea id="set-system" rows="6" maxlength="20000" placeholder="For example: Always explain things like I'm twelve. Never use big words."></textarea>
+      <div class="field-row"><button id="set-system-save" class="btn ghost" type="button">Save instructions</button><button id="set-system-clear" class="btn ghost" type="button">Clear</button><span id="set-system-count" class="note muted"></span><span id="set-system-msg" class="note muted" role="status"></span></div>
+    </section>
+    <section class="modal-sec">
       <h3>This chat</h3>
       <p class="note muted">Aether keeps one chat. Clearing it moves every message to an archive file on this PC. Nothing is deleted.</p>
       <div class="field-row">
@@ -500,6 +506,7 @@
       <button id="pin-close" class="icon-btn" type="button" aria-label="Close">&times;</button>
     </header>
     <p class="muted small" id="pin-help">Click the picture where you mean, then write your comment.</p>
+    <label class="pin-size muted small">Comment size <input id="pin-size" type="range" min="70" max="200" step="10" value="100" aria-label="Size of the circles and comments"> <output id="pin-size-out" for="pin-size">100%</output></label>
     <div class="pin-body">
       <div id="pin-stage" class="pin-stage"><img id="pin-img" alt="" draggable="false"></div>
       <div class="pin-side">

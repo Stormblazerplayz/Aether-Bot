@@ -303,6 +303,8 @@ Json App::settings_json() {
     brief_fields.erase("lastDate");  // the page does not need it
     out.set("morningBrief", std::move(brief_fields));
     out.set("profile", saved_profile(store_.root() / "settings.json"));
+    out.set("systemPrompt", saved_system_prompt(store_.root() / "settings.json"));
+    out.set("maxSystemPromptChars", static_cast<long long>(config::kMaxInstructionChars));
     return out;
 }
 
@@ -331,6 +333,21 @@ void App::update_settings(HttpResponse& res, const Json& body) {
         Json j;
         if (!read_file(store_.root() / "settings.json", text) || !Json::parse(text, j) || !j.is_object()) j = Json::object();
         j.set("profile", std::move(clean));
+        try {
+            write_file_atomic(store_.root() / "settings.json", j.dump());
+        } catch (const std::exception&) {
+            return send_error(res, 500, "The setting could not be saved on this PC.", "storage");
+        }
+    }
+    if (const Json* v = body.find("systemPrompt")) {
+        if (!v->is_string() || utf8_count(v->str()) > config::kMaxInstructionChars || !utf8_valid(v->str())) {
+            return send_error(res, 400, "Your instructions must be text, up to " + std::to_string(config::kMaxInstructionChars) + " characters.", "bad_request");
+        }
+        std::lock_guard<std::mutex> guard(settings_lock_);
+        std::string text;
+        Json j;
+        if (!read_file(store_.root() / "settings.json", text) || !Json::parse(text, j) || !j.is_object()) j = Json::object();
+        j.set("systemPrompt", trim(with_unix_newlines(v->str())));
         try {
             write_file_atomic(store_.root() / "settings.json", j.dump());
         } catch (const std::exception&) {

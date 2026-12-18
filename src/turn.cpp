@@ -194,6 +194,8 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
         for (const Json& name : chat.at("toolsOnly").items()) only.push(name);
         request.set("aetherToolsOnly", std::move(only));
     }
+    const std::string own = saved_system_prompt(store.root() / "settings.json");
+    if (!own.empty()) system = system.empty() ? own : system + "\n\n" + own;
     const std::string about = profile_instructions(saved_profile(store.root() / "settings.json"));
     if (!about.empty()) system = system.empty() ? about : system + "\n\n" + about;
     if (!system.empty()) request.set("system", system);

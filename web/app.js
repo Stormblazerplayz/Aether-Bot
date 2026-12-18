@@ -1291,8 +1291,32 @@
       $('#set-name').value = profile.name || '';
       $('#set-use').value = profile.use || '';
       for (const box of document.querySelectorAll('input[name="set-style"]')) box.checked = box.value === profile.style;
+      $('#set-system').value = data.systemPrompt || '';
+      systemSaved = $('#set-system').value;
+      updateSystemCount();
     } catch (err) {
       setNote('#set-profile-msg', err.message, 'err');
+    }
+  }
+
+  // Your own instructions: one text box, saved on its own, sent by the server with every reply.
+  let systemSaved = '';
+  function updateSystemCount() {
+    const box = $('#set-system');
+    const changed = box.value !== systemSaved;
+    $('#set-system-count').textContent = box.value.length + ' / 20000' + (changed ? ' · not saved yet' : '');
+  }
+
+  async function saveSystemPrompt(text) {
+    try {
+      const data = await api('/api/settings', 'POST', { systemPrompt: text });
+      const saved = (data && typeof data.systemPrompt === 'string') ? data.systemPrompt : text.trim();
+      $('#set-system').value = saved;
+      systemSaved = saved;
+      updateSystemCount();
+      setNote('#set-system-msg', saved ? 'Saved. Aether uses it from the next reply.' : 'Cleared.', 'ok');
+    } catch (err) {
+      setNote('#set-system-msg', err.message, 'err');
     }
   }
 
@@ -1638,6 +1662,9 @@
     $('#btn-sidebar').addEventListener('click', toggleSidebar);
     $('#btn-settings').addEventListener('click', () => openSettings());
     $('#set-profile-save').addEventListener('click', saveSettingsProfile);
+    $('#set-system').addEventListener('input', () => { updateSystemCount(); setNote('#set-system-msg', ''); });
+    $('#set-system-save').addEventListener('click', () => saveSystemPrompt($('#set-system').value));
+    $('#set-system-clear').addEventListener('click', () => { $('#set-system').value = ''; saveSystemPrompt(''); });
     $('#welcome-next').addEventListener('click', () => welcomeStep(1));
     $('#welcome-back').addEventListener('click', () => welcomeStep(-1));
     $('#welcome-skip').addEventListener('click', () => closeWelcome(false));
@@ -1702,6 +1729,21 @@
     $('#pin-close').addEventListener('click', closePinView);
     $('#pin-view').addEventListener('click', (event) => { if (event.target === $('#pin-view')) closePinView(); });
     $('#pin-form').addEventListener('submit', (event) => { event.preventDefault(); addPinComment(); });
+    // how big the circles and their comments are, remembered
+    const applyPinSize = (percent) => {
+      const v = Math.max(70, Math.min(200, Math.round(percent / 10) * 10 || 100));
+      document.documentElement.style.setProperty('--pin-scale', String(v / 100));
+      $('#pin-size').value = String(v);
+      $('#pin-size-out').textContent = v + '%';
+      return v;
+    };
+    let savedPinSize = 100;
+    try { savedPinSize = Number(localStorage.getItem('aether.pinSize')) || 100; } catch (err) { /* private window */ }
+    applyPinSize(savedPinSize);
+    $('#pin-size').addEventListener('input', () => {
+      const v = applyPinSize(Number($('#pin-size').value));
+      try { localStorage.setItem('aether.pinSize', String(v)); } catch (err) { /* not remembered */ }
+    });
     $('#pin-cancel').addEventListener('click', () => { pinView.draft = null; $('#pin-form').hidden = true; drawPins(); });
     $('#pin-note').addEventListener('keydown', (event) => {
       if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); addPinComment(); }

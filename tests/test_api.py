@@ -337,6 +337,36 @@ class ChatTests(ServerCase):
         self.assertEqual(app.post("/api/chats/%s/delete" % main)[0], 200)
         self.assertEqual(app.get("/api/chats/" + voice_id)[0], 404)
 
+    def test_own_system_prompt_is_saved_and_sent_with_every_reply(self):
+        app = self.app
+        app.save_key()
+        status, data = app.get("/api/settings")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["systemPrompt"], "")
+        status, _ = app.post("/api/settings", {"systemPrompt": "  Answer like a pirate.\r\nNever use lists.  "})
+        self.assertEqual(status, 200)
+        self.assertEqual(app.get("/api/settings")[1]["systemPrompt"], "Answer like a pirate.\nNever use lists.")
+        chat = app.new_chat()
+        before = len(fake.calls)
+        self.assertEqual(app.ask(chat, "hello")[-1]["t"], "done")
+        self.assertIn("Answer like a pirate.\nNever use lists.", fake.calls[before]["system"].replace("\r\n", "\n"))
+        # it sits beside the About you lines, not instead of them
+        self.assertEqual(app.post("/api/settings", {"profile": {"name": "Sam", "use": "", "style": ""}})[0], 200)
+        before = len(fake.calls)
+        self.assertEqual(app.ask(chat, "again")[-1]["t"], "done")
+        system = fake.calls[before]["system"]
+        self.assertIn("pirate", system)
+        self.assertIn("Sam", system)
+        # too long, or not text: refused and the saved one stays
+        self.assertEqual(app.post("/api/settings", {"systemPrompt": "x" * 20001})[0], 400)
+        self.assertEqual(app.post("/api/settings", {"systemPrompt": 5})[0], 400)
+        self.assertEqual(app.get("/api/settings")[1]["systemPrompt"], "Answer like a pirate.\nNever use lists.")
+        # empty goes back to nothing
+        self.assertEqual(app.post("/api/settings", {"systemPrompt": ""})[0], 200)
+        before = len(fake.calls)
+        self.assertEqual(app.ask(chat, "third")[-1]["t"], "done")
+        self.assertNotIn("pirate", fake.calls[before]["system"] or "")
+
     def test_live_hello_comes_from_the_model(self):
         app = self.app
         app.save_key()

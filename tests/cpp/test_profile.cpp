@@ -85,6 +85,15 @@ int main() {
     CHECK(saved_profile(file).get_str("style") == "detailed");
     write_file_atomic(file, "not json");
     CHECK(!saved_profile(file).is_object());
+    // The person's own system prompt: trimmed, empty when missing, not mixed up with the profile.
+    CHECK(saved_system_prompt(file).empty());  // broken file
+    write_file_atomic(file, "{\"profile\": {\"name\": \"Ana\"}}");
+    CHECK(saved_system_prompt(file).empty());
+    write_file_atomic(file, "{\"systemPrompt\": \"  Answer like a pirate.\\nNever use lists.  \", \"profile\": {\"name\": \"Ana\"}}");
+    CHECK(saved_system_prompt(file) == "Answer like a pirate.\nNever use lists.");
+    CHECK(saved_profile(file).get_str("name") == "Ana");
+    write_file_atomic(file, "{\"systemPrompt\": 5}");
+    CHECK(saved_system_prompt(file).empty());
     std::filesystem::remove_all(dir);
 
     std::printf("%d checks, %d failed\n", g_checks, g_failed);

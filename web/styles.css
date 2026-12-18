@@ -857,19 +857,24 @@ body.in-call .topbar .pulse { display: none; }
 .att-wrap img { max-width: 180px; max-height: 140px; object-fit: contain; background: rgba(0, 0, 0, 0.25); }
 .att-row img.zoomable { cursor: zoom-in; }
 .att-row img.zoomable:hover { border-color: rgba(57, 229, 196, 0.5); }
-.pin-dot { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; background: var(--amber); color: #2a1d00; border: 2px solid #fff; font: 700 10px/14px "Segoe UI", sans-serif; text-align: center; pointer-events: none; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); }
+:root { --pin-scale: 1; }
+.pin-dot { position: absolute; width: calc(18px * var(--pin-scale)); height: calc(18px * var(--pin-scale)); margin: calc(-9px * var(--pin-scale)) 0 0 calc(-9px * var(--pin-scale)); border-radius: 50%; background: var(--amber); color: #2a1d00; border: 2px solid #fff; font: 700 calc(10px * var(--pin-scale))/calc(14px * var(--pin-scale)) "Segoe UI", sans-serif; text-align: center; pointer-events: none; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); }
 .pin-dot.draft { background: var(--aqua); color: #04141a; animation: pin-pulse 1.2s ease-in-out infinite; }
-.pin-dot.small { width: 14px; height: 14px; margin: -7px 0 0 -7px; font-size: 8px; line-height: 10px; border-width: 1.5px; }
+.pin-dot.small { width: calc(14px * var(--pin-scale)); height: calc(14px * var(--pin-scale)); margin: calc(-7px * var(--pin-scale)) 0 0 calc(-7px * var(--pin-scale)); font-size: calc(8px * var(--pin-scale)); line-height: calc(10px * var(--pin-scale)); border-width: 1.5px; }
 @keyframes pin-pulse { 50% { transform: scale(1.18); } }
 .pin-card { width: min(980px, 94vw); max-height: 94vh; display: flex; flex-direction: column; }
 .pin-body { display: flex; gap: 14px; min-height: min(62vh, 440px); flex: 1; overflow: hidden; align-items: flex-start; }
 .pin-stage { position: relative; flex: 1; min-width: 0; align-self: flex-start; display: flex; align-items: flex-start; justify-content: center; overflow: auto; border-radius: 12px; background: rgba(0, 0, 0, 0.3); }
 .pin-stage .pin-wrap { position: relative; line-height: 0; cursor: crosshair; }
 .pin-stage img { max-width: 100%; max-height: 62vh; display: block; user-select: none; }
-.pin-side { width: 250px; flex-shrink: 0; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; max-height: min(62vh, 440px); }
+.pin-side { width: min(calc(250px * var(--pin-scale)), 46vw); flex-shrink: 0; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; max-height: min(62vh, 440px); }
 .pin-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-.pin-list li { display: flex; gap: 8px; align-items: flex-start; padding: 7px 9px; border-radius: 10px; background: rgba(255, 255, 255, 0.04); font-size: 13.5px; overflow-wrap: anywhere; }
+.pin-list li { display: flex; gap: 8px; align-items: flex-start; padding: 7px 9px; border-radius: 10px; background: rgba(255, 255, 255, 0.04); font-size: calc(13.5px * var(--pin-scale)); overflow-wrap: anywhere; }
 .pin-list .pin-dot { position: static; flex-shrink: 0; margin: 1px 0 0; }
+.pin-form textarea, .pin-form .field-label { font-size: calc(14px * var(--pin-scale)); }
+.pin-size { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+.pin-size input { flex: 0 1 180px; accent-color: var(--aqua); }
+.pin-size output { min-width: 3.2em; }
 .pin-list .pin-text { flex: 1; min-width: 0; }
 .pin-list button { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 16px; line-height: 1; padding: 0 2px; }
 .pin-list button:hover { color: var(--danger); }
