@@ -376,13 +376,45 @@ body:has(.modal:not([hidden])) .toast, body:has(.welcome-screen:not([hidden])) .
 }
 
 /* connectors (Settings) */
-.connector-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
-.connector { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; }
+.connector-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.connector { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255, 255, 255, 0.025); }
+.connector.bad { border-color: rgba(255, 122, 138, 0.4); }
+.connector-top { display: flex; align-items: center; gap: 12px; }
+.conn-switch { appearance: none; -webkit-appearance: none; width: 38px; height: 22px; border-radius: 99px; flex-shrink: 0; position: relative; cursor: pointer; background: rgba(255, 255, 255, 0.12); border: 1px solid var(--line); transition: background 0.2s; margin: 0; }
+.conn-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #dff; transition: transform 0.2s; }
+.conn-switch:checked { background: var(--aqua); }
+.conn-switch:checked::after { transform: translateX(16px); background: #04141a; }
+.conn-switch:disabled { opacity: 0.6; cursor: progress; }
+.conn-switch:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .connector-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
-.connector-text strong { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.connector-text span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.connector-text strong { font-weight: 600; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.connector-text span.muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .small-btn { padding: 4px 10px; font-size: 12.5px; }
-.connector-form { margin-top: 8px; }
+.conn-status { margin: 0 0 0 50px; font-size: 12.5px; color: var(--muted); }
+.conn-status.ready { color: var(--green); }
+.conn-status.starting { color: var(--amber); }
+.conn-status.error { color: var(--danger); }
+.connector > .note { margin: 0 0 0 50px; overflow-wrap: anywhere; }
+.conn-tools { margin: 2px 0 0 50px; }
+.conn-tools summary { cursor: pointer; font-size: 13px; color: var(--ink2); }
+.conn-tool-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; max-height: 280px; overflow-y: auto; }
+.conn-tool { display: flex; align-items: center; gap: 10px; padding: 7px 9px; border-radius: 9px; background: rgba(255, 255, 255, 0.03); }
+.conn-tool-text { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.conn-tool-text strong { font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.conn-tool-text span.muted { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.tool-tag.ok { color: var(--green); border-color: rgba(124, 245, 160, 0.4); background: rgba(124, 245, 160, 0.08); }
+.conn-mode { flex-shrink: 0; padding: 5px 8px; border-radius: 9px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.06); color: var(--ink); font: inherit; font-size: 12.5px; }
+.conn-add { margin-top: 12px; border: 1px dashed var(--line); border-radius: 12px; padding: 8px 12px; }
+.conn-add summary { cursor: pointer; font-weight: 600; color: var(--ink2); }
+.connector-form { margin-top: 10px; display: grid; gap: 8px; }
+.connector-form .field-row { margin: 0; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; width: max-content; max-width: 100%; }
+.seg-btn { padding: 7px 14px; border: 0; background: transparent; color: var(--ink2); font: inherit; font-size: 13px; cursor: pointer; }
+.seg-btn.on { background: rgba(57, 229, 196, 0.16); color: var(--aqua); font-weight: 600; }
+.conn-examples { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; }
+.conn-ask-args { overflow-wrap: anywhere; max-height: 30vh; overflow-y: auto; padding: 8px 10px; border-radius: 9px; background: rgba(255, 255, 255, 0.04); }
+#conn-ask { z-index: 120; }
+#conn-ask .modal-foot { flex-wrap: wrap; }
 
 /* First-run welcome: a few short pages, reopened from Settings. */
 /* A full-window step: nothing behind it can be reached, and a click on the dimmed part does nothing. */
@@ -825,6 +857,47 @@ body.in-call .topbar .pulse { display: none; }
 .msg.note::before, .msg.note::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .msg.note .note-text { white-space: nowrap; }
 
+/* Settings buttons: a calm hover, no glow */
+.modal-sec .btn, .modal-sec .btn:hover { box-shadow: none; }
+.modal-sec .btn:hover { transform: none; filter: brightness(1.08); }
+
+/* pinned comments on an image */
+.att-wrap { position: relative; display: inline-block; line-height: 0; border-radius: 12px; }
+.att-wrap img { max-width: 180px; max-height: 140px; object-fit: contain; background: rgba(0, 0, 0, 0.25); }
+.att-row img.zoomable { cursor: zoom-in; }
+.att-row img.zoomable:hover { border-color: rgba(57, 229, 196, 0.5); }
+:root { --pin-scale: 1; }
+.pin-dot { position: absolute; width: calc(18px * var(--pin-scale)); height: calc(18px * var(--pin-scale)); margin: calc(-9px * var(--pin-scale)) 0 0 calc(-9px * var(--pin-scale)); border-radius: 50%; background: var(--amber); color: #2a1d00; border: 2px solid #fff; font: 700 calc(10px * var(--pin-scale))/calc(14px * var(--pin-scale)) "Segoe UI", sans-serif; text-align: center; pointer-events: none; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); }
+.pin-dot.draft { background: var(--aqua); color: #04141a; animation: pin-pulse 1.2s ease-in-out infinite; }
+.pin-dot.small { width: calc(14px * var(--pin-scale)); height: calc(14px * var(--pin-scale)); margin: calc(-7px * var(--pin-scale)) 0 0 calc(-7px * var(--pin-scale)); font-size: calc(8px * var(--pin-scale)); line-height: calc(10px * var(--pin-scale)); border-width: 1.5px; }
+@keyframes pin-pulse { 50% { transform: scale(1.18); } }
+.pin-card { width: min(980px, 94vw); max-height: 94vh; display: flex; flex-direction: column; }
+.pin-body { display: flex; gap: 14px; min-height: min(62vh, 440px); flex: 1; overflow: hidden; align-items: flex-start; }
+.pin-stage { position: relative; flex: 1; min-width: 0; align-self: flex-start; display: flex; align-items: flex-start; justify-content: center; overflow: auto; border-radius: 12px; background: rgba(0, 0, 0, 0.3); }
+.pin-stage .pin-wrap { position: relative; line-height: 0; cursor: crosshair; }
+.pin-stage img { max-width: 100%; max-height: 62vh; display: block; user-select: none; }
+.pin-side { width: min(calc(250px * var(--pin-scale)), 46vw); flex-shrink: 0; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; max-height: min(62vh, 440px); }
+.pin-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.pin-list li { display: flex; gap: 8px; align-items: flex-start; padding: 7px 9px; border-radius: 10px; background: rgba(255, 255, 255, 0.04); font-size: calc(13.5px * var(--pin-scale)); overflow-wrap: anywhere; }
+.pin-list .pin-dot { position: static; flex-shrink: 0; margin: 1px 0 0; }
+.pin-form textarea, .pin-form .field-label { font-size: calc(14px * var(--pin-scale)); }
+.pin-size { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+.pin-size input { flex: 0 1 180px; accent-color: var(--aqua); }
+.pin-size output { min-width: 3.2em; }
+.pin-list .pin-text { flex: 1; min-width: 0; }
+.pin-list button { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 16px; line-height: 1; padding: 0 2px; }
+.pin-list button:hover { color: var(--danger); }
+.pin-form textarea { width: 100%; resize: vertical; border-radius: 12px; }
+@media (max-width: 720px) { .pin-body { flex-direction: column; overflow-y: auto; } .pin-side { width: auto; } }
+.reply-pic { margin: 6px 0; max-width: 100%; }
+.reply-pic img { max-width: min(420px, 100%); max-height: 320px; border-radius: 12px; border: 1px solid var(--line); cursor: zoom-in; }
+.reply-audio { display: block; width: min(360px, 100%); margin: 6px 0; }
+.reply-video { display: block; max-width: min(460px, 100%); max-height: 320px; margin: 6px 0; border-radius: 12px; border: 1px solid var(--line); background: #000; }
+.file-card { display: flex; align-items: center; gap: 10px; width: min(360px, 100%); margin: 6px 0; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255, 255, 255, 0.04); color: var(--ink); text-decoration: none; }
+.file-card:hover { border-color: rgba(57, 229, 196, 0.5); }
+.file-ext { flex-shrink: 0; min-width: 42px; padding: 6px 4px; border-radius: 8px; text-align: center; font: 700 11px/1 "Segoe UI", sans-serif; text-transform: uppercase; background: rgba(77, 141, 255, 0.18); color: #bcd4ff; }
+.file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-go { flex-shrink: 0; font-size: 12.5px; color: var(--aqua); }
 .call-emoji:empty { display: none; }
 .cs-wave i:nth-child(4n+1) { height: 9px; } .cs-wave i:nth-child(4n+2) { height: 16px; } .cs-wave i:nth-child(4n+3) { height: 11px; } .cs-wave i:nth-child(4n) { height: 20px; }
 
@@ -871,6 +944,24 @@ body.in-call .topbar .pulse { display: none; }
 .cs-confirm { flex: 1 1 auto; justify-content: flex-start; min-width: 0; }
 .cs-confirm-text { margin-right: auto; }
 .cs-confirm-text { overflow: hidden; text-overflow: ellipsis; }
+
+/* Sound library in Settings */
+.field-row select { padding: 9px 10px; border-radius: 12px; background: #0e1f29; border: 1px solid var(--line); color: var(--ink); font: inherit; max-width: 100%; }
+.sound-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; max-height: 340px; overflow-y: auto; }
+.sound-item { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.04); }
+.sound-play { flex: none; width: 34px; height: 34px; padding: 0; border-radius: 50%; border: 1px solid rgba(57, 229, 196, 0.4); background: rgba(57, 229, 196, 0.1); color: var(--aqua); font: inherit; font-size: 13px; line-height: 1; cursor: pointer; }
+.sound-play:hover { background: rgba(57, 229, 196, 0.2); }
+.sound-play.on { background: var(--aqua); color: #04141a; }
+.sound-text { min-width: 0; flex: 1; display: grid; gap: 2px; }
+.sound-name { font-weight: 600; font-size: 13.5px; overflow-wrap: anywhere; }
+.sound-meta { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.sound-src { flex: none; font-size: 11.5px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--ink2); white-space: nowrap; max-width: 30%; overflow: hidden; text-overflow: ellipsis; }
+.sound-del { flex: none; width: 28px; height: 28px; padding: 0; border-radius: 9px; border: 1px solid transparent; background: transparent; color: var(--muted); font: inherit; font-size: 16px; cursor: pointer; }
+.sound-del:hover { color: var(--danger); border-color: rgba(255, 122, 138, 0.4); }
+.sound-empty { padding: 14px; text-align: center; }
+
+.field-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 8px 0; font-size: 14px; color: var(--ink2); }
+.field-inline select { padding: 7px 10px; border-radius: 12px; background: #0e1f29; border: 1px solid var(--line); color: var(--ink); font: inherit; }
 
 </style>
 </head>
@@ -975,7 +1066,7 @@ body.in-call .topbar .pulse { display: none; }
       <div id="composer" class="composer glass">
         <div id="chips" class="chips" hidden></div>
         <div class="row">
-          <button id="btn-attach" class="icon-btn" type="button" aria-label="Attach images" title="Attach images">
+          <button id="btn-attach" class="icon-btn" type="button" aria-label="Attach images or videos" title="Attach images or videos">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5 12.5 20a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.7 3.7 0 0 1 5.2 5.2L10 17.6a1.8 1.8 0 0 1-2.6-2.6l7.8-7.8"/></svg>
           </button>
           <button id="btn-work" class="icon-btn" type="button" aria-label="Keep working on a goal" title="Keep working on a goal">
@@ -987,7 +1078,7 @@ body.in-call .topbar .pulse { display: none; }
           <button id="btn-call" class="icon-btn call-btn" type="button" aria-label="Start a voice call with Aether" title="Voice call: talk and Aether answers out loud">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h3.5l1.7 4.3-2.1 1.4a11 11 0 0 0 5.2 5.2l1.4-2.1L19 14.5V18a2 2 0 0 1-2 2A13 13 0 0 1 3 6a2 2 0 0 1 2-2z"/></svg>
           </button>
-          <input id="file-input" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+          <input id="file-input" type="file" accept="image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm,video/quicktime,video/ogg,.mp4,.m4v,.mov,.webm,.ogv" multiple hidden>
           <textarea id="input" rows="1" placeholder="Message" aria-label="Message" autocomplete="off"></textarea>
           <button id="btn-send" class="send" type="button" aria-label="Send message" title="Send">
             <svg class="i-send" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
@@ -1054,21 +1145,56 @@ body.in-call .topbar .pulse { display: none; }
     </section>
     <section class="modal-sec" id="connectors-sec">
       <h3>Connectors</h3>
-      <p class="muted">Apps and your own servers that Aether can use. A server stays off until connections are switched on in a later step.</p>
+      <p class="muted">Connect apps and servers of your own (MCP) so Aether can use their tools. A new connector starts off. A tool that could change something asks you first, every time, until you say always.</p>
       <ul id="connector-list" class="connector-list" aria-live="polite"></ul>
-      <form id="connector-form" class="connector-form" autocomplete="off">
-        <div class="field-row">
-          <input id="conn-name" type="text" maxlength="40" placeholder="Name, e.g. Notes" aria-label="Connector name">
-        </div>
-        <div class="field-row">
-          <input id="conn-command" type="text" maxlength="260" placeholder="Command, e.g. npx or C:\tools\server.exe" aria-label="Command that starts the server">
-        </div>
-        <div class="field-row">
-          <input id="conn-args" type="text" maxlength="1000" placeholder="Arguments (optional)" aria-label="Arguments">
-          <button class="btn ghost" type="submit">Add server</button>
-        </div>
-      </form>
+      <details id="conn-add" class="conn-add">
+        <summary>Add a connector</summary>
+        <form id="connector-form" class="connector-form" autocomplete="off">
+          <div class="seg" role="group" aria-label="Kind of connector">
+            <button id="conn-kind-stdio" class="seg-btn on" type="button" data-kind="stdio" aria-pressed="true">Program on this PC</button>
+            <button id="conn-kind-http" class="seg-btn" type="button" data-kind="http" aria-pressed="false">Web address</button>
+          </div>
+          <div class="field-row">
+            <input id="conn-name" type="text" maxlength="40" placeholder="Name, e.g. Notes" aria-label="Connector name">
+          </div>
+          <div id="conn-stdio-fields">
+            <div class="field-row">
+              <input id="conn-command" type="text" maxlength="260" placeholder="Command, e.g. npx or C:\tools\server.exe" aria-label="Command that starts the server">
+            </div>
+            <div class="field-row">
+              <input id="conn-args" type="text" maxlength="1000" placeholder="Arguments (optional), e.g. -y some-server" aria-label="Arguments">
+            </div>
+          </div>
+          <div id="conn-http-fields" hidden>
+            <div class="field-row">
+              <input id="conn-url" type="text" maxlength="500" placeholder="https://example.com/mcp" aria-label="Web address of the server">
+            </div>
+            <div class="field-row">
+              <input id="conn-token" type="password" maxlength="4000" placeholder="Token (optional). Kept encrypted on this PC." aria-label="Token">
+            </div>
+          </div>
+          <div class="field-row">
+            <button class="btn" type="submit">Add connector</button>
+            <span class="muted small">It stays off until you switch it on.</span>
+          </div>
+          <div class="conn-examples">
+            <span class="muted small">Examples (need Node.js; the first start downloads the server):</span>
+            <button type="button" class="btn ghost slim" data-example="files">Files in a folder</button>
+            <button type="button" class="btn ghost slim" data-example="memory">Memory</button>
+          </div>
+        </form>
+      </details>
       <p id="conn-msg" class="note" role="status"></p>
+    </section>
+    <section class="modal-sec" id="zoom-sec">
+      <h3>Zoom meetings</h3>
+      <p class="muted">Paste a Zoom invitation link and Aether opens it in the Zoom app on this PC, as the person signed in there. Aether does not get a Zoom account of its own, and it never signs in for you. While you are in the meeting, Aether can listen through the sound it hears from this PC (see Hearing below).</p>
+      <form id="zoom-form" class="field-row" autocomplete="off">
+        <input id="zoom-link" type="text" maxlength="600" placeholder="https://zoom.us/j/123456789?pwd=..." aria-label="Zoom invitation link">
+        <button class="btn" type="submit">Open in Zoom</button>
+      </form>
+      <p class="muted small">You can also ask Aether in the chat to join a meeting once you switch on <strong>Join Zoom meetings</strong> under Tools.</p>
+      <p id="zoom-msg" class="note" role="status"></p>
     </section>
     <section class="modal-sec" id="tools-sec">
       <h3>Tools</h3>
@@ -1112,6 +1238,7 @@ body.in-call .topbar .pulse { display: none; }
     <section class="modal-sec" id="sound-sec">
       <h3>Sounds and voice</h3>
       <label class="welcome-check"><input id="sound-on" type="checkbox"> Soft sounds when you send, when Aether answers, and when it needs you</label>
+      <label class="field-inline" for="scroll-sound">Scrolling sound <select id="scroll-sound"><option value="scroll1">Tick</option><option value="scroll2">Soft click</option><option value="scroll3">Tock</option><option value="off">Off</option></select></label>
       <label class="welcome-check"><input id="wake-on" type="checkbox"> Start a call when I say "Hey Aether"</label>
       <p class="note muted">Off until you switch it on. It listens through the microphone with the same hearing model as the mic button, on this PC only: the sound is never saved or sent anywhere, and anything that is not the wake phrase is thrown away. Nothing new is downloaded.</p>
       <label class="welcome-check"><input id="pc-on" type="checkbox"> Let Aether open, close, resize and minimize apps, and look at my screen, during a voice call</label>
@@ -1161,6 +1288,28 @@ body.in-call .topbar .pulse { display: none; }
         </fieldset>
         <div class="field-row"><button id="set-profile-save" class="btn ghost" type="button">Save about you</button><span id="set-profile-msg" class="note muted" role="status"></span></div>
       </div>
+    </section>
+    <section class="modal-sec" id="sounds-sec">
+      <h3>Sound library</h3>
+      <p class="note muted">Every sound Aether makes or is given is kept here with a name and tags, so it can find and reuse it. It starts with the Brawl Bots sounds, Aether's own sounds and a copy of the Farside sounds. Aether searches it with the Sound library tool.</p>
+      <p id="sound-stats" class="note muted" role="status"></p>
+      <div class="field-row">
+        <input id="sound-q" type="search" maxlength="80" autocomplete="off" placeholder="Search: explosion, whoosh, click, warp...">
+        <select id="sound-source" aria-label="Show sounds from"><option value="">All sources</option></select>
+      </div>
+      <ul id="sound-list" class="sound-list"></ul>
+      <div class="field-row"><button id="sound-more" class="btn ghost" type="button" hidden>Show more</button></div>
+      <div class="field-row">
+        <input id="sound-folder" type="text" maxlength="400" autocomplete="off" placeholder="Add sounds from a folder, such as C:\Sounds">
+        <button id="sound-add" class="btn ghost" type="button">Add folder</button>
+        <span id="sound-msg" class="note muted" role="status"></span>
+      </div>
+    </section>
+    <section class="modal-sec">
+      <h3>Your own instructions</h3>
+      <p class="note muted">Your own system prompt. Aether reads it before every reply, in every chat and for every bot, so write the rules you always want. It stays on this PC.</p>
+      <textarea id="set-system" rows="6" maxlength="20000" placeholder="For example: Always explain things like I'm twelve. Never use big words."></textarea>
+      <div class="field-row"><button id="set-system-save" class="btn ghost" type="button">Save instructions</button><button id="set-system-clear" class="btn ghost" type="button">Clear</button><span id="set-system-count" class="note muted"></span><span id="set-system-msg" class="note muted" role="status"></span></div>
     </section>
     <section class="modal-sec">
       <h3>This chat</h3>
@@ -1323,6 +1472,48 @@ body.in-call .topbar .pulse { display: none; }
   </div>
 </div>
 
+<div id="pin-view" class="modal" hidden>
+  <div class="modal-card pin-card glass" role="dialog" aria-modal="true" aria-labelledby="pin-title">
+    <header class="modal-head">
+      <h2 id="pin-title">Comment on a spot</h2>
+      <button id="pin-close" class="icon-btn" type="button" aria-label="Close">&times;</button>
+    </header>
+    <p class="muted small" id="pin-help">Click the picture where you mean, then write your comment.</p>
+    <label class="pin-size muted small">Comment size <input id="pin-size" type="range" min="70" max="200" step="10" value="100" aria-label="Size of the circles and comments"> <output id="pin-size-out" for="pin-size">100%</output></label>
+    <div class="pin-body">
+      <div id="pin-stage" class="pin-stage"><img id="pin-img" alt="" draggable="false"></div>
+      <div class="pin-side">
+        <ol id="pin-list" class="pin-list"></ol>
+        <form id="pin-form" class="pin-form" hidden>
+          <label class="field-label" for="pin-note" id="pin-note-label">Pin</label>
+          <textarea id="pin-note" rows="3" maxlength="300" placeholder="What about this spot?"></textarea>
+          <div class="field-row">
+            <button class="btn" type="submit">Add comment</button>
+            <button id="pin-cancel" class="btn ghost" type="button">Cancel</button>
+          </div>
+        </form>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <span id="pin-msg" class="note" role="status"></span>
+      <button id="pin-send" class="btn" type="button" disabled>Send to Aether</button>
+    </div>
+  </div>
+</div>
+
+<div id="conn-ask" class="modal" hidden>
+  <div class="modal-card small glass" role="alertdialog" aria-modal="true" aria-labelledby="conn-ask-title">
+    <h3 id="conn-ask-title">Let Aether use this tool?</h3>
+    <p id="conn-ask-text"></p>
+    <p id="conn-ask-args" class="muted small conn-ask-args"></p>
+    <div class="modal-foot">
+      <button id="conn-ask-no" class="btn ghost" type="button">Don't allow</button>
+      <button id="conn-ask-always" class="btn ghost" type="button">Always allow</button>
+      <button id="conn-ask-yes" class="btn" type="button">Allow once</button>
+    </div>
+  </div>
+</div>
+
 <div id="confirm" class="modal" hidden>
   <div class="modal-card small glass" role="alertdialog" aria-modal="true" aria-labelledby="confirm-text">
     <p id="confirm-text"></p>
@@ -1353,11 +1544,15 @@ body.in-call .topbar .pulse { display: none; }
   // ---- the pretend PC
   const sim = {
     hasKey: false,
-    settings: { profile: {}, memoryBudgetMb: 8192, morningBrief: { enabled: false, hour: 8, minute: 0 } },
-    connectors: [{ id: 'c1', name: 'Files', command: 'npx', args: '@modelcontextprotocol/server-filesystem C:\\Users\\Me\\Documents', on: false }],
+    settings: { profile: {}, systemPrompt: '', memoryBudgetMb: 8192, morningBrief: { enabled: false, hour: 8, minute: 0 } },
+    connectors: [
+      { id: 'cs1', name: 'Coreshell notes', type: 'coreshell', vault: 'C:\\Users\\Stormblazer\\Documents\\Projects\\Coreshell\\Vault', command: '', args: '', url: '', hasToken: false, enabled: true, toolModes: {}, kind: 'notes' },
+      { id: 'c1', name: 'Files', type: 'stdio', command: 'npx', args: '-y @modelcontextprotocol/server-filesystem C:\\Users\\Me\\Documents', url: '', hasToken: false, enabled: false, toolModes: {}, kind: 'files' },
+    ],
+    asks: [], answers: {},
     tools: [['web_search', 'Web search', false, true], ['read_page', 'Read a web page', false, true], ['calculator', 'Calculator', false, true],
       ['get_time', 'Date and time', false, true], ['notes', 'Notes', false, true], ['todo', 'To-do list', false, true], ['list_files', 'List files', false, true],
-      ['read_file', 'Read files', false, true], ['write_file', 'Write files', true, false], ['run_command', 'Run commands', true, false], ['threads', 'Threads', false, true]]
+      ['read_file', 'Read files', false, true], ['write_file', 'Write files', true, false], ['run_command', 'Run commands', true, false], ['threads', 'Threads', false, true], ['send_file', 'Send files', false, true], ['zoom_join', 'Join Zoom meetings', true, false]]
       .map(([name, label, risky, on]) => ({ name, label, about: label + ' for Aether.', risky, on })),
     workFolder: 'C:\\Aether\\work',
     bots: [{ id: LIGHTNING, name: 'Aether', color: 'aqua', model: PLAN + 'claude-sonnet-5-5', builtin: 'lightning', instructions: '' }],
@@ -1383,7 +1578,18 @@ body.in-call .topbar .pulse { display: none; }
   // ---- what Aether says (a script, not a model)
   const NOTES = ['Shopping list: oat milk, batteries, a birthday card.', 'Ideas: a space-themed typing game, a tiny weather widget.'];
   function brain(text) {
+    const reply = brain0(text);
+    const own = (sim.settings.systemPrompt || '').trim();
+    if (!own || /^\[\[react|^\[\[model/.test(reply)) return reply;
+    return '*(your own instructions are on: "' + own.replace(/\s+/g, ' ').slice(0, 70) + (own.length > 70 ? '...' : '') + '". The real Aether follows them; this preview only shows that they were sent.)*\n\n' + reply;
+  }
+  function brain0(text) {
     const t = text.toLowerCase();
+    if (/^comment on /.test(t) || /pin \d+ \(at/.test(t)) return 'Got your pins. In the real Aether I look at the whole picture and a close-up ring around each spot, then do what each comment says. This preview has no model that can see pictures, but your pins and their close-ups were sent for real.';
+    if (/(send|show|give) me (a |the )?(picture|image|photo|screenshot)|screenshot/.test(t)) return 'Here is a picture I made. Click it to put a numbered circle on any spot and comment on it:\n\n![sunset-house.svg](/api/uploads/' + DEMO_PIC + ')';
+    if (/sound|noise|beep|jingle|play me/.test(t) && /(send|make|give|play|show)/.test(t) && libReply(text)) return libReply(text);
+    if (/sound|noise|beep|jingle|play me/.test(t) && /(send|make|give|play|show)/.test(t)) return 'I made a short rising sound and kept it in my sound library as "Rising beep". Press play:\n\n![rising-beep.wav](/api/media/' + DEMO_MEDIA + '.wav)\n\nAnd the notes from earlier as a file:\n\n![shopping-notes.txt](/api/media/' + DEMO_MEDIA + '.txt)';
+    if (/search.*notes|coreshell|my vault|in my notes/.test(t) && sim.connectors.some((c) => c.kind === 'notes' && c.enabled)) return 'I searched your Coreshell notes. Three notes match:\n\n1. Projects/Aether.md: "Chat app for Storm. Zoom is planned."\n2. Projects/Farside.md: "A C++ game."\n3. Home.md: "See [[Aether]]."\n\nWant me to read one, or add a line to it? (Writing asks you first.)';
     if (/\[react\]|congrat|i (passed|won|got the job)|new (record|best)/.test(t)) return '[[react:laugh]] Congrats, that is great news!';
     if (/^(thanks|thank you|ok|okay|cool|nice|got it)\W*$/.test(t.trim())) return '[[react:thumbsup]][[no_reply]]';
     if (/\[quiet\]/.test(t)) return '[[react:thumbsup]][[no_reply]]';
@@ -1440,6 +1646,79 @@ body.in-call .topbar .pulse { display: none; }
     return '<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"><rect width="1280" height="720" fill="#0d2230"/>' + win + '<rect y="684" width="1280" height="36" fill="#09151f"/><text x="20" y="708" fill="#7d9a97" font-family="sans-serif" font-size="14">Simulated desktop (preview)</text></svg>';
   }
 
+
+  // ---- the sound library (names, tags and descriptions are the real ones; the preview plays a made-up tone for each)
+  const LIB_ROWS = [["Brawl Bots: Hit (light)","Brawl Bots",["brawl","bots","game","impact","punch","hit","light"],"A light jab when one bot hits another.","wav"],["Brawl Bots: Hit (heavy)","Brawl Bots",["brawl","bots","game","impact","punch","hit","heavy"],"A heavy thump with a metal clank when one bot hits another.","wav"],["Brawl Bots: Hit (smash)","Brawl Bots",["brawl","bots","game","impact","punch","hit","smash"],"A huge smash with a long low ring when one bot hits another.","wav"],["Brawl Bots: Whoosh 1","Brawl Bots",["brawl","bots","game","movement","whoosh","swing","air"],"An airy swing sound, size 1 of 3.","wav"],["Brawl Bots: Whoosh 2","Brawl Bots",["brawl","bots","game","movement","whoosh","swing","air"],"An airy swing sound, size 2 of 3.","wav"],["Brawl Bots: Whoosh 3","Brawl Bots",["brawl","bots","game","movement","whoosh","swing","air"],"An airy swing sound, size 3 of 3.","wav"],["Brawl Bots: Thud 1","Brawl Bots",["brawl","bots","game","impact","thud","heavy","fall"],"A deep body-fall thud, size 1 of 3.","wav"],["Brawl Bots: Thud 2","Brawl Bots",["brawl","bots","game","impact","thud","heavy","fall"],"A deep body-fall thud, size 2 of 3.","wav"],["Brawl Bots: Thud 3","Brawl Bots",["brawl","bots","game","impact","thud","heavy","fall"],"A deep body-fall thud, size 3 of 3.","wav"],["Brawl Bots: Block clank","Brawl Bots",["brawl","bots","game","impact","metal","block","defend"],"A short metal clank when a bot blocks a hit.","wav"],["Brawl Bots: Jump","Brawl Bots",["brawl","bots","game","movement","jump"],"A quick rising chirp when a bot jumps.","wav"],["Brawl Bots: Land","Brawl Bots",["brawl","bots","game","movement","land","thud"],"A small soft thump when a bot lands.","wav"],["Brawl Bots: Dash","Brawl Bots",["brawl","bots","game","movement","dash","whoosh"],"A fast airy swish for a dash.","wav"],["Brawl Bots: Boom","Brawl Bots",["brawl","bots","game","explosion","boom","impact"],"A medium explosion boom with a low thump.","wav"],["Brawl Bots: Quake","Brawl Bots",["brawl","bots","game","explosion","earthquake","rumble"],"A long deep rumble, like the ground shaking.","wav"],["Brawl Bots: Deny","Brawl Bots",["brawl","bots","game","ui","error","deny","buzz"],"Two low buzzes meaning \"not allowed\".","wav"],["Brawl Bots: Guard break","Brawl Bots",["brawl","bots","game","impact","glass","break","shatter"],"Glassy shards and a falling tone when a guard breaks.","wav"],["Brawl Bots: Rebound","Brawl Bots",["brawl","bots","game","impact","bounce","metal"],"A bouncy metal impact when an attack is knocked back.","wav"],["Brawl Bots: Overdrive start","Brawl Bots",["brawl","bots","game","power","charge","rise","energy"],"A rising charge-up with a noisy burst when a bot goes overdrive.","wav"],["Brawl Bots: Overdrive end","Brawl Bots",["brawl","bots","game","power","down","fall","energy"],"A short falling tone when overdrive ends.","wav"],["Brawl Bots: Round start","Brawl Bots",["brawl","bots","game","jingle","fight","announcer","start"],"A two-note arcade beep that opens a round.","wav"],["Brawl Bots: Fight!","Brawl Bots",["brawl","bots","game","jingle","fight","start","chord"],"A bright chord with a noise hit and a low thump: the fight begins.","wav"],["Brawl Bots: K.O.","Brawl Bots",["brawl","bots","game","impact","knockout","lose","big"],"A huge low hit with a long metal ring: a robot is knocked out.","wav"],["Brawl Bots: Crowd cheer","Brawl Bots",["brawl","bots","game","crowd","cheer","applause","win"],"A crowd roaring with a few sparkles on top.","wav"],["Brawl Bots: Menu click","Brawl Bots",["brawl","bots","game","ui","click","button"],"A tiny square-wave click for buttons.","wav"],["Brawl Bots: Menu hover","Brawl Bots",["brawl","bots","game","ui","hover","tick"],"A very quiet tick when the mouse moves over something.","wav"],["Brawl Bots: Menu back","Brawl Bots",["brawl","bots","game","ui","back","button"],"A short falling blip for going back.","wav"],["Brawl Bots: Equip part","Brawl Bots",["brawl","bots","game","ui","equip","metal","click"],"Three metal clicks, like bolting a part on.","wav"],["Brawl Bots: Locked","Brawl Bots",["brawl","bots","game","ui","error","locked"],"A low dull blip: this is locked.","wav"],["Brawl Bots: Reward","Brawl Bots",["brawl","bots","game","jingle","reward","win","sparkle"],"A rising five-note sparkle for a reward.","wav"],["Brawl Bots: Victory fanfare","Brawl Bots",["brawl","bots","game","jingle","win","victory","fanfare"],"A short arcade victory tune.","wav"],["Brawl Bots: Defeat","Brawl Bots",["brawl","bots","game","jingle","lose","defeat","sad"],"Four falling notes: you lost.","wav"],["Brawl Bots: Start","Brawl Bots",["brawl","bots","game","ui","start","power","rise"],"A rising saw sweep and a chord when a game starts.","wav"],["Brawl Bots: Teleport out: Glitch","Brawl Bots",["brawl","bots","game","teleport","warp","out","scifi","glitch"],"Monarch vanishing. Digital stutter that falls away, then a solid thump.","wav"],["Brawl Bots: Teleport glitch burst: Glitch","Brawl Bots",["brawl","bots","game","teleport","warp","glitch","burst","scifi"],"The bigger glitch-burst version of the \"Glitch\" teleport. Digital stutter that falls away, then a solid thump.","wav"],["Brawl Bots: Teleport in: Glitch","Brawl Bots",["brawl","bots","game","teleport","warp","in","land","scifi"],"Monarch landing. Digital stutter that falls away, then a solid thump.","wav"],["Brawl Bots: Teleport out: Shimmer","Brawl Bots",["brawl","bots","game","teleport","warp","out","scifi","glitch"],"Monarch vanishing. Glassy sci-fi transporter sparkle with a soft chime.","wav"],["Brawl Bots: Teleport glitch burst: Shimmer","Brawl Bots",["brawl","bots","game","teleport","warp","glitch","burst","scifi"],"The bigger glitch-burst version of the \"Shimmer\" teleport. Glassy sci-fi transporter sparkle with a soft chime.","wav"],["Brawl Bots: Teleport in: Shimmer","Brawl Bots",["brawl","bots","game","teleport","warp","in","land","scifi"],"Monarch landing. Glassy sci-fi transporter sparkle with a soft chime.","wav"],["Brawl Bots: Teleport out: Portal","Brawl Bots",["brawl","bots","game","teleport","warp","out","scifi","glitch"],"Monarch vanishing. Air sucked away, then rushing back in with a soft landing.","wav"],["Brawl Bots: Teleport glitch burst: Portal","Brawl Bots",["brawl","bots","game","teleport","warp","glitch","burst","scifi"],"The bigger glitch-burst version of the \"Portal\" teleport. Air sucked away, then rushing back in with a soft landing.","wav"],["Brawl Bots: Teleport in: Portal","Brawl Bots",["brawl","bots","game","teleport","warp","in","land","scifi"],"Monarch landing. Air sucked away, then rushing back in with a soft landing.","wav"],["Brawl Bots: Teleport out: Arcade","Brawl Bots",["brawl","bots","game","teleport","warp","out","scifi","glitch"],"Monarch vanishing. Retro blips: a falling run out, a rising run in.","wav"],["Brawl Bots: Teleport glitch burst: Arcade","Brawl Bots",["brawl","bots","game","teleport","warp","glitch","burst","scifi"],"The bigger glitch-burst version of the \"Arcade\" teleport. Retro blips: a falling run out, a rising run in.","wav"],["Brawl Bots: Teleport in: Arcade","Brawl Bots",["brawl","bots","game","teleport","warp","in","land","scifi"],"Monarch landing. Retro blips: a falling run out, a rising run in.","wav"],["Brawl Bots: Teleport out: Sub drop","Brawl Bots",["brawl","bots","game","teleport","warp","out","scifi","glitch"],"Monarch vanishing. A deep bass drop out and a heavy boom in.","wav"],["Brawl Bots: Teleport glitch burst: Sub drop","Brawl Bots",["brawl","bots","game","teleport","warp","glitch","burst","scifi"],"The bigger glitch-burst version of the \"Sub drop\" teleport. A deep bass drop out and a heavy boom in.","wav"],["Brawl Bots: Teleport in: Sub drop","Brawl Bots",["brawl","bots","game","teleport","warp","in","land","scifi"],"Monarch landing. A deep bass drop out and a heavy boom in.","wav"],["Brawl Bots: Teleport out: Static","Brawl Bots",["brawl","bots","game","teleport","warp","out","scifi","glitch"],"Monarch vanishing. Old-TV power-off zap, crackle and an electric hum.","wav"],["Brawl Bots: Teleport glitch burst: Static","Brawl Bots",["brawl","bots","game","teleport","warp","glitch","burst","scifi"],"The bigger glitch-burst version of the \"Static\" teleport. Old-TV power-off zap, crackle and an electric hum.","wav"],["Brawl Bots: Teleport in: Static","Brawl Bots",["brawl","bots","game","teleport","warp","in","land","scifi"],"Monarch landing. Old-TV power-off zap, crackle and an electric hum.","wav"],["Brawl Bots: Teleport out: Robot","Brawl Bots",["brawl","bots","game","teleport","warp","out","scifi","glitch"],"Monarch vanishing. Metallic ring-mod buzz that wobbles away, then a clean ping.","wav"],["Brawl Bots: Teleport glitch burst: Robot","Brawl Bots",["brawl","bots","game","teleport","warp","glitch","burst","scifi"],"The bigger glitch-burst version of the \"Robot\" teleport. Metallic ring-mod buzz that wobbles away, then a clean ping.","wav"],["Brawl Bots: Teleport in: Robot","Brawl Bots",["brawl","bots","game","teleport","warp","in","land","scifi"],"Monarch landing. Metallic ring-mod buzz that wobbles away, then a clean ping.","wav"],["Brawl Bots: Teleport out: Datamosh","Brawl Bots",["brawl","bots","game","teleport","warp","out","scifi","glitch"],"Monarch vanishing. A stuck chunk of sound repeats faster and faster until it rips apart.","wav"],["Brawl Bots: Teleport glitch burst: Datamosh","Brawl Bots",["brawl","bots","game","teleport","warp","glitch","burst","scifi"],"The bigger glitch-burst version of the \"Datamosh\" teleport. A stuck chunk of sound repeats faster and faster until it rips apart.","wav"],["Brawl Bots: Teleport in: Datamosh","Brawl Bots",["brawl","bots","game","teleport","warp","in","land","scifi"],"Monarch landing. A stuck chunk of sound repeats faster and faster until it rips apart.","wav"],["Brawl Bots: Teleport out: Bit rot","Brawl Bots",["brawl","bots","game","teleport","warp","out","scifi","glitch"],"Monarch vanishing. A harsh two-step tone sweeps down and crumbles into digital dust.","wav"],["Brawl Bots: Teleport glitch burst: Bit rot","Brawl Bots",["brawl","bots","game","teleport","warp","glitch","burst","scifi"],"The bigger glitch-burst version of the \"Bit rot\" teleport. A harsh two-step tone sweeps down and crumbles into digital dust.","wav"],["Brawl Bots: Teleport in: Bit rot","Brawl Bots",["brawl","bots","game","teleport","warp","in","land","scifi"],"Monarch landing. A harsh two-step tone sweeps down and crumbles into digital dust.","wav"],["Brawl Bots: Teleport out: Dial-up","Brawl Bots",["brawl","bots","game","teleport","warp","out","scifi","glitch"],"Monarch vanishing. Modem chirps tumble out of order, then a screech lands with a thud.","wav"],["Brawl Bots: Teleport glitch burst: Dial-up","Brawl Bots",["brawl","bots","game","teleport","warp","glitch","burst","scifi"],"The bigger glitch-burst version of the \"Dial-up\" teleport. Modem chirps tumble out of order, then a screech lands with a thud.","wav"],["Brawl Bots: Teleport in: Dial-up","Brawl Bots",["brawl","bots","game","teleport","warp","in","land","scifi"],"Monarch landing. Modem chirps tumble out of order, then a screech lands with a thud.","wav"],["Brawl Bots: Teleport out: Screen tear","Brawl Bots",["brawl","bots","game","teleport","warp","out","scifi","glitch"],"Monarch vanishing. Sharp slices of noise and flickering zaps, like a broken video signal.","wav"],["Brawl Bots: Teleport glitch burst: Screen tear","Brawl Bots",["brawl","bots","game","teleport","warp","glitch","burst","scifi"],"The bigger glitch-burst version of the \"Screen tear\" teleport. Sharp slices of noise and flickering zaps, like a broken video signal.","wav"],["Brawl Bots: Teleport in: Screen tear","Brawl Bots",["brawl","bots","game","teleport","warp","in","land","scifi"],"Monarch landing. Sharp slices of noise and flickering zaps, like a broken video signal.","wav"],["Brawl Bots: Teleport out: Corrupt","Brawl Bots",["brawl","bots","game","teleport","warp","out","scifi","glitch"],"Monarch vanishing. Out-of-tune notes jump around, drop out and fall silent.","wav"],["Brawl Bots: Teleport glitch burst: Corrupt","Brawl Bots",["brawl","bots","game","teleport","warp","glitch","burst","scifi"],"The bigger glitch-burst version of the \"Corrupt\" teleport. Out-of-tune notes jump around, drop out and fall silent.","wav"],["Brawl Bots: Teleport in: Corrupt","Brawl Bots",["brawl","bots","game","teleport","warp","in","land","scifi"],"Monarch landing. Out-of-tune notes jump around, drop out and fall silent.","wav"],["Brawl Bots: Weapon special: Rocket Knuckle","Brawl Bots",["brawl","bots","game","weapon","special","attack","rocket","knuckle"],"The special-attack sound of the Rocket Knuckle.","wav"],["Brawl Bots: Weapon special: Buzz Saw","Brawl Bots",["brawl","bots","game","weapon","special","attack","buzz","saw"],"The special-attack sound of the Buzz Saw.","wav"],["Brawl Bots: Weapon special: Plasma Blade","Brawl Bots",["brawl","bots","game","weapon","special","attack","plasma","blade"],"The special-attack sound of the Plasma Blade.","wav"],["Brawl Bots: Weapon special: Plasma Cannon","Brawl Bots",["brawl","bots","game","weapon","special","attack","plasma","cannon"],"The special-attack sound of the Plasma Cannon.","wav"],["Brawl Bots: Weapon special: Flame Jet","Brawl Bots",["brawl","bots","game","weapon","special","attack","flame","jet"],"The special-attack sound of the Flame Jet.","wav"],["Brawl Bots: Weapon special: Spin Drill","Brawl Bots",["brawl","bots","game","weapon","special","attack","spin","drill"],"The special-attack sound of the Spin Drill.","wav"],["Brawl Bots: Weapon special: Rocket Pod","Brawl Bots",["brawl","bots","game","weapon","special","attack","rocket","pod"],"The special-attack sound of the Rocket Pod.","wav"],["Brawl Bots: Weapon special: Arc Whip","Brawl Bots",["brawl","bots","game","weapon","special","attack","arc","whip"],"The special-attack sound of the Arc Whip.","wav"],["Brawl Bots: Weapon special: Thunder Hammer","Brawl Bots",["brawl","bots","game","weapon","special","attack","thunder","hammer"],"The special-attack sound of the Thunder Hammer.","wav"],["Brawl Bots: Weapon special: Volt Lance","Brawl Bots",["brawl","bots","game","weapon","special","attack","volt","lance"],"The special-attack sound of the Volt Lance.","wav"],["Brawl Bots: Weapon special: Nova Core","Brawl Bots",["brawl","bots","game","weapon","special","attack","nova","core"],"The special-attack sound of the Nova Core.","wav"],["Brawl Bots music: Menu","Brawl Bots",["brawl","bots","game","music","loop","menu"],"Calm minor-key menu loop with a soft pulse. About 10 seconds (4 bars) at 96 beats per minute.","mp3"],["Brawl Bots music: Scrap","Brawl Bots",["brawl","bots","game","music","loop","scrap"],"Mid-speed scrapyard groove. About 8 seconds (4 bars) at 126 beats per minute.","mp3"],["Brawl Bots music: Neon","Brawl Bots",["brawl","bots","game","music","loop","neon"],"Fast neon-city fight loop. About 7 seconds (4 bars) at 134 beats per minute.","mp3"],["Brawl Bots music: Forge","Brawl Bots",["brawl","bots","game","music","loop","forge"],"Heavy forge loop with metal clanks. About 8 seconds (4 bars) at 118 beats per minute.","mp3"],["Aether: Asks permission","Aether",["aether","interface","ui","ask","permission","question","popup"],"A soft two-note question when Aether needs a yes or no.","wav"],["Aether: Call ends","Aether",["aether","interface","ui","call","end","hang","up","voice"],"A falling chime when a voice call ends.","wav"],["Aether: Call starts","Aether",["aether","interface","ui","call","start","voice"],"A rising chime when a voice call starts.","wav"],["Aether: Done","Aether",["aether","interface","ui","done","finished","success","complete"],"A short bright confirmation when a job finishes.","wav"],["Aether: Soft error 1","Aether",["aether","interface","ui","error","soft","gentle"],"A gentle low blip for a small problem.","wav"],["Aether: Soft error 2","Aether",["aether","interface","ui","error","soft","gentle"],"A gentle low blip for a small problem, second pitch.","wav"],["Aether: Soft error 3","Aether",["aether","interface","ui","error","soft","gentle"],"A gentle low blip for a small problem, third pitch.","wav"],["Aether: Error","Aether",["aether","interface","ui","error","fail","wrong"],"A low double knock when something failed.","wav"],["Aether: Hover","Aether",["aether","interface","ui","hover","tick","button","ui"],"A tiny tick when the pointer moves over a button.","wav"],["Aether: Message received","Aether",["aether","interface","ui","receive","message","reply","pop"],"A soft pop when Aether starts a reply.","wav"],["Aether: Message sent","Aether",["aether","interface","ui","send","message","swish"],"A quick upward swish when you send a message.","wav"],["Aether: Toggle","Aether",["aether","interface","ui","toggle","switch","click","ui"],"A click when a switch flips.","wav"],["Aether: Typing 1","Aether",["aether","interface","ui","typing","key","tap"],"A soft key tap, variant 1.","wav"],["Aether: Typing 2","Aether",["aether","interface","ui","typing","key","tap"],"A soft key tap, variant 2.","wav"],["Aether: Typing 3","Aether",["aether","interface","ui","typing","key","tap"],"A soft key tap, variant 3.","wav"],["Aether: Typing","Aether",["aether","interface","ui","typing","key","tap"],"A soft key tap while Aether types.","wav"],["Aether: Scroll tick","Aether",["aether","interface","ui","scroll","scrolling","tick","quiet","subtle"],"A small round tick played every so often while you scroll.","wav"],["Aether: Scroll soft click","Aether",["aether","interface","ui","scroll","scrolling","tick","quiet","subtle"],"A dry, paper-like click played while you scroll.","wav"],["Aether: Scroll tock","Aether",["aether","interface","ui","scroll","scrolling","tick","quiet","subtle"],"A low, woody tock played while you scroll.","wav"]];
+  const hex32 = (n) => { let h = ''; for (let k = 0; h.length < 32; k++) h += (Math.imul(n + 1, 2654435761 + k * 40503) >>> 0).toString(16).padStart(8, '0'); return h.slice(0, 32); };
+  function libEntry(row, i) { return { id: hex32(i), name: row[0], source: row[1], tags: row[2], description: row[3], ext: row[4], bytes: 40000, seconds: 0.2 + (i % 7) * 0.15, created: '', uses: 0 }; }
+  function toneWav(seed) {
+    const rate = 22050, n = Math.round(rate * 0.45), pcm = new Int16Array(n), f0 = 220 + (seed * 53) % 600;
+    for (let i = 0; i < n; i++) { const t = i / rate; pcm[i] = Math.round(8000 * Math.sin(2 * Math.PI * f0 * t * (1 + 0.3 * t)) * Math.exp(-5 * t)); }
+    const buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+    const w = (o, str) => { for (let i = 0; i < str.length; i++) v.setUint8(o + i, str.charCodeAt(i)); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, pcm[i], true);
+    return new Uint8Array(buf);
+  }
+  sim.lib = LIB_ROWS.map(libEntry);
+  const libWords = (t) => String(t).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  function libSearch(q, source, limit) {
+    const ws = libWords(q);
+    return sim.lib.filter((s) => (!source || s.source === source) && ws.every((w) => (s.name + ' ' + s.tags.join(' ') + ' ' + s.description + ' ' + s.source).toLowerCase().includes(w))).slice(0, limit);
+  }
+  function libView(q, source, limit) {
+    const sources = {};
+    for (const s of sim.lib) sources[s.source] = (sources[s.source] || 0) + 1;
+    return { sounds: libSearch(q, source, limit), total: sim.lib.length, sources, busy: false };
+  }
+  // A chat ask that names a sound: look in the library first, like the real tool tells Aether to.
+  function libReply(text) {
+    const stop = new Set(['send', 'make', 'give', 'play', 'show', 'me', 'a', 'an', 'the', 'some', 'sound', 'sounds', 'noise', 'of', 'please', 'can', 'you', 'i', 'want', 'to', 'hear', 'for', 'effect', 'like']);
+    const ws = libWords(text).filter((w) => !stop.has(w));
+    for (const w of ws) {
+      const hit = sim.lib.find((s) => (s.name + ' ' + s.tags.join(' ')).toLowerCase().includes(w));
+      if (hit) return 'I checked my sound library first and found "' + hit.name + '" (' + hit.source + '). Press play:\n\n![' + hit.name + '](/api/media/' + hit.id + '.' + hit.ext + ')\n\nI reused it, so nothing new was made.';
+    }
+    return '';
+  }
+
+  // ---- pictures, sounds and files Aether can "send" (made here, so the preview needs no files)
+  const DEMO_PIC = 'a'.repeat(32), DEMO_MEDIA = 'b'.repeat(32);
+  function demoSvg() {
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="600"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#27406f"/><stop offset="1" stop-color="#e98a4f"/></linearGradient></defs><rect width="900" height="600" fill="url(#g)"/><circle cx="660" cy="190" r="80" fill="#ffd36b"/><rect y="400" width="900" height="200" fill="#2d6a4a"/><rect x="190" y="270" width="150" height="190" fill="#b94141"/><polygon points="170,270 265,190 360,270" fill="#6b2a2a"/><rect x="240" y="350" width="50" height="110" fill="#f0e2c0"/><text x="24" y="570" fill="#eaf7f3" font-family="sans-serif" font-size="22">sunset-house.svg (made by the preview)</text></svg>';
+  }
+  function demoWav() {
+    const rate = 22050, n = Math.round(rate * 1.2), pcm = new Int16Array(n);
+    for (let i = 0; i < n; i++) { const t = i / rate, f = 520 + 380 * Math.min(1, t * 2.2); pcm[i] = Math.round(9000 * Math.sin(2 * Math.PI * f * t) * Math.exp(-2.6 * t)); }
+    const buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+    const w = (o, str) => { for (let i = 0; i < str.length; i++) v.setUint8(o + i, str.charCodeAt(i)); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, pcm[i], true);
+    return new Uint8Array(buf);
+  }
+  function sniffType(bytes) {
+    if (bytes[0] === 0xff && bytes[1] === 0xd8) return 'image/jpeg';
+    if (bytes[0] === 0x89 && bytes[1] === 0x50) return 'image/png';
+    if (bytes[0] === 0x47 && bytes[1] === 0x49) return 'image/gif';
+    return 'image/png';
+  }
+  const fromBase64 = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+
+  // ---- connectors: what the real server reports (state, tools and what happens when each is used)
+  const NOTE_TOOLS = [['search_notes', 'Search Storm\'s Coreshell notes.', true], ['read_note', 'Read one Coreshell note in full.', true], ['list_notes', 'List the notes and folders in one Coreshell folder.', true],
+    ['create_note', 'Create a new note in the Coreshell vault. Asks first.', false], ['edit_note', 'Change one piece of a Coreshell note. A copy is kept. Asks first.', false], ['append_to_note', 'Add text to the end of a Coreshell note. A copy is kept. Asks first.', false]];
+  const FILE_TOOLS = [['read_file', 'Read a file inside the allowed folder.', true], ['list_directory', 'List a folder.', true], ['write_file', 'Write a file. Replaces an older one.', false]];
+  const connView = () => ({ connectors: sim.connectors.map((c) => {
+    const out = Object.assign({}, c); delete out.kind; delete out.readyAt;
+    if (!c.enabled) return Object.assign(out, { state: 'off', error: '', serverName: '', tools: [] });
+    if (c.readyAt && Date.now() < c.readyAt) return Object.assign(out, { state: 'starting', error: '', serverName: '', tools: [] });
+    const list = c.kind === 'notes' ? NOTE_TOOLS : c.kind === 'files' ? FILE_TOOLS : FILE_TOOLS.slice(0, 2);
+    return Object.assign(out, { state: 'ready', error: '', serverName: c.kind === 'notes' ? 'Coreshell notes' : 'Demo server', tools: list.map(([name, description, ro]) => ({ name, description, readOnly: ro, mode: (c.toolModes || {})[name] || (ro ? 'allow' : 'ask') })) });
+  }) });
+  const modeOf = (conn, tool, ro) => (conn.toolModes || {})[tool] || (ro ? 'allow' : 'ask');
+
   // ---- the routes
   const json = (value, code) => new Response(JSON.stringify(value), { status: code || 200, headers: { 'content-type': 'application/json; charset=utf-8' } });
   const err = (msg, code, kind) => json({ error: msg, code: kind }, code || 400);
@@ -1448,7 +1727,7 @@ body.in-call .topbar .pulse { display: none; }
     return new Response(new ReadableStream({
       async start(controller) {
         try {
-          for (const e of events()) { await sleep(e.wait || 0); controller.enqueue(enc.encode(JSON.stringify(e.ev) + '\n')); }
+          for (const e of events()) { await sleep(e.wait || 0); if (e.gate) await e.gate(); controller.enqueue(enc.encode(JSON.stringify(e.ev) + '\n')); if (e.after) e.after(); }
         } finally { controller.close(); }
       },
     }), { status: 200, headers: { 'content-type': 'application/x-ndjson' } });
@@ -1498,10 +1777,31 @@ body.in-call .topbar .pulse { display: none; }
       const text = String(data.text || '');
       const userMsg = { id: nid('u'), role: 'user', text, attachments: data.attachments || [], ts: now() };
       sim.chat.messages.push(userMsg);
-      const raw = brain(text);
-      const found = parseDirectives(raw);
-      const bits = pieces(raw);
+      const sheets = (data.attachments || []).filter((a) => /-sheet-\d+-of-\d+\.jpg$/.test(a.name || ''));
+      const wantsNote = /(create|make|save|write|add) (a )?note/.test(text.toLowerCase()) && sim.connectors.some((c) => c.kind === 'notes' && c.enabled);
+      let raw = brain(text);
+      if (sheets.length) raw = 'I got your video as ' + sheets.length + (sheets.length === 1 ? ' contact sheet' : ' contact sheets') + ': one frame per second, 20 frames on each sheet, every frame stamped with its time. The real Aether looks at them to tell what happens. This preview has no model that can see pictures, but the sheets are real. Click one in your message to open it.';
+      let gate = null, allowed = true;
+      if (wantsNote) {
+        const ask = { id: nid('ask'), connector: 'Coreshell notes', tool: 'create_note', summary: 'path="Ideas/Dev Days", content="A 2D game developer sim."' };
+        sim.asks.push(ask);
+        gate = () => new Promise((resolve) => { const t = setInterval(() => { if (ask.id in sim.answers) { clearInterval(t); allowed = sim.answers[ask.id]; resolve(); } }, 200); });
+        raw = null;
+      }
+      const found = parseDirectives(raw || 'x');
+      const bits = pieces(raw || 'x');
       const aid = nid('a');
+      if (gate) {
+        const ask = sim.asks[sim.asks.length - 1];
+        return stream(() => {
+          const evs = [{ ev: { t: 'start', assistantId: aid }, wait: 400 }, { ev: { t: 'delta', text: 'I would like to save that as a note. ' }, wait: 200 }, { ev: { t: 'delta', text: '' }, wait: 0, gate }];
+          const finalText = () => (allowed ? 'I asked first, you said yes, so I made the note: Created Ideas/Dev Days.md. A copy of any note I change is kept.' : 'You said no, so I did not change anything.');
+          evs.push({ ev: { t: 'delta', get text() { return finalText(); } }, wait: 100 });
+          evs.push({ ev: { t: 'done', usage: { input: 150, output: 40 } }, wait: 50, after: () => sim.chat.messages.push({ id: aid, role: 'assistant', text: 'I would like to save that as a note. ' + finalText(), ts: now(), usage: { input: 150, output: 40 } }) });
+          void ask;
+          return evs;
+        });
+      }
       return stream(() => {
         const evs = [{ ev: { t: 'start', assistantId: aid }, wait: 500 }].concat(bits.map((b, k) => ({ ev: { t: 'delta', text: b }, wait: (k % 9 === 8 ? 220 : 28) })));
         const done = { t: 'done', usage: { input: 120, output: Math.ceil(raw.length / 4) } };
@@ -1521,8 +1821,49 @@ body.in-call .topbar .pulse { display: none; }
       if (r.fake) sim.uploads[r.id] = true;
       return json(r);
     }
-    if (path.startsWith('/api/uploads/')) return new Response(screenSvg(), { headers: { 'content-type': 'image/svg+xml' } });
-    if (path === '/api/uploads') { const id = nid('up'); sim.uploads[id] = true; return json({ id, name: data.name, mediaType: 'image/png' }); }
+    if (path.startsWith('/api/uploads/')) {
+      const id = path.slice(13);
+      if (id === DEMO_PIC) return new Response(demoSvg(), { headers: { 'content-type': 'image/svg+xml' } });
+      const kept = sim.uploads[id];
+      if (kept && kept.bytes) return new Response(kept.bytes, { headers: { 'content-type': kept.type } });
+      return new Response(screenSvg(), { headers: { 'content-type': 'image/svg+xml' } });
+    }
+    if (path === '/api/media/' || path.startsWith('/api/media/')) {
+      const ext = path.split('.').pop();
+      const lid = path.slice(11).split('.')[0];
+      const li = sim.lib.findIndex((x) => x.id === lid);
+      if (li >= 0) return new Response(toneWav(li), { headers: { 'content-type': 'audio/wav' } });
+      if (ext === 'wav') return new Response(demoWav(), { headers: { 'content-type': 'audio/wav' } });
+      return new Response('Shopping list: oat milk, batteries, a birthday card.\n(a file made by the preview)', { headers: { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment' } });
+    }
+    if (path === '/api/uploads') {
+      const id = nid('up');
+      let bytes = null, type = 'image/png';
+      try { bytes = fromBase64(String(data.data || '')); type = sniffType(bytes); } catch (e) { bytes = null; }
+      sim.uploads[id] = bytes ? { bytes, type } : true;
+      return json({ id, name: data.name, mediaType: type });
+    }
+    if (path === '/api/sounds' && method === 'GET') return json(libView(data.q || '', data.source || '', Math.min(200, data.limit || 60)));
+    if (path.startsWith('/api/sounds/') && method === 'GET') {
+      const id = path.slice(12).split('.')[0], i = sim.lib.findIndex((x) => x.id === id);
+      return i < 0 ? err('That sound is gone.', 404, 'not_found') : new Response(toneWav(i), { headers: { 'content-type': 'audio/wav' } });
+    }
+    if (path === '/api/sounds/remove') {
+      const i = sim.lib.findIndex((x) => x.id === data.id);
+      if (i < 0) return err('That sound is not in the library.', 404, 'not_found');
+      sim.lib.splice(i, 1);
+      return json(libView('', '', 60));
+    }
+    if (path === '/api/sounds/import') {
+      if (!String(data.folder || '').trim()) return err('Type the folder to add sounds from.');
+      const add = [['Door knock', ['door', 'knock']], ['Camera click', ['camera', 'click']], ['Wind chime', ['wind', 'chime']]];
+      for (const [name, tags] of add) sim.lib.push({ id: hex32(sim.lib.length + 500), name, source: 'Added by you', tags, description: '', ext: 'wav', bytes: 30000, seconds: 0.8, created: '', uses: 0 });
+      return json(libView('', '', 60));
+    }
+    if (path === '/api/zoom/join') {
+      if (!/^https:\/\/([a-z0-9-]+\.)?(zoom\.us|zoomgov\.com)\/j\/\d{9,11}/.test(String(data.link || ''))) return err('That is not a Zoom meeting link.');
+      return json({ opened: true });
+    }
     if (path === '/api/hear/start') {
       const h = sim.hear;
       h.id += 1; h.state = 'recording'; h.startedAt = Date.now(); h.auto = !!data.auto; h.monitor = !!data.monitor; h.text = ''; h.source = data.source || 'mic';
@@ -1543,9 +1884,21 @@ body.in-call .topbar .pulse { display: none; }
       return json({ id: h.id, state: 'idle', seconds: 0 });
     }
     if (path === '/api/audio-level') return json({ active: false, level: 0 });
-    if (path === '/api/connectors' && method === 'GET') return json({ connectors: sim.connectors });
-    if (path === '/api/connectors' && method === 'POST') { if (!data.name || !data.command) return err('Give the server a name and a command.'); sim.connectors.push({ id: nid('c'), name: data.name, command: data.command, args: data.args || '', on: false }); return json({ connectors: sim.connectors }); }
-    if (path === '/api/connectors/remove') { sim.connectors = sim.connectors.filter((c) => c.id !== data.id); return json({ connectors: sim.connectors }); }
+    if (path === '/api/connectors' && method === 'GET') return json(connView());
+    if (path === '/api/connectors/asks') return json({ asks: sim.asks.filter((a) => !(a.id in sim.answers)) });
+    if (path === '/api/connectors/answer') { sim.answers[data.id] = !!data.allow; if (data.allow && data.always) { const a = sim.asks.find((x) => x.id === data.id); const c = a && sim.connectors.find((x) => x.name === a.connector); if (c) c.toolModes[a.tool] = 'allow'; } return json({ ok: true }); }
+    if (path === '/api/connectors' && method === 'POST') {
+      const type = data.type || 'stdio';
+      if (!data.name || String(data.name).length > 40) return err('Give the server a name of up to 40 letters or numbers.');
+      if (type === 'http' && !/^https:\/\/[^\s@]+$/.test(data.url || '')) return err('Give the web address of the server, starting with https:// (no spaces, no name or password in it).');
+      if (type === 'stdio' && !data.command) return err('Give the command that starts the server, up to 260 characters.');
+      const c = { id: nid('c'), name: data.name, type, command: type === 'stdio' ? data.command : '', args: data.args || '', url: type === 'http' ? data.url : '', hasToken: !!data.token, enabled: false, toolModes: {}, kind: 'other' };
+      sim.connectors.push(c);
+      return json(c);
+    }
+    if (path === '/api/connectors/enable') { const c = sim.connectors.find((x) => x.id === data.id); if (!c) return err('There is no such connector.'); c.enabled = !!data.on; c.readyAt = data.on ? Date.now() + 1200 : 0; return json(connView()); }
+    if (path === '/api/connectors/tool') { const c = sim.connectors.find((x) => x.id === data.id); if (!c) return err('There is no such connector.'); if (data.mode) c.toolModes[data.tool] = data.mode; else delete c.toolModes[data.tool]; return json(connView()); }
+    if (path === '/api/connectors/remove') { sim.connectors = sim.connectors.filter((c) => c.id !== data.id); return json(connView()); }
     if (path === '/api/tools') {
       if (method === 'POST') {
         if (data.workFolder !== undefined) { if (!/^[A-Za-z]:\\/.test(data.workFolder)) return err('Type the full path, like C:\\Aether\\work.'); sim.workFolder = data.workFolder; }
@@ -1555,6 +1908,7 @@ body.in-call .topbar .pulse { display: none; }
     }
     if (path === '/api/settings') {
       if (method === 'POST') {
+        if (typeof data.systemPrompt === 'string') { if (data.systemPrompt.length > 20000) return err('Your instructions must be text, up to 20000 characters.'); sim.settings.systemPrompt = data.systemPrompt.replace(/\r\n/g, '\n').trim(); }
         if (data.profile) sim.settings.profile = Object.assign({}, sim.settings.profile, data.profile);
         if (data.memoryBudgetMb !== undefined) sim.settings.memoryBudgetMb = data.memoryBudgetMb;
         if (data.morningBrief) sim.settings.morningBrief = Object.assign({}, sim.settings.morningBrief, data.morningBrief);
@@ -1598,6 +1952,7 @@ body.in-call .topbar .pulse { display: none; }
     const method = ((init && init.method) || 'GET').toUpperCase();
     let data = {};
     try { data = init && init.body ? JSON.parse(init.body) : {}; } catch (e) { data = {}; }
+    if (method === 'GET' && url.indexOf('?') > 0) { for (const [k, v] of new URL(url, 'http://x').searchParams) data[k] = k === 'limit' ? Number(v) : v; }
     await sleep(40);
     try { return await route(url.split('?')[0], method, data); } catch (e) { return err('Preview error: ' + e.message, 500); }
   };
@@ -1689,6 +2044,9 @@ body.in-call .topbar .pulse { display: none; }
     }
   }
 
+  const AUDIO_EXT = ['mp3', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'aac', 'flac'];
+  const VIDEO_EXT = ['mp4', 'm4v', 'webm', 'ogv', 'mov'];
+
   function inline(raw) {
     const holders = [];
     const hold = (html) => {
@@ -1699,6 +2057,19 @@ body.in-call .topbar .pulse { display: none; }
 
     // Code spans first: nothing inside them is formatted.
     text = text.replace(/`([^`\n]+)`/g, (_, code) => hold('<code>' + escapeHtml(code) + '</code>'));
+
+    // A file Aether sent itself: ![name](/api/uploads/<id>) is a picture, ![name](/api/media/<id>.<ext>) a sound, a video
+    // or a file to download. Pictures and files from anywhere else are never loaded; they stay text.
+    text = text.replace(/!\[([^\]\n]*)\]\(\/api\/(uploads|media)\/([0-9a-f]{32})(?:\.([A-Za-z0-9]{1,8}))?\)/g, (_, alt, folder, id, ext) => {
+      const name = escapeHtml(alt);
+      if (folder === 'uploads' && !ext) return hold('<img class="reply-img" data-upload="' + id + '" alt="' + name + '">');
+      if (folder !== 'media' || !ext) return hold(name);
+      const e = ext.toLowerCase();
+      const file = id + '.' + e;
+      if (AUDIO_EXT.indexOf(e) !== -1) return hold('<audio class="reply-audio" data-media="' + file + '" controls preload="metadata"></audio>');
+      if (VIDEO_EXT.indexOf(e) !== -1) return hold('<video class="reply-video" data-media="' + file + '" controls preload="metadata"></video>');
+      return hold('<a class="file-card" href="#" data-media="' + file + '" data-name="' + name + '"><span class="file-ext">' + escapeHtml(e) + '</span><span class="file-name">' + name + '</span><span class="file-go">Download</span></a>');
+    });
 
     // [label](url), where the url may hold one level of brackets, as Wikipedia's do.
     text = text.replace(/\[([^\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g, (_, label, url) => {
@@ -2017,6 +2388,10 @@ body.in-call .topbar .pulse { display: none; }
     typing1: { peak: 0.14, notes: [[0, [190, 105], 0.07, 1, 0.08, 5.5]] },   // soft muted thock
     typing2: { peak: 0.1, notes: [[0, [2100, 1700], 0.03, 1, 0, 7]] },       // light tap
     typing3: { peak: 0.12, notes: [[0, [520, 430], 0.05, 1, 0.05, 6.5]] },   // gentle low tick
+    // Scrolling: one tiny tick every so many pixels, even quieter than hover (peak 0.05). The person picks one of three.
+    scroll1: { peak: 0.05, notes: [[0, [980, 840], 0.04, 1, 0.04, 6.5]] },    // Tick: a small round tick
+    scroll2: { peak: 0.05, clicks: [[0, 1, 0]] },                              // Soft click: a dry paper-like click
+    scroll3: { peak: 0.05, notes: [[0, [400, 310], 0.05, 1, 0.05, 7]] },      // Tock: a low, woody tock
   };
   const SFX_NAMES = Object.keys(SFX);
   const SFX_PEAK = 0.22;
@@ -2413,6 +2788,9 @@ body.in-call .topbar .pulse { display: none; }
   const L = window.AetherLib;
   const TOKEN = document.querySelector('meta[name="aether-token"]').content;
   const MAX_FILES = 4;
+  const MAX_ATTACH_TOTAL = 24;     // what the server takes in one message (see config.h)
+  const VIDEO_FRAMES_PER_SHEET = 20; // 5 across, 4 down
+  const VIDEO_TYPES = ['video/mp4', 'video/webm', 'video/quicktime', 'video/ogg', 'video/x-m4v'];
   const MAX_BYTES = 5 * 1024 * 1024;
   const MAX_PIXELS = 8000; // Claude refuses an image longer than this on either side
   const ERROR_TITLES = {
@@ -2493,7 +2871,8 @@ body.in-call .topbar .pulse { display: none; }
   }
 
   function loadThumb(id, img, name) {
-    img.addEventListener('load', () => keepScrolled(false));
+    // A picture that finishes loading makes the thread taller; if the reader was at the bottom, stay there.
+    img.addEventListener('load', () => keepScrolled(threadStuck));
     thumbUrl(id).then((url) => {
       if (url) {
         img.src = url;
@@ -2659,9 +3038,11 @@ body.in-call .topbar .pulse { display: none; }
     return thread.scrollHeight - thread.scrollTop - thread.clientHeight < 160;
   }
 
+  let threadStuck = true;  // the reader is at the bottom of the thread (kept by the scroll listener below)
   function keepScrolled(force) {
     const thread = $('#thread');
     if (force || nearBottom()) thread.scrollTop = thread.scrollHeight;
+    if (force === true) threadStuck = true;  // asked to go to the bottom: stay there while pictures load
   }
 
   function copyText(text, button) {
@@ -2698,6 +3079,226 @@ body.in-call .topbar .pulse { display: none; }
       cancel.onclick = () => finish(false);
       modal.onclick = (event) => { if (event.target === modal) finish(false); };
     });
+  }
+
+  // Sounds, videos and files Aether sent: fetched with the page's token, then played or saved from memory.
+  const mediaUrls = new Map();
+  function mediaUrl(file) {
+    if (!mediaUrls.has(file)) {
+      mediaUrls.set(file, fetch('/api/media/' + file, { headers: { 'X-Aether-Token': TOKEN } })
+        .then((res) => (res.ok ? res.blob() : Promise.reject(new Error('gone'))))
+        .then((blob) => URL.createObjectURL(blob))
+        .catch(() => { mediaUrls.delete(file); return null; }));
+    }
+    return mediaUrls.get(file);
+  }
+
+  function hydrateMedia(root) {
+    for (const node of root.querySelectorAll('[data-media]')) {
+      const file = node.dataset.media;
+      node.removeAttribute('data-media');
+      if (node.tagName === 'A') {
+        node.addEventListener('click', async (event) => {
+          event.preventDefault();
+          const url = await mediaUrl(file);
+          if (!url) { toast('That file is no longer available.'); return; }
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = node.dataset.name || file;
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+        });
+      } else {
+        node.addEventListener('loadeddata', () => keepScrolled(threadStuck));
+        mediaUrl(file).then((url) => {
+          if (url) node.src = url;
+          else node.replaceWith(el('span', 'muted small', '(that file is no longer available)'));
+        });
+      }
+    }
+  }
+
+  // Pictures Aether put in a reply: loaded with the page's token, clickable for pins, with the pins already made on them.
+  function hydrateImages(root) {
+    hydrateMedia(root);
+    for (const img of root.querySelectorAll('img[data-upload]')) {
+      const id = img.dataset.upload;
+      img.removeAttribute('data-upload');
+      img.classList.add('zoomable');
+      img.title = 'Click to comment on a spot';
+      loadThumb(id, img, img.alt);
+      const att = { id, name: img.alt || 'picture', mediaType: '' };
+      img.addEventListener('click', () => openPinView(att));
+      const frame = el('span', 'att-wrap reply-pic');
+      img.replaceWith(frame);
+      frame.appendChild(img);
+      // the last time the person pinned this picture
+      let pins = [];
+      for (const m of (state.chat && state.chat.messages) || []) {
+        for (const a of m.attachments || []) if (a.id === id && a.pins && a.pins.length) pins = a.pins;
+      }
+      pins.forEach((pin, i) => frame.appendChild(pinDot(pin, i + 1, 'small')));
+    }
+  }
+
+  // ---- pinned comments: click an image in the chat, drop pins on the spots you mean, send them with the picture
+  const pinView = { att: null, pins: [], draft: null, url: null };
+
+  function pinDot(pin, number, size) {
+    const dot = el('span', 'pin-dot' + (size ? ' ' + size : '') + (number === 0 ? ' draft' : ''), number ? String(number) : '');
+    dot.style.left = pin.x + '%';
+    dot.style.top = pin.y + '%';
+    if (pin.note) dot.title = pin.note;
+    return dot;
+  }
+
+  function drawPins() {
+    const wrap = $('#pin-stage .pin-wrap');
+    for (const dot of wrap.querySelectorAll('.pin-dot')) dot.remove();
+    pinView.pins.forEach((pin, i) => wrap.appendChild(pinDot(pin, i + 1)));
+    if (pinView.draft) wrap.appendChild(pinDot(pinView.draft, 0));
+    const list = $('#pin-list');
+    list.textContent = '';
+    pinView.pins.forEach((pin, i) => {
+      const li = el('li');
+      const text = el('span', 'pin-text', pin.note || '(no words)');
+      const remove = el('button', '', '×');
+      remove.type = 'button';
+      remove.setAttribute('aria-label', 'Remove pin ' + (i + 1));
+      remove.addEventListener('click', () => {
+        pinView.pins.splice(i, 1);
+        drawPins();
+      });
+      li.append(pinDot(pin, i + 1), text, remove);
+      list.appendChild(li);
+    });
+    $('#pin-send').disabled = !pinView.pins.length;
+    $('#pin-send').textContent = pinView.pins.length > 1 ? 'Send ' + pinView.pins.length + ' comments to Aether' : 'Send to Aether';
+  }
+
+  async function openPinView(att) {
+    if (!att.id) return;
+    pinView.att = att;
+    pinView.pins = [];
+    pinView.draft = null;
+    $('#pin-form').hidden = true;
+    setNote('#pin-msg', '');
+    const stage = $('#pin-stage');
+    stage.textContent = '';
+    const wrap = el('div', 'pin-wrap');
+    const img = el('img');
+    img.id = 'pin-img';
+    img.alt = att.name || 'image';
+    img.draggable = false;
+    wrap.appendChild(img);
+    stage.appendChild(wrap);
+    wrap.addEventListener('click', (event) => {
+      const box = img.getBoundingClientRect();
+      if (!box.width || !box.height) return;
+      const x = Math.min(100, Math.max(0, ((event.clientX - box.left) / box.width) * 100));
+      const y = Math.min(100, Math.max(0, ((event.clientY - box.top) / box.height) * 100));
+      if (pinView.pins.length >= 10) {
+        setNote('#pin-msg', 'Ten pins is the most for one picture.', 'err');
+        return;
+      }
+      pinView.draft = { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 };
+      $('#pin-note-label').textContent = 'Pin ' + (pinView.pins.length + 1) + ' at ' + Math.round(x) + '% across, ' + Math.round(y) + '% down';
+      $('#pin-note').value = '';
+      $('#pin-form').hidden = false;
+      setNote('#pin-msg', '');
+      drawPins();
+      $('#pin-note').focus();
+    });
+    $('#pin-view').hidden = false;
+    drawPins();
+    const url = await thumbUrl(att.id);
+    if (url) img.src = url;
+    else setNote('#pin-msg', 'That picture is no longer available.', 'err');
+  }
+
+  function closePinView() {
+    $('#pin-view').hidden = true;
+    pinView.att = null;
+    pinView.draft = null;
+  }
+
+  function addPinComment() {
+    if (!pinView.draft) return;
+    pinView.pins.push({ x: pinView.draft.x, y: pinView.draft.y, note: $('#pin-note').value.trim() });
+    pinView.draft = null;
+    $('#pin-form').hidden = true;
+    drawPins();
+  }
+
+  // A zoomed-in square around one pin, as a PNG, so the model sees the spot up close.
+  function cropAround(img, pin) {
+    const w = img.naturalWidth, h = img.naturalHeight;
+    const side = Math.max(64, Math.round(Math.min(w, h) * 0.4));
+    const sw = Math.min(side, w), sh = Math.min(side, h);
+    const sx = Math.min(w - sw, Math.max(0, Math.round((pin.x / 100) * w - sw / 2)));
+    const sy = Math.min(h - sh, Math.max(0, Math.round((pin.y / 100) * h - sh / 2)));
+    const scale = Math.min(1, 512 / Math.max(sw, sh));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(sw * scale));
+    canvas.height = Math.max(1, Math.round(sh * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+    // a small ring where the pin is, so the spot is not lost in the crop
+    const cx = ((pin.x / 100) * w - sx) * scale, cy = ((pin.y / 100) * h - sy) * scale;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#ffcf70';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 12, 0, Math.PI * 2);
+    ctx.stroke();
+    return canvas.toDataURL('image/png').split(',')[1];
+  }
+
+  function pinMessageText(att, pins, crops) {
+    const name = att.name || 'image';
+    const lines = [pins.length === 1 ? 'Comment on `' + name + '`:' : 'Comments on `' + name + '`:'];
+    pins.forEach((p, i) => {
+      lines.push('Pin ' + (i + 1) + ' (at ' + Math.round(p.x) + '% from the left, ' + Math.round(p.y) + '% from the top): ' + (p.note || '(no words)'));
+    });
+    lines.push('', 'The first picture is the whole image. ' + (crops ? 'After it come close-ups of the first ' + crops + (crops === 1 ? ' pin' : ' pins') + ', in order, each with a yellow ring on the spot.' : ''));
+    return lines.join('\n');
+  }
+
+  async function sendPins() {
+    const att = pinView.att;
+    const pins = pinView.pins.slice();
+    if (!att || !pins.length) return;
+    if (state.busy) {
+      setNote('#pin-msg', 'Aether is still answering. Try again in a moment.', 'err');
+      return;
+    }
+    if (!canChat()) {
+      closePinView();
+      openSettings(keylessModels().length ? 'Add your API key to start chatting.' : NO_KEY_HELP);
+      return;
+    }
+    $('#pin-send').disabled = true;
+    setNote('#pin-msg', 'Cutting out the spots…');
+    try {
+      const img = $('#pin-img');
+      if (!img.naturalWidth) throw new Error('The picture has not finished loading.');
+      const sentAtts = [{ id: att.id, name: att.name, mediaType: att.mediaType, pins: pins }];
+      // The whole picture plus a close-up per pin, up to the most images one message may carry.
+      for (let i = 0; i < pins.length && sentAtts.length < MAX_FILES; i++) {
+        const saved = await api('/api/uploads', 'POST', { name: 'close-up of pin ' + (i + 1) + '.png', data: cropAround(img, pins[i]) });
+        sentAtts.push({ id: saved.id, name: saved.name || 'close-up of pin ' + (i + 1) + '.png', mediaType: saved.mediaType });
+      }
+      const text = pinMessageText(att, pins, sentAtts.length - 1);
+      closePinView();
+      if (!state.chat) await loadMainChat();
+      state.chat.messages.push({ id: 'local', role: 'user', text, attachments: sentAtts });
+      playSound('send');
+      const turn = startTurnUI(true);
+      await runTurn(turn, { body: { text, attachments: sentAtts }, restore: null });
+    } catch (err) {
+      setNote('#pin-msg', err.message, 'err');
+      $('#pin-send').disabled = false;
+    }
   }
 
   // Aether keeps one chat. Its saved copy is fetched here and everything else reads from state.chat.
@@ -2748,17 +3349,22 @@ body.in-call .topbar .pulse { display: none; }
     for (const item of state.pending) {
       const chip = el('div', 'chip' + (item.uploading ? ' busy' : ''));
       const img = el('img');
-      img.src = item.previewUrl;
+      if (item.previewUrl) img.src = item.previewUrl;
+      else img.style.display = 'none';  // a video's thumbnail is its first sheet, which is not made yet
       img.alt = item.name;
-      const label = el('span', '', item.uploading ? item.name + ' (uploading)' : item.name);
+      const label = el('span', '', item.sheets
+        ? (item.uploading ? item.name + ' (' + (item.progress || 'working') + ')' : item.name + ' · ' + item.sheets.length + (item.sheets.length === 1 ? ' sheet' : ' sheets'))
+        : (item.uploading ? item.name + ' (uploading)' : item.name));
       const remove = el('button', '', '×');
       remove.type = 'button';
       remove.setAttribute('aria-label', 'Remove ' + item.name);
       remove.addEventListener('click', () => {
-        URL.revokeObjectURL(item.previewUrl);
+        if (item.cancel) item.cancel();
+        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
         state.pending = state.pending.filter((other) => other !== item);
         renderChips();
       });
+      item.labelEl = label;
       chip.append(img, label, remove);
       box.appendChild(chip);
     }
@@ -2821,10 +3427,15 @@ body.in-call .topbar .pulse { display: none; }
       if (message.attachments && message.attachments.length) {
         const row = el('div', 'att-row');
         for (const att of message.attachments) {
-          const img = el('img');
+          const img = el('img', 'zoomable');
           img.alt = att.name || 'image';
+          img.title = 'Click to comment on a spot';
           loadThumb(att.id, img, att.name);
-          row.appendChild(img);
+          img.addEventListener('click', () => openPinView(att));
+          const frame = el('span', 'att-wrap');
+          frame.appendChild(img);
+          for (const [i, pin] of (att.pins || []).entries()) frame.appendChild(pinDot(pin, i + 1, 'small'));
+          row.appendChild(frame);
         }
         wrap.appendChild(row);
       }
@@ -2852,6 +3463,7 @@ body.in-call .topbar .pulse { display: none; }
     if (message.text) {
       const md = el('div', 'md');
       md.innerHTML = L.renderMarkdown(message.text);
+      hydrateImages(md);
       body.appendChild(md);
     }
     if (message.error) body.appendChild(errorNode(message.errorKind, message.error));
@@ -2999,6 +3611,7 @@ body.in-call .topbar .pulse { display: none; }
     }
     const follow = nearBottom();
     turn.md.innerHTML = L.renderMarkdown(turn.text);
+    hydrateImages(turn.md);
     if (follow) keepScrolled(true);
   }
 
@@ -3147,7 +3760,8 @@ body.in-call .topbar .pulse { display: none; }
       toast('Wait for the image to finish uploading.');
       return;
     }
-    const attachments = state.pending.filter((p) => p.id);
+    const attachments = pendingAttachments();
+    const videoLine = videoNote(state.pending);
     if (!text && !attachments.length) return;
     if (!canChat()) {
       openSettings(keylessModels().length ? 'Add your API key to start chatting.' : NO_KEY_HELP);
@@ -3166,7 +3780,8 @@ body.in-call .topbar .pulse { display: none; }
     autosize();
     clearPending();
     const sentAtts = attachments.map((a) => ({ id: a.id, name: a.name, mediaType: a.mediaType }));
-    state.chat.messages.push({ id: 'local', role: 'user', text, attachments: sentAtts });
+    const sentBody = videoLine ? (text ? text + '\n\n' + videoLine : videoLine) : text;
+    state.chat.messages.push({ id: 'local', role: 'user', text: sentBody, attachments: sentAtts });
     playSound('send');
     const turn = startTurnUI(true);
     const restore = () => {
@@ -3175,7 +3790,7 @@ body.in-call .topbar .pulse { display: none; }
       state.pending = snapshot;
       renderChips();
     };
-    await runTurn(turn, { body: { text, attachments: sentAtts }, restore });
+    await runTurn(turn, { body: { text: sentBody, attachments: sentAtts }, restore });
   }
 
   async function regenerate() {
@@ -3211,12 +3826,16 @@ body.in-call .topbar .pulse { display: none; }
 
   async function addFiles(fileList) {
     for (const file of Array.from(fileList || [])) {
-      if (state.pending.length >= MAX_FILES) {
+      if (isVideoFile(file)) {
+        await addVideo(file);
+        continue;
+      }
+      if (pendingImageCount() >= MAX_FILES) {
         toast('Up to ' + MAX_FILES + ' images per message.');
         break;
       }
       if (IMAGE_TYPES.indexOf(file.type) === -1) {
-        toast(file.name + ': only PNG, JPEG, GIF and WEBP images can be attached.');
+        toast(file.name + ': only PNG, JPEG, GIF and WEBP images, or MP4 and WEBM videos, can be attached.');
         continue;
       }
       if (file.size > MAX_BYTES) {
@@ -3244,6 +3863,176 @@ body.in-call .topbar .pulse { display: none; }
     }
   }
 
+
+  // ---- videos: Aether does not get the video. The page watches it at 1 frame per second, puts 20 frames on each
+  // contact sheet (5 across, 4 down, every frame stamped with its time) and sends the sheets, which costs a few
+  // pictures instead of a whole video.
+  function isVideoFile(file) {
+    return VIDEO_TYPES.indexOf(file.type) !== -1 || /\.(mp4|m4v|mov|webm|ogv)$/i.test(file.name || '');
+  }
+
+  // Pictures in the composer: single images count as one, a video counts as its sheets.
+  function pendingAttachments() {
+    const out = [];
+    for (const p of state.pending) {
+      if (p.sheets) for (const sheet of p.sheets) out.push(sheet);
+      else if (p.id) out.push(p);
+    }
+    return out;
+  }
+  function pendingImageCount() {
+    return state.pending.filter((p) => !p.sheets).length;
+  }
+
+  function clock(seconds) {
+    const s = Math.max(0, Math.round(seconds));
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+    return (h ? h + ':' + String(m).padStart(2, '0') : String(m)) + ':' + String(r).padStart(2, '0');
+  }
+
+  // Which moments to take: one a second, or fewer when the video is longer than the sheets can hold.
+  // Returns {times: [seconds], step, sheets}. Pure, so it can be tested with plain numbers.
+  function planFrames(duration, maxSheets) {
+    const perSheet = VIDEO_FRAMES_PER_SHEET;
+    const maxFrames = Math.max(1, maxSheets) * perSheet;
+    const total = Math.max(1, Math.floor(duration) + 1);          // a 47.3 s video has moments 0..47
+    const step = Math.max(1, Math.ceil(total / maxFrames));
+    const times = [];
+    for (let t = 0; t < total && times.length < maxFrames; t += step) times.push(Math.min(t, Math.max(0, duration - 0.05)));
+    return { times, step, sheets: Math.ceil(times.length / perSheet) };
+  }
+
+  function openVideo(url) {
+    return new Promise((resolve, reject) => {
+      const video = document.createElement('video');
+      video.muted = true;
+      video.preload = 'auto';
+      video.playsInline = true;
+      const timer = setTimeout(() => reject(new Error('timeout')), 15000);
+      video.onloadedmetadata = () => {
+        clearTimeout(timer);
+        if (!isFinite(video.duration) || video.duration <= 0 || !video.videoWidth) reject(new Error('empty'));
+        else resolve(video);
+      };
+      video.onerror = () => { clearTimeout(timer); reject(new Error('unreadable')); };
+      video.src = url;
+    });
+  }
+
+  function seekTo(video, seconds) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { video.onseeked = null; reject(new Error('seek timeout')); }, 10000);
+      video.onseeked = () => { clearTimeout(timer); video.onseeked = null; resolve(); };
+      video.currentTime = seconds;
+    });
+  }
+
+  function canvasToJpeg(canvas) {
+    return new Promise((resolve, reject) => canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('no picture'))), 'image/jpeg', 0.82));
+  }
+
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(',').pop());
+      reader.onerror = () => reject(new Error('The sheet could not be read.'));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  async function addVideo(file) {
+    const budget = MAX_ATTACH_TOTAL - pendingAttachments().length;
+    const maxSheets = Math.min(20, budget);
+    if (maxSheets < 1) {
+      toast('That is already as many pictures as one message can hold.');
+      return;
+    }
+    const item = { name: file.name, uploading: true, id: null, sheets: [], mediaType: 'image/jpeg', previewUrl: '', progress: 'opening' };
+    state.pending.push(item);
+    renderChips();
+    const url = URL.createObjectURL(file);
+    let cancelled = false;
+    item.cancel = () => { cancelled = true; };
+    try {
+      let video;
+      try {
+        video = await openVideo(url);
+      } catch (err) {
+        throw new Error(file.name + ' could not be opened here. Try an MP4 (H.264) or WEBM video.');
+      }
+      const plan = planFrames(video.duration, maxSheets);
+      const landscape = video.videoWidth >= video.videoHeight;
+      const cellW = landscape ? 320 : 180, cellH = landscape ? 180 : 320;
+      const cols = 5, band = 30;
+      const stem = file.name.replace(/\.[^.]*$/, '') || 'video';
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      const total = plan.times.length;
+      for (let sheet = 0; sheet < plan.sheets; sheet++) {
+        const part = plan.times.slice(sheet * VIDEO_FRAMES_PER_SHEET, (sheet + 1) * VIDEO_FRAMES_PER_SHEET);
+        const rows = Math.ceil(part.length / cols);
+        canvas.width = cols * cellW;
+        canvas.height = band + rows * cellH;
+        ctx.fillStyle = '#05080c';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = '#e8f6f2';
+        ctx.font = '600 16px "Segoe UI", sans-serif';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(file.name + '  ·  sheet ' + (sheet + 1) + ' of ' + plan.sheets + '  ·  ' + clock(part[0]) + ' to ' + clock(part[part.length - 1]) +
+          (plan.step > 1 ? '  ·  one frame every ' + plan.step + ' s' : '  ·  one frame per second'), 10, band / 2);
+        for (let i = 0; i < part.length; i++) {
+          if (cancelled) throw new Error('cancelled');
+          await seekTo(video, part[i]);
+          const scale = Math.min(cellW / video.videoWidth, cellH / video.videoHeight);
+          const w = Math.round(video.videoWidth * scale), h = Math.round(video.videoHeight * scale);
+          const x = (i % cols) * cellW, y = band + Math.floor(i / cols) * cellH;
+          ctx.drawImage(video, x + Math.round((cellW - w) / 2), y + Math.round((cellH - h) / 2), w, h);
+          // the time of the frame, in a dark label so it reads on any picture
+          const label = clock(part[i]);
+          ctx.font = '700 15px "Segoe UI", sans-serif';
+          const tw = ctx.measureText(label).width + 12;
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+          ctx.fillRect(x + 4, y + cellH - 24, tw, 20);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(label, x + 10, y + cellH - 13);
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+          ctx.strokeRect(x + 0.5, y + 0.5, cellW - 1, cellH - 1);
+          item.progress = 'frame ' + (sheet * VIDEO_FRAMES_PER_SHEET + i + 1) + ' of ' + total;
+          // only the words change, so a click on the little x is never lost to a redraw
+          if (item.labelEl) item.labelEl.textContent = item.name + ' (' + item.progress + ')';
+        }
+        const blob = await canvasToJpeg(canvas);
+        const name = stem + '-sheet-' + (sheet + 1) + '-of-' + plan.sheets + '.jpg';
+        if (blob.size > MAX_BYTES) throw new Error('A sheet from ' + file.name + ' is larger than 5 MB.');
+        const saved = await api('/api/uploads', 'POST', { name, data: await blobToBase64(blob) });
+        item.sheets.push({ id: saved.id, name, mediaType: saved.mediaType });
+        if (!item.previewUrl) item.previewUrl = URL.createObjectURL(blob);
+      }
+      item.uploading = false;
+      item.id = item.sheets[0].id;
+      item.duration = video.duration;
+      item.step = plan.step;
+      item.frames = total;
+      renderChips();
+    } catch (err) {
+      state.pending = state.pending.filter((other) => other !== item);
+      if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      if (err.message !== 'cancelled') toast(err.message);
+      renderChips();
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  // The line that tells Aether what the sheets are, added to the message text.
+  function videoNote(items) {
+    return items.filter((p) => p.sheets && p.sheets.length && !p.uploading).map((p) => {
+      const n = p.sheets.length;
+      return '🎞 Video ' + p.name + ' (' + clock(p.duration) + '): ' + n + (n === 1 ? ' contact sheet' : ' contact sheets') + ', ' +
+        (p.step > 1 ? 'one frame every ' + p.step + ' seconds' : 'one frame per second') + ', ' + VIDEO_FRAMES_PER_SHEET + ' frames per sheet, in order, each stamped with its time.';
+    }).join('\n');
+  }
+
   // 0 when the file is not a picture the page can open.
   function longestSide(url) {
     return new Promise((resolve) => {
@@ -3264,55 +4053,209 @@ body.in-call .topbar .pulse { display: none; }
   }
 
   // ---- settings and the key
+  // ---- connectors (MCP servers): a list with a switch each, their tools, and the permission question
+  let connData = [];
+  const connOpen = new Set();  // connectors whose tool list is open, kept across redraws
+  let connTimer = null;
+  const CONN_STATE = {
+    off: 'Off',
+    starting: 'Starting…',
+    ready: 'Connected',
+    error: 'Could not start',
+  };
+
+  function connDetail(c) {
+    if (c.type === 'coreshell') return 'Notes in ' + (c.vault || '');
+    return c.type === 'http' ? c.url : [c.command, c.args].filter(Boolean).join(' ');
+  }
+
+  function toolRow(c, tool) {
+    const row = el('li', 'conn-tool');
+    const text = el('div', 'conn-tool-text');
+    const name = el('strong', '', tool.name);
+    if (tool.readOnly) name.appendChild(el('span', 'tool-tag ok', 'Only reads'));
+    text.append(name, el('span', 'muted small', tool.description || 'No description.'));
+    const pick = el('select', 'conn-mode');
+    pick.setAttribute('aria-label', 'What happens when Aether wants to use ' + tool.name);
+    for (const [value, label] of [['allow', 'Always allow'], ['ask', 'Ask first'], ['block', 'Blocked']]) {
+      const option = el('option', '', label);
+      option.value = value;
+      pick.appendChild(option);
+    }
+    pick.value = tool.mode;
+    pick.addEventListener('change', async () => {
+      try {
+        const data = await api('/api/connectors/tool', 'POST', { id: c.id, tool: tool.name, mode: pick.value });
+        renderConnectors(data.connectors);
+      } catch (err) {
+        pick.value = tool.mode;
+        setNote('#conn-msg', err.message, 'err');
+      }
+    });
+    row.append(text, pick);
+    return row;
+  }
+
+  function connItem(c) {
+    const li = el('li', 'connector' + (c.state === 'error' ? ' bad' : ''));
+    const top = el('div', 'connector-top');
+    const sw = el('input');
+    sw.type = 'checkbox';
+    sw.checked = !!c.enabled;
+    sw.className = 'conn-switch';
+    sw.setAttribute('aria-label', 'Switch ' + c.name + ' on or off');
+    sw.addEventListener('change', async () => {
+      sw.disabled = true;
+      try {
+        const data = await api('/api/connectors/enable', 'POST', { id: c.id, on: sw.checked });
+        renderConnectors(data.connectors);
+        if (sw.checked) scheduleConnRefresh();
+      } catch (err) {
+        sw.checked = !sw.checked;
+        sw.disabled = false;
+        setNote('#conn-msg', err.message, 'err');
+      }
+    });
+    const text = el('div', 'connector-text');
+    const title = el('strong', '', c.name);
+    title.appendChild(el('span', 'tool-tag', c.type === 'coreshell' ? 'Built in' : c.type === 'http' ? 'Web address' : 'Program'));
+    text.append(title, el('span', 'muted small', connDetail(c)));
+    const remove = el('button', 'btn ghost danger small-btn', 'Remove');
+    remove.type = 'button';
+    remove.addEventListener('click', async () => {
+      if (!(await confirmBox('Remove ' + c.name + '? Aether stops using it and forgets its token.', 'Remove'))) return;
+      try {
+        const data = await api('/api/connectors/remove', 'POST', { id: c.id });
+        connOpen.delete(c.id);
+        renderConnectors(data.connectors);
+        setNote('#conn-msg', 'Removed ' + c.name + '.');
+      } catch (err) {
+        setNote('#conn-msg', err.message, 'err');
+      }
+    });
+    top.append(sw, text, remove);
+    li.appendChild(top);
+
+    const status = el('p', 'conn-status ' + c.state);
+    const tools = c.tools || [];
+    let line = CONN_STATE[c.state] || c.state;
+    if (c.state === 'ready') line += (c.serverName ? ' to ' + c.serverName : '') + ' · ' + tools.length + (tools.length === 1 ? ' tool' : ' tools');
+    status.textContent = line;
+    li.appendChild(status);
+    if (c.state === 'error' && c.error) li.appendChild(el('p', 'note err small', c.error));
+
+    if (c.state === 'ready' && tools.length) {
+      const details = el('details', 'conn-tools');
+      details.open = connOpen.has(c.id);
+      details.addEventListener('toggle', () => {
+        if (details.open) connOpen.add(c.id);
+        else connOpen.delete(c.id);
+      });
+      details.appendChild(el('summary', '', 'Tools (' + tools.length + ')'));
+      const list = el('ul', 'conn-tool-list');
+      for (const t of tools) list.appendChild(toolRow(c, t));
+      details.appendChild(list);
+      li.appendChild(details);
+    }
+    return li;
+  }
+
   function renderConnectors(list) {
+    connData = list || [];
     const ul = $('#connector-list');
     ul.textContent = '';
-    if (!list.length) {
-      const empty = document.createElement('li');
-      empty.className = 'muted small';
-      empty.textContent = 'No servers added yet.';
-      ul.appendChild(empty);
-      return;
+    if (!connData.length) {
+      ul.appendChild(el('li', 'muted small', 'No connectors yet. Add one below.'));
+    } else {
+      for (const c of connData) ul.appendChild(connItem(c));
     }
-    for (const c of list) {
-      const li = document.createElement('li');
-      li.className = 'connector';
-      const text = document.createElement('div');
-      text.className = 'connector-text';
-      const name = document.createElement('strong');
-      name.textContent = c.name;
-      const cmd = document.createElement('span');
-      cmd.className = 'muted small';
-      cmd.textContent = [c.command, c.args].filter(Boolean).join(' ');
-      text.append(name, cmd);
-      const off = document.createElement('span');
-      off.className = 'muted small';
-      off.textContent = 'Off';
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'btn ghost danger small-btn';
-      remove.textContent = 'Remove';
-      remove.addEventListener('click', async () => {
-        try {
-          const data = await api('/api/connectors/remove', 'POST', { id: c.id });
-          renderConnectors(data.connectors);
-          setNote('#conn-msg', 'Removed ' + c.name + '.');
-        } catch (err) {
-          setNote('#conn-msg', err.message, 'err');
-        }
-      });
-      li.append(text, off, remove);
-      ul.appendChild(li);
-    }
+    startAskPolling();
   }
 
   async function loadConnectors() {
     try {
       const data = await api('/api/connectors');
       renderConnectors(data.connectors);
+      if (connData.some((c) => c.state === 'starting')) scheduleConnRefresh();
     } catch (err) {
       setNote('#conn-msg', err.message, 'err');
     }
+  }
+
+  // A server that is starting is looked at again until it is ready or has failed.
+  function scheduleConnRefresh() {
+    clearTimeout(connTimer);
+    connTimer = setTimeout(() => {
+      if (!$('#settings').hidden) loadConnectors();
+    }, 1200);
+  }
+
+  let askBusy = false;
+  let askTimer = null;
+  function startAskPolling() {
+    const wanted = connData.some((c) => c.enabled);
+    if (wanted && !askTimer) askTimer = setInterval(pollAsks, 1500);
+    if (!wanted && askTimer) {
+      clearInterval(askTimer);
+      askTimer = null;
+    }
+  }
+
+  async function pollAsks() {
+    if (askBusy || document.hidden) return;
+    let data;
+    try {
+      data = await api('/api/connectors/asks');
+    } catch (err) {
+      return;
+    }
+    const next = (data.asks || [])[0];
+    if (!next) return;
+    askBusy = true;
+    try {
+      const answer = await askConnector(next);
+      await api('/api/connectors/answer', 'POST', { id: next.id, allow: answer !== 'no', always: answer === 'always' });
+    } catch (err) {
+      // The question ran out of time before it was answered; nothing to do.
+    }
+    askBusy = false;
+  }
+
+  function askConnector(ask) {
+    return new Promise((resolve) => {
+      const modal = $('#conn-ask');
+      $('#conn-ask-text').textContent = 'Aether wants to use “' + ask.tool + '” from ' + ask.connector + '.';
+      $('#conn-ask-args').textContent = 'It would send: ' + ask.summary;
+      modal.hidden = false;
+      const finish = (value) => {
+        modal.hidden = true;
+        for (const id of ['yes', 'always', 'no']) $('#conn-ask-' + id).onclick = null;
+        resolve(value);
+      };
+      $('#conn-ask-yes').onclick = () => finish('yes');
+      $('#conn-ask-always').onclick = () => finish('always');
+      $('#conn-ask-no').onclick = () => finish('no');
+      $('#conn-ask-no').focus();
+    });
+  }
+
+  const CONN_EXAMPLES = {
+    files: { name: 'Files', command: 'npx', args: '-y @modelcontextprotocol/server-filesystem "C:\\Users"' },
+    memory: { name: 'Memory', command: 'npx', args: '-y @modelcontextprotocol/server-memory' },
+  };
+
+  function setConnKind(kind) {
+    for (const b of document.querySelectorAll('#connector-form .seg-btn')) {
+      const on = b.dataset.kind === kind;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    $('#conn-stdio-fields').hidden = kind !== 'stdio';
+    $('#conn-http-fields').hidden = kind !== 'http';
+  }
+
+  function connKind() {
+    return $('#conn-kind-http').classList.contains('on') ? 'http' : 'stdio';
   }
 
   function openSettings(message) {
@@ -3322,6 +4265,7 @@ body.in-call .topbar .pulse { display: none; }
     loadMemoryBudget();
     loadMorningBrief();
     loadSettingsProfile();
+    loadSounds(true);
     $('#hear-source').value = hearSource();
     $('#hear-always').checked = hear.always;
     $('#key-input').value = '';
@@ -3335,6 +4279,125 @@ body.in-call .topbar .pulse { display: none; }
     setTimeout(() => $('#key-input').focus(), 30);
   }
 
+  // ---- Sound library (Settings): search, play, remove, add a folder.
+  const sounds = { shown: 40, audio: null, playingId: null, urls: new Map(), poll: 0, search: 0 };
+
+  function soundBlob(sound) {
+    const key = sound.id + '.' + sound.ext;
+    if (!sounds.urls.has(key)) {
+      sounds.urls.set(key, fetch('/api/sounds/' + key, { headers: { 'X-Aether-Token': TOKEN } })
+        .then((res) => (res.ok ? res.blob() : Promise.reject(new Error('gone'))))
+        .then((blob) => URL.createObjectURL(blob))
+        .catch(() => { sounds.urls.delete(key); return null; }));
+    }
+    return sounds.urls.get(key);
+  }
+
+  function stopSound() {
+    if (sounds.audio) { sounds.audio.pause(); sounds.audio = null; }
+    sounds.playingId = null;
+    for (const b of document.querySelectorAll('.sound-play.on')) { b.classList.remove('on'); b.textContent = '\u25B6'; b.setAttribute('aria-label', 'Play ' + (b.dataset.name || 'sound')); }
+  }
+
+  async function toggleSound(sound, button) {
+    if (sounds.playingId === sound.id) { stopSound(); return; }
+    stopSound();
+    const url = await soundBlob(sound);
+    if (!url) { toast('That sound is no longer available.'); return; }
+    const audio = new Audio(url);
+    sounds.audio = audio;
+    sounds.playingId = sound.id;
+    button.classList.add('on');
+    button.textContent = '\u25A0';
+    button.setAttribute('aria-label', 'Stop ' + sound.name);
+    audio.addEventListener('ended', () => { if (sounds.audio === audio) stopSound(); });
+    audio.play().catch(() => { if (sounds.audio === audio) stopSound(); toast('That sound could not be played.'); });
+  }
+
+  function soundLength(s) { return s.seconds > 0 ? (s.seconds < 10 ? s.seconds.toFixed(1) : Math.round(s.seconds)) + ' s' : ''; }
+
+  function renderSounds(data, wanted) {
+    const list = $('#sound-list');
+    stopSound();
+    list.textContent = '';
+    const rows = data.sounds.slice(0, wanted);
+    if (!rows.length) {
+      list.appendChild(el('li', 'sound-empty note muted', data.total ? 'No sounds match. Try fewer or different words.' : (data.busy ? 'Adding the starting sounds...' : 'The library is empty. Add a folder of sounds below.')));
+    }
+    for (const s of rows) {
+      const li = el('li', 'sound-item');
+      const play = el('button', 'sound-play', '\u25B6');
+      play.type = 'button';
+      play.dataset.name = s.name;
+      play.setAttribute('aria-label', 'Play ' + s.name);
+      play.addEventListener('click', () => toggleSound(s, play));
+      const text = el('div', 'sound-text');
+      text.appendChild(el('span', 'sound-name', s.name));
+      const meta = [soundLength(s), s.tags.join(', '), s.description].filter(Boolean).join(' \u00B7 ');
+      if (meta) text.appendChild(el('span', 'sound-meta', meta));
+      const src = el('span', 'sound-src', s.source || 'Unknown');
+      const del = el('button', 'sound-del', '\u00D7');
+      del.type = 'button';
+      del.title = 'Remove from the library';
+      del.setAttribute('aria-label', 'Remove ' + s.name + ' from the library');
+      del.addEventListener('click', async () => {
+        if (!await confirmBox('Remove "' + s.name + '" from the sound library? The original file is not touched.', 'Remove')) return;
+        try { await api('/api/sounds/remove', 'POST', { id: s.id }); loadSounds(); } catch (err) { setNote('#sound-msg', err.message, 'err'); }
+      });
+      li.append(play, text, src, del);
+      list.appendChild(li);
+    }
+    $('#sound-more').hidden = data.sounds.length <= wanted;
+  }
+
+  async function loadSounds(reset) {
+    if (reset) sounds.shown = 40;
+    const q = $('#sound-q').value.trim();
+    const source = $('#sound-source').value;
+    try {
+      const data = await api('/api/sounds?limit=' + (sounds.shown + 1) + '&q=' + encodeURIComponent(q) + '&source=' + encodeURIComponent(source));
+      // The source list follows the library; keep what the person picked.
+      const select = $('#sound-source');
+      const names = Object.keys(data.sources).sort();
+      const have = Array.from(select.options).slice(1).map((o) => o.value);
+      if (names.join('|') !== have.join('|')) {
+        const keep = select.value;
+        while (select.options.length > 1) select.remove(1);
+        for (const n of names) { const o = el('option', '', n + ' (' + data.sources[n] + ')'); o.value = n; select.appendChild(o); }
+        select.value = names.includes(keep) ? keep : '';
+      }
+      const parts = names.map((n) => n + ' ' + data.sources[n]);
+      $('#sound-stats').textContent = data.total + (data.total === 1 ? ' sound' : ' sounds') + (parts.length ? ' \u00B7 ' + parts.join(' \u00B7 ') : '') + (data.busy ? ' \u00B7 adding more...' : '');
+      renderSounds(data, sounds.shown);
+      clearTimeout(sounds.poll);
+      if (data.busy && !$('#settings').hidden) sounds.poll = setTimeout(() => loadSounds(), 1500);
+    } catch (err) {
+      setNote('#sound-msg', err.message, 'err');
+    }
+  }
+
+  async function addSoundFolder() {
+    const folder = $('#sound-folder').value.trim();
+    if (!folder) { setNote('#sound-msg', 'Type the folder to add sounds from.', 'err'); return; }
+    setNote('#sound-msg', '');
+    try {
+      await api('/api/sounds/import', 'POST', { folder: folder, source: 'Added by you' });
+      setNote('#sound-msg', 'Copying the sounds in. Your originals stay where they are.', 'ok');
+      $('#sound-folder').value = '';
+      loadSounds();
+    } catch (err) {
+      setNote('#sound-msg', err.message, 'err');
+    }
+  }
+
+  function wireSounds() {
+    $('#sound-q').addEventListener('input', () => { clearTimeout(sounds.search); sounds.search = setTimeout(() => loadSounds(true), 180); });
+    $('#sound-source').addEventListener('change', () => loadSounds(true));
+    $('#sound-more').addEventListener('click', () => { sounds.shown += 40; loadSounds(); });
+    $('#sound-add').addEventListener('click', addSoundFolder);
+    $('#sound-folder').addEventListener('keydown', (e) => { if (e.key === 'Enter') addSoundFolder(); });
+  }
+
   // The About you section in Settings: the same answers the welcome asks for.
   async function loadSettingsProfile() {
     try {
@@ -3343,8 +4406,32 @@ body.in-call .topbar .pulse { display: none; }
       $('#set-name').value = profile.name || '';
       $('#set-use').value = profile.use || '';
       for (const box of document.querySelectorAll('input[name="set-style"]')) box.checked = box.value === profile.style;
+      $('#set-system').value = data.systemPrompt || '';
+      systemSaved = $('#set-system').value;
+      updateSystemCount();
     } catch (err) {
       setNote('#set-profile-msg', err.message, 'err');
+    }
+  }
+
+  // Your own instructions: one text box, saved on its own, sent by the server with every reply.
+  let systemSaved = '';
+  function updateSystemCount() {
+    const box = $('#set-system');
+    const changed = box.value !== systemSaved;
+    $('#set-system-count').textContent = box.value.length + ' / 20000' + (changed ? ' · not saved yet' : '');
+  }
+
+  async function saveSystemPrompt(text) {
+    try {
+      const data = await api('/api/settings', 'POST', { systemPrompt: text });
+      const saved = (data && typeof data.systemPrompt === 'string') ? data.systemPrompt : text.trim();
+      $('#set-system').value = saved;
+      systemSaved = saved;
+      updateSystemCount();
+      setNote('#set-system-msg', saved ? 'Saved. Aether uses it from the next reply.' : 'Cleared.', 'ok');
+    } catch (err) {
+      setNote('#set-system-msg', err.message, 'err');
     }
   }
 
@@ -3360,6 +4447,7 @@ body.in-call .topbar .pulse { display: none; }
   }
 
   function closeSettings() {
+    stopSound();
     $('#settings').hidden = true;
     $('#key-input').value = '';
     $('#input').focus();
@@ -3690,6 +4778,10 @@ body.in-call .topbar .pulse { display: none; }
     $('#btn-sidebar').addEventListener('click', toggleSidebar);
     $('#btn-settings').addEventListener('click', () => openSettings());
     $('#set-profile-save').addEventListener('click', saveSettingsProfile);
+    wireSounds();
+    $('#set-system').addEventListener('input', () => { updateSystemCount(); setNote('#set-system-msg', ''); });
+    $('#set-system-save').addEventListener('click', () => saveSystemPrompt($('#set-system').value));
+    $('#set-system-clear').addEventListener('click', () => { $('#set-system').value = ''; saveSystemPrompt(''); });
     $('#welcome-next').addEventListener('click', () => welcomeStep(1));
     $('#welcome-back').addEventListener('click', () => welcomeStep(-1));
     $('#welcome-skip').addEventListener('click', () => closeWelcome(false));
@@ -3704,22 +4796,84 @@ body.in-call .topbar .pulse { display: none; }
       closeSettings();
       openWelcome();
     });
+    for (const b of document.querySelectorAll('#connector-form .seg-btn')) {
+      b.addEventListener('click', () => setConnKind(b.dataset.kind));
+    }
+    for (const b of document.querySelectorAll('#connector-form [data-example]')) {
+      b.addEventListener('click', () => {
+        const ex = CONN_EXAMPLES[b.dataset.example];
+        setConnKind('stdio');
+        $('#conn-name').value = ex.name;
+        $('#conn-command').value = ex.command;
+        $('#conn-args').value = ex.args;
+        setNote('#conn-msg', 'Check the folder in the arguments, then press Add connector.');
+      });
+    }
     $('#connector-form').addEventListener('submit', async (event) => {
       event.preventDefault();
       setNote('#conn-msg', '');
+      const kind = connKind();
       try {
-        await api('/api/connectors', 'POST', {
+        const added = await api('/api/connectors', 'POST', {
           name: $('#conn-name').value,
+          type: kind,
           command: $('#conn-command').value,
           args: $('#conn-args').value,
+          url: $('#conn-url').value,
+          token: $('#conn-token').value,
         });
-        $('#conn-name').value = '';
-        $('#conn-command').value = '';
-        $('#conn-args').value = '';
+        for (const id of ['name', 'command', 'args', 'url', 'token']) $('#conn-' + id).value = '';
+        connOpen.add(added.id);
         await loadConnectors();
-        setNote('#conn-msg', 'Added. It is off until you switch it on.');
+        setNote('#conn-msg', 'Added. Switch it on when you want Aether to use it.', 'ok');
       } catch (err) {
         setNote('#conn-msg', err.message, 'err');
+      }
+    });
+    // Only the reader scrolling up un-sticks the thread. Redrawing the thread or a picture loading also moves it, so a
+    // scroll counts only just after the reader used the wheel, touch, keys or the scrollbar.
+    let lastTop = 0;
+    let lastInput = 0;
+    for (const type of ['wheel', 'touchstart', 'touchmove', 'keydown', 'mousedown']) {
+      $('#thread').addEventListener(type, () => { lastInput = performance.now(); }, { passive: true });
+    }
+    $('#thread').addEventListener('scroll', () => {
+      const top = $('#thread').scrollTop;
+      if (nearBottom()) threadStuck = true;
+      else if (top < lastTop && performance.now() - lastInput < 800) threadStuck = false;
+      lastTop = top;
+    }, { passive: true });
+    $('#pin-close').addEventListener('click', closePinView);
+    $('#pin-view').addEventListener('click', (event) => { if (event.target === $('#pin-view')) closePinView(); });
+    $('#pin-form').addEventListener('submit', (event) => { event.preventDefault(); addPinComment(); });
+    // how big the circles and their comments are, remembered
+    const applyPinSize = (percent) => {
+      const v = Math.max(70, Math.min(200, Math.round(percent / 10) * 10 || 100));
+      document.documentElement.style.setProperty('--pin-scale', String(v / 100));
+      $('#pin-size').value = String(v);
+      $('#pin-size-out').textContent = v + '%';
+      return v;
+    };
+    let savedPinSize = 100;
+    try { savedPinSize = Number(localStorage.getItem('aether.pinSize')) || 100; } catch (err) { /* private window */ }
+    applyPinSize(savedPinSize);
+    $('#pin-size').addEventListener('input', () => {
+      const v = applyPinSize(Number($('#pin-size').value));
+      try { localStorage.setItem('aether.pinSize', String(v)); } catch (err) { /* not remembered */ }
+    });
+    $('#pin-cancel').addEventListener('click', () => { pinView.draft = null; $('#pin-form').hidden = true; drawPins(); });
+    $('#pin-note').addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); addPinComment(); }
+    });
+    $('#pin-send').addEventListener('click', sendPins);
+    $('#zoom-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      setNote('#zoom-msg', '');
+      try {
+        await api('/api/zoom/join', 'POST', { link: $('#zoom-link').value });
+        setNote('#zoom-msg', 'Asked Zoom to join. Press Join in the Zoom window if it asks.', 'ok');
+      } catch (err) {
+        setNote('#zoom-msg', err.message, 'err');
       }
     });
     $('#chat-title').addEventListener('dblclick', renameTitle);
@@ -4114,6 +5268,7 @@ body.in-call .topbar .pulse { display: none; }
 
   // ---- tools: the switches Settings and the welcome share
   const TOOLS_RISKY_TEXT = {
+    zoom_join: 'Let Aether open Zoom meetings from links you give it? It joins as you, through the Zoom app on this PC, and Zoom may turn your microphone on.',
     write_file: 'Let Aether write and change files in its work folder? It cannot reach anything outside that folder.',
     run_command: 'Let Aether run commands on this PC? They run hidden, in its work folder, and are stopped after a time limit. '
       + 'A command can change anything your Windows account can, so only switch this on when you trust the model.',
@@ -4994,6 +6149,7 @@ body.in-call .topbar .pulse { display: none; }
   async function init() {
     bindEvents();
     bindHoverSound();
+    bindScrollSound();
     bindVibe();
     bindAgent();
     try {
@@ -5028,6 +6184,7 @@ body.in-call .topbar .pulse { display: none; }
       // The welcome comes first; the hello follows when it closes.
       if (firstRun) welcomeGreetAfter = true;
       else await greetNewChat();
+      loadConnectors();  // servers that were left on are starting; this also begins listening for their questions
       await pollWork();
     } catch (err) {
       updateKeyStatus();
@@ -5448,6 +6605,48 @@ body.in-call .topbar .pulse { display: none; }
     } catch (err) {
       // No audio on this PC: the app works the same without it.
     }
+  }
+
+  // A tiny tick while the PERSON scrolls: one every 56 pixels, never more than about 15 a second. Scrolling the page makes
+  // by itself (a reply being written keeps the bottom in view) is told apart by whether the wheel, a finger, a key or the
+  // scroll bar was used just before, so only real scrolling ticks. It follows the sound switch and has its own choice.
+  const SCROLL_KEY = 'aether.scrollSound';
+  const SCROLL_CHOICES = ['scroll1', 'scroll2', 'scroll3', 'off'];
+  const scrolling = { choice: 'scroll1', until: 0, held: false, acc: 0, lastAt: 0, last: new WeakMap() };
+  try { const saved = localStorage.getItem(SCROLL_KEY); if (SCROLL_CHOICES.includes(saved)) scrolling.choice = saved; } catch (err) { /* storage is off */ }
+  function bindScrollSound() {
+    const touch = () => { scrolling.until = Date.now() + 250; };
+    document.addEventListener('wheel', touch, { capture: true, passive: true });
+    document.addEventListener('touchmove', touch, { capture: true, passive: true });
+    document.addEventListener('keydown', (event) => {
+      const tag = event.target && event.target.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', ' '].includes(event.key)) touch();
+    }, true);
+    document.addEventListener('pointerdown', (event) => {
+      const t = event.target;
+      // A press on a scroll bar: the click lands to the right of the element's content.
+      if (t && t.clientWidth && t.scrollHeight > t.clientHeight && event.offsetX >= t.clientWidth) scrolling.held = true;
+    }, true);
+    const release = () => { scrolling.held = false; };
+    document.addEventListener('pointerup', release, true);
+    document.addEventListener('pointercancel', release, true);
+    document.addEventListener('scroll', (event) => {
+      const t = event.target === document ? document.scrollingElement : event.target;
+      if (!t) return;
+      const y = t.scrollTop;
+      const before = scrolling.last.get(t);
+      scrolling.last.set(t, y);
+      if (before === undefined || !sound.on || scrolling.choice === 'off') return;
+      if (!scrolling.held && Date.now() > scrolling.until) { scrolling.acc = 0; return; }
+      scrolling.acc += Math.abs(y - before);
+      if (scrolling.acc < 56) return;
+      const now = Date.now();
+      if (now - scrolling.lastAt < 65) return;
+      scrolling.acc = 0;
+      scrolling.lastAt = now;
+      playSound(scrolling.choice, { rate: 0.94 + Math.random() * 0.12, gain: 0.8 + Math.random() * 0.2 });
+    }, true);
   }
 
   // A soft tick when the mouse moves onto a button. Only a real mouse (not touch), never twice within 70 ms (a quick
@@ -5979,6 +7178,13 @@ body.in-call .topbar .pulse { display: none; }
       sound.on = soundBox.checked;
       try { localStorage.setItem(SOUND_KEY, sound.on ? '1' : '0'); } catch (err) { /* storage is off */ }
       if (sound.on) playSound('toggle');
+    });
+    const scrollPick = $('#scroll-sound');
+    scrollPick.value = scrolling.choice;
+    scrollPick.addEventListener('change', () => {
+      scrolling.choice = SCROLL_CHOICES.includes(scrollPick.value) ? scrollPick.value : 'scroll1';
+      try { localStorage.setItem(SCROLL_KEY, scrolling.choice); } catch (err) { /* storage is off */ }
+      if (scrolling.choice !== 'off') playSound(scrolling.choice);  // so the person hears what they picked
     });
     const pick = $('#voice-pick');
     const fillVoices = () => {

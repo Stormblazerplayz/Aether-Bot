@@ -1,5 +1,8 @@
 #include "turn.h"
 
+#include <cmath>
+#include <cstdlib>
+
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -83,6 +86,26 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
             att.set("id", id);
             att.set("name", clean_name(item.find("name")));
             att.set("mediaType", media_type(narrow(found->extension().wstring()).substr(1)));
+            // Pins the person dropped on the image: where (percent from the left and top) and what they said.
+            if (item.at("pins").is_array()) {
+                Json pins = Json::array();
+                for (const Json& p : item.at("pins").items()) {
+                    if (pins.size() >= 10) break;
+                    if (!p.at("x").is_number() || !p.at("y").is_number()) continue;
+                    auto pct = [](const Json& v) {
+                        // Json keeps whole numbers and fractions apart; its text form reads either one.
+                        double raw = std::strtod(v.dump().c_str(), nullptr);
+                        raw = raw < 0 ? 0 : raw > 100 ? 100 : raw;
+                        return std::round(raw * 10) / 10;
+                    };
+                    Json pin = Json::object();
+                    pin.set("x", Json(pct(p.at("x"))));
+                    pin.set("y", Json(pct(p.at("y"))));
+                    pin.set("note", utf8_prefix(trim(p.get_str("note")), 300));
+                    pins.push(std::move(pin));
+                }
+                if (pins.size() > 0) att.set("pins", std::move(pins));
+            }
             attachments.push(std::move(att));
         }
     }
@@ -171,6 +194,8 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
         for (const Json& name : chat.at("toolsOnly").items()) only.push(name);
         request.set("aetherToolsOnly", std::move(only));
     }
+    const std::string own = saved_system_prompt(store.root() / "settings.json");
+    if (!own.empty()) system = system.empty() ? own : system + "\n\n" + own;
     if (!voice) {
         const std::string directives = reply_directive_instructions(claude_model_label(model));
         system = system.empty() ? directives : system + "\n\n" + directives;

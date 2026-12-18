@@ -181,8 +181,9 @@ const STUBS = () => {
 
   // ---- the sounds themselves
   const names = L.sfxNames;
-  const PEAKS = { hover: 0.07, error: 0.1, typing1: 0.14, typing2: 0.1, typing3: 0.12 };
-  check('twelve sounds are defined', names.length === 12, names);
+  const PEAKS = { hover: 0.07, error: 0.1, typing1: 0.14, typing2: 0.1, typing3: 0.12, scroll1: 0.05, scroll2: 0.05, scroll3: 0.05 };
+  const TINY = ['hover', 'typing2', 'scroll1', 'scroll2', 'scroll3'];
+  check('fifteen sounds are defined', names.length === 15, names);
   for (const name of names) {
     const rate = 44100;
     const s = L.sfxSamples(name, rate);
@@ -190,8 +191,8 @@ const STUBS = () => {
     let energy = 0;
     for (const v of s) { peak = Math.max(peak, Math.abs(v)); energy += v * v; }
     const secs = s.length / rate;
-    check(name + ': short (' + secs.toFixed(2) + ' s) and quiet (peak ' + peak.toFixed(3) + ')', secs > (name === 'hover' || name === 'typing2' ? 0.04 : 0.08) && secs < (name === 'error' ? 1.1 : 0.8) && (PEAKS[name] ? (peak > PEAKS[name] - 0.001 && peak <= PEAKS[name] + 0.0001) : (peak > 0.2 && peak <= 0.2201)));
-    check(name + ': not silent, starts and ends at zero', energy > (name === 'hover' ? 0.1 : 1) && s[0] === 0 && Math.abs(s[s.length - 1]) < 0.001);
+    check(name + ': short (' + secs.toFixed(2) + ' s) and quiet (peak ' + peak.toFixed(3) + ')', secs > (TINY.includes(name) ? 0.04 : 0.08) && secs < (name === 'error' ? 1.1 : 0.8) && (PEAKS[name] ? (peak > PEAKS[name] - 0.001 && peak <= PEAKS[name] + 0.0001) : (peak > 0.2 && peak <= 0.2201)));
+    check(name + ': not silent, starts and ends at zero', energy > (name === 'hover' ? 0.1 : name.startsWith('scroll') ? 0.01 : 1) && s[0] === 0 && Math.abs(s[s.length - 1]) < 0.001);
     let jump = 0;
     for (let i = 1; i < s.length; i++) jump = Math.max(jump, Math.abs(s[i] - s[i - 1]));
     check(name + ': no click (biggest step ' + jump.toFixed(3) + ')', jump < 0.12);
@@ -276,6 +277,53 @@ const STUBS = () => {
     await page.waitForTimeout(120);
     await page.evaluate(() => document.querySelector('#btn-call').dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'touch' })));
     check('touch makes no hover tick', (await hovers()) === h1 + 1);
+    await page.mouse.move(5, 5);
+
+    // scrolling: a tick every so many pixels only when the PERSON scrolls, throttled, with its own choice and the sound switch
+    await page.evaluate(() => {
+      const filler = document.createElement('div');
+      filler.id = 'scroll-filler';
+      filler.style.cssText = 'height:6000px';
+      document.querySelector('#thread').appendChild(filler);
+    });
+    const scroller = await page.evaluateHandle(() => { let n = document.querySelector('#thread'); while (n && n !== document.documentElement) { const o = getComputedStyle(n).overflowY; if ((o === 'auto' || o === 'scroll') && n.scrollHeight > n.clientHeight) return n; n = n.parentElement; } return document.scrollingElement; });
+    const ticks = async (name) => (await sfxLog()).filter((n) => n === name).length;
+    await page.evaluate((el) => { el.scrollTop = 0; }, scroller);
+    await page.waitForTimeout(150);
+    const t0 = await ticks('scroll1');
+    await page.evaluate((el) => { el.scrollTop = 2400; }, scroller);
+    await page.waitForTimeout(200);
+    check('scrolling made by the page itself makes no tick', (await ticks('scroll1')) === t0, (await ticks('scroll1')) - t0);
+    const box = await scroller.evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+    await page.mouse.move(box.x, box.y);
+    const t1 = await ticks('scroll1');
+    for (let i = 0; i < 12; i++) { await page.mouse.wheel(0, -100); await page.waitForTimeout(30); }
+    await page.waitForTimeout(250);
+    const made = (await ticks('scroll1')) - t1;
+    check('scrolling with the wheel ticks about every 56 pixels, softly (' + made + ' ticks for 1200 px)', made >= 5 && made <= 22, made);
+    const t2 = await ticks('scroll1');
+    await page.evaluate((el) => { el.scrollTop = 5000; }, scroller);
+    await page.waitForTimeout(150);
+    check('one big jump by the page right after is still silent', (await ticks('scroll1')) === t2);
+    await page.evaluate(() => { const s = document.querySelector('#scroll-sound'); s.value = 'scroll3'; s.dispatchEvent(new Event('change')); });
+    const t3 = await ticks('scroll3');
+    check('picking a scroll sound plays it once so you hear it', t3 >= 1);
+    await page.mouse.move(box.x, box.y);
+    for (let i = 0; i < 6; i++) { await page.mouse.wheel(0, 120); await page.waitForTimeout(30); }
+    await page.waitForTimeout(250);
+    check('the picked sound is the one that ticks', (await ticks('scroll3')) > t3 && (await ticks('scroll1')) === t2);
+    check('the choice is remembered', (await page.evaluate(() => localStorage.getItem('aether.scrollSound'))) === 'scroll3');
+    await page.evaluate(() => { const s = document.querySelector('#scroll-sound'); s.value = 'off'; s.dispatchEvent(new Event('change')); });
+    const t4 = (await sfxLog()).length;
+    for (let i = 0; i < 6; i++) { await page.mouse.wheel(0, -120); await page.waitForTimeout(30); }
+    await page.waitForTimeout(200);
+    check('Off makes no scroll tick', (await sfxLog()).slice(t4).every((n) => !n.startsWith('scroll')));
+    await page.evaluate(() => { const s = document.querySelector('#scroll-sound'); s.value = 'scroll2'; s.dispatchEvent(new Event('change')); const b = document.querySelector('#sound-on'); b.checked = false; b.dispatchEvent(new Event('change')); });
+    const t5 = (await sfxLog()).length;
+    for (let i = 0; i < 6; i++) { await page.mouse.wheel(0, 120); await page.waitForTimeout(30); }
+    await page.waitForTimeout(200);
+    check('with the sound switch off nothing ticks', (await sfxLog()).length === t5);
+    await page.evaluate(() => { const b = document.querySelector('#sound-on'); b.checked = true; b.dispatchEvent(new Event('change')); document.querySelector('#scroll-filler').remove(); });
     await page.mouse.move(5, 5);
 
     // a call: the voice session answers quickly, passes the person's own words to the main chat when it must, and reads out loud

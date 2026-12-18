@@ -11,12 +11,14 @@
 
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "json.h"
+#include "soundlib.h"
 
 namespace aether {
 
@@ -37,6 +39,14 @@ const ToolSpec* find_tool_spec(const std::string& name);
 struct ToolResult {
     bool ok = false;
     std::string text;
+};
+
+// Tools that come and go while the app runs (the tools of connected MCP servers). Their names start with "mcp__".
+class ExtraTools {
+public:
+    virtual ~ExtraTools() = default;
+    virtual std::vector<ToolSpec> list() = 0;                                        // the ones ready now
+    virtual ToolResult call(const std::string& name, const Json& arguments) = 0;    // may ask the person first
 };
 
 class ToolBox {
@@ -73,7 +83,18 @@ public:
     void set_command(CommandFn fn) { command_ = std::move(fn); }
     // The threads tool: App answers it from the agent board.
     using AgentFn = std::function<ToolResult(const Json& arguments)>;
+    // Opens an address in another program (the zoom_join tool). Injected so tests open nothing.
+    using OpenFn = std::function<bool(const std::string& url, std::string& error)>;
+    // Stores a file so the chat can show it. picture: a PNG/JPEG/GIF/WEBP (kept as an upload the person can pin
+    // comments on); otherwise a sound, video or document. Returns the address the page fetches it from, such as
+    // /api/uploads/<id> or /api/media/<id>.<ext> (or nothing, with error set).
+    using SendFileFn = std::function<std::optional<std::string>(const std::string& bytes, const std::string& ext, bool picture, std::string& error)>;
+    void set_send_file(SendFileFn fn) { send_file_ = std::move(fn); }
+    void set_open(OpenFn fn) { open_ = std::move(fn); }
     void set_agent(AgentFn fn) { agent_ = std::move(fn); }
+    // The sound library the sound tools use (and every sound sent with send_file is added to).
+    void set_sounds(std::shared_ptr<SoundLibrary> sounds) { sounds_ = std::move(sounds); }
+    void set_extra(std::shared_ptr<ExtraTools> extra) { extra_ = std::move(extra); }
 
     // Tests only: a clock for the time tool (seconds since 1970, and the minutes east of UTC).
     void set_clock(std::function<std::pair<long long, int>()> fn) { clock_ = std::move(fn); }
@@ -98,6 +119,14 @@ private:
     FetchFn fetch_;
     CommandFn command_;
     AgentFn agent_;
+    OpenFn open_;
+    SendFileFn send_file_;
+    ToolResult run_send_file(const Json& args);
+    ToolResult run_sound_search(const Json& args);
+    ToolResult run_sound_send(const Json& args);
+    ToolResult run_sound_save(const Json& args);
+    std::shared_ptr<SoundLibrary> sounds_;
+    std::shared_ptr<ExtraTools> extra_;
     std::function<std::pair<long long, int>()> clock_;
 };
 
@@ -127,6 +156,22 @@ std::string clip_result(const std::string& text, size_t max_chars);
 Json anthropic_tools(const std::vector<ToolSpec>& tools);    // [{name, description, input_schema}]
 Json openai_tools(const std::vector<ToolSpec>& tools);       // [{type:function, function:{...}}] (Ollama)
 std::string tide_tool_json(const ToolSpec& tool);            // one tool, as Tide's chat template wants it
+
+// A Zoom invitation link (https://<name>.zoom.us/j/<id>?pwd=...) as the address that makes the Zoom app on this PC
+// join that meeting: zoommtg://<host>/join?action=join&confno=<id>&pwd=<pwd>. Nothing (and error set) for any
+// other address, so only Zoom meetings can be opened this way.
+std::optional<std::string> zoom_join_url(const std::string& link, std::string& error);
+
+// What a file extension is for the chat: how it is shown and what type it is served as.
+struct MediaInfo {
+    std::string kind;  // "picture", "audio", "video" or "file"
+    std::string type;  // the content type
+};
+// Nothing for an extension that must never be sent (programs and scripts that Windows would run).
+std::optional<MediaInfo> media_info(const std::string& extension);
+
+// Opens an address with the program Windows has for it (the zoommtg:// scheme: the Zoom app). Windows only.
+bool open_external_url(const std::string& url, std::string& error);
 
 // The real network and shell calls (Windows; elsewhere they say they are not available).
 std::optional<std::string> fetch_page(const std::string& url, std::string& error);

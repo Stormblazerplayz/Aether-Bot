@@ -7,6 +7,9 @@
   const L = window.AetherLib;
   const TOKEN = document.querySelector('meta[name="aether-token"]').content;
   const MAX_FILES = 4;
+  const MAX_ATTACH_TOTAL = 24;     // what the server takes in one message (see config.h)
+  const VIDEO_FRAMES_PER_SHEET = 20; // 5 across, 4 down
+  const VIDEO_TYPES = ['video/mp4', 'video/webm', 'video/quicktime', 'video/ogg', 'video/x-m4v'];
   const MAX_BYTES = 5 * 1024 * 1024;
   const MAX_PIXELS = 8000; // Claude refuses an image longer than this on either side
   const ERROR_TITLES = {
@@ -87,7 +90,8 @@
   }
 
   function loadThumb(id, img, name) {
-    img.addEventListener('load', () => keepScrolled(false));
+    // A picture that finishes loading makes the thread taller; if the reader was at the bottom, stay there.
+    img.addEventListener('load', () => keepScrolled(threadStuck));
     thumbUrl(id).then((url) => {
       if (url) {
         img.src = url;
@@ -253,9 +257,11 @@
     return thread.scrollHeight - thread.scrollTop - thread.clientHeight < 160;
   }
 
+  let threadStuck = true;  // the reader is at the bottom of the thread (kept by the scroll listener below)
   function keepScrolled(force) {
     const thread = $('#thread');
     if (force || nearBottom()) thread.scrollTop = thread.scrollHeight;
+    if (force === true) threadStuck = true;  // asked to go to the bottom: stay there while pictures load
   }
 
   function copyText(text, button) {
@@ -292,6 +298,226 @@
       cancel.onclick = () => finish(false);
       modal.onclick = (event) => { if (event.target === modal) finish(false); };
     });
+  }
+
+  // Sounds, videos and files Aether sent: fetched with the page's token, then played or saved from memory.
+  const mediaUrls = new Map();
+  function mediaUrl(file) {
+    if (!mediaUrls.has(file)) {
+      mediaUrls.set(file, fetch('/api/media/' + file, { headers: { 'X-Aether-Token': TOKEN } })
+        .then((res) => (res.ok ? res.blob() : Promise.reject(new Error('gone'))))
+        .then((blob) => URL.createObjectURL(blob))
+        .catch(() => { mediaUrls.delete(file); return null; }));
+    }
+    return mediaUrls.get(file);
+  }
+
+  function hydrateMedia(root) {
+    for (const node of root.querySelectorAll('[data-media]')) {
+      const file = node.dataset.media;
+      node.removeAttribute('data-media');
+      if (node.tagName === 'A') {
+        node.addEventListener('click', async (event) => {
+          event.preventDefault();
+          const url = await mediaUrl(file);
+          if (!url) { toast('That file is no longer available.'); return; }
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = node.dataset.name || file;
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+        });
+      } else {
+        node.addEventListener('loadeddata', () => keepScrolled(threadStuck));
+        mediaUrl(file).then((url) => {
+          if (url) node.src = url;
+          else node.replaceWith(el('span', 'muted small', '(that file is no longer available)'));
+        });
+      }
+    }
+  }
+
+  // Pictures Aether put in a reply: loaded with the page's token, clickable for pins, with the pins already made on them.
+  function hydrateImages(root) {
+    hydrateMedia(root);
+    for (const img of root.querySelectorAll('img[data-upload]')) {
+      const id = img.dataset.upload;
+      img.removeAttribute('data-upload');
+      img.classList.add('zoomable');
+      img.title = 'Click to comment on a spot';
+      loadThumb(id, img, img.alt);
+      const att = { id, name: img.alt || 'picture', mediaType: '' };
+      img.addEventListener('click', () => openPinView(att));
+      const frame = el('span', 'att-wrap reply-pic');
+      img.replaceWith(frame);
+      frame.appendChild(img);
+      // the last time the person pinned this picture
+      let pins = [];
+      for (const m of (state.chat && state.chat.messages) || []) {
+        for (const a of m.attachments || []) if (a.id === id && a.pins && a.pins.length) pins = a.pins;
+      }
+      pins.forEach((pin, i) => frame.appendChild(pinDot(pin, i + 1, 'small')));
+    }
+  }
+
+  // ---- pinned comments: click an image in the chat, drop pins on the spots you mean, send them with the picture
+  const pinView = { att: null, pins: [], draft: null, url: null };
+
+  function pinDot(pin, number, size) {
+    const dot = el('span', 'pin-dot' + (size ? ' ' + size : '') + (number === 0 ? ' draft' : ''), number ? String(number) : '');
+    dot.style.left = pin.x + '%';
+    dot.style.top = pin.y + '%';
+    if (pin.note) dot.title = pin.note;
+    return dot;
+  }
+
+  function drawPins() {
+    const wrap = $('#pin-stage .pin-wrap');
+    for (const dot of wrap.querySelectorAll('.pin-dot')) dot.remove();
+    pinView.pins.forEach((pin, i) => wrap.appendChild(pinDot(pin, i + 1)));
+    if (pinView.draft) wrap.appendChild(pinDot(pinView.draft, 0));
+    const list = $('#pin-list');
+    list.textContent = '';
+    pinView.pins.forEach((pin, i) => {
+      const li = el('li');
+      const text = el('span', 'pin-text', pin.note || '(no words)');
+      const remove = el('button', '', '×');
+      remove.type = 'button';
+      remove.setAttribute('aria-label', 'Remove pin ' + (i + 1));
+      remove.addEventListener('click', () => {
+        pinView.pins.splice(i, 1);
+        drawPins();
+      });
+      li.append(pinDot(pin, i + 1), text, remove);
+      list.appendChild(li);
+    });
+    $('#pin-send').disabled = !pinView.pins.length;
+    $('#pin-send').textContent = pinView.pins.length > 1 ? 'Send ' + pinView.pins.length + ' comments to Aether' : 'Send to Aether';
+  }
+
+  async function openPinView(att) {
+    if (!att.id) return;
+    pinView.att = att;
+    pinView.pins = [];
+    pinView.draft = null;
+    $('#pin-form').hidden = true;
+    setNote('#pin-msg', '');
+    const stage = $('#pin-stage');
+    stage.textContent = '';
+    const wrap = el('div', 'pin-wrap');
+    const img = el('img');
+    img.id = 'pin-img';
+    img.alt = att.name || 'image';
+    img.draggable = false;
+    wrap.appendChild(img);
+    stage.appendChild(wrap);
+    wrap.addEventListener('click', (event) => {
+      const box = img.getBoundingClientRect();
+      if (!box.width || !box.height) return;
+      const x = Math.min(100, Math.max(0, ((event.clientX - box.left) / box.width) * 100));
+      const y = Math.min(100, Math.max(0, ((event.clientY - box.top) / box.height) * 100));
+      if (pinView.pins.length >= 10) {
+        setNote('#pin-msg', 'Ten pins is the most for one picture.', 'err');
+        return;
+      }
+      pinView.draft = { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 };
+      $('#pin-note-label').textContent = 'Pin ' + (pinView.pins.length + 1) + ' at ' + Math.round(x) + '% across, ' + Math.round(y) + '% down';
+      $('#pin-note').value = '';
+      $('#pin-form').hidden = false;
+      setNote('#pin-msg', '');
+      drawPins();
+      $('#pin-note').focus();
+    });
+    $('#pin-view').hidden = false;
+    drawPins();
+    const url = await thumbUrl(att.id);
+    if (url) img.src = url;
+    else setNote('#pin-msg', 'That picture is no longer available.', 'err');
+  }
+
+  function closePinView() {
+    $('#pin-view').hidden = true;
+    pinView.att = null;
+    pinView.draft = null;
+  }
+
+  function addPinComment() {
+    if (!pinView.draft) return;
+    pinView.pins.push({ x: pinView.draft.x, y: pinView.draft.y, note: $('#pin-note').value.trim() });
+    pinView.draft = null;
+    $('#pin-form').hidden = true;
+    drawPins();
+  }
+
+  // A zoomed-in square around one pin, as a PNG, so the model sees the spot up close.
+  function cropAround(img, pin) {
+    const w = img.naturalWidth, h = img.naturalHeight;
+    const side = Math.max(64, Math.round(Math.min(w, h) * 0.4));
+    const sw = Math.min(side, w), sh = Math.min(side, h);
+    const sx = Math.min(w - sw, Math.max(0, Math.round((pin.x / 100) * w - sw / 2)));
+    const sy = Math.min(h - sh, Math.max(0, Math.round((pin.y / 100) * h - sh / 2)));
+    const scale = Math.min(1, 512 / Math.max(sw, sh));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(sw * scale));
+    canvas.height = Math.max(1, Math.round(sh * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+    // a small ring where the pin is, so the spot is not lost in the crop
+    const cx = ((pin.x / 100) * w - sx) * scale, cy = ((pin.y / 100) * h - sy) * scale;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#ffcf70';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 12, 0, Math.PI * 2);
+    ctx.stroke();
+    return canvas.toDataURL('image/png').split(',')[1];
+  }
+
+  function pinMessageText(att, pins, crops) {
+    const name = att.name || 'image';
+    const lines = [pins.length === 1 ? 'Comment on `' + name + '`:' : 'Comments on `' + name + '`:'];
+    pins.forEach((p, i) => {
+      lines.push('Pin ' + (i + 1) + ' (at ' + Math.round(p.x) + '% from the left, ' + Math.round(p.y) + '% from the top): ' + (p.note || '(no words)'));
+    });
+    lines.push('', 'The first picture is the whole image. ' + (crops ? 'After it come close-ups of the first ' + crops + (crops === 1 ? ' pin' : ' pins') + ', in order, each with a yellow ring on the spot.' : ''));
+    return lines.join('\n');
+  }
+
+  async function sendPins() {
+    const att = pinView.att;
+    const pins = pinView.pins.slice();
+    if (!att || !pins.length) return;
+    if (state.busy) {
+      setNote('#pin-msg', 'Aether is still answering. Try again in a moment.', 'err');
+      return;
+    }
+    if (!canChat()) {
+      closePinView();
+      openSettings(keylessModels().length ? 'Add your API key to start chatting.' : NO_KEY_HELP);
+      return;
+    }
+    $('#pin-send').disabled = true;
+    setNote('#pin-msg', 'Cutting out the spots…');
+    try {
+      const img = $('#pin-img');
+      if (!img.naturalWidth) throw new Error('The picture has not finished loading.');
+      const sentAtts = [{ id: att.id, name: att.name, mediaType: att.mediaType, pins: pins }];
+      // The whole picture plus a close-up per pin, up to the most images one message may carry.
+      for (let i = 0; i < pins.length && sentAtts.length < MAX_FILES; i++) {
+        const saved = await api('/api/uploads', 'POST', { name: 'close-up of pin ' + (i + 1) + '.png', data: cropAround(img, pins[i]) });
+        sentAtts.push({ id: saved.id, name: saved.name || 'close-up of pin ' + (i + 1) + '.png', mediaType: saved.mediaType });
+      }
+      const text = pinMessageText(att, pins, sentAtts.length - 1);
+      closePinView();
+      if (!state.chat) await loadMainChat();
+      state.chat.messages.push({ id: 'local', role: 'user', text, attachments: sentAtts });
+      playSound('send');
+      const turn = startTurnUI(true);
+      await runTurn(turn, { body: { text, attachments: sentAtts }, restore: null });
+    } catch (err) {
+      setNote('#pin-msg', err.message, 'err');
+      $('#pin-send').disabled = false;
+    }
   }
 
   // Aether keeps one chat. Its saved copy is fetched here and everything else reads from state.chat.
@@ -342,17 +568,22 @@
     for (const item of state.pending) {
       const chip = el('div', 'chip' + (item.uploading ? ' busy' : ''));
       const img = el('img');
-      img.src = item.previewUrl;
+      if (item.previewUrl) img.src = item.previewUrl;
+      else img.style.display = 'none';  // a video's thumbnail is its first sheet, which is not made yet
       img.alt = item.name;
-      const label = el('span', '', item.uploading ? item.name + ' (uploading)' : item.name);
+      const label = el('span', '', item.sheets
+        ? (item.uploading ? item.name + ' (' + (item.progress || 'working') + ')' : item.name + ' · ' + item.sheets.length + (item.sheets.length === 1 ? ' sheet' : ' sheets'))
+        : (item.uploading ? item.name + ' (uploading)' : item.name));
       const remove = el('button', '', '×');
       remove.type = 'button';
       remove.setAttribute('aria-label', 'Remove ' + item.name);
       remove.addEventListener('click', () => {
-        URL.revokeObjectURL(item.previewUrl);
+        if (item.cancel) item.cancel();
+        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
         state.pending = state.pending.filter((other) => other !== item);
         renderChips();
       });
+      item.labelEl = label;
       chip.append(img, label, remove);
       box.appendChild(chip);
     }
@@ -415,10 +646,15 @@
       if (message.attachments && message.attachments.length) {
         const row = el('div', 'att-row');
         for (const att of message.attachments) {
-          const img = el('img');
+          const img = el('img', 'zoomable');
           img.alt = att.name || 'image';
+          img.title = 'Click to comment on a spot';
           loadThumb(att.id, img, att.name);
-          row.appendChild(img);
+          img.addEventListener('click', () => openPinView(att));
+          const frame = el('span', 'att-wrap');
+          frame.appendChild(img);
+          for (const [i, pin] of (att.pins || []).entries()) frame.appendChild(pinDot(pin, i + 1, 'small'));
+          row.appendChild(frame);
         }
         wrap.appendChild(row);
       }
@@ -446,6 +682,7 @@
     if (message.text) {
       const md = el('div', 'md');
       md.innerHTML = L.renderMarkdown(message.text);
+      hydrateImages(md);
       body.appendChild(md);
     }
     if (message.error) body.appendChild(errorNode(message.errorKind, message.error));
@@ -593,6 +830,7 @@
     }
     const follow = nearBottom();
     turn.md.innerHTML = L.renderMarkdown(turn.text);
+    hydrateImages(turn.md);
     if (follow) keepScrolled(true);
   }
 
@@ -741,7 +979,8 @@
       toast('Wait for the image to finish uploading.');
       return;
     }
-    const attachments = state.pending.filter((p) => p.id);
+    const attachments = pendingAttachments();
+    const videoLine = videoNote(state.pending);
     if (!text && !attachments.length) return;
     if (!canChat()) {
       openSettings(keylessModels().length ? 'Add your API key to start chatting.' : NO_KEY_HELP);
@@ -760,7 +999,8 @@
     autosize();
     clearPending();
     const sentAtts = attachments.map((a) => ({ id: a.id, name: a.name, mediaType: a.mediaType }));
-    state.chat.messages.push({ id: 'local', role: 'user', text, attachments: sentAtts });
+    const sentBody = videoLine ? (text ? text + '\n\n' + videoLine : videoLine) : text;
+    state.chat.messages.push({ id: 'local', role: 'user', text: sentBody, attachments: sentAtts });
     playSound('send');
     const turn = startTurnUI(true);
     const restore = () => {
@@ -769,7 +1009,7 @@
       state.pending = snapshot;
       renderChips();
     };
-    await runTurn(turn, { body: { text, attachments: sentAtts }, restore });
+    await runTurn(turn, { body: { text: sentBody, attachments: sentAtts }, restore });
   }
 
   async function regenerate() {
@@ -805,12 +1045,16 @@
 
   async function addFiles(fileList) {
     for (const file of Array.from(fileList || [])) {
-      if (state.pending.length >= MAX_FILES) {
+      if (isVideoFile(file)) {
+        await addVideo(file);
+        continue;
+      }
+      if (pendingImageCount() >= MAX_FILES) {
         toast('Up to ' + MAX_FILES + ' images per message.');
         break;
       }
       if (IMAGE_TYPES.indexOf(file.type) === -1) {
-        toast(file.name + ': only PNG, JPEG, GIF and WEBP images can be attached.');
+        toast(file.name + ': only PNG, JPEG, GIF and WEBP images, or MP4 and WEBM videos, can be attached.');
         continue;
       }
       if (file.size > MAX_BYTES) {
@@ -838,6 +1082,176 @@
     }
   }
 
+
+  // ---- videos: Aether does not get the video. The page watches it at 1 frame per second, puts 20 frames on each
+  // contact sheet (5 across, 4 down, every frame stamped with its time) and sends the sheets, which costs a few
+  // pictures instead of a whole video.
+  function isVideoFile(file) {
+    return VIDEO_TYPES.indexOf(file.type) !== -1 || /\.(mp4|m4v|mov|webm|ogv)$/i.test(file.name || '');
+  }
+
+  // Pictures in the composer: single images count as one, a video counts as its sheets.
+  function pendingAttachments() {
+    const out = [];
+    for (const p of state.pending) {
+      if (p.sheets) for (const sheet of p.sheets) out.push(sheet);
+      else if (p.id) out.push(p);
+    }
+    return out;
+  }
+  function pendingImageCount() {
+    return state.pending.filter((p) => !p.sheets).length;
+  }
+
+  function clock(seconds) {
+    const s = Math.max(0, Math.round(seconds));
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+    return (h ? h + ':' + String(m).padStart(2, '0') : String(m)) + ':' + String(r).padStart(2, '0');
+  }
+
+  // Which moments to take: one a second, or fewer when the video is longer than the sheets can hold.
+  // Returns {times: [seconds], step, sheets}. Pure, so it can be tested with plain numbers.
+  function planFrames(duration, maxSheets) {
+    const perSheet = VIDEO_FRAMES_PER_SHEET;
+    const maxFrames = Math.max(1, maxSheets) * perSheet;
+    const total = Math.max(1, Math.floor(duration) + 1);          // a 47.3 s video has moments 0..47
+    const step = Math.max(1, Math.ceil(total / maxFrames));
+    const times = [];
+    for (let t = 0; t < total && times.length < maxFrames; t += step) times.push(Math.min(t, Math.max(0, duration - 0.05)));
+    return { times, step, sheets: Math.ceil(times.length / perSheet) };
+  }
+
+  function openVideo(url) {
+    return new Promise((resolve, reject) => {
+      const video = document.createElement('video');
+      video.muted = true;
+      video.preload = 'auto';
+      video.playsInline = true;
+      const timer = setTimeout(() => reject(new Error('timeout')), 15000);
+      video.onloadedmetadata = () => {
+        clearTimeout(timer);
+        if (!isFinite(video.duration) || video.duration <= 0 || !video.videoWidth) reject(new Error('empty'));
+        else resolve(video);
+      };
+      video.onerror = () => { clearTimeout(timer); reject(new Error('unreadable')); };
+      video.src = url;
+    });
+  }
+
+  function seekTo(video, seconds) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { video.onseeked = null; reject(new Error('seek timeout')); }, 10000);
+      video.onseeked = () => { clearTimeout(timer); video.onseeked = null; resolve(); };
+      video.currentTime = seconds;
+    });
+  }
+
+  function canvasToJpeg(canvas) {
+    return new Promise((resolve, reject) => canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('no picture'))), 'image/jpeg', 0.82));
+  }
+
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(',').pop());
+      reader.onerror = () => reject(new Error('The sheet could not be read.'));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  async function addVideo(file) {
+    const budget = MAX_ATTACH_TOTAL - pendingAttachments().length;
+    const maxSheets = Math.min(20, budget);
+    if (maxSheets < 1) {
+      toast('That is already as many pictures as one message can hold.');
+      return;
+    }
+    const item = { name: file.name, uploading: true, id: null, sheets: [], mediaType: 'image/jpeg', previewUrl: '', progress: 'opening' };
+    state.pending.push(item);
+    renderChips();
+    const url = URL.createObjectURL(file);
+    let cancelled = false;
+    item.cancel = () => { cancelled = true; };
+    try {
+      let video;
+      try {
+        video = await openVideo(url);
+      } catch (err) {
+        throw new Error(file.name + ' could not be opened here. Try an MP4 (H.264) or WEBM video.');
+      }
+      const plan = planFrames(video.duration, maxSheets);
+      const landscape = video.videoWidth >= video.videoHeight;
+      const cellW = landscape ? 320 : 180, cellH = landscape ? 180 : 320;
+      const cols = 5, band = 30;
+      const stem = file.name.replace(/\.[^.]*$/, '') || 'video';
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      const total = plan.times.length;
+      for (let sheet = 0; sheet < plan.sheets; sheet++) {
+        const part = plan.times.slice(sheet * VIDEO_FRAMES_PER_SHEET, (sheet + 1) * VIDEO_FRAMES_PER_SHEET);
+        const rows = Math.ceil(part.length / cols);
+        canvas.width = cols * cellW;
+        canvas.height = band + rows * cellH;
+        ctx.fillStyle = '#05080c';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = '#e8f6f2';
+        ctx.font = '600 16px "Segoe UI", sans-serif';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(file.name + '  ·  sheet ' + (sheet + 1) + ' of ' + plan.sheets + '  ·  ' + clock(part[0]) + ' to ' + clock(part[part.length - 1]) +
+          (plan.step > 1 ? '  ·  one frame every ' + plan.step + ' s' : '  ·  one frame per second'), 10, band / 2);
+        for (let i = 0; i < part.length; i++) {
+          if (cancelled) throw new Error('cancelled');
+          await seekTo(video, part[i]);
+          const scale = Math.min(cellW / video.videoWidth, cellH / video.videoHeight);
+          const w = Math.round(video.videoWidth * scale), h = Math.round(video.videoHeight * scale);
+          const x = (i % cols) * cellW, y = band + Math.floor(i / cols) * cellH;
+          ctx.drawImage(video, x + Math.round((cellW - w) / 2), y + Math.round((cellH - h) / 2), w, h);
+          // the time of the frame, in a dark label so it reads on any picture
+          const label = clock(part[i]);
+          ctx.font = '700 15px "Segoe UI", sans-serif';
+          const tw = ctx.measureText(label).width + 12;
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+          ctx.fillRect(x + 4, y + cellH - 24, tw, 20);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(label, x + 10, y + cellH - 13);
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+          ctx.strokeRect(x + 0.5, y + 0.5, cellW - 1, cellH - 1);
+          item.progress = 'frame ' + (sheet * VIDEO_FRAMES_PER_SHEET + i + 1) + ' of ' + total;
+          // only the words change, so a click on the little x is never lost to a redraw
+          if (item.labelEl) item.labelEl.textContent = item.name + ' (' + item.progress + ')';
+        }
+        const blob = await canvasToJpeg(canvas);
+        const name = stem + '-sheet-' + (sheet + 1) + '-of-' + plan.sheets + '.jpg';
+        if (blob.size > MAX_BYTES) throw new Error('A sheet from ' + file.name + ' is larger than 5 MB.');
+        const saved = await api('/api/uploads', 'POST', { name, data: await blobToBase64(blob) });
+        item.sheets.push({ id: saved.id, name, mediaType: saved.mediaType });
+        if (!item.previewUrl) item.previewUrl = URL.createObjectURL(blob);
+      }
+      item.uploading = false;
+      item.id = item.sheets[0].id;
+      item.duration = video.duration;
+      item.step = plan.step;
+      item.frames = total;
+      renderChips();
+    } catch (err) {
+      state.pending = state.pending.filter((other) => other !== item);
+      if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      if (err.message !== 'cancelled') toast(err.message);
+      renderChips();
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  // The line that tells Aether what the sheets are, added to the message text.
+  function videoNote(items) {
+    return items.filter((p) => p.sheets && p.sheets.length && !p.uploading).map((p) => {
+      const n = p.sheets.length;
+      return '🎞 Video ' + p.name + ' (' + clock(p.duration) + '): ' + n + (n === 1 ? ' contact sheet' : ' contact sheets') + ', ' +
+        (p.step > 1 ? 'one frame every ' + p.step + ' seconds' : 'one frame per second') + ', ' + VIDEO_FRAMES_PER_SHEET + ' frames per sheet, in order, each stamped with its time.';
+    }).join('\n');
+  }
+
   // 0 when the file is not a picture the page can open.
   function longestSide(url) {
     return new Promise((resolve) => {
@@ -858,55 +1272,209 @@
   }
 
   // ---- settings and the key
+  // ---- connectors (MCP servers): a list with a switch each, their tools, and the permission question
+  let connData = [];
+  const connOpen = new Set();  // connectors whose tool list is open, kept across redraws
+  let connTimer = null;
+  const CONN_STATE = {
+    off: 'Off',
+    starting: 'Starting…',
+    ready: 'Connected',
+    error: 'Could not start',
+  };
+
+  function connDetail(c) {
+    if (c.type === 'coreshell') return 'Notes in ' + (c.vault || '');
+    return c.type === 'http' ? c.url : [c.command, c.args].filter(Boolean).join(' ');
+  }
+
+  function toolRow(c, tool) {
+    const row = el('li', 'conn-tool');
+    const text = el('div', 'conn-tool-text');
+    const name = el('strong', '', tool.name);
+    if (tool.readOnly) name.appendChild(el('span', 'tool-tag ok', 'Only reads'));
+    text.append(name, el('span', 'muted small', tool.description || 'No description.'));
+    const pick = el('select', 'conn-mode');
+    pick.setAttribute('aria-label', 'What happens when Aether wants to use ' + tool.name);
+    for (const [value, label] of [['allow', 'Always allow'], ['ask', 'Ask first'], ['block', 'Blocked']]) {
+      const option = el('option', '', label);
+      option.value = value;
+      pick.appendChild(option);
+    }
+    pick.value = tool.mode;
+    pick.addEventListener('change', async () => {
+      try {
+        const data = await api('/api/connectors/tool', 'POST', { id: c.id, tool: tool.name, mode: pick.value });
+        renderConnectors(data.connectors);
+      } catch (err) {
+        pick.value = tool.mode;
+        setNote('#conn-msg', err.message, 'err');
+      }
+    });
+    row.append(text, pick);
+    return row;
+  }
+
+  function connItem(c) {
+    const li = el('li', 'connector' + (c.state === 'error' ? ' bad' : ''));
+    const top = el('div', 'connector-top');
+    const sw = el('input');
+    sw.type = 'checkbox';
+    sw.checked = !!c.enabled;
+    sw.className = 'conn-switch';
+    sw.setAttribute('aria-label', 'Switch ' + c.name + ' on or off');
+    sw.addEventListener('change', async () => {
+      sw.disabled = true;
+      try {
+        const data = await api('/api/connectors/enable', 'POST', { id: c.id, on: sw.checked });
+        renderConnectors(data.connectors);
+        if (sw.checked) scheduleConnRefresh();
+      } catch (err) {
+        sw.checked = !sw.checked;
+        sw.disabled = false;
+        setNote('#conn-msg', err.message, 'err');
+      }
+    });
+    const text = el('div', 'connector-text');
+    const title = el('strong', '', c.name);
+    title.appendChild(el('span', 'tool-tag', c.type === 'coreshell' ? 'Built in' : c.type === 'http' ? 'Web address' : 'Program'));
+    text.append(title, el('span', 'muted small', connDetail(c)));
+    const remove = el('button', 'btn ghost danger small-btn', 'Remove');
+    remove.type = 'button';
+    remove.addEventListener('click', async () => {
+      if (!(await confirmBox('Remove ' + c.name + '? Aether stops using it and forgets its token.', 'Remove'))) return;
+      try {
+        const data = await api('/api/connectors/remove', 'POST', { id: c.id });
+        connOpen.delete(c.id);
+        renderConnectors(data.connectors);
+        setNote('#conn-msg', 'Removed ' + c.name + '.');
+      } catch (err) {
+        setNote('#conn-msg', err.message, 'err');
+      }
+    });
+    top.append(sw, text, remove);
+    li.appendChild(top);
+
+    const status = el('p', 'conn-status ' + c.state);
+    const tools = c.tools || [];
+    let line = CONN_STATE[c.state] || c.state;
+    if (c.state === 'ready') line += (c.serverName ? ' to ' + c.serverName : '') + ' · ' + tools.length + (tools.length === 1 ? ' tool' : ' tools');
+    status.textContent = line;
+    li.appendChild(status);
+    if (c.state === 'error' && c.error) li.appendChild(el('p', 'note err small', c.error));
+
+    if (c.state === 'ready' && tools.length) {
+      const details = el('details', 'conn-tools');
+      details.open = connOpen.has(c.id);
+      details.addEventListener('toggle', () => {
+        if (details.open) connOpen.add(c.id);
+        else connOpen.delete(c.id);
+      });
+      details.appendChild(el('summary', '', 'Tools (' + tools.length + ')'));
+      const list = el('ul', 'conn-tool-list');
+      for (const t of tools) list.appendChild(toolRow(c, t));
+      details.appendChild(list);
+      li.appendChild(details);
+    }
+    return li;
+  }
+
   function renderConnectors(list) {
+    connData = list || [];
     const ul = $('#connector-list');
     ul.textContent = '';
-    if (!list.length) {
-      const empty = document.createElement('li');
-      empty.className = 'muted small';
-      empty.textContent = 'No servers added yet.';
-      ul.appendChild(empty);
-      return;
+    if (!connData.length) {
+      ul.appendChild(el('li', 'muted small', 'No connectors yet. Add one below.'));
+    } else {
+      for (const c of connData) ul.appendChild(connItem(c));
     }
-    for (const c of list) {
-      const li = document.createElement('li');
-      li.className = 'connector';
-      const text = document.createElement('div');
-      text.className = 'connector-text';
-      const name = document.createElement('strong');
-      name.textContent = c.name;
-      const cmd = document.createElement('span');
-      cmd.className = 'muted small';
-      cmd.textContent = [c.command, c.args].filter(Boolean).join(' ');
-      text.append(name, cmd);
-      const off = document.createElement('span');
-      off.className = 'muted small';
-      off.textContent = 'Off';
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'btn ghost danger small-btn';
-      remove.textContent = 'Remove';
-      remove.addEventListener('click', async () => {
-        try {
-          const data = await api('/api/connectors/remove', 'POST', { id: c.id });
-          renderConnectors(data.connectors);
-          setNote('#conn-msg', 'Removed ' + c.name + '.');
-        } catch (err) {
-          setNote('#conn-msg', err.message, 'err');
-        }
-      });
-      li.append(text, off, remove);
-      ul.appendChild(li);
-    }
+    startAskPolling();
   }
 
   async function loadConnectors() {
     try {
       const data = await api('/api/connectors');
       renderConnectors(data.connectors);
+      if (connData.some((c) => c.state === 'starting')) scheduleConnRefresh();
     } catch (err) {
       setNote('#conn-msg', err.message, 'err');
     }
+  }
+
+  // A server that is starting is looked at again until it is ready or has failed.
+  function scheduleConnRefresh() {
+    clearTimeout(connTimer);
+    connTimer = setTimeout(() => {
+      if (!$('#settings').hidden) loadConnectors();
+    }, 1200);
+  }
+
+  let askBusy = false;
+  let askTimer = null;
+  function startAskPolling() {
+    const wanted = connData.some((c) => c.enabled);
+    if (wanted && !askTimer) askTimer = setInterval(pollAsks, 1500);
+    if (!wanted && askTimer) {
+      clearInterval(askTimer);
+      askTimer = null;
+    }
+  }
+
+  async function pollAsks() {
+    if (askBusy || document.hidden) return;
+    let data;
+    try {
+      data = await api('/api/connectors/asks');
+    } catch (err) {
+      return;
+    }
+    const next = (data.asks || [])[0];
+    if (!next) return;
+    askBusy = true;
+    try {
+      const answer = await askConnector(next);
+      await api('/api/connectors/answer', 'POST', { id: next.id, allow: answer !== 'no', always: answer === 'always' });
+    } catch (err) {
+      // The question ran out of time before it was answered; nothing to do.
+    }
+    askBusy = false;
+  }
+
+  function askConnector(ask) {
+    return new Promise((resolve) => {
+      const modal = $('#conn-ask');
+      $('#conn-ask-text').textContent = 'Aether wants to use “' + ask.tool + '” from ' + ask.connector + '.';
+      $('#conn-ask-args').textContent = 'It would send: ' + ask.summary;
+      modal.hidden = false;
+      const finish = (value) => {
+        modal.hidden = true;
+        for (const id of ['yes', 'always', 'no']) $('#conn-ask-' + id).onclick = null;
+        resolve(value);
+      };
+      $('#conn-ask-yes').onclick = () => finish('yes');
+      $('#conn-ask-always').onclick = () => finish('always');
+      $('#conn-ask-no').onclick = () => finish('no');
+      $('#conn-ask-no').focus();
+    });
+  }
+
+  const CONN_EXAMPLES = {
+    files: { name: 'Files', command: 'npx', args: '-y @modelcontextprotocol/server-filesystem "C:\\Users"' },
+    memory: { name: 'Memory', command: 'npx', args: '-y @modelcontextprotocol/server-memory' },
+  };
+
+  function setConnKind(kind) {
+    for (const b of document.querySelectorAll('#connector-form .seg-btn')) {
+      const on = b.dataset.kind === kind;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    $('#conn-stdio-fields').hidden = kind !== 'stdio';
+    $('#conn-http-fields').hidden = kind !== 'http';
+  }
+
+  function connKind() {
+    return $('#conn-kind-http').classList.contains('on') ? 'http' : 'stdio';
   }
 
   function openSettings(message) {
@@ -916,6 +1484,7 @@
     loadMemoryBudget();
     loadMorningBrief();
     loadSettingsProfile();
+    loadSounds(true);
     $('#hear-source').value = hearSource();
     $('#hear-always').checked = hear.always;
     $('#key-input').value = '';
@@ -929,6 +1498,125 @@
     setTimeout(() => $('#key-input').focus(), 30);
   }
 
+  // ---- Sound library (Settings): search, play, remove, add a folder.
+  const sounds = { shown: 40, audio: null, playingId: null, urls: new Map(), poll: 0, search: 0 };
+
+  function soundBlob(sound) {
+    const key = sound.id + '.' + sound.ext;
+    if (!sounds.urls.has(key)) {
+      sounds.urls.set(key, fetch('/api/sounds/' + key, { headers: { 'X-Aether-Token': TOKEN } })
+        .then((res) => (res.ok ? res.blob() : Promise.reject(new Error('gone'))))
+        .then((blob) => URL.createObjectURL(blob))
+        .catch(() => { sounds.urls.delete(key); return null; }));
+    }
+    return sounds.urls.get(key);
+  }
+
+  function stopSound() {
+    if (sounds.audio) { sounds.audio.pause(); sounds.audio = null; }
+    sounds.playingId = null;
+    for (const b of document.querySelectorAll('.sound-play.on')) { b.classList.remove('on'); b.textContent = '\u25B6'; b.setAttribute('aria-label', 'Play ' + (b.dataset.name || 'sound')); }
+  }
+
+  async function toggleSound(sound, button) {
+    if (sounds.playingId === sound.id) { stopSound(); return; }
+    stopSound();
+    const url = await soundBlob(sound);
+    if (!url) { toast('That sound is no longer available.'); return; }
+    const audio = new Audio(url);
+    sounds.audio = audio;
+    sounds.playingId = sound.id;
+    button.classList.add('on');
+    button.textContent = '\u25A0';
+    button.setAttribute('aria-label', 'Stop ' + sound.name);
+    audio.addEventListener('ended', () => { if (sounds.audio === audio) stopSound(); });
+    audio.play().catch(() => { if (sounds.audio === audio) stopSound(); toast('That sound could not be played.'); });
+  }
+
+  function soundLength(s) { return s.seconds > 0 ? (s.seconds < 10 ? s.seconds.toFixed(1) : Math.round(s.seconds)) + ' s' : ''; }
+
+  function renderSounds(data, wanted) {
+    const list = $('#sound-list');
+    stopSound();
+    list.textContent = '';
+    const rows = data.sounds.slice(0, wanted);
+    if (!rows.length) {
+      list.appendChild(el('li', 'sound-empty note muted', data.total ? 'No sounds match. Try fewer or different words.' : (data.busy ? 'Adding the starting sounds...' : 'The library is empty. Add a folder of sounds below.')));
+    }
+    for (const s of rows) {
+      const li = el('li', 'sound-item');
+      const play = el('button', 'sound-play', '\u25B6');
+      play.type = 'button';
+      play.dataset.name = s.name;
+      play.setAttribute('aria-label', 'Play ' + s.name);
+      play.addEventListener('click', () => toggleSound(s, play));
+      const text = el('div', 'sound-text');
+      text.appendChild(el('span', 'sound-name', s.name));
+      const meta = [soundLength(s), s.tags.join(', '), s.description].filter(Boolean).join(' \u00B7 ');
+      if (meta) text.appendChild(el('span', 'sound-meta', meta));
+      const src = el('span', 'sound-src', s.source || 'Unknown');
+      const del = el('button', 'sound-del', '\u00D7');
+      del.type = 'button';
+      del.title = 'Remove from the library';
+      del.setAttribute('aria-label', 'Remove ' + s.name + ' from the library');
+      del.addEventListener('click', async () => {
+        if (!await confirmBox('Remove "' + s.name + '" from the sound library? The original file is not touched.', 'Remove')) return;
+        try { await api('/api/sounds/remove', 'POST', { id: s.id }); loadSounds(); } catch (err) { setNote('#sound-msg', err.message, 'err'); }
+      });
+      li.append(play, text, src, del);
+      list.appendChild(li);
+    }
+    $('#sound-more').hidden = data.sounds.length <= wanted;
+  }
+
+  async function loadSounds(reset) {
+    if (reset) sounds.shown = 40;
+    const q = $('#sound-q').value.trim();
+    const source = $('#sound-source').value;
+    try {
+      const data = await api('/api/sounds?limit=' + (sounds.shown + 1) + '&q=' + encodeURIComponent(q) + '&source=' + encodeURIComponent(source));
+      // The source list follows the library; keep what the person picked.
+      const select = $('#sound-source');
+      const names = Object.keys(data.sources).sort();
+      const have = Array.from(select.options).slice(1).map((o) => o.value);
+      if (names.join('|') !== have.join('|')) {
+        const keep = select.value;
+        while (select.options.length > 1) select.remove(1);
+        for (const n of names) { const o = el('option', '', n + ' (' + data.sources[n] + ')'); o.value = n; select.appendChild(o); }
+        select.value = names.includes(keep) ? keep : '';
+      }
+      const parts = names.map((n) => n + ' ' + data.sources[n]);
+      $('#sound-stats').textContent = data.total + (data.total === 1 ? ' sound' : ' sounds') + (parts.length ? ' \u00B7 ' + parts.join(' \u00B7 ') : '') + (data.busy ? ' \u00B7 adding more...' : '');
+      renderSounds(data, sounds.shown);
+      clearTimeout(sounds.poll);
+      if (data.busy && !$('#settings').hidden) sounds.poll = setTimeout(() => loadSounds(), 1500);
+    } catch (err) {
+      setNote('#sound-msg', err.message, 'err');
+    }
+  }
+
+  async function addSoundFolder() {
+    const folder = $('#sound-folder').value.trim();
+    if (!folder) { setNote('#sound-msg', 'Type the folder to add sounds from.', 'err'); return; }
+    setNote('#sound-msg', '');
+    try {
+      await api('/api/sounds/import', 'POST', { folder: folder, source: 'Added by you' });
+      setNote('#sound-msg', 'Copying the sounds in. Your originals stay where they are.', 'ok');
+      $('#sound-folder').value = '';
+      loadSounds();
+    } catch (err) {
+      setNote('#sound-msg', err.message, 'err');
+    }
+  }
+
+  function wireSounds() {
+    $('#sound-q').addEventListener('input', () => { clearTimeout(sounds.search); sounds.search = setTimeout(() => loadSounds(true), 180); });
+    $('#sound-source').addEventListener('change', () => loadSounds(true));
+    $('#sound-more').addEventListener('click', () => { sounds.shown += 40; loadSounds(); });
+    $('#sound-add').addEventListener('click', addSoundFolder);
+    $('#sound-folder').addEventListener('keydown', (e) => { if (e.key === 'Enter') addSoundFolder(); });
+  }
+
   // The About you section in Settings: the same answers the welcome asks for.
   async function loadSettingsProfile() {
     try {
@@ -937,8 +1625,32 @@
       $('#set-name').value = profile.name || '';
       $('#set-use').value = profile.use || '';
       for (const box of document.querySelectorAll('input[name="set-style"]')) box.checked = box.value === profile.style;
+      $('#set-system').value = data.systemPrompt || '';
+      systemSaved = $('#set-system').value;
+      updateSystemCount();
     } catch (err) {
       setNote('#set-profile-msg', err.message, 'err');
+    }
+  }
+
+  // Your own instructions: one text box, saved on its own, sent by the server with every reply.
+  let systemSaved = '';
+  function updateSystemCount() {
+    const box = $('#set-system');
+    const changed = box.value !== systemSaved;
+    $('#set-system-count').textContent = box.value.length + ' / 20000' + (changed ? ' · not saved yet' : '');
+  }
+
+  async function saveSystemPrompt(text) {
+    try {
+      const data = await api('/api/settings', 'POST', { systemPrompt: text });
+      const saved = (data && typeof data.systemPrompt === 'string') ? data.systemPrompt : text.trim();
+      $('#set-system').value = saved;
+      systemSaved = saved;
+      updateSystemCount();
+      setNote('#set-system-msg', saved ? 'Saved. Aether uses it from the next reply.' : 'Cleared.', 'ok');
+    } catch (err) {
+      setNote('#set-system-msg', err.message, 'err');
     }
   }
 
@@ -954,6 +1666,7 @@
   }
 
   function closeSettings() {
+    stopSound();
     $('#settings').hidden = true;
     $('#key-input').value = '';
     $('#input').focus();
@@ -1284,6 +1997,10 @@
     $('#btn-sidebar').addEventListener('click', toggleSidebar);
     $('#btn-settings').addEventListener('click', () => openSettings());
     $('#set-profile-save').addEventListener('click', saveSettingsProfile);
+    wireSounds();
+    $('#set-system').addEventListener('input', () => { updateSystemCount(); setNote('#set-system-msg', ''); });
+    $('#set-system-save').addEventListener('click', () => saveSystemPrompt($('#set-system').value));
+    $('#set-system-clear').addEventListener('click', () => { $('#set-system').value = ''; saveSystemPrompt(''); });
     $('#welcome-next').addEventListener('click', () => welcomeStep(1));
     $('#welcome-back').addEventListener('click', () => welcomeStep(-1));
     $('#welcome-skip').addEventListener('click', () => closeWelcome(false));
@@ -1298,22 +2015,84 @@
       closeSettings();
       openWelcome();
     });
+    for (const b of document.querySelectorAll('#connector-form .seg-btn')) {
+      b.addEventListener('click', () => setConnKind(b.dataset.kind));
+    }
+    for (const b of document.querySelectorAll('#connector-form [data-example]')) {
+      b.addEventListener('click', () => {
+        const ex = CONN_EXAMPLES[b.dataset.example];
+        setConnKind('stdio');
+        $('#conn-name').value = ex.name;
+        $('#conn-command').value = ex.command;
+        $('#conn-args').value = ex.args;
+        setNote('#conn-msg', 'Check the folder in the arguments, then press Add connector.');
+      });
+    }
     $('#connector-form').addEventListener('submit', async (event) => {
       event.preventDefault();
       setNote('#conn-msg', '');
+      const kind = connKind();
       try {
-        await api('/api/connectors', 'POST', {
+        const added = await api('/api/connectors', 'POST', {
           name: $('#conn-name').value,
+          type: kind,
           command: $('#conn-command').value,
           args: $('#conn-args').value,
+          url: $('#conn-url').value,
+          token: $('#conn-token').value,
         });
-        $('#conn-name').value = '';
-        $('#conn-command').value = '';
-        $('#conn-args').value = '';
+        for (const id of ['name', 'command', 'args', 'url', 'token']) $('#conn-' + id).value = '';
+        connOpen.add(added.id);
         await loadConnectors();
-        setNote('#conn-msg', 'Added. It is off until you switch it on.');
+        setNote('#conn-msg', 'Added. Switch it on when you want Aether to use it.', 'ok');
       } catch (err) {
         setNote('#conn-msg', err.message, 'err');
+      }
+    });
+    // Only the reader scrolling up un-sticks the thread. Redrawing the thread or a picture loading also moves it, so a
+    // scroll counts only just after the reader used the wheel, touch, keys or the scrollbar.
+    let lastTop = 0;
+    let lastInput = 0;
+    for (const type of ['wheel', 'touchstart', 'touchmove', 'keydown', 'mousedown']) {
+      $('#thread').addEventListener(type, () => { lastInput = performance.now(); }, { passive: true });
+    }
+    $('#thread').addEventListener('scroll', () => {
+      const top = $('#thread').scrollTop;
+      if (nearBottom()) threadStuck = true;
+      else if (top < lastTop && performance.now() - lastInput < 800) threadStuck = false;
+      lastTop = top;
+    }, { passive: true });
+    $('#pin-close').addEventListener('click', closePinView);
+    $('#pin-view').addEventListener('click', (event) => { if (event.target === $('#pin-view')) closePinView(); });
+    $('#pin-form').addEventListener('submit', (event) => { event.preventDefault(); addPinComment(); });
+    // how big the circles and their comments are, remembered
+    const applyPinSize = (percent) => {
+      const v = Math.max(70, Math.min(200, Math.round(percent / 10) * 10 || 100));
+      document.documentElement.style.setProperty('--pin-scale', String(v / 100));
+      $('#pin-size').value = String(v);
+      $('#pin-size-out').textContent = v + '%';
+      return v;
+    };
+    let savedPinSize = 100;
+    try { savedPinSize = Number(localStorage.getItem('aether.pinSize')) || 100; } catch (err) { /* private window */ }
+    applyPinSize(savedPinSize);
+    $('#pin-size').addEventListener('input', () => {
+      const v = applyPinSize(Number($('#pin-size').value));
+      try { localStorage.setItem('aether.pinSize', String(v)); } catch (err) { /* not remembered */ }
+    });
+    $('#pin-cancel').addEventListener('click', () => { pinView.draft = null; $('#pin-form').hidden = true; drawPins(); });
+    $('#pin-note').addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); addPinComment(); }
+    });
+    $('#pin-send').addEventListener('click', sendPins);
+    $('#zoom-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      setNote('#zoom-msg', '');
+      try {
+        await api('/api/zoom/join', 'POST', { link: $('#zoom-link').value });
+        setNote('#zoom-msg', 'Asked Zoom to join. Press Join in the Zoom window if it asks.', 'ok');
+      } catch (err) {
+        setNote('#zoom-msg', err.message, 'err');
       }
     });
     $('#chat-title').addEventListener('dblclick', renameTitle);
@@ -1708,6 +2487,7 @@
 
   // ---- tools: the switches Settings and the welcome share
   const TOOLS_RISKY_TEXT = {
+    zoom_join: 'Let Aether open Zoom meetings from links you give it? It joins as you, through the Zoom app on this PC, and Zoom may turn your microphone on.',
     write_file: 'Let Aether write and change files in its work folder? It cannot reach anything outside that folder.',
     run_command: 'Let Aether run commands on this PC? They run hidden, in its work folder, and are stopped after a time limit. '
       + 'A command can change anything your Windows account can, so only switch this on when you trust the model.',
@@ -2588,6 +3368,7 @@
   async function init() {
     bindEvents();
     bindHoverSound();
+    bindScrollSound();
     bindVibe();
     bindAgent();
     try {
@@ -2622,6 +3403,7 @@
       // The welcome comes first; the hello follows when it closes.
       if (firstRun) welcomeGreetAfter = true;
       else await greetNewChat();
+      loadConnectors();  // servers that were left on are starting; this also begins listening for their questions
       await pollWork();
     } catch (err) {
       updateKeyStatus();
@@ -3042,6 +3824,48 @@
     } catch (err) {
       // No audio on this PC: the app works the same without it.
     }
+  }
+
+  // A tiny tick while the PERSON scrolls: one every 56 pixels, never more than about 15 a second. Scrolling the page makes
+  // by itself (a reply being written keeps the bottom in view) is told apart by whether the wheel, a finger, a key or the
+  // scroll bar was used just before, so only real scrolling ticks. It follows the sound switch and has its own choice.
+  const SCROLL_KEY = 'aether.scrollSound';
+  const SCROLL_CHOICES = ['scroll1', 'scroll2', 'scroll3', 'off'];
+  const scrolling = { choice: 'scroll1', until: 0, held: false, acc: 0, lastAt: 0, last: new WeakMap() };
+  try { const saved = localStorage.getItem(SCROLL_KEY); if (SCROLL_CHOICES.includes(saved)) scrolling.choice = saved; } catch (err) { /* storage is off */ }
+  function bindScrollSound() {
+    const touch = () => { scrolling.until = Date.now() + 250; };
+    document.addEventListener('wheel', touch, { capture: true, passive: true });
+    document.addEventListener('touchmove', touch, { capture: true, passive: true });
+    document.addEventListener('keydown', (event) => {
+      const tag = event.target && event.target.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', ' '].includes(event.key)) touch();
+    }, true);
+    document.addEventListener('pointerdown', (event) => {
+      const t = event.target;
+      // A press on a scroll bar: the click lands to the right of the element's content.
+      if (t && t.clientWidth && t.scrollHeight > t.clientHeight && event.offsetX >= t.clientWidth) scrolling.held = true;
+    }, true);
+    const release = () => { scrolling.held = false; };
+    document.addEventListener('pointerup', release, true);
+    document.addEventListener('pointercancel', release, true);
+    document.addEventListener('scroll', (event) => {
+      const t = event.target === document ? document.scrollingElement : event.target;
+      if (!t) return;
+      const y = t.scrollTop;
+      const before = scrolling.last.get(t);
+      scrolling.last.set(t, y);
+      if (before === undefined || !sound.on || scrolling.choice === 'off') return;
+      if (!scrolling.held && Date.now() > scrolling.until) { scrolling.acc = 0; return; }
+      scrolling.acc += Math.abs(y - before);
+      if (scrolling.acc < 56) return;
+      const now = Date.now();
+      if (now - scrolling.lastAt < 65) return;
+      scrolling.acc = 0;
+      scrolling.lastAt = now;
+      playSound(scrolling.choice, { rate: 0.94 + Math.random() * 0.12, gain: 0.8 + Math.random() * 0.2 });
+    }, true);
   }
 
   // A soft tick when the mouse moves onto a button. Only a real mouse (not touch), never twice within 70 ms (a quick
@@ -3573,6 +4397,13 @@
       sound.on = soundBox.checked;
       try { localStorage.setItem(SOUND_KEY, sound.on ? '1' : '0'); } catch (err) { /* storage is off */ }
       if (sound.on) playSound('toggle');
+    });
+    const scrollPick = $('#scroll-sound');
+    scrollPick.value = scrolling.choice;
+    scrollPick.addEventListener('change', () => {
+      scrolling.choice = SCROLL_CHOICES.includes(scrollPick.value) ? scrollPick.value : 'scroll1';
+      try { localStorage.setItem(SCROLL_KEY, scrolling.choice); } catch (err) { /* storage is off */ }
+      if (scrolling.choice !== 'off') playSound(scrolling.choice);  // so the person hears what they picked
     });
     const pick = $('#voice-pick');
     const fillVoices = () => {

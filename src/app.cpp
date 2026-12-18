@@ -1,4 +1,5 @@
 #include "app.h"
+#include "notes_server.h"
 
 #include <algorithm>
 #include <ctime>
@@ -109,6 +110,145 @@ std::string apply_bot_fields(const Json& body, Json& bot) {
 
 }  // namespace
 
+// Connects Coreshell, Storm's notes app, the first time Aether starts on a PC where its vault is. It is a normal
+// connector after that (switch off, remove, change what asks), and a removed one stays removed.
+void App::seed_coreshell(const std::filesystem::path& data_dir) {
+    if (!env_var(L"AETHER_API_BASE").empty() && env_var(L"AETHER_NOTES_VAULT").empty()) return;  // test runs
+    const std::filesystem::path marker = data_dir / "coreshell-seeded";
+    std::error_code ec;
+    if (std::filesystem::exists(marker, ec)) return;
+    std::filesystem::path vault = mcp::find_coreshell_vault();
+    if (vault.empty()) return;
+    try {
+        for (const Json& c : connectors_.list().at("connectors").items())
+            if (c.get_str("type") == "coreshell") return;
+        Json fields = Json::object();
+        fields.set("name", "Coreshell notes");
+        fields.set("type", "coreshell");
+        fields.set("vault", vault.u8string());
+        Json item = connectors_.add(fields);
+        connectors_.set_enabled(item.get_str("id"), true);
+        write_file_atomic(marker, "1");
+    } catch (const std::exception&) {
+    }
+}
+
+// The first time Aether runs, its library gets the bundled sounds (Brawl Bots, Aether's own), and a copy of the
+// Farside game's sounds if that game's folder is on this PC. Originals are only read, never moved or changed.
+void App::seed_sounds(const std::filesystem::path& data_dir) {
+    const std::filesystem::path pack_marker = data_dir / "sounds-seeded-pack";
+    const std::filesystem::path farside_marker = data_dir / "sounds-seeded-farside";
+    std::error_code ec;
+    const bool need_pack = !assets_.sound_pack.empty() && !std::filesystem::exists(pack_marker, ec);
+    // Test runs (AETHER_API_BASE) never look around the real PC unless a folder is named.
+    std::filesystem::path farside;
+    if (!std::filesystem::exists(farside_marker, ec)) {
+        const std::string named = env_var(L"AETHER_FARSIDE_AUDIO");
+        if (!named.empty()) farside = std::filesystem::u8path(named);
+        else if (env_var(L"AETHER_API_BASE").empty()) {
+            const std::filesystem::path home = std::filesystem::u8path(env_var(L"USERPROFILE"));
+            const std::filesystem::path options[] = {home / "farside-stage" / "games" / "farside" / "audio",
+                                                     home / "Documents" / "Projects" / "Farside" / "games" / "farside" / "audio"};
+            for (const auto& o : options)
+                if (!home.empty() && std::filesystem::is_directory(o, ec)) { farside = o; break; }
+        }
+    }
+    if (!need_pack && farside.empty()) return;
+    sounds_busy_ = true;
+    sounds_thread_ = std::thread([this, need_pack, farside, pack_marker, farside_marker] {
+        try {
+            if (need_pack && sounds_->import_pack(assets_.sound_pack) >= 0) write_file_atomic(pack_marker, "1");
+            if (!farside.empty() && !sounds_stop_) {
+                sounds_->import_folder(farside, "Farside", &sounds_stop_);
+                if (!sounds_stop_) write_file_atomic(farside_marker, "1");
+            }
+        } catch (const std::exception&) {
+        }
+        sounds_busy_ = false;
+    });
+}
+
+namespace {
+std::string query_value(const std::string& query, const std::string& key) {
+    size_t i = 0;
+    while (i <= query.size()) {
+        size_t end = query.find('&', i);
+        if (end == std::string::npos) end = query.size();
+        const std::string pair = query.substr(i, end - i);
+        const size_t eq = pair.find('=');
+        const std::string k = eq == std::string::npos ? pair : pair.substr(0, eq);
+        if (k == key && eq != std::string::npos) {
+            std::string v = pair.substr(eq + 1);
+            for (char& c : v) if (c == '+') c = ' ';
+            return percent_decode(v);
+        }
+        i = end + 1;
+    }
+    return {};
+}
+}  // namespace
+
+Json App::sounds_json(const std::string& query, const std::string& source, size_t limit) {
+    Json out = Json::object();
+    Json list = Json::array();
+    for (const SoundInfo& s : sounds_->search(query, source, limit)) list.push(sounds_->to_json(s));
+    out.set("sounds", list);
+    out.set("total", static_cast<long long>(sounds_->count()));
+    Json sources = Json::object();
+    for (const auto& kv : sounds_->sources()) sources.set(kv.first, static_cast<long long>(kv.second));
+    out.set("sources", sources);
+    out.set("busy", sounds_busy_.load());
+    return out;
+}
+
+void App::sounds_get(const HttpRequest& req, HttpResponse& res) {
+    const std::string& path = req.path;
+    if (path == "/api/sounds") {
+        long long limit = 60;
+        try { limit = std::stoll(query_value(req.query, "limit")); } catch (const std::exception&) {}
+        limit = std::clamp<long long>(limit, 1, 200);
+        return send_json(res, 200, sounds_json(query_value(req.query, "q"), query_value(req.query, "source"), static_cast<size_t>(limit)));
+    }
+    // /api/sounds/<id>.<ext>: the file, for the play buttons.
+    const std::string rest = path.substr(12);
+    const size_t dot = rest.find('.');
+    if (dot == std::string::npos) return not_found(res);
+    const std::string id = rest.substr(0, dot), ext = rest.substr(dot + 1);
+    auto info = sounds_->info(id);
+    auto found = info && info->ext == ext ? sounds_->file(id) : std::nullopt;
+    std::string bytes;
+    if (!found || !read_file(*found, bytes)) return send_error(res, 404, "That sound is gone.", "not_found");
+    res.send(200, media_type(ext), bytes, {{"X-Content-Type-Options", "nosniff"}});
+}
+
+void App::sounds_post(HttpResponse& res, const std::string& path, const Json& body) {
+    if (path == "/api/sounds/remove") {
+        if (!sounds_->remove(body.get_str("id"))) return send_error(res, 404, "That sound is not in the library.", "not_found");
+        return send_json(res, 200, sounds_json("", "", 60));
+    }
+    if (path == "/api/sounds/import") {
+        // Copies the sounds in a folder the person names into the library. The folder itself is not touched.
+        const std::string text = trim(body.get_str("folder"));
+        if (text.empty() || text.size() > 1000) return send_error(res, 400, "Type the folder to add sounds from.", "bad_request");
+        const std::filesystem::path folder = std::filesystem::u8path(text);
+        std::error_code ec;
+        if (!std::filesystem::is_directory(folder, ec)) return send_error(res, 400, "That folder was not found on this PC.", "bad_request");
+        const std::string source = trim(body.get_str("source"));
+        std::lock_guard<std::mutex> guard(sounds_lock_);
+        if (sounds_busy_) return send_error(res, 409, "The library is still adding sounds. Try again in a moment.", "busy");
+        if (sounds_thread_.joinable()) sounds_thread_.join();
+        sounds_busy_ = true;
+        sounds_thread_ = std::thread([this, folder, source] {
+            try { sounds_->import_folder(folder, source.empty() ? "Added by you" : source.substr(0, 40), &sounds_stop_); } catch (const std::exception&) {}
+            sounds_busy_ = false;
+        });
+        Json ok = sounds_json("", "", 60);
+        ok.set("busy", true);
+        return send_json(res, 200, ok);
+    }
+    not_found(res);
+}
+
 App::App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream)
     : store_(data_dir),
       tools_(std::make_shared<ToolBox>(data_dir)),
@@ -118,6 +258,25 @@ App::App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream
       assets_(std::move(assets)),
       token_(new_token()) {
     upstream_.set_tools(tools_);
+    hub_ = std::make_shared<mcp::Hub>(connectors_);
+    hub_->set_token_source([this](const std::string& id) { return connector_token(id); });
+    hub_->set_asker([this](const mcp::Ask& ask, bool& always) { return ask_person(ask, always); });
+    hub_->set_notes_backup(data_dir / "notes-backup");
+    seed_coreshell(data_dir);
+    tools_->set_extra(hub_);
+    tools_->set_open(open_external_url);
+    sounds_ = std::make_shared<SoundLibrary>(data_dir / "sounds");
+    tools_->set_sounds(sounds_);
+    seed_sounds(data_dir);
+    tools_->set_send_file([this](const std::string& bytes, const std::string& ext, bool picture, std::string& error) -> std::optional<std::string> {
+        try {
+            if (picture) return "/api/uploads/" + store_.save_upload(bytes, ext);
+            return "/api/media/" + store_.save_media(bytes, ext) + "." + ext;
+        } catch (const std::exception&) {
+            error = "it could not be stored";
+            return std::nullopt;
+        }
+    });
     tools_->set_agent([this](const Json& args) { return agent_tool(args); });
     upstream_.set_local_route([this](const Json& body, const std::function<bool(const std::string&)>& on_text,
                                      const std::function<bool()>& cancelled, Usage& usage) {
@@ -264,6 +423,8 @@ Json App::settings_json() {
     brief_fields.erase("lastDate");  // the page does not need it
     out.set("morningBrief", std::move(brief_fields));
     out.set("profile", saved_profile(store_.root() / "settings.json"));
+    out.set("systemPrompt", saved_system_prompt(store_.root() / "settings.json"));
+    out.set("maxSystemPromptChars", static_cast<long long>(config::kMaxInstructionChars));
     return out;
 }
 
@@ -292,6 +453,21 @@ void App::update_settings(HttpResponse& res, const Json& body) {
         Json j;
         if (!read_file(store_.root() / "settings.json", text) || !Json::parse(text, j) || !j.is_object()) j = Json::object();
         j.set("profile", std::move(clean));
+        try {
+            write_file_atomic(store_.root() / "settings.json", j.dump());
+        } catch (const std::exception&) {
+            return send_error(res, 500, "The setting could not be saved on this PC.", "storage");
+        }
+    }
+    if (const Json* v = body.find("systemPrompt")) {
+        if (!v->is_string() || utf8_count(v->str()) > config::kMaxInstructionChars || !utf8_valid(v->str())) {
+            return send_error(res, 400, "Your instructions must be text, up to " + std::to_string(config::kMaxInstructionChars) + " characters.", "bad_request");
+        }
+        std::lock_guard<std::mutex> guard(settings_lock_);
+        std::string text;
+        Json j;
+        if (!read_file(store_.root() / "settings.json", text) || !Json::parse(text, j) || !j.is_object()) j = Json::object();
+        j.set("systemPrompt", trim(with_unix_newlines(v->str())));
         try {
             write_file_atomic(store_.root() / "settings.json", j.dump());
         } catch (const std::exception&) {
@@ -501,6 +677,14 @@ bool fatal_work_error(const std::string& kind) {
 
 App::~App() {
     {
+        // Someone waiting for an answer (a reply that asked to use a connector) is refused, and the servers stop.
+        std::lock_guard<std::mutex> guard(asks_lock_);
+        asks_quit_ = true;
+    }
+    asks_wake_.notify_all();
+    tools_->set_extra(nullptr);
+    hub_.reset();
+    {
         std::lock_guard<std::mutex> guard(agent_lock_);
         agent_quit_ = true;
     }
@@ -521,6 +705,8 @@ App::~App() {
     active_.cancel_all();
     if (work_thread_.joinable()) work_thread_.join();
     stop_status();
+    sounds_stop_ = true;
+    if (sounds_thread_.joinable()) sounds_thread_.join();
     ears_.stop();
     std::vector<std::thread> threads;
     {
@@ -1366,7 +1552,8 @@ Json App::bot_view(const Json& bot) const {
 void App::api_get(const HttpRequest& req, HttpResponse& res) {
     const std::string& path = req.path;
     if (path == "/api/state") return send_json(res, 200, state());
-    if (path == "/api/connectors") return send_json(res, 200, connectors_.list());
+    if (path == "/api/connectors") return send_json(res, 200, hub_->status());
+    if (path == "/api/connectors/asks") return send_json(res, 200, connector_asks());
     if (path == "/api/tools") return send_json(res, 200, tools_->settings());
     if (path == "/api/settings") return send_json(res, 200, settings_json());
     if (path == "/api/work") return send_json(res, 200, work_json());
@@ -1389,6 +1576,21 @@ void App::api_get(const HttpRequest& req, HttpResponse& res) {
     }
     std::string id, action;
     if (parse_chat_route(path, id, action) && action.empty()) return send_json(res, 200, store_.get_chat(id));
+    if (path == "/api/sounds" || path.rfind("/api/sounds/", 0) == 0) return sounds_get(req, res);
+    if (path.rfind("/api/media/", 0) == 0) {
+        // A file Aether sent: /api/media/<id>.<ext>. Pictures, sounds and videos play inline; anything else only downloads.
+        const std::string rest = path.substr(11);
+        const size_t dot = rest.find('.');
+        if (dot == std::string::npos) return not_found(res);
+        const std::string ext = rest.substr(dot + 1);
+        auto info = media_info(ext);
+        auto found = info ? store_.media_file(rest.substr(0, dot), ext) : std::nullopt;
+        std::string bytes;
+        if (!found || !read_file(*found, bytes)) return send_error(res, 404, "That file is gone.", "not_found");
+        std::vector<std::pair<std::string, std::string>> extra = {{"X-Content-Type-Options", "nosniff"}};
+        if (info->kind == "file") extra.push_back({"Content-Disposition", "attachment"});
+        return res.send(200, info->type, bytes, extra);
+    }
     if (path.rfind("/api/uploads/", 0) == 0) {
         auto found = store_.upload_file(path.substr(13));
         std::string bytes;
@@ -1409,8 +1611,20 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
     }
     if (path == "/api/key/test") return test_key(res, body);
     if (path == "/api/bots") return create_bot(res, body);
+    if (path.rfind("/api/sounds/", 0) == 0) return sounds_post(res, path, body);
     if (path == "/api/connectors") return add_connector(res, body);
     if (path == "/api/connectors/remove") return remove_connector(res, body);
+    if (path == "/api/zoom/join") {
+        // The person pressed "Open in Zoom": same fence as the tool, but no switch needed.
+        std::string error;
+        auto url = zoom_join_url(body.get_str("link"), error);
+        if (!url) return send_error(res, 400, error, "bad_request");
+        if (!open_external_url(*url, error)) return send_error(res, 500, "Zoom could not be opened: " + error + ".", "unavailable");
+        Json ok = Json::object();
+        ok.set("opened", true);
+        return send_json(res, 200, ok);
+    }
+    if (path.rfind("/api/connectors/", 0) == 0) return connector_action(res, path.substr(16), body);
     if (path == "/api/tools") {
         try {
             return send_json(res, 200, tools_->update(body));
@@ -1449,7 +1663,20 @@ void App::clear_chat(HttpResponse& res) {
 
 void App::add_connector(HttpResponse& res, const Json& body) {
     try {
-        send_json(res, 200, connectors_.add(body.get_str("name"), body.get_str("command"), body.get_str("args")));
+        Json fields = body;
+        const std::string token = trim(body.get_str("token"));
+        if (token.size() > 4000) throw std::invalid_argument("That token is too long.");
+        fields.set("hasToken", Json(!token.empty()));
+        Json item = connectors_.add(fields);
+        if (!token.empty()) {
+            try {
+                KeyVault(store_.root() / ("mcp-" + item.get_str("id") + ".bin")).save(token);
+            } catch (const std::exception&) {
+                connectors_.remove(item.get_str("id"));
+                return send_error(res, 500, "The token could not be saved. Nothing was added.", "storage");
+            }
+        }
+        send_json(res, 200, item);
     } catch (const std::invalid_argument& e) {
         send_error(res, 400, e.what(), "bad_request");
     }
@@ -1457,10 +1684,100 @@ void App::add_connector(HttpResponse& res, const Json& body) {
 
 void App::remove_connector(HttpResponse& res, const Json& body) {
     try {
-        connectors_.remove(body.get_str("id"));
-        send_json(res, 200, connectors_.list());
+        const std::string id = body.get_str("id");
+        hub_->stop(id);
+        connectors_.remove(id);
+        if (is_hex_id(id)) {
+            try {
+                KeyVault(store_.root() / ("mcp-" + id + ".bin")).clear();
+            } catch (const std::exception&) {
+            }
+        }
+        send_json(res, 200, hub_->status());
     } catch (const std::invalid_argument& e) {
         send_error(res, 404, e.what(), "not_found");
+    }
+}
+
+// POST /api/connectors/<what>: enable (id, on), tool (id, tool, mode), answer (id, allow, always).
+void App::connector_action(HttpResponse& res, const std::string& what, const Json& body) {
+    try {
+        if (what == "enable") {
+            connectors_.set_enabled(body.get_str("id"), body.at("on").boolean(false));
+            hub_->refresh();
+            return send_json(res, 200, hub_->status());
+        }
+        if (what == "tool") {
+            connectors_.set_tool_mode(body.get_str("id"), body.get_str("tool"), body.get_str("mode"));
+            return send_json(res, 200, hub_->status());
+        }
+        if (what == "answer") {
+            {
+                std::lock_guard<std::mutex> guard(asks_lock_);
+                bool found = false;
+                for (PendingAsk& a : asks_) {
+                    if (a.id != body.get_str("id") || a.answer != 0) continue;
+                    a.answer = body.at("allow").boolean(false) ? 1 : 2;
+                    a.always = a.answer == 1 && body.at("always").boolean(false);
+                    found = true;
+                }
+                if (!found) return send_error(res, 404, "That question was already answered or has run out of time.", "not_found");
+            }
+            asks_wake_.notify_all();
+            return send_json(res, 200, connector_asks());
+        }
+        send_error(res, 404, "There is no such action.", "not_found");
+    } catch (const std::invalid_argument& e) {
+        send_error(res, 400, e.what(), "bad_request");
+    }
+}
+
+Json App::connector_asks() {
+    Json list = Json::array();
+    std::lock_guard<std::mutex> guard(asks_lock_);
+    for (const PendingAsk& a : asks_) {
+        if (a.answer != 0) continue;
+        Json j = Json::object();
+        j.set("id", a.id);
+        j.set("connector", a.ask.connector);
+        j.set("tool", a.ask.tool);
+        j.set("summary", a.ask.summary);
+        list.push(j);
+    }
+    Json out = Json::object();
+    out.set("asks", list);
+    return out;
+}
+
+bool App::ask_person(const mcp::Ask& ask, bool& always) {
+    std::unique_lock<std::mutex> lk(asks_lock_);
+    if (asks_quit_ || asks_.size() >= 20) return false;
+    const std::string id = new_id();
+    asks_.push_back(PendingAsk{id, ask, 0, false});
+    const bool answered = asks_wake_.wait_for(lk, std::chrono::seconds(120), [&] {
+        if (asks_quit_) return true;
+        for (const PendingAsk& a : asks_)
+            if (a.id == id) return a.answer != 0;
+        return true;
+    });
+    bool allow = false;
+    for (auto it = asks_.begin(); it != asks_.end(); ++it) {
+        if (it->id != id) continue;
+        allow = answered && it->answer == 1;
+        always = allow && it->always;
+        asks_.erase(it);
+        break;
+    }
+    return allow && !asks_quit_;
+}
+
+std::string App::connector_token(const std::string& id) {
+    if (!is_hex_id(id)) return {};
+    try {
+        auto key = KeyVault(store_.root() / ("mcp-" + id + ".bin")).load();
+        return key ? *key : std::string();
+    } catch (const std::exception&) {
+        return {};
     }
 }
 

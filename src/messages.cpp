@@ -239,6 +239,13 @@ Json saved_profile(const std::filesystem::path& settings_file) {
     return profile && profile->is_object() ? *profile : Json();
 }
 
+std::string saved_system_prompt(const std::filesystem::path& settings_file) {
+    std::string text;
+    Json settings;
+    if (!read_file(settings_file, text) || !Json::parse(text, settings) || !settings.is_object()) return std::string();
+    return trim(settings.get_str("systemPrompt"));
+}
+
 std::string profile_instructions(const Json& profile) {
     if (!profile.is_object()) return std::string();
     const std::string name = profile.get_str("name");

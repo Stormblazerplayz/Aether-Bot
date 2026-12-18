@@ -9,6 +9,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <winhttp.h>
+#include <shellapi.h>
 #endif
 
 namespace aether {
@@ -247,7 +248,25 @@ std::optional<std::string> run_shell_command(const std::string& command, const s
     return text + (text.empty() || text.back() == '\n' ? "" : "\n") + "[Exit code " + std::to_string(code) + "]";
 }
 
+bool open_external_url(const std::string& url, std::string& error) {
+    if (url.rfind("zoommtg://", 0) != 0) {  // only the Zoom address may be opened this way
+        error = "only Zoom addresses can be opened";
+        return false;
+    }
+    HINSTANCE r = ShellExecuteW(nullptr, L"open", widen(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    if (reinterpret_cast<INT_PTR>(r) <= 32) {
+        error = "the Zoom app is not installed on this PC, or Windows does not know it";
+        return false;
+    }
+    return true;
+}
+
 #else
+
+bool open_external_url(const std::string&, std::string& error) {
+    error = "opening Zoom is only wired up on Windows";
+    return false;
+}
 
 std::optional<std::string> fetch_page(const std::string& url, std::string& error) {
     (void)url;

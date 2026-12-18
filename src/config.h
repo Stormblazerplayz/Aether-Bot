@@ -37,7 +37,7 @@ inline constexpr int kMaxOutputTokens = 16000;
 // The non-expert weights stay locked in RAM. 0 means no cap. Set in the Settings page later.
 inline constexpr int kLocalMemoryBudgetMb = 8192;
 inline constexpr size_t kMaxImageBytes = 5 * 1024 * 1024;
-inline constexpr size_t kMaxImagesPerMessage = 4;
+inline constexpr size_t kMaxImagesPerMessage = 24;  // 4 pictures, or a video's contact sheets (up to 20)
 inline constexpr size_t kImageHistoryTurns = 4;  // older images are named, not re-sent
 inline constexpr size_t kMaxTextChars = 60000;
 inline constexpr size_t kMaxJsonBytes = 12 * 1024 * 1024;
