@@ -882,3 +882,16 @@ body.in-call .topbar .pulse { display: none; }
 .cu-why:empty { display: none; }
 .cu-btns { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 @media (max-width: 560px) { .cu-bar { flex-direction: column; align-items: stretch; } }
+
+.nf-hide { margin-top: 10px; }
+.cu-sec h5 { margin: 14px 0 4px; font-size: 13px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.nf-apps { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
+.nf-apps button { font: inherit; font-size: 12.5px; cursor: pointer; color: var(--ink); background: rgba(255, 255, 255, 0.06); border: 1px solid var(--line); border-radius: 99px; padding: 3px 11px; }
+.nf-apps button[aria-pressed="true"] { color: var(--danger); text-decoration: line-through; }
+.nf-feed { list-style: none; margin: 6px 0 0; padding: 0; max-height: 220px; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+.nf-feed li { border: 1px solid var(--line); border-left: 3px solid var(--aqua); border-radius: 10px; padding: 6px 10px; background: rgba(0, 0, 0, 0.18); overflow-wrap: anywhere; }
+.nf-feed small { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 12px; }
+.nf-feed strong { display: block; font-size: 13.5px; }
+.nf-feed span { color: var(--ink2); font-size: 13px; }
+.nf-feed .empty { border-left-color: var(--line); color: var(--muted); font-size: 13px; }
+.btn.small { padding: 2px 10px; font-size: 12.5px; }

@@ -37,6 +37,10 @@ private:
     std::map<std::string, CancelFlag> flags_;
 };
 
+// A note added to the system prompt of every reply the person asks for (not background steps): the live
+// Windows notifications. The function may return an empty string. Set once by App; nothing is added when unset.
+void set_context_note(std::function<std::string()> fn);
+
 struct Turn {
     std::string chat_id;
     std::string assistant_id;

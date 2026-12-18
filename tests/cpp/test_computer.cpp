@@ -453,6 +453,30 @@ static void test_mcp() {
     CHECK(list && list->at("result").at("tools").items()[0].get_str("name") == "computer");
     CHECK(list && list->at("result").at("tools").items()[0].at("inputSchema").at("required").items()[0].str() == "action");
     CHECK(list && list->at("result").at("tools").items()[0].at("inputSchema").at("properties").at("action").at("enum").size() == 17);
+    // the notifications tool rides on the same server: listed with the computer, or alone, and called without the computer's gate
+    {
+        std::string got;
+        McpExtra extra;
+        extra.tool = notifications_mcp_tool();
+        extra.run = [&](const Json& a) {
+            got = a.dump();
+            return ToolResult{true, "2 notifications"};
+        };
+        CHECK(extra.tool.get_str("name") == "notifications" && extra.tool.at("inputSchema").at("properties").find("minutes") != nullptr);
+        auto both = computer_mcp_handle(parse("{\"id\":30,\"method\":\"tools/list\"}"), run, &extra, true);
+        CHECK(both && both->at("result").at("tools").size() == 2);
+        auto alone = computer_mcp_handle(parse("{\"id\":31,\"method\":\"tools/list\"}"), run, &extra, false);
+        CHECK(alone && alone->at("result").at("tools").size() == 1 && alone->at("result").at("tools").items()[0].get_str("name") == "notifications");
+        const size_t before = calls.size();
+        auto n = computer_mcp_handle(parse("{\"id\":32,\"method\":\"tools/call\",\"params\":{\"name\":\"notifications\",\"arguments\":{\"minutes\":5}}}"), run, &extra, false);
+        CHECK(n && got == "{\"minutes\":5}" && n->at("result").at("content").items()[0].get_str("text") == "2 notifications" && calls.size() == before);
+        // without the computer, a call to it is refused and never reaches the gate
+        auto no_cu = computer_mcp_handle(parse("{\"id\":33,\"method\":\"tools/call\",\"params\":{\"name\":\"computer\",\"arguments\":{\"action\":\"screenshot\"}}}"), run, &extra, false);
+        CHECK(no_cu && no_cu->find("error") != nullptr && calls.size() == before);
+        // the notifications tool is not there when no extra is given
+        auto no_n = computer_mcp_handle(parse("{\"id\":34,\"method\":\"tools/call\",\"params\":{\"name\":\"notifications\",\"arguments\":{}}}"), run);
+        CHECK(no_n && no_n->find("error") != nullptr);
+    }
     auto unknown = computer_mcp_handle(parse("{\"id\":4,\"method\":\"resources/list\"}"), run);
     CHECK(unknown && unknown->at("error").at("code").integer() == -32601);
     // a call reaches the gate with the action taken out of the input, and the picture comes back as an image block

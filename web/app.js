@@ -1714,6 +1714,7 @@
     run_command: 'Let Aether run commands on this PC? They run hidden, in its work folder, and are stopped after a time limit. '
       + 'A command can change anything your Windows account can, so only switch this on when you trust the model.',
   };
+  TOOLS_RISKY_TEXT.notifications = 'Let Aether see the notifications Windows shows you? It only sees new ones from now on, keeps the latest 100 in memory (never on disk), and you can hide apps or hide the words. If you use a Claude model, the ones it reads are sent to Claude to answer you.';
   let toolsData = null;
 
   function toolItem(tool) {
@@ -1739,10 +1740,11 @@
       if (!tools.length) {
         list.replaceChildren(el('li', 'muted small', 'The tool list could not be loaded. Close this and try again.'));
       } else {
-        list.replaceChildren(...tools.filter((t) => sel === '#tool-list' || t.name !== 'computer').map(toolItem));
+        list.replaceChildren(...tools.filter((t) => sel === '#tool-list' || (t.name !== 'computer' && t.name !== 'notifications')).map(toolItem));
       }
     }
     renderComputerMode();
+    renderNotifyTimer();
     const folder = $('#work-folder');
     if (toolsData && document.activeElement !== folder) {
       folder.value = toolsData.workFolder || '';
@@ -1857,9 +1859,124 @@
     r.addEventListener('change', () => { if (r.checked) setComputerMode(r.value); });
   }
 
+
+  // ---- Windows notifications: the mode, hidden apps, and what Aether has seen so far (the tool switch is above)
+  const nf = { state: null, timer: null, busy: false };
+
+  function notifyOn() {
+    const t = toolsData && toolsData.tools && toolsData.tools.find((x) => x.name === 'notifications');
+    return !!(t && t.on);
+  }
+
+  function renderNotifyTimer() {
+    const sec = $('#nf-sec');
+    if (!sec) return;
+    const known = !!(toolsData && toolsData.tools && toolsData.tools.some((x) => x.name === 'notifications'));
+    sec.hidden = !known;
+    sec.classList.toggle('off', !notifyOn());
+    if (notifyOn() && !nf.timer) {
+      nf.timer = setInterval(refreshNotify, 2500);
+      refreshNotify();
+    }
+    if (!notifyOn()) {
+      if (nf.timer) clearInterval(nf.timer);
+      nf.timer = null;
+      nf.state = null;
+      renderNotify();
+    }
+  }
+
+  function fmtClock(ms) {
+    return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+
+  function renderNotify() {
+    const s = nf.state;
+    const sec = $('#nf-sec');
+    if (!sec) return;
+    const settings = (s && s.settings) || { mode: 'ask', hideText: false, hidden: [] };
+    for (const r of sec.querySelectorAll('input[name="nf-mode"]')) r.checked = r.value === settings.mode;
+    $('#nf-hidetext').checked = !!settings.hideText;
+    const hidden = new Set((settings.hidden || []).map((h) => h.toLowerCase()));
+    const apps = (s && s.apps) || [];
+    $('#nf-apps').replaceChildren(...apps.map((a) => {
+      const b = el('button', '', a);
+      b.type = 'button';
+      b.setAttribute('aria-pressed', hidden.has(a.toLowerCase()) ? 'true' : 'false');
+      b.title = hidden.has(a.toLowerCase()) ? 'Hidden: tap to show again' : 'Tap to hide this app';
+      b.addEventListener('click', () => {
+        const next = (settings.hidden || []).filter((h) => h.toLowerCase() !== a.toLowerCase());
+        if (!hidden.has(a.toLowerCase())) next.push(a);
+        saveNotify({ hidden: next });
+      });
+      return b;
+    }));
+    const items = (s && s.items) || [];
+    const feed = $('#nf-feed');
+    if (!notifyOn()) {
+      feed.replaceChildren(el('li', 'empty', 'Notifications are off, so nothing is read.'));
+    } else if (!items.length) {
+      feed.replaceChildren(el('li', 'empty', 'Nothing yet. New notifications from Windows will show up here.'));
+    } else {
+      feed.replaceChildren(...items.slice().reverse().map((n) => {
+        const li = el('li');
+        const top = el('small');
+        top.append(el('span', '', n.app), el('span', '', fmtClock(n.time)));
+        li.append(top, el('strong', '', n.title));
+        if (n.text) li.appendChild(el('span', '', n.text));
+        return li;
+      }));
+    }
+    $('#nf-err').textContent = notifyOn() && s && s.error ? 'Windows\' notification list could not be read: ' + s.error + '.' : '';
+  }
+
+  async function refreshNotify() {
+    if (nf.busy || !notifyOn()) return;
+    nf.busy = true;
+    try {
+      nf.state = await api('/api/notifications');
+    } catch (err) {
+      nf.state = null;
+    }
+    nf.busy = false;
+    renderNotify();
+  }
+
+  async function saveNotify(patch) {
+    try {
+      nf.state = await api('/api/notifications/settings', 'POST', patch);
+      setNote('#nf-msg', 'Saved.', 'ok');
+    } catch (err) {
+      setNote('#nf-msg', err.message, 'err');
+    }
+    renderNotify();
+  }
+
+  for (const r of document.querySelectorAll('input[name="nf-mode"]')) {
+    r.addEventListener('change', () => { if (r.checked) saveNotify({ mode: r.value }); });
+  }
+  $('#nf-hidetext').addEventListener('change', (e) => saveNotify({ hideText: e.target.checked }));
+  function addHiddenApp() {
+    const name = $('#nf-app-add').value.trim();
+    if (!name) return;
+    const cur = (nf.state && nf.state.settings && nf.state.settings.hidden) || [];
+    $('#nf-app-add').value = '';
+    saveNotify({ hidden: cur.concat([name]) });
+  }
+  $('#nf-app-add-btn').addEventListener('click', addHiddenApp);
+  $('#nf-app-add').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addHiddenApp(); } });
+  $('#nf-clear').addEventListener('click', async () => {
+    try {
+      nf.state = await api('/api/notifications/clear', 'POST', {});
+    } catch (err) {
+      setNote('#nf-msg', err.message, 'err');
+    }
+    renderNotify();
+  });
+
   async function switchTool(tool, box) {
     const on = box.checked;
-    if (on && tool.risky) {
+    if (on && (tool.risky || tool.name === 'notifications')) {
       const ok = await confirmBox(TOOLS_RISKY_TEXT[tool.name] || 'Switch on ' + tool.label + '?', 'Switch on');
       if (!ok) {
         box.checked = false;

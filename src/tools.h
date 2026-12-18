@@ -78,6 +78,8 @@ public:
     // The threads tool: App answers it from the agent board.
     using AgentFn = std::function<ToolResult(const Json& arguments)>;
     void set_agent(AgentFn fn) { agent_ = std::move(fn); }
+    // The notifications tool: App answers it from the notification feed (see notify.h).
+    void set_notify(AgentFn fn) { notify_ = std::move(fn); }
 
     // Computer use: App wires these to ComputerUse. run_computer is for a call to a member of the computer toolset
     // (left_click, type, ...). begin_reply and end_reply bracket one reply, which is one task.
@@ -114,6 +116,7 @@ private:
     FetchFn fetch_;
     CommandFn command_;
     AgentFn agent_;
+    AgentFn notify_;
     ComputerFn computer_;
     std::function<void()> computer_begin_, computer_end_;
     std::function<std::pair<long long, int>()> clock_;
