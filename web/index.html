@@ -120,13 +120,13 @@
       <div id="composer" class="composer glass">
         <div id="chips" class="chips" hidden></div>
         <div class="row">
-          <button id="btn-attach" class="icon-btn" type="button" aria-label="Attach images" title="Attach images">
+          <button id="btn-attach" class="icon-btn" type="button" aria-label="Attach images or videos" title="Attach images or videos">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5 12.5 20a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.7 3.7 0 0 1 5.2 5.2L10 17.6a1.8 1.8 0 0 1-2.6-2.6l7.8-7.8"/></svg>
           </button>
           <button id="btn-work" class="icon-btn" type="button" aria-label="Keep working on a goal" title="Keep working on a goal">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13.5" r="7"/><path d="M9.5 3h5M12 3v3.5M12 9.5v4l2.6 1.6M18.6 7l1.4-1.4"/></svg>
           </button>
-          <input id="file-input" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+          <input id="file-input" type="file" accept="image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm,video/quicktime,video/ogg,.mp4,.m4v,.mov,.webm,.ogv" multiple hidden>
           <textarea id="input" rows="1" placeholder="Message" aria-label="Message" autocomplete="off"></textarea>
           <button id="btn-send" class="send" type="button" aria-label="Send message" title="Send">
             <svg class="i-send" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
@@ -216,21 +216,56 @@
     </section>
     <section class="modal-sec" id="connectors-sec">
       <h3>Connectors</h3>
-      <p class="muted">Apps and your own servers that Aether can use. A server stays off until connections are switched on in a later step.</p>
+      <p class="muted">Connect apps and servers of your own (MCP) so Aether can use their tools. A new connector starts off. A tool that could change something asks you first, every time, until you say always.</p>
       <ul id="connector-list" class="connector-list" aria-live="polite"></ul>
-      <form id="connector-form" class="connector-form" autocomplete="off">
-        <div class="field-row">
-          <input id="conn-name" type="text" maxlength="40" placeholder="Name, e.g. Notes" aria-label="Connector name">
-        </div>
-        <div class="field-row">
-          <input id="conn-command" type="text" maxlength="260" placeholder="Command, e.g. npx or C:\tools\server.exe" aria-label="Command that starts the server">
-        </div>
-        <div class="field-row">
-          <input id="conn-args" type="text" maxlength="1000" placeholder="Arguments (optional)" aria-label="Arguments">
-          <button class="btn ghost" type="submit">Add server</button>
-        </div>
-      </form>
+      <details id="conn-add" class="conn-add">
+        <summary>Add a connector</summary>
+        <form id="connector-form" class="connector-form" autocomplete="off">
+          <div class="seg" role="group" aria-label="Kind of connector">
+            <button id="conn-kind-stdio" class="seg-btn on" type="button" data-kind="stdio" aria-pressed="true">Program on this PC</button>
+            <button id="conn-kind-http" class="seg-btn" type="button" data-kind="http" aria-pressed="false">Web address</button>
+          </div>
+          <div class="field-row">
+            <input id="conn-name" type="text" maxlength="40" placeholder="Name, e.g. Notes" aria-label="Connector name">
+          </div>
+          <div id="conn-stdio-fields">
+            <div class="field-row">
+              <input id="conn-command" type="text" maxlength="260" placeholder="Command, e.g. npx or C:\tools\server.exe" aria-label="Command that starts the server">
+            </div>
+            <div class="field-row">
+              <input id="conn-args" type="text" maxlength="1000" placeholder="Arguments (optional), e.g. -y some-server" aria-label="Arguments">
+            </div>
+          </div>
+          <div id="conn-http-fields" hidden>
+            <div class="field-row">
+              <input id="conn-url" type="text" maxlength="500" placeholder="https://example.com/mcp" aria-label="Web address of the server">
+            </div>
+            <div class="field-row">
+              <input id="conn-token" type="password" maxlength="4000" placeholder="Token (optional). Kept encrypted on this PC." aria-label="Token">
+            </div>
+          </div>
+          <div class="field-row">
+            <button class="btn" type="submit">Add connector</button>
+            <span class="muted small">It stays off until you switch it on.</span>
+          </div>
+          <div class="conn-examples">
+            <span class="muted small">Examples (need Node.js; the first start downloads the server):</span>
+            <button type="button" class="btn ghost slim" data-example="files">Files in a folder</button>
+            <button type="button" class="btn ghost slim" data-example="memory">Memory</button>
+          </div>
+        </form>
+      </details>
       <p id="conn-msg" class="note" role="status"></p>
+    </section>
+    <section class="modal-sec" id="zoom-sec">
+      <h3>Zoom meetings</h3>
+      <p class="muted">Paste a Zoom invitation link and Aether opens it in the Zoom app on this PC, as the person signed in there. Aether does not get a Zoom account of its own, and it never signs in for you. While you are in the meeting, Aether can listen through the sound it hears from this PC (see Hearing below).</p>
+      <form id="zoom-form" class="field-row" autocomplete="off">
+        <input id="zoom-link" type="text" maxlength="600" placeholder="https://zoom.us/j/123456789?pwd=..." aria-label="Zoom invitation link">
+        <button class="btn" type="submit">Open in Zoom</button>
+      </form>
+      <p class="muted small">You can also ask Aether in the chat to join a meeting once you switch on <strong>Join Zoom meetings</strong> under Tools.</p>
+      <p id="zoom-msg" class="note" role="status"></p>
     </section>
     <section class="modal-sec" id="tools-sec">
       <h3>Tools</h3>
@@ -324,6 +359,12 @@
         </fieldset>
         <div class="field-row"><button id="set-profile-save" class="btn ghost" type="button">Save about you</button><span id="set-profile-msg" class="note muted" role="status"></span></div>
       </div>
+    </section>
+    <section class="modal-sec">
+      <h3>Your own instructions</h3>
+      <p class="note muted">Your own system prompt. Aether reads it before every reply, in every chat and for every bot, so write the rules you always want. It stays on this PC.</p>
+      <textarea id="set-system" rows="6" maxlength="20000" placeholder="For example: Always explain things like I'm twelve. Never use big words."></textarea>
+      <div class="field-row"><button id="set-system-save" class="btn ghost" type="button">Save instructions</button><button id="set-system-clear" class="btn ghost" type="button">Clear</button><span id="set-system-count" class="note muted"></span><span id="set-system-msg" class="note muted" role="status"></span></div>
     </section>
     <section class="modal-sec">
       <h3>This chat</h3>
@@ -483,6 +524,48 @@
       <button class="btn ghost" type="button" data-close>Cancel</button>
       <button id="bot-save" class="btn" type="button">Save</button>
     </footer>
+  </div>
+</div>
+
+<div id="pin-view" class="modal" hidden>
+  <div class="modal-card pin-card glass" role="dialog" aria-modal="true" aria-labelledby="pin-title">
+    <header class="modal-head">
+      <h2 id="pin-title">Comment on a spot</h2>
+      <button id="pin-close" class="icon-btn" type="button" aria-label="Close">&times;</button>
+    </header>
+    <p class="muted small" id="pin-help">Click the picture where you mean, then write your comment.</p>
+    <label class="pin-size muted small">Comment size <input id="pin-size" type="range" min="70" max="200" step="10" value="100" aria-label="Size of the circles and comments"> <output id="pin-size-out" for="pin-size">100%</output></label>
+    <div class="pin-body">
+      <div id="pin-stage" class="pin-stage"><img id="pin-img" alt="" draggable="false"></div>
+      <div class="pin-side">
+        <ol id="pin-list" class="pin-list"></ol>
+        <form id="pin-form" class="pin-form" hidden>
+          <label class="field-label" for="pin-note" id="pin-note-label">Pin</label>
+          <textarea id="pin-note" rows="3" maxlength="300" placeholder="What about this spot?"></textarea>
+          <div class="field-row">
+            <button class="btn" type="submit">Add comment</button>
+            <button id="pin-cancel" class="btn ghost" type="button">Cancel</button>
+          </div>
+        </form>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <span id="pin-msg" class="note" role="status"></span>
+      <button id="pin-send" class="btn" type="button" disabled>Send to Aether</button>
+    </div>
+  </div>
+</div>
+
+<div id="conn-ask" class="modal" hidden>
+  <div class="modal-card small glass" role="alertdialog" aria-modal="true" aria-labelledby="conn-ask-title">
+    <h3 id="conn-ask-title">Let Aether use this tool?</h3>
+    <p id="conn-ask-text"></p>
+    <p id="conn-ask-args" class="muted small conn-ask-args"></p>
+    <div class="modal-foot">
+      <button id="conn-ask-no" class="btn ghost" type="button">Don't allow</button>
+      <button id="conn-ask-always" class="btn ghost" type="button">Always allow</button>
+      <button id="conn-ask-yes" class="btn" type="button">Allow once</button>
+    </div>
   </div>
 </div>
 

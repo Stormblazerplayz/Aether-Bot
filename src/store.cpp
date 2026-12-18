@@ -1,5 +1,7 @@
 #include "store.h"
 
+#include <cctype>
+
 #include <algorithm>
 
 #include "config.h"
@@ -53,6 +55,7 @@ static Json tidy_bot(const Json& saved) {
 Store::Store(fs::path root) : root_(std::move(root)) {
     fs::create_directories(root_ / "chats");
     fs::create_directories(root_ / "files");
+    fs::create_directories(root_ / "media");
 }
 
 void Store::write_bots(const Json& list) {
@@ -251,6 +254,22 @@ std::optional<fs::path> Store::upload_file(const std::string& id) const {
         fs::path p = root_ / "files" / (id + "." + ext);
         if (fs::is_regular_file(p, ec)) return p;
     }
+    return std::nullopt;
+}
+
+std::string Store::save_media(const std::string& bytes, const std::string& ext) {
+    std::string id = new_id();
+    write_file_atomic(root_ / "media" / (id + "." + ext), bytes);
+    return id;
+}
+
+std::optional<fs::path> Store::media_file(const std::string& id, const std::string& ext) const {
+    if (!is_hex_id(id) || ext.empty() || ext.size() > 8) return std::nullopt;
+    for (unsigned char c : ext)
+        if (!std::isalnum(c)) return std::nullopt;
+    std::error_code ec;
+    fs::path p = root_ / "media" / (id + "." + ext);
+    if (fs::is_regular_file(p, ec)) return p;
     return std::nullopt;
 }
 

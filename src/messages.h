@@ -31,6 +31,8 @@ Json build_api_messages(const Json& messages, const ImageLoader& load_image,
 bool clean_profile(const Json& in, Json& out, std::string& error);
 // The profile saved in settings.json under "profile", or an empty value when there is none.
 Json saved_profile(const std::filesystem::path& settings_file);
+// The person's own system prompt (Settings > Your own instructions), sent with every reply; empty when there is none.
+std::string saved_system_prompt(const std::filesystem::path& settings_file);
 // Lines for the system prompt about the person, or nothing when no answer was given.
 std::string profile_instructions(const Json& profile);
 // The first greeting of a chat: the default text, or one that uses the person's name and use.

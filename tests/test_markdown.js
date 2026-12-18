@@ -118,3 +118,18 @@ test('events arrive whole however the stream is cut', () => {
     assert.deepEqual(seen, [{ t: 'start' }, { t: 'delta', text: 'a\nb' }, { t: 'done' }], 'size ' + size);
   }
 });
+
+test('files Aether sent: its own pictures, sounds, videos and downloads show; nothing from elsewhere loads', () => {
+  const id = 'abcdef0123456789abcdef0123456789';
+  assert.equal(md('![shot](/api/uploads/' + id + ')'), '<p><img class="reply-img" data-upload="' + id + '" alt="shot"></p>');
+  assert.ok(md('![s](/api/media/' + id + '.MP3)').includes('<audio class="reply-audio" data-media="' + id + '.mp3" controls'));
+  assert.ok(md('![s](/api/media/' + id + '.webm)').includes('<video class="reply-video" data-media="' + id + '.webm" controls'));
+  const card = md('![Report "Q3" <b>](/api/media/' + id + '.pdf)');
+  assert.ok(card.includes('class="file-card"') && card.includes('data-media="' + id + '.pdf"') && card.includes('Report &quot;Q3&quot; &lt;b&gt;') && !card.includes('<b>'));
+  // anything else stays plain text, never an <img>, <audio> or <video>
+  for (const bad of ['![x](https://evil.example/t.png)', '![x](/api/uploads/short)', '![x](/api/uploads/' + id + '.png)', '![x](/api/media/' + id + ')',
+                     '![x](/api/media/' + id + '.pdf/../x)', '![x](/api/other/' + id + '.png)', '![x](//evil.example/a.png)']) {
+    const html = md(bad);
+    assert.ok(!/<(img|audio|video)\b/.test(html), bad + ' -> ' + html);
+  }
+});

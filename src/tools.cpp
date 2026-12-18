@@ -7,6 +7,8 @@
 #include <ctime>
 #include <stdexcept>
 
+#include "config.h"
+#include "messages.h"
 #include "search.h"
 #include "util.h"
 
@@ -117,6 +119,20 @@ std::vector<ToolSpec> make_tools() {
                  obj_schema({{"command", prop("string", "The command line")},
                              {"timeout_s", prop("integer", "Seconds before it is stopped")}},
                             {"command"}),
+                 true});
+    t.push_back({"send_file", "Send files and media", "Show pictures, GIFs, sounds, videos and files from the work folder in the chat.",
+                 "Send a file from the work folder into the chat: a picture or GIF (up to 5 MB), a sound, a video, or any "
+                 "other file such as a PDF or text file (up to 25 MB). The result gives one line of the form "
+                 "![name](/api/...): put that line, exactly as given, in your reply where the file should appear. "
+                 "Pictures can be clicked to pin comments on exact spots; sounds and videos play in the chat; other "
+                 "files show as a download card. Never put any other address in that form.",
+                 obj_schema({{"path", prop("string", "The file, relative to the work folder")}}, {"path"}), false});
+    t.push_back({"zoom_join", "Join Zoom meetings", "Open a Zoom invitation link in the Zoom app on this PC, as the person who is signed in there.",
+                 "Join a Zoom meeting from its invitation link by opening it in the Zoom app on this PC. It joins as the "
+                 "person signed in to Zoom, not as a separate bot. Only use it when the user asks you to join a meeting "
+                 "and gives the link.",
+                 obj_schema({{"link", prop("string", "The invitation link, such as https://zoom.us/j/123456789?pwd=abc")}},
+                            {"link"}),
                  true});
     return t;
 }
@@ -398,6 +414,58 @@ const ToolSpec* find_tool_spec(const std::string& name) {
 }
 
 // ---- pure helpers
+
+std::optional<std::string> zoom_join_url(const std::string& raw, std::string& error) {
+    const std::string link = trim(raw);
+    const char* bad = "That is not a Zoom meeting link. It looks like https://zoom.us/j/123456789?pwd=...";
+    size_t scheme = link.find("://");
+    if (link.size() > 600 || scheme == std::string::npos || (link.compare(0, scheme, "https") != 0)) {
+        error = bad;
+        return std::nullopt;
+    }
+    size_t host_end = link.find_first_of("/?#", scheme + 3);
+    std::string host = link.substr(scheme + 3, host_end == std::string::npos ? std::string::npos : host_end - scheme - 3);
+    for (char& c : host) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    auto ends = [&](const std::string& tail) { return host.size() >= tail.size() && host.compare(host.size() - tail.size(), tail.size(), tail) == 0; };
+    bool zoom_host = host == "zoom.us" || ends(".zoom.us") || host == "zoomgov.com" || ends(".zoomgov.com");
+    for (unsigned char c : host)
+        if (!(std::isalnum(c) || c == '.' || c == '-')) zoom_host = false;  // no user@, no port, no odd characters
+    if (!zoom_host || host_end == std::string::npos || link[host_end] != '/') {
+        error = bad;
+        return std::nullopt;
+    }
+    std::string rest = link.substr(host_end + 1);
+    std::string query;
+    size_t q = rest.find_first_of("?#");
+    if (q != std::string::npos) {
+        if (rest[q] == '?') query = rest.substr(q + 1, rest.find('#', q) == std::string::npos ? std::string::npos : rest.find('#', q) - q - 1);
+        rest = rest.substr(0, q);
+    }
+    // /j/<id>  (also /wc/join/<id> and /s/<id>)
+    std::string id;
+    size_t last = rest.find_last_of('/');
+    std::string tail = last == std::string::npos ? rest : rest.substr(last + 1);
+    std::string head = last == std::string::npos ? "" : rest.substr(0, last);
+    if (head == "j" || head == "wc/join" || head == "s") id = tail;
+    if (id.size() < 9 || id.size() > 11 || id.find_first_not_of("0123456789") != std::string::npos) {
+        error = bad;
+        return std::nullopt;
+    }
+    std::string pwd;
+    for (size_t pos = 0; pos <= query.size();) {
+        size_t amp = query.find('&', pos);
+        std::string pair = query.substr(pos, amp == std::string::npos ? std::string::npos : amp - pos);
+        if (pair.rfind("pwd=", 0) == 0) pwd = pair.substr(4);
+        if (amp == std::string::npos) break;
+        pos = amp + 1;
+    }
+    for (unsigned char c : pwd)
+        if (!(std::isalnum(c) || c == '.' || c == '-' || c == '_')) {
+            error = "That link's password has odd characters. Open the invitation in Zoom yourself.";
+            return std::nullopt;
+        }
+    return "zoommtg://" + host + "/join?action=join&confno=" + id + (pwd.empty() ? "" : "&pwd=" + pwd);
+}
 
 std::optional<double> calculate(const std::string& expression, std::string& error) {
     if (expression.size() > 500) {
@@ -697,13 +765,17 @@ bool ToolBox::enabled(const std::string& name) const {
     std::lock_guard<std::mutex> guard(lock_);
     load_locked();
     const Json& v = on_.at(name);
-    return v.is_bool() ? v.boolean(false) : true;  // every tool is on until the person switches it off
+    // Every tool is on until the person switches it off, except the one that opens another program.
+    return v.is_bool() ? v.boolean(false) : name != "zoom_join";
 }
 
 std::vector<ToolSpec> ToolBox::enabled_tools() const {
     std::vector<ToolSpec> out;
     for (const ToolSpec& t : all_tools())
         if (enabled(t.name)) out.push_back(t);
+    if (extra_) {
+        for (ToolSpec& t : extra_->list()) out.push_back(std::move(t));
+    }
     return out;
 }
 
@@ -803,10 +875,29 @@ std::string ToolBox::note(const std::string& name, const Json& a) {
     if (name == "read_file") return "Read the file " + q(a.get_str("path"));
     if (name == "write_file") return (a.at("append").boolean(false) ? "Added to " : "Wrote ") + q(a.get_str("path"));
     if (name == "run_command") return "Ran " + q(a.get_str("command"));
+    if (name == "zoom_join") return "Opened a Zoom meeting";
+    if (name == "send_file") return "Sent " + q(a.get_str("path"));
+    if (name.rfind("mcp__", 0) == 0) {
+        // mcp__<connector>__<tool>
+        size_t cut = name.find("__", 5);
+        if (cut != std::string::npos) return "Used " + name.substr(cut + 2) + " from " + name.substr(5, cut - 5);
+    }
     return "Used the " + name + " tool";
 }
 
 ToolResult ToolBox::run(const std::string& name, const Json& args) {
+    if (name.rfind("mcp__", 0) == 0) {
+        // A connector's tool: the hub checks the connector is on, the tool is not blocked, and asks the person if needed.
+        if (!extra_) return {false, "Connectors are not available here."};
+        if (!args.is_object()) return {false, "The arguments must be a JSON object."};
+        try {
+            ToolResult r = extra_->call(name, args);
+            r.text = clip_result(r.text, kMaxResultChars);
+            return r;
+        } catch (const std::exception&) {
+            return {false, "That connector tool failed on this PC."};
+        }
+    }
     const ToolSpec* spec = find_tool_spec(name);
     if (!spec) return {false, "There is no tool called " + name + "."};
     if (!enabled(name)) return {false, "The " + spec->label + " tool is switched off in Settings. Do without it."};
@@ -841,6 +932,13 @@ ToolResult ToolBox::run(const std::string& name, const Json& args) {
             r = run_read_file(args);
         } else if (name == "write_file") {
             r = run_write_file(args);
+        } else if (name == "send_file") {
+            r = run_send_file(args);
+        } else if (name == "zoom_join") {
+            auto url = zoom_join_url(args.get_str("link"), error);
+            if (!url) return {false, error};
+            r = open_ && open_(*url, error) ? ToolResult{true, "Zoom was asked to join the meeting. The person may need to press Join or allow the microphone in the Zoom window."}
+                                           : ToolResult{false, "Zoom could not be opened: " + error};
         } else if (name == "run_command") {
             std::string command = trim(args.get_str("command"));
             if (command.empty() || command.size() > 4000) return {false, "Give a command of 1 to 4000 characters."};
@@ -1025,6 +1123,62 @@ ToolResult ToolBox::run_list_files(const Json& args) {
     for (size_t i = 0; i < entries.size() && i < 400; ++i) out += entries[i].second + "\n";
     if (entries.size() > 400) out += "[more entries were left out]\n";
     return {true, rtrim(out)};
+}
+
+std::optional<MediaInfo> media_info(const std::string& raw_ext) {
+    std::string ext;
+    for (unsigned char c : raw_ext) ext += static_cast<char>(std::tolower(c));
+    static const std::pair<const char*, const char*> pictures[] = {
+        {"png", "image/png"}, {"jpg", "image/jpeg"}, {"jpeg", "image/jpeg"}, {"gif", "image/gif"}, {"webp", "image/webp"}};
+    static const std::pair<const char*, const char*> audio[] = {
+        {"mp3", "audio/mpeg"}, {"wav", "audio/wav"}, {"ogg", "audio/ogg"}, {"oga", "audio/ogg"}, {"opus", "audio/ogg"},
+        {"m4a", "audio/mp4"}, {"aac", "audio/aac"}, {"flac", "audio/flac"}};
+    static const std::pair<const char*, const char*> video[] = {
+        {"mp4", "video/mp4"}, {"m4v", "video/mp4"}, {"webm", "video/webm"}, {"ogv", "video/ogg"}, {"mov", "video/quicktime"}};
+    // Programs and scripts Windows would run, and pages a browser would run: never sent.
+    static const char* const never[] = {"exe", "bat", "cmd", "com", "scr", "msi", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf",
+                                        "hta", "lnk", "dll", "jar", "reg", "html", "htm", "svg", "xhtml", "url", "cpl", "inf", "pif"};
+    if (ext.empty() || ext.size() > 8) return std::nullopt;
+    for (unsigned char c : ext)
+        if (!std::isalnum(c)) return std::nullopt;
+    for (const char* n : never)
+        if (ext == n) return std::nullopt;
+    for (const auto& e : pictures) if (ext == e.first) return MediaInfo{"picture", e.second};
+    for (const auto& e : audio) if (ext == e.first) return MediaInfo{"audio", e.second};
+    for (const auto& e : video) if (ext == e.first) return MediaInfo{"video", e.second};
+    return MediaInfo{"file", "application/octet-stream"};
+}
+
+ToolResult ToolBox::run_send_file(const Json& args) {
+    std::string error;
+    auto p = path_inside(work_folder(), args.get_str("path"), error);
+    if (!p) return {false, error};
+    std::error_code ec;
+    if (!fs::is_regular_file(*p, ec)) return {false, "There is no file \"" + args.get_str("path") + "\" in the work folder."};
+    std::string ext = p->extension().string();
+    if (!ext.empty()) ext.erase(0, 1);
+    auto info = media_info(ext);
+    if (!info) return {false, "Files of that kind (programs, scripts, web pages) cannot be sent."};
+    const bool picture = info->kind == "picture";
+    const size_t limit = picture ? config::kMaxImageBytes : 25u * 1024 * 1024;
+    if (fs::file_size(*p, ec) > limit) return {false, picture ? "Pictures must be 5 MB or smaller." : "Files must be 25 MB or smaller."};
+    std::string bytes;
+    if (!read_file(*p, bytes)) return {false, "That file could not be read."};
+    if (picture) {
+        const char* kind = sniff_image(bytes);
+        if (!kind) return {false, "That is not really a PNG, JPEG, GIF or WEBP picture."};
+        ext = kind;  // what is inside, not what the name says
+    }
+    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (!send_file_) return {false, "Sending files is not available here."};
+    auto address = send_file_(bytes, ext, picture, error);
+    if (!address) return {false, "The file could not be saved: " + error};
+    std::string name = args.get_str("path");
+    size_t cut = name.find_last_of("/\\");
+    if (cut != std::string::npos) name = name.substr(cut + 1);
+    std::string clean;
+    for (char c : name) clean += (c == '[' || c == ']' || c == '(' || c == ')' || c == '\n' || c == '\r') ? ' ' : c;
+    return {true, "The " + info->kind + " is ready. Put this line in your reply, exactly as it is, where it should appear:\n![" + clean + "](" + *address + ")"};
 }
 
 ToolResult ToolBox::run_read_file(const Json& args) {
