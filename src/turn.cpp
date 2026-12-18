@@ -311,6 +311,8 @@ void run_turn(Store& store, ActiveStreams& active, const Upstream& upstream, con
             reaction = found.reaction;
             silent = found.silent || (found.text.empty() && !found.reaction.empty());
             text = found.text;
+            // Never leave the person with nothing: a silent reply needs a reaction to show; otherwise say a few words.
+            if (silent && reaction.empty() && text.empty()) { silent = false; text = "Okay, nothing more to add on that. Ask me anything else."; }
         }
         if (!found.model.empty() && !turn.request.find("aetherToolsOnly")) switch_to = switch_model_id(turn.model, found.model);
     }
