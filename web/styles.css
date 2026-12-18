@@ -1031,7 +1031,14 @@ html, body { overflow-x: hidden; }
 /* The update screen and the sidebar's update button. */
 .update-btn { color: var(--aqua); border-color: rgba(94, 234, 212, 0.45); box-shadow: 0 0 14px rgba(57, 229, 196, 0.25); animation: up-glow 2.4s ease-in-out infinite; }
 .update-btn[hidden] { display: none; }
-@keyframes up-glow { 50% { box-shadow: 0 0 22px rgba(57, 229, 196, 0.5); } }
+@keyframes up-glow { 50% { box-shadow: 0 0 26px rgba(57, 229, 196, 0.75), 0 0 6px rgba(57, 229, 196, 0.6); transform: scale(1.08); } }
+/* A ring that swells out from the button, so an update that is ready is hard to miss. */
+.update-btn { position: relative; }
+.update-btn::after { content: ''; position: absolute; inset: -3px; border-radius: inherit; border: 2px solid rgba(94, 234, 212, 0.7); pointer-events: none; animation: up-ring 1.8s ease-out infinite; }
+@keyframes up-ring { 0% { transform: scale(1); opacity: 0.85; } 100% { transform: scale(1.6); opacity: 0; } }
+.up-changes { margin: 4px 0 10px; padding: 10px 14px; border-radius: 14px; background: rgba(255, 255, 255, 0.05); text-align: left; max-width: 420px; }
+.up-changes[hidden] { display: none; }
+.up-changes ul { margin: 6px 0 0; padding-left: 18px; font-size: 14px; line-height: 1.45; }
 .update-screen { position: fixed; inset: 0; z-index: 400; display: grid; place-items: center; padding: 20px; background: radial-gradient(120% 90% at 50% 30%, rgba(7, 32, 42, 0.94), rgba(3, 8, 16, 0.98)); backdrop-filter: blur(14px); }
 .update-screen[hidden] { display: none; }
 .up-card { width: min(400px, 100%); box-sizing: border-box; padding: 30px 28px 24px; border-radius: 26px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; }
@@ -1076,7 +1083,7 @@ html, body { overflow-x: hidden; }
 .up-error[hidden] { display: none; }
 .up-actions { display: flex; gap: 10px; margin-top: 12px; }
 .up-actions[hidden] { display: none; }
-@media (prefers-reduced-motion: reduce) { .update-btn, .up-steps li.now .up-mark { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .update-btn, .update-btn::after, .up-steps li.now .up-mark { animation: none; } }
 
 /* Auto model: a small switch under the model picker. */
 .model-col { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; min-width: 0; }

@@ -3996,6 +3996,11 @@
     $('#up-later').textContent = mode === 'failed' ? 'Close' : 'Later';
     $('#up-steps').hidden = mode === 'idle';
     $('.up-bar').hidden = mode === 'idle';
+    // What is in the new build: the server reads it from the staged exe and sends it as a list of plain lines.
+    const list = $('#up-changes-list');
+    const lines = mode === 'idle' && upd.data && Array.isArray(upd.data.changes) ? upd.data.changes.filter((l) => typeof l === 'string' && l.trim()).slice(0, 12) : [];
+    list.replaceChildren(...lines.map((l) => { const li = document.createElement('li'); li.textContent = l; return li; }));
+    $('#up-changes').hidden = !lines.length;
     upd.shown = true;
   }
 
