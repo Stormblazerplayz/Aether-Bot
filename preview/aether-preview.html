@@ -1572,6 +1572,17 @@ body.hd .modal-card.small p, body.hd .modal-card.small h3 { font-size: 20px; }
 body.hd .modal-card.small h3 { font-family: var(--hand-head); font-size: 30px; margin: 0 0 8px; }
 body.hd .modal-card.small { padding: 24px 28px; }
 
+/* The welcome's big ball shows the chosen orb while the look page is open. */
+.core-ball { transition: background 0.4s ease, box-shadow 0.4s ease; }
+.core-ball[data-orb="pencil"] { background: radial-gradient(circle at 36% 30%, #f4f1e6 0%, #b9b4a4 30%, #6d6a60 70%, #2c2b27 100%); box-shadow: 0 0 50px rgba(220, 215, 195, 0.25), inset -8px -10px 18px rgba(0, 0, 0, 0.4); }
+.core-ball[data-orb="planet"] { background: radial-gradient(circle at 34% 28%, #ffe9b8 0%, #f0a050 30%, #a8452c 66%, #3a1424 100%); box-shadow: 0 0 60px rgba(240, 150, 80, 0.3), inset -8px -10px 18px rgba(30, 5, 15, 0.5); }
+.core-ball[data-orb="crayon"] { background: radial-gradient(circle at 34% 28%, #fff0f5 0%, #ff7aa8 30%, #e0306a 66%, #7a1840 100%); box-shadow: 0 0 60px rgba(255, 93, 143, 0.35), inset -8px -10px 18px rgba(80, 5, 30, 0.4); }
+.core-ball[data-orb="chalk"] { background: radial-gradient(circle at 36% 30%, #ffffff 0%, #f1f1e0 28%, #c5d0b8 66%, #6f7f68 100%); box-shadow: 0 0 50px rgba(255, 255, 220, 0.25), inset -8px -10px 18px rgba(30, 50, 30, 0.35); }
+.core-ball[data-orb="blueprint"] { background: radial-gradient(circle at 34% 28%, #e8f6ff 0%, #7fd0ff 28%, #2a78c8 64%, #0b2c5c 100%); box-shadow: 0 0 60px rgba(127, 208, 255, 0.35), inset -8px -10px 18px rgba(0, 20, 60, 0.45); }
+.core-ball[data-orb="neon"] { background: radial-gradient(circle at 34% 28%, #fff 0%, #ff6bf0 26%, #7a3cff 62%, #1a0a4a 100%); box-shadow: 0 0 70px rgba(255, 90, 240, 0.5), 0 0 140px rgba(122, 60, 255, 0.35), inset -8px -10px 18px rgba(10, 0, 40, 0.5); }
+.welcome-look .look-label { margin: 10px 0 6px; font-size: 12px; opacity: 0.75; }
+.welcome-look .look-row { display: flex; flex-wrap: wrap; gap: 6px; }
+
 </style>
 </head>
 <body>
@@ -2066,6 +2077,13 @@ body.hd .modal-card.small { padding: 24px 28px; }
         <p id="welcome-page-text" class="welcome-text"></p>
         <div id="welcome-control" class="welcome-control" hidden>
           <label id="welcome-model-wrap" class="welcome-model" hidden><span class="sr">Model</span><select id="welcome-model" class="pick" aria-label="Model"></select></label>
+          <div id="welcome-look-wrap" class="welcome-look" hidden>
+            <p class="look-label">Theme</p>
+            <div id="welcome-themes" class="look-row" role="group" aria-label="Theme"></div>
+            <p class="look-label">Orb</p>
+            <div id="welcome-orbs" class="look-row" role="group" aria-label="Orb style"></div>
+            <p id="welcome-look-note" class="muted small"></p>
+          </div>
           <ul id="welcome-tools" class="tool-list compact" hidden></ul>
           <div id="welcome-name-wrap" class="welcome-profile" hidden>
             <label class="welcome-field"><span>Your name</span><input id="welcome-name" type="text" maxlength="40" autocomplete="off" placeholder="For example: Sam"></label>
@@ -7161,6 +7179,11 @@ body.hd .modal-card.small { padding: 24px 28px; }
       text: () => (welcomeName() ? welcomeName() + ', choose' : 'Choose') + ' the model I think with. Models on this PC need no key. To use Claude, '
         + 'paste your Anthropic key in Settings, where it is encrypted for your Windows account.',
       control: 'model' },
+    { planet: 'Look', hue: [255, 150, 190], icon: 'M12 3a9 9 0 1 0 0 18c1.5 0 2-1 1.4-2.2-.6-1.2.2-2.3 1.6-2.3H17a4 4 0 0 0 4-4c0-5-4-9.5-9-9.5zM7.5 11a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm3-3.5a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm4.5 0a1 1 0 1 0 0-2 1 1 0 0 0 0 2z',
+      title: () => 'Pick my look',
+      say: () => 'How should I look?',
+      text: () => 'Choose a theme and an orb. They are separate, so any orb goes with any theme. The whole window changes as you tap, so you see each one live. Settings can change it later.',
+      control: 'look' },
     { planet: 'Connect', hue: [77, 141, 255], icon: 'M9 7V3M15 7V3M7 7h10v5a5 5 0 0 1-10 0zM12 17v4',
       title: () => 'Connectors',
       say: () => 'Plug me in',
@@ -7325,6 +7348,8 @@ body.hd .modal-card.small { padding: 24px 28px; }
     $('#welcome-control').hidden = !control;
     $('#welcome-model-wrap').hidden = control !== 'model';
     $('#welcome-tools').hidden = true;
+    $('#welcome-look-wrap').hidden = control !== 'look';
+    if (control === 'look') fillWelcomeLook();
     $('#welcome-name-wrap').hidden = control !== 'name';
     $('#welcome-profile-wrap').hidden = control !== 'about';
     if (control === 'model') fillWelcomeModels();
@@ -7337,6 +7362,37 @@ body.hd .modal-card.small { padding: 24px 28px; }
     void body.offsetWidth;
     body.classList.add('turn');
     startStage();
+  }
+
+  // The look page: theme and orb are separate choices; each tap applies at once, so the window itself is the preview.
+  function fillWelcomeLook() {
+    const L2 = window.AetherLook;
+    const themes = $('#welcome-themes'), orbs = $('#welcome-orbs');
+    if (!L2 || !themes) return;
+    const make = (label, on, attr, value, sw) => {
+      const b = el('button', 'look-chip' + (on ? ' on' : ''));
+      b.type = 'button';
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      b.dataset[attr] = value;
+      if (sw) { const d = el('i', 'look-dot'); d.style.background = sw; b.appendChild(d); }
+      b.appendChild(document.createTextNode(label));
+      return b;
+    };
+    const paint = () => {
+      const cur = L2.get();
+      themes.replaceChildren(...L2.themes.map((t) => make(t.name, t.id === cur.theme, 'theme', t.id, t.sw)));
+      orbs.replaceChildren(...L2.orbs.map((o) => make(o[1], o[0] === cur.orb, 'orb', o[0])));
+      const t = L2.themes.find((x) => x.id === cur.theme);
+      $('#welcome-look-note').textContent = t ? t.hint : '';
+      const auto = { aurora: 'water', inkwell: 'pencil', notebook: 'pencil', chalk: 'chalk', crayon: 'crayon', blueprint: 'blueprint' };
+      document.querySelector('.core-ball').dataset.orb = cur.orb === 'auto' ? (auto[cur.theme] || 'water') : cur.orb;
+    };
+    if (!themes.dataset.bound) {
+      themes.dataset.bound = '1';
+      themes.addEventListener('click', (e) => { const c = e.target.closest('[data-theme]'); if (c) { L2.set({ theme: c.dataset.theme }); paint(); } });
+      orbs.addEventListener('click', (e) => { const c = e.target.closest('[data-orb]'); if (c) { L2.set({ orb: c.dataset.orb }); paint(); } });
+    }
+    paint();
   }
 
   // The About you answers: read from the saved settings once when the welcome opens (so Back never loses typing),

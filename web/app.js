@@ -2580,6 +2580,11 @@
       text: () => (welcomeName() ? welcomeName() + ', choose' : 'Choose') + ' the model I think with. Models on this PC need no key. To use Claude, '
         + 'paste your Anthropic key in Settings, where it is encrypted for your Windows account.',
       control: 'model' },
+    { planet: 'Look', hue: [255, 150, 190], icon: 'M12 3a9 9 0 1 0 0 18c1.5 0 2-1 1.4-2.2-.6-1.2.2-2.3 1.6-2.3H17a4 4 0 0 0 4-4c0-5-4-9.5-9-9.5zM7.5 11a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm3-3.5a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm4.5 0a1 1 0 1 0 0-2 1 1 0 0 0 0 2z',
+      title: () => 'Pick my look',
+      say: () => 'How should I look?',
+      text: () => 'Choose a theme and an orb. They are separate, so any orb goes with any theme. The whole window changes as you tap, so you see each one live. Settings can change it later.',
+      control: 'look' },
     { planet: 'Connect', hue: [77, 141, 255], icon: 'M9 7V3M15 7V3M7 7h10v5a5 5 0 0 1-10 0zM12 17v4',
       title: () => 'Connectors',
       say: () => 'Plug me in',
@@ -2744,6 +2749,8 @@
     $('#welcome-control').hidden = !control;
     $('#welcome-model-wrap').hidden = control !== 'model';
     $('#welcome-tools').hidden = true;
+    $('#welcome-look-wrap').hidden = control !== 'look';
+    if (control === 'look') fillWelcomeLook();
     $('#welcome-name-wrap').hidden = control !== 'name';
     $('#welcome-profile-wrap').hidden = control !== 'about';
     if (control === 'model') fillWelcomeModels();
@@ -2756,6 +2763,37 @@
     void body.offsetWidth;
     body.classList.add('turn');
     startStage();
+  }
+
+  // The look page: theme and orb are separate choices; each tap applies at once, so the window itself is the preview.
+  function fillWelcomeLook() {
+    const L2 = window.AetherLook;
+    const themes = $('#welcome-themes'), orbs = $('#welcome-orbs');
+    if (!L2 || !themes) return;
+    const make = (label, on, attr, value, sw) => {
+      const b = el('button', 'look-chip' + (on ? ' on' : ''));
+      b.type = 'button';
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      b.dataset[attr] = value;
+      if (sw) { const d = el('i', 'look-dot'); d.style.background = sw; b.appendChild(d); }
+      b.appendChild(document.createTextNode(label));
+      return b;
+    };
+    const paint = () => {
+      const cur = L2.get();
+      themes.replaceChildren(...L2.themes.map((t) => make(t.name, t.id === cur.theme, 'theme', t.id, t.sw)));
+      orbs.replaceChildren(...L2.orbs.map((o) => make(o[1], o[0] === cur.orb, 'orb', o[0])));
+      const t = L2.themes.find((x) => x.id === cur.theme);
+      $('#welcome-look-note').textContent = t ? t.hint : '';
+      const auto = { aurora: 'water', inkwell: 'pencil', notebook: 'pencil', chalk: 'chalk', crayon: 'crayon', blueprint: 'blueprint' };
+      document.querySelector('.core-ball').dataset.orb = cur.orb === 'auto' ? (auto[cur.theme] || 'water') : cur.orb;
+    };
+    if (!themes.dataset.bound) {
+      themes.dataset.bound = '1';
+      themes.addEventListener('click', (e) => { const c = e.target.closest('[data-theme]'); if (c) { L2.set({ theme: c.dataset.theme }); paint(); } });
+      orbs.addEventListener('click', (e) => { const c = e.target.closest('[data-orb]'); if (c) { L2.set({ orb: c.dataset.orb }); paint(); } });
+    }
+    paint();
   }
 
   // The About you answers: read from the saved settings once when the welcome opens (so Back never loses typing),

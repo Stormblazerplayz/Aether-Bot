@@ -171,7 +171,7 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
   await scenario('1 first run', 18790, LOCAL_MODELS, null, async (page, log) => {
     await page.waitForSelector('#welcome:not([hidden])');
     check('1: the welcome opens on first run', await visible(page, '#welcome'));
-    check('1: it starts on step 1 of 5', (await page.textContent('#welcome-count')) === 'Step 1 of 5');
+    check('1: it starts on step 1 of 6', (await page.textContent('#welcome-count')) === 'Step 1 of 6');
     check("1: step 1 is Hi, I am Aether", (await page.textContent('#welcome-page-title')) === "Hi, I'm Aether");
     check('1: Back is off on the first page', await page.isDisabled('#welcome-back'));
     check('1: the "don\'t show again" box is not offered yet', !(await visible(page, '#welcome-never')));
@@ -202,12 +202,12 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
     await page.click('#welcome-back');
     check('1: Back returns to step 1', (await page.textContent('#welcome-page-title')) === "Hi, I'm Aether");
     const titles = [];
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 5; i++) {
       titles.push(await page.textContent('#welcome-page-title'));
       await page.click('#welcome-next');
     }
-    check('1: the five pages are in order',
-      titles.join('|') === "Hi, I'm Aether|Nice to meet you, Storm|Choose my brain|Connectors" &&
+    check('1: the six pages are in order',
+      titles.join('|') === "Hi, I'm Aether|Nice to meet you, Storm|Choose my brain|Pick my look|Connectors" &&
       (await page.textContent('#welcome-page-title')) === 'The blue dot', titles);
     check('1: the last page says Done', (await page.textContent('#welcome-next')) === 'Done');
     check('1: the "don\'t show again" box is offered on the last page', await visible(page, '#welcome-never'));
@@ -228,7 +228,7 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
   // 2. "Don't show again" is saved by Done on the last page, and Settings reopens the welcome.
   await scenario('2 dont show again', 18791, LOCAL_MODELS, null, async (page, log) => {
     await page.waitForSelector('#welcome:not([hidden])');
-    for (let i = 0; i < 4; i++) await page.click('#welcome-next');
+    for (let i = 0; i < 5; i++) await page.click('#welcome-next');
     await page.check('#welcome-never');
     await page.keyboard.press('Escape');
     check('2: Escape still does nothing on the last page', await visible(page, '#welcome'));
@@ -248,7 +248,7 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
     await page.click('#welcome-reopen');
     await page.waitForSelector('#welcome:not([hidden])');
     check('2: Settings reopens the welcome on step 1', (await page.textContent('#welcome-page-title')) === "Hi, I'm Aether");
-    for (let i = 0; i < 4; i++) await page.click('#welcome-next');
+    for (let i = 0; i < 5; i++) await page.click('#welcome-next');
     check('2: the box shows the kept choice', await page.isChecked('#welcome-never'));
     await page.click('#welcome-skip');
     check('2: Skip after reopening keeps the choice', (await storedFlag(page)) === '1', await storedFlag(page));
@@ -256,7 +256,7 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
 
     await page.click('#btn-settings');
     await page.click('#welcome-reopen');
-    for (let i = 0; i < 4; i++) await page.click('#welcome-next');
+    for (let i = 0; i < 5; i++) await page.click('#welcome-next');
     await page.uncheck('#welcome-never');
     await page.click('#welcome-next');
     check('2: unticking and Done shows it again next time', (await storedFlag(page)) === '0', await storedFlag(page));
@@ -295,15 +295,34 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
   // 5. Step 4 has no button that could end the welcome. Only Done or Skip close it, even with Escape and Next on the way.
   await scenario('5 step 4 cannot skip', 18794, LOCAL_MODELS, null, async (page) => {
     await page.waitForSelector('#welcome:not([hidden])');
-    for (let i = 0; i < 3; i++) await page.click('#welcome-next');
-    check('5: step 4 is Connectors', (await page.textContent('#welcome-page-title')) === 'Connectors');
-    check('5: step 4 has no button that closes the welcome', !(await visible(page, '#welcome-open-connectors')));
-    check('5: step 4 offers no model picker', !(await visible(page, '#welcome-model')));
+    for (let i = 0; i < 4; i++) await page.click('#welcome-next');
+    check('5: step 5 is Connectors', (await page.textContent('#welcome-page-title')) === 'Connectors');
+    check('5: step 5 has no button that closes the welcome', !(await visible(page, '#welcome-open-connectors')));
+    check('5: step 5 offers no model picker', !(await visible(page, '#welcome-model')));
     await page.keyboard.press('Escape');
     await page.mouse.click(5, 5);
     check('5: the welcome is still open after Escape and an outside click', await visible(page, '#welcome'));
     await page.click('#welcome-next');
-    check('5: Next moves on to step 5', (await page.textContent('#welcome-page-title')) === 'The blue dot');
+    check('5: Next moves on to step 6', (await page.textContent('#welcome-page-title')) === 'The blue dot');
+  });
+
+  // 10. The look page: theme and orb are separate choices that apply at once.
+  await scenario('10 look page', 18799, LOCAL_MODELS, null, async (page) => {
+    await page.waitForSelector('#welcome:not([hidden])');
+    for (let i = 0; i < 3; i++) await page.click('#welcome-next');
+    check('10: step 4 is Pick my look', (await page.textContent('#welcome-page-title')) === 'Pick my look');
+    check('10: theme chips are shown', (await page.$$('#welcome-themes .look-chip')).length === 6);
+    check('10: orb chips are shown', (await page.$$('#welcome-orbs .look-chip')).length === 8);
+    await page.click('#welcome-themes [data-theme="blueprint"]');
+    await page.waitForTimeout(300);
+    check('10: the theme applies at once', (await page.evaluate(() => document.documentElement.dataset.theme || document.body.dataset.theme || '')) !== '' || (await page.evaluate(() => JSON.parse(localStorage.getItem('aether.look')).theme)) === 'blueprint');
+    check('10: the choice is saved', (await page.evaluate(() => JSON.parse(localStorage.getItem('aether.look')).theme)) === 'blueprint');
+    await page.click('#welcome-orbs [data-orb="neon"]');
+    await page.waitForTimeout(200);
+    check('10: the orb is separate from the theme', (await page.evaluate(() => { const l = JSON.parse(localStorage.getItem('aether.look')); return l.orb + '/' + l.theme; })) === 'neon/blueprint');
+    check('10: the big ball shows the orb', (await page.getAttribute('.core-ball', 'data-orb')) === 'neon');
+    check('10: the chosen chips are marked', (await page.getAttribute('#welcome-themes [data-theme="blueprint"]', 'aria-pressed')) === 'true' && (await page.getAttribute('#welcome-orbs [data-orb="neon"]', 'aria-pressed')) === 'true');
+    await page.screenshot({ path: path.join(SHOTS, 'welcome-look.png') });
   });
 
   // 4. No model: the hello still comes, because it is fixed text, but a message is not sent until a model is picked.
