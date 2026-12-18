@@ -65,6 +65,7 @@ async function unit() {
   check('cleanTags: lower case, no symbols, no repeats, max 12', Lib.cleanTags(['Red Car!', 'red car', ' <b>x</b> ', ...Array.from({ length: 20 }, (_, i) => 't' + i)]).length === 12 && Lib.cleanTags(['Red Car!', 'red car'])[0] === 'red-car' && Lib.cleanTags(['Red Car!', 'red car']).length === 1);
   const rec = Lib.makeRecord({ prompt: 'a red sports car', parts: [CUBE, FLAG, { name: 'bad', vertices: [1, 2], indices: [] }], thumb: 'data:image/jpeg;base64,AAAA' }, 1000);
   check('makeRecord keeps the 2 good parts and drops the broken one', rec && rec.card.parts === 2 && rec.model.parts.length === 2, rec && rec.card);
+  check('makeRecord keeps a good part colour and drops a bad one', Lib.makeRecord({ prompt: 'x', parts: [{ ...CUBE, color: '#ff8800' }] }).model.parts[0].color === '#ff8800' && !('color' in Lib.makeRecord({ prompt: 'x', parts: [{ ...CUBE, color: 'red;evil' }] }).model.parts[0]));
   check('makeRecord names it from the prompt and tags it', rec.card.name === 'A red sports car' && rec.card.tags.join() === 'red,sports,car', rec.card);
   check('makeRecord refuses a model with nothing in it', Lib.makeRecord({ prompt: 'x', parts: [] }) === null && Lib.makeRecord({ parts: [{ vertices: [1], indices: [] }] }) === null);
   check('makeRecord ignores a thumb that is not an image data url', Lib.makeRecord({ prompt: 'x', parts: [CUBE], thumb: 'http://evil/x.png' }).card.thumb === '');

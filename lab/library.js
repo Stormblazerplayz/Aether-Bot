@@ -89,6 +89,7 @@ export function makeRecord(input, now = Date.now()) {
       name: String(p.name || 'part ' + (i + 1)).slice(0, 60),
       vertices: Array.from(p.vertices, round4),
       indices: Array.from(p.indices),
+      ...(typeof p.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(p.color) ? { color: p.color } : {}),
     }));
   if (!parts.length) return null;
   const m = measure(parts);
