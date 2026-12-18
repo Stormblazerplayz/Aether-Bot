@@ -6,6 +6,58 @@
 
   const L = window.AetherLib;
   const TOKEN = document.querySelector('meta[name="aether-token"]').content;
+
+  // The page's settings live in localStorage, which belongs to this address, and the port is new on every launch
+  // (and in an update). So the "aether.*" keys are mirrored to the app (prefs.json) and read back here, before any
+  // other code looks at them. A synchronous call is used on purpose: it is the app's own local server.
+  (function mirrorPrefs() {
+    let store;
+    let pending = { set: {}, remove: [] };
+    let timer = 0;
+    try {
+      store = window.localStorage;
+      if (!store) return;
+      const xhr = new XMLHttpRequest();
+      xhr.open('GET', '/api/prefs', false);
+      xhr.setRequestHeader('X-Aether-Token', TOKEN);
+      xhr.send();
+      if (xhr.status === 200) {
+        const saved = JSON.parse(xhr.responseText);
+        Object.keys(saved).forEach((key) => { if (typeof saved[key] === 'string') store.setItem(key, saved[key]); });
+        // Anything this address kept that the app does not have yet is sent over.
+        const extra = {};
+        for (let i = 0; i < store.length; i++) {
+          const key = store.key(i);
+          if (key && key.indexOf('aether.') === 0 && !(key in saved)) extra[key] = store.getItem(key);
+        }
+        if (Object.keys(extra).length) queue({ set: extra });
+      }
+    } catch (err) {
+      return;  // no storage or no answer: the page works with what it has
+    }
+    function queue(change) {
+      Object.assign(pending.set, change.set || {});
+      (change.remove || []).forEach((key) => { delete pending.set[key]; pending.remove.push(key); });
+      clearTimeout(timer);
+      timer = setTimeout(flush, 300);
+    }
+    function flush() {
+      const body = pending;
+      pending = { set: {}, remove: [] };
+      fetch('/api/prefs', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Aether-Token': TOKEN }, body: JSON.stringify(body) }).catch(() => {});
+    }
+    const proto = Object.getPrototypeOf(store);
+    const rawSet = proto.setItem, rawRemove = proto.removeItem;
+    proto.setItem = function (key, value) {
+      rawSet.call(this, key, value);
+      if (this === store && String(key).indexOf('aether.') === 0) queue({ set: { [key]: String(value) } });
+    };
+    proto.removeItem = function (key) {
+      rawRemove.call(this, key);
+      if (this === store && String(key).indexOf('aether.') === 0) queue({ remove: [key] });
+    };
+    window.addEventListener('pagehide', () => { if (Object.keys(pending.set).length || pending.remove.length) flush(); });
+  })();
   const MAX_FILES = 4;
   const MAX_BYTES = 5 * 1024 * 1024;
   const MAX_PIXELS = 8000; // Claude refuses an image longer than this on either side
@@ -92,7 +144,7 @@
       if (url) {
         img.src = url;
       } else {
-        img.alt = (name || 'image') + ' (no longer available)';
+        img.alt = (name || 'image') + ' (forgotten: old pictures are not kept, but Aether remembers what it showed)';
       }
     });
   }
@@ -362,6 +414,38 @@
     $('#hero-title').textContent = title;
     $('#hero-sub').textContent = 'Chat with ' + bot.name + ' on this PC.';
     updateKeyStatus();   // the side status always names the model the picker shows
+    updateAutoRow();
+  }
+
+  // ---- Auto model: Aether picks the best Claude model for each message (only while a Claude model is in use).
+  const AUTO_KEY = 'aether.auto';
+  const TIER_NAME = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus', fable: 'Fable' };
+  const auto = { on: false };
+  try { auto.on = localStorage.getItem(AUTO_KEY) === '1'; } catch (err) { /* storage is off */ }
+  function currentModelId() { return state.chat ? state.chat.model : state.draftModel || currentBot().model; }
+  function updateAutoRow() {
+    const row = $('#auto-row');
+    if (!row) return;
+    const claude = !!L.autoModelFor(currentModelId(), 'sonnet');
+    row.hidden = !claude;
+    $('#auto-model').checked = auto.on;
+    if (!auto.on) $('#auto-note').textContent = '';
+  }
+  // Before a message goes out: choose the tier, switch the chat to it, and say so. Never changes a model that is not Claude.
+  async function autoPickFor(text, attachments) {
+    if (!auto.on || !state.chat) return;
+    const pick = L.autoPickTier(text, { attachments: attachments.length });
+    const model = L.autoModelFor(state.chat.model, pick.tier);
+    if (!model) return;
+    $('#auto-note').textContent = 'picked ' + TIER_NAME[pick.tier] + ' \u00b7 ' + pick.why;
+    if (model === state.chat.model) return;
+    try {
+      const updated = await api('/api/chats/' + state.chat.id + '/update', 'POST', { model });
+      if (state.chat && state.chat.id === updated.id) state.chat.model = updated.model;
+      state.modelTab = '';
+      fillModelPicker(state.chat.model);
+      updateKeyStatus();
+    } catch (err) { /* keep the current model; the message still goes out */ }
   }
 
   function renderChips() {
@@ -784,6 +868,7 @@
       return;
     }
     if (!state.chat) return;
+    await autoPickFor(text, attachments);
     const sentText = input.value;
     input.value = '';
     autosize();
@@ -2643,6 +2728,288 @@
     setInterval(vibeCheck, 1000);
   }
 
+  // ---- the Claude plan limit ring: what Claude Code reports (outer ring: 5 hours, thin inner ring: 7 days)
+  const limits = { data: null, timer: 0, lastProbe: 0 };
+
+  function resetText(sec) {
+    const ms = sec * 1000 - Date.now();
+    if (ms <= 0) return 'resets now';
+    const mins = Math.round(ms / 60000);
+    if (mins < 90) return 'resets in ' + mins + ' min';
+    const hours = Math.round(ms / 3600000);
+    if (hours < 48) return 'resets in ' + hours + ' h';
+    return 'resets in ' + Math.round(ms / 86400000) + ' days';
+  }
+
+  function levelOf(percent) {
+    return percent >= 85 ? 'hot' : percent >= 60 ? 'warm' : 'cool';
+  }
+
+  function renderLimits() {
+    const btn = $('#limit-ring');
+    const data = limits.data;
+    if (!data || !data.cli) {
+      btn.hidden = true;
+      return;
+    }
+    btn.hidden = false;
+    const five = data.five_hour || {};
+    const week = data.seven_day || {};
+    const set = (id, w) => {
+      const el = $(id);
+      el.style.strokeDasharray = (w.known ? w.percent : 0) + ' 100';
+      el.dataset.level = w.known ? levelOf(w.percent) : '';
+    };
+    set('#lr-five', five);
+    set('#lr-week', week);
+    btn.classList.toggle('unknown', !data.known);
+    btn.classList.toggle('probing', !!data.probing);
+    $('#lr-num').textContent = five.known ? String(five.percent) : week.known ? String(week.percent) : '--';
+    const lines = [];
+    if (five.known) lines.push('5 hours: ' + five.percent + '% used, ' + resetText(five.resets_at));
+    if (week.known) lines.push('7 days: ' + week.percent + '% used, ' + resetText(week.resets_at));
+    if (!lines.length) lines.push('Claude plan limit: not read yet. Click to check.');
+    else lines.push('Click to check again.');
+    btn.title = lines.join('\n');
+    btn.setAttribute('aria-label', lines.join('. '));
+  }
+
+  async function refreshLimits(probe) {
+    try {
+      limits.data = await api(probe ? '/api/limits/refresh' : '/api/limits', probe ? 'POST' : 'GET', probe ? {} : undefined);
+      if (probe) limits.lastProbe = Date.now();
+      renderLimits();
+      // A check runs in the background; look again when it should be done.
+      if (limits.data && limits.data.probing) setTimeout(() => refreshLimits(false), 6000);
+    } catch (err) {
+      // The ring just stays as it was; the rest of the app is not affected.
+    }
+  }
+
+  function startLimits() {
+    $('#limit-ring').addEventListener('click', () => refreshLimits(true));
+    refreshLimits(false).then(() => {
+      if (limits.data && limits.data.cli && !limits.data.known) refreshLimits(true);
+    });
+    if (limits.timer) clearInterval(limits.timer);
+    limits.timer = setInterval(() => {
+      if (document.hidden) return;
+      // The numbers come with every chat turn; a tiny check only when they are 15 minutes old.
+      const old = !limits.data || limits.data.age_s < 0 || limits.data.age_s > 900;
+      refreshLimits(old && Date.now() - limits.lastProbe > 900000);
+    }, 30000);
+  }
+
+  // ---- updating without closing: a new Aether.exe waits next to this one; the update screen covers the window while the
+  // app swaps itself. The window stays; a voice call in progress is handed over and carried on by the new page.
+  const upd = { data: null, timer: 0, running: false, shown: false };
+  const UP_STEPS = ['checking', 'saving', 'swapping', 'starting', 'switching'];
+  const sleepMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  function upShow(mode, title, sub, error) {
+    const el = $('#update-screen');
+    el.hidden = false;
+    el.className = 'update-screen ' + mode;
+    $('#up-title').textContent = title;
+    $('#up-sub').textContent = sub;
+    const err = $('#up-error');
+    err.hidden = !error;
+    err.textContent = error || '';
+    $('.up-actions').hidden = mode === 'running' || mode === 'done';
+    $('#up-go').textContent = mode === 'failed' ? 'Try again' : 'Update now';
+    $('#up-later').textContent = mode === 'failed' ? 'Close' : 'Later';
+    $('#up-steps').hidden = mode === 'idle';
+    $('.up-bar').hidden = mode === 'idle';
+    upd.shown = true;
+  }
+
+  function upPhase(phase) {
+    // A phase that is not a step (idle, failed) leaves every step unmarked: nothing is "in progress".
+    const at = phase === 'done' || phase === 'closing' ? UP_STEPS.length : UP_STEPS.indexOf(phase);
+    document.querySelectorAll('#up-steps li').forEach((li, i) => {
+      li.classList.toggle('ok', i < at);
+      li.classList.toggle('now', i === at);
+    });
+    $('#up-fill').style.width = Math.round((Math.max(0, at) / UP_STEPS.length) * 100) + '%';
+  }
+
+  function upHide() {
+    $('#update-screen').hidden = true;
+    upd.shown = false;
+  }
+
+  function renderUpdateButton() {
+    $('#btn-update').hidden = !(upd.data && upd.data.available) || upd.running;
+  }
+
+  async function pollUpdate() {
+    if (upd.running) return;
+    try {
+      upd.data = await api('/api/update');
+      renderUpdateButton();
+    } catch (err) {
+      // The server is busy or gone; the button stays as it was.
+    }
+  }
+
+  function openUpdate() {
+    if (upd.running) return;
+    const sub = call.on
+      ? 'Your call stays on. Aether waits for a quiet moment, then the call pauses for a few seconds and carries on by itself.'
+      : 'Aether swaps to it in a few seconds. This window stays open and your chats are kept.';
+    upShow('idle', 'A new Aether is ready', sub, '');
+    upPhase('none');
+  }
+
+  async function startUpdate() {
+    if (upd.running) return;
+    upd.running = true;
+    renderUpdateButton();
+    const wasAlways = hear.always;
+    let held = false;
+    const restore = () => {
+      upd.running = false;
+      if (held) {
+        hear.always = wasAlways;
+        if (call.on) nextListen();
+      }
+      renderUpdateButton();
+    };
+    const fail = (message) => {
+      upShow('failed', 'The update did not go through', 'Nothing changed. Aether is still the version you had.', message);
+      upPhase('none');
+      restore();
+    };
+    upShow('running', 'Updating Aether', call.on ? 'Waiting for a quiet moment in your call...' : 'Please keep this window open. It will not close.', '');
+    upPhase('checking');
+    const handover = {};
+    if (call.on) {
+      // Wait until Aether is not speaking or thinking (up to 20 seconds), so the pause falls between sentences.
+      for (let i = 0; i < 66 && (call.speaking || call.thinking); i++) await sleepMs(300);
+      handover.call = {
+        startedAt: call.startedAt || Date.now(),
+        voiceId: call.voiceId || '',
+        voiceFor: call.voiceFor || '',
+        chatId: state.chat ? state.chat.id : '',
+      };
+      // The recorder belongs to this process: it is let go now, and the new page starts it again.
+      held = true;
+      hear.always = false;
+      try { if (hear.state === 'recording') await stopHearing(false); } catch (err) { /* nothing to stop */ }
+      $('#up-sub').textContent = 'Your call is on hold for a few seconds. It carries on by itself.';
+    } else {
+      $('#up-sub').textContent = 'Please keep this window open. It will not close.';
+    }
+    try {
+      await api('/api/update/apply', 'POST', { handover });
+    } catch (err) {
+      return fail(err.message);
+    }
+    // Watch the steps. When this process ends (the window closes behind the new one) the calls stop answering.
+    for (let misses = 0; ;) {
+      await sleepMs(350);
+      let data;
+      try {
+        data = await api('/api/update');
+        misses = 0;
+      } catch (err) {
+        if (++misses >= 4) {
+          upShow('done', 'Aether is updated', 'Switching to the new window...', '');
+          upPhase('done');
+          return;
+        }
+        continue;
+      }
+      if (data.phase === 'failed') return fail(data.error || 'The new version could not be installed.');
+      upPhase(data.phase);
+      if (data.phase === 'closing') {
+        upShow('done', 'Aether is updated', 'Switching to the new window...', '');
+        upPhase('done');
+        return;
+      }
+    }
+  }
+
+  // The new page, right after an update: carry on with what the old page handed over.
+  function resumeCall(h) {
+    if (call.on || !h || !h.startedAt) return;
+    call.on = true;
+    call.startedAt = h.startedAt;
+    if (h.voiceId && h.voiceFor && state.chat && h.voiceFor === state.chat.id) {
+      call.voiceId = h.voiceId;
+      call.voiceFor = h.voiceFor;
+    }
+    clearInterval(call.clock);
+    call.clock = setInterval(renderCallClock, 1000);
+    renderCallClock();
+    renderCall();
+    setAlwaysListening(true);
+  }
+
+  async function finishUpdateBoot(info) {
+    const h = info.handover || {};
+    if (h.call) resumeCall(h.call);
+    try { await api('/api/update/ready', 'POST', {}); } catch (err) { /* the old window then closes by itself after its wait */ }
+    $('#up-sub').textContent = h.call ? 'You are on the new version. Your call carries on.' : 'You are on the new version.';
+    await sleepMs(1600);
+    upHide();
+  }
+
+  function startUpdates() {
+    $('#btn-update').addEventListener('click', openUpdate);
+    $('#up-go').addEventListener('click', startUpdate);
+    $('#up-later').addEventListener('click', upHide);
+    if (upd.timer) clearInterval(upd.timer);
+    upd.timer = setInterval(() => { pollUpdate(); pollBrief(); }, 45000);
+    pollUpdate();
+    pollBrief();
+    refreshContext();
+    setInterval(() => { if (!state.busy) refreshContext(); }, 15000);
+  }
+
+  // What the chat costs per message: the part sent in full plus short notes about older messages (an estimate).
+  function tokenText(n) {
+    return n >= 10000 ? Math.round(n / 1000) + 'k' : n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n);
+  }
+  async function refreshContext() {
+    const node = $('#ctx-text');
+    if (!node) return;
+    try {
+      const c = await api('/api/context');
+      if (!c || typeof c.tokens !== 'number') return;
+      node.textContent = '\u2248 ' + tokenText(c.tokens) + ' tokens per message';
+      node.title = 'Estimate of what each message costs to send. ' + (c.leftOut
+        ? c.leftOut + ' older messages are kept as short notes instead of being sent in full. The old way would have sent about ' + tokenText(c.tokensBefore) + '.'
+        : 'The whole chat still fits.')
+        + (c.lastInput >= 0 ? ' The last reply really used ' + tokenText(c.lastInput) + ' input tokens.' : '');
+      node.hidden = false;
+    } catch (err) {
+      node.hidden = true;
+    }
+  }
+
+  // The morning brief is written into the main chat by the app once a day (at the set time, or when Aether is first open
+  // after it). A page that is already open learns about it here and shows it, instead of waiting for a restart.
+  const briefSeen = { day: null };
+  async function pollBrief() {
+    try {
+      const data = await api('/api/brief');
+      if (briefSeen.day === null) {
+        briefSeen.day = data.day;
+        return;
+      }
+      if (data.day && data.day !== briefSeen.day) {
+        briefSeen.day = data.day;
+        if (state.chat && !state.busy) {
+          await refreshChat(state.chat.id);
+          toast('Your morning brief is ready.');
+        }
+      }
+    } catch (err) {
+      // Try again at the next check.
+    }
+  }
+
   async function init() {
     bindEvents();
     bindHoverSound();
@@ -2660,10 +3027,25 @@
       fillModels();
       renderSwatches();
       updateKeyStatus();
+      startLimits();
+      startUpdates();
+      // Started by an update? Show the update screen straight away, and carry the voice call on once the chat is loaded.
+      let updatedInfo = null;
+      try {
+        const u = await api('/api/update');
+        if (u.just_updated) {
+          updatedInfo = u;
+          upShow('done', 'Aether is updated', 'Getting everything ready...', '');
+          upPhase('done');
+        }
+      } catch (err) {
+        // No update state: a normal start.
+      }
       // The message box never keeps text from an earlier launch: the browser can restore a stale line on reload.
       $('#input').value = '';
       autosize();
       await loadMainChat();
+      if (updatedInfo) finishUpdateBoot(updatedInfo);
       const firstRun = !welcomeHidden();
       // A first run is the first time Aether is seen: any older messages move to the archive (never deleted), so
       // the chat starts empty and Aether reaches out first once the welcome closes.
@@ -3259,7 +3641,28 @@
     return voices.find((v) => v.voiceURI === saved) || voices.find((v) => v.localService && /^en/i.test(v.lang)) || voices.find((v) => /^en/i.test(v.lang)) || null;
   }
 
+  // Water sounds: while Aether speaks in a call, small bubbles and soft ripples play at random, quietly, like the orb is water.
+  const WATER_KEY = 'aether.water';
+  const water = { on: true, timer: 0, last: '' };
+  try { water.on = localStorage.getItem(WATER_KEY) !== '0'; } catch (err) { /* storage is off */ }
+  function stopWater() { clearTimeout(water.timer); water.timer = 0; }
+  function startWater() {
+    if (water.timer || !water.on) return;
+    const tick = () => {
+      water.timer = 0;
+      if (!call.on || !call.speaking || !water.on || !sound.on) return;
+      const pool = ['bubble1', 'bubble2', 'bubble3', 'bubble1', 'bubble2', 'ripple'].filter((n) => n !== water.last);
+      const name = pool[Math.floor(Math.random() * pool.length)];
+      water.last = name;
+      playSound(name, { rate: 0.85 + Math.random() * 0.4, gain: 0.6 + Math.random() * 0.4 });
+      water.timer = setTimeout(tick, 140 + Math.random() * 280);
+    };
+    water.timer = setTimeout(tick, 60);
+  }
+  window.AetherWater = water;
+
   function renderCall() {
+    if (call.on && call.speaking) startWater(); else stopWater();
     $('#call-pill').hidden = !call.on;
     $('#call-strip').hidden = !call.on;
     $('#call-strip').classList.toggle('speaking', call.speaking);
@@ -3747,6 +4150,21 @@
     });
     $('#btn-call').addEventListener('click', startCall);
     $('#call-pill').addEventListener('click', endCall);
+    const autoBox = $('#auto-model');
+    autoBox.checked = auto.on;
+    autoBox.addEventListener('change', () => {
+      auto.on = autoBox.checked;
+      try { localStorage.setItem(AUTO_KEY, auto.on ? '1' : '0'); } catch (err) { /* storage is off */ }
+      $('#auto-note').textContent = auto.on ? 'picks for each message' : '';
+      playSound('toggle');
+    });
+    const waterBox = $('#water-on');
+    waterBox.checked = water.on;
+    waterBox.addEventListener('change', () => {
+      water.on = waterBox.checked;
+      try { localStorage.setItem(WATER_KEY, water.on ? '1' : '0'); } catch (err) { /* storage is off */ }
+      if (water.on) playSound('bubble1'); else stopWater();
+    });
     const soundBox = $('#sound-on');
     soundBox.checked = sound.on;
     soundBox.addEventListener('change', () => {

@@ -26,6 +26,24 @@ for name, src in (('lib.js', web / 'lib.js'), ('orb.js', web / 'orb.js'), ('app.
     html = html.replace(tag, (script(prev / 'mock.js') + '\n' if name == 'lib.js' else '') + script(src))
 if '/static/' in html:
     sys.exit('a /static/ reference is left in the page')
+# Planned features that are only in the preview (not in the app yet): the update thread's silent checking and wake-ups.
+wake_css = (prev / 'wake.css').read_text(encoding='utf-8')
+wake_html = (prev / 'wake.html').read_text(encoding='utf-8')
+wake_js = (prev / 'wake.js').read_text(encoding='utf-8')
+section = ('<section class="modal-sec"><h3>Threads: silent checking and wake-ups</h3>'
+           '<p class="muted">Aether checks each thread\'s result quietly and wakes itself every 30 minutes. A planned feature: try it here first.</p>'
+           '<button id="pv-open-wake" class="btn ghost" type="button">Open the preview</button></section>\n    ')
+marker = '<section class="modal-sec" id="connectors-sec">'
+if marker not in html:
+    sys.exit('settings marker not found')
+html = html.replace(marker, section + marker, 1)
+modal = ('<div id="pv-wake-modal" hidden style="position:fixed;inset:0;z-index:100000;background:rgba(2,8,14,.82);overflow:auto">'
+         '<div id="pvw" style="max-width:1100px;margin:0 auto;padding:18px 14px 50px;background:none"><button id="pv-close-wake" type="button" class="btn" style="margin-bottom:10px">Close the preview</button>'
+         + wake_html + '</div></div>')
+glue = ('document.getElementById("pv-open-wake").addEventListener("click",function(){document.getElementById("pv-wake-modal").hidden=false;});'
+        'document.getElementById("pv-close-wake").addEventListener("click",function(){document.getElementById("pv-wake-modal").hidden=true;});')
+extra = '<style>\n' + wake_css + '\n#pvw{min-height:0}\n</style>\n' + modal + '\n<script>\n' + wake_js + '\n' + glue + '\n</script>\n'
+html = html.replace('</body>', extra + '</body>', 1)
 out = prev / 'aether-preview.html'
 out.write_text(html, encoding='utf-8')
 print('wrote', out, len(html), 'bytes')

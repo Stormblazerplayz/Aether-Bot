@@ -1,0 +1,46 @@
+<div class="wrap">
+  <h1>Silent checking and wake-ups</h1>
+  <p class="sub">Aether messages its threads quietly and checks their work, again and again, until it meets what you asked for.</p>
+  <div class="banner" role="note"><span aria-hidden="true">&#9888;</span><span><b>Preview only.</b> The thread, the checks and the messages below are acted out. Nothing is sent anywhere, and your real Aether has none of this yet. Say yes and it goes into the app.</span></div>
+
+  <section id="p-check">
+    <div class="grid">
+      <div class="glass">
+        <h2>Threads</h2>
+        <p class="hint">When a thread says it is done, Aether checks the result against what you asked for. If it is not good enough, it messages the thread quietly with what to fix, and checks again.</p>
+        <div id="th-list"></div>
+        <h2 style="margin-top:14px">Checking settings</h2>
+        <label class="switch"><input type="checkbox" id="ck-on" checked><span>Check every thread's result (default: on)</span></label>
+        <label class="switch"><input type="checkbox" id="ck-show"><span>Show the checks in the chat (default: off, so it stays quiet)</span></label>
+        <label class="field" for="ck-rounds">Most rounds of fixing: <b id="ck-rounds-n">3</b></label>
+        <input type="range" id="ck-rounds" min="1" max="5" value="3">
+        <label class="field" for="ck-bar">The bar to meet (taken from what you asked, you can edit it)</label>
+        <textarea id="ck-bar" style="min-height:84px">A working build with screenshots of every changed screen, nothing left unfinished, and a plain summary.</textarea>
+        <div class="row"><button class="btn go" id="ck-run">Run one acted-out example</button><span class="small" id="ck-state" aria-live="polite"></span></div>
+      </div>
+      <div class="glass">
+        <h2>The silent log of "Make the menu"</h2>
+        <p class="hint">Only the thread's own log shows this. Your main chat does not fill up with it.</p>
+        <div class="log" id="ck-log" aria-live="polite"><div class="empty">Press "Run one acted-out example".</div></div>
+        <div class="mainchat">
+          <h2>What you see in the main chat</h2>
+          <div class="chat" id="ck-chat"><div class="bubble ai">Nothing yet.</div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section id="p-wake" style="margin-top:16px">
+    <div class="glass">
+      <h2>Wakes up every 30 minutes and decides</h2>
+      <p class="hint">Aether looks at the clock and its list first, on this PC, for free. It only asks the model when something is due: the morning brief, a thread result to check, or a thread to message. If it needs permission it asks you. That is the only time it reaches out.</p>
+      <div class="row">
+        <label class="field" for="wk-int" style="margin:0">Wake every</label>
+        <select id="wk-int" style="background:rgba(3,12,20,.6);border:1px solid var(--line);border-radius:10px;padding:6px 10px"><option value="15">15 minutes</option><option value="30" selected>30 minutes</option><option value="60">60 minutes</option></select>
+        <label class="switch" style="margin:0"><input type="checkbox" id="wk-quiet" checked><span>Quiet at night (11 pm to 7 am)</span></label>
+        <label class="switch" style="margin:0"><input type="checkbox" id="wk-pick" checked><span>Let it choose what to do</span></label>
+      </div>
+      <div class="row"><span class="badge" id="wk-clock" aria-live="polite">Pretend time: 7:00 am</span><button class="btn go" id="wk-next">Skip to the next wake-up</button><button class="btn" id="wk-reset">Start over</button><span class="small" id="wk-sub"></span></div>
+      <div class="log" id="wk-log" aria-live="polite"><div class="empty">Press "Skip to the next wake-up".</div></div>
+    </div>
+  </section>
+</div>

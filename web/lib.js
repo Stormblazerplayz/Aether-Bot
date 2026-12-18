@@ -382,8 +382,38 @@
     typing1: { peak: 0.14, notes: [[0, [190, 105], 0.07, 1, 0.08, 5.5]] },   // soft muted thock
     typing2: { peak: 0.1, notes: [[0, [2100, 1700], 0.03, 1, 0, 7]] },       // light tap
     typing3: { peak: 0.12, notes: [[0, [520, 430], 0.05, 1, 0.05, 6.5]] },   // gentle low tick
+    // Water sounds under Aether's voice in a call: small bubbles (a quick rising blip) and a soft ripple (a slow low sweep).
+    bubble1: { peak: 0.07, notes: [[0, [420, 1100], 0.09, 1, 0, 4]] },
+    bubble2: { peak: 0.06, notes: [[0, [560, 1500], 0.07, 1, 0, 5]] },
+    bubble3: { peak: 0.06, notes: [[0, [330, 820], 0.12, 1, 0, 3.5], [0.05, [900, 1700], 0.05, 0.4, 0, 6]] },
+    ripple: { peak: 0.05, notes: [[0, [300, 190], 0.28, 1, 0, 2.6], [0.04, [452, 285], 0.24, 0.5, 0, 3]] },
   };
   const SFX_NAMES = Object.keys(SFX);
+
+  // Auto model: which Claude model suits one message. Returns { tier: 'haiku'|'sonnet'|'opus'|'fable', why }.
+  function autoPickTier(text, opts) {
+    const t = String(text || '').trim();
+    const o = opts || {};
+    const len = t.length;
+    const lower = t.toLowerCase();
+    const hardWords = /\b(debug|refactor|architecture|algorithm|prove|analy[sz]e|research|compare|optimi[sz]e|migrate|design a|write a (?:full|complete)|step[- ]by[- ]step|code review|security|implement)\b/;
+    const bigWords = /\b(whole app|entire (?:app|project|codebase)|from scratch|full game|every file|all of it)\b/;
+    const codeLike = /```|function\s*\(|=>|#include|\bclass\s+\w+/.test(t);
+    if (len > 4000 || bigWords.test(lower) || (o.attachments > 2 && len > 400)) return { tier: 'fable', why: 'a very big job' };
+    if (len > 1200 || (codeLike && len > 300) || (hardWords.test(lower) && len > 80)) return { tier: 'opus', why: 'hard or long work' };
+    if (len <= 90 && !codeLike && !hardWords.test(lower) && !o.attachments && !/\b(write|make|build|create|explain|plan)\b/.test(lower)) return { tier: 'haiku', why: 'quick chat' };
+    return { tier: 'sonnet', why: 'a normal message' };
+  }
+
+  // The same model family and kind (plan or API) as `current`, in the wanted tier. Empty when `current` is not a Claude model.
+  function autoModelFor(current, tier) {
+    const ids = { haiku: 'claude-haiku-5-5', sonnet: 'claude-sonnet-5-5', opus: 'claude-opus-5-5', fable: 'claude-fable-5-2' };
+    const m = String(current || '');
+    const plan = m.indexOf('claude-plan:') === 0;
+    const base = plan ? m.slice(12) : m;
+    if (base.indexOf('claude-') !== 0 || !ids[tier]) return '';
+    return (plan ? 'claude-plan:' : '') + ids[tier];
+  }
   const SFX_PEAK = 0.22;
 
   // The samples of one sound (floats -1..1). Every note has a soft 6 ms rise and an exponential fade, so nothing clicks.
@@ -550,5 +580,5 @@
     };
   }
 
-  return { parsePcDirective, stripReplyDirectives, createBargeGate, parseVoiceReply, voiceEmojis: VOICE_EMOJIS, escapeHtml, safeHref, renderMarkdown, createLineParser, cleanModelName, sfxSamples, renderSfx, wavBytes, sfxNames: SFX_NAMES, speechChunks };
+  return { parsePcDirective, stripReplyDirectives, createBargeGate, parseVoiceReply, autoPickTier, autoModelFor, voiceEmojis: VOICE_EMOJIS, escapeHtml, safeHref, renderMarkdown, createLineParser, cleanModelName, sfxSamples, renderSfx, wavBytes, sfxNames: SFX_NAMES, speechChunks };
 });

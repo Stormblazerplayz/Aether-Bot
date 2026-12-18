@@ -181,8 +181,8 @@ const STUBS = () => {
 
   // ---- the sounds themselves
   const names = L.sfxNames;
-  const PEAKS = { hover: 0.07, error: 0.1, typing1: 0.14, typing2: 0.1, typing3: 0.12 };
-  check('twelve sounds are defined', names.length === 12, names);
+  const PEAKS = { hover: 0.07, error: 0.1, typing1: 0.14, typing2: 0.1, typing3: 0.12, bubble1: 0.07, bubble2: 0.06, bubble3: 0.06, ripple: 0.05 };
+  check('sixteen sounds are defined (12 + 3 bubbles + ripple)', names.length === 16, names);
   for (const name of names) {
     const rate = 44100;
     const s = L.sfxSamples(name, rate);
@@ -191,7 +191,7 @@ const STUBS = () => {
     for (const v of s) { peak = Math.max(peak, Math.abs(v)); energy += v * v; }
     const secs = s.length / rate;
     check(name + ': short (' + secs.toFixed(2) + ' s) and quiet (peak ' + peak.toFixed(3) + ')', secs > (name === 'hover' || name === 'typing2' ? 0.04 : 0.08) && secs < (name === 'error' ? 1.1 : 0.8) && (PEAKS[name] ? (peak > PEAKS[name] - 0.001 && peak <= PEAKS[name] + 0.0001) : (peak > 0.2 && peak <= 0.2201)));
-    check(name + ': not silent, starts and ends at zero', energy > (name === 'hover' ? 0.1 : 1) && s[0] === 0 && Math.abs(s[s.length - 1]) < 0.001);
+    check(name + ': not silent, starts and ends at zero', energy > (/^(hover|bubble|ripple)/.test(name) ? 0.1 : 1) && s[0] === 0 && Math.abs(s[s.length - 1]) < 0.001);
     let jump = 0;
     for (let i = 1; i < s.length; i++) jump = Math.max(jump, Math.abs(s[i] - s[i - 1]));
     check(name + ': no click (biggest step ' + jump.toFixed(3) + ')', jump < 0.12);

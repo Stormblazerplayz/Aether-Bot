@@ -28,6 +28,7 @@
     board: { running: true, permissions: { create: 'allow', model: 'allow', message: 'allow', delete: 'ask' }, threads: [], archived: [], pending: [] },
     windows: [{ name: 'Notes', state: 'normal', where: 'center' }, { name: 'Chrome', state: 'normal', where: 'center' }],
     uploads: {},
+    update: { available: true, t0: 0 },
     notes: [{ id: 'n1', text: 'Shopping list\noat milk, batteries, a birthday card', ts: now() }, { id: 'n2', text: 'Ideas\na space-themed typing game, a tiny weather widget', ts: now() }],
     work: { active: false, status: 'idle', steps: 0, notes: [], queued: [], startedAt: 0, minutes: 0 },
     hear: { id: 0, state: 'idle', startedAt: 0, auto: false, monitor: false, text: '', say: null },
@@ -209,6 +210,27 @@
     if (path === '/api/notes') { const n = { id: nid('n'), text: String(data.text || ''), ts: now() }; sim.notes.unshift(n); return json(n); }
     if (/^\/api\/notes\/[^/]+\/update$/.test(path)) { const n = sim.notes.find((x) => x.id === path.split('/')[3]); if (n) { n.text = String(data.text || ''); n.ts = now(); } return json(n || {}); }
     if (/^\/api\/notes\/[^/]+\/delete$/.test(path)) { sim.notes = sim.notes.filter((x) => x.id !== path.split('/')[3]); return json({ ok: true }); }
+    if (path === '/api/prefs') return json(method === 'POST' ? { ok: true } : {});
+    if (path === '/api/limits' || path === '/api/limits/refresh') {
+      const t = Math.floor(Date.now() / 1000);
+      return json({ cli: true, known: true, probing: false, age_s: 30, five_hour: { known: true, percent: 41, resets_at: t + 2 * 3600 + 600 }, seven_day: { known: true, percent: 63, resets_at: t + 3 * 86400 } });
+    }
+    if (path === '/api/update/apply') { sim.update.t0 = Date.now(); return json({ ok: true }); }
+    if (path === '/api/update/ready') return json({ ok: true });
+    if (path === '/api/update') {
+      const u = sim.update, steps = ['checking', 'saving', 'swapping', 'starting', 'switching'];
+      if (u.t0) {
+        const i = Math.floor((Date.now() - u.t0) / 1100);
+        if (i >= steps.length) { u.t0 = 0; u.available = false; return json({ available: false, phase: 'closing' }); }
+        return json({ available: true, phase: steps[i] });
+      }
+      return json({ available: u.available, phase: 'idle', version: 'next' });
+    }
+    if (path === '/api/context') {
+      const n = sim.chat.messages.reduce((a, m) => a + Math.ceil(String(m.text || '').length / 4) + 8, 0);
+      return json({ tokens: 900 + n, leftOut: 0, tokensBefore: 900 + n, lastInput: -1 });
+    }
+    if (path === '/api/brief') return json({ day: new Date().toISOString().slice(0, 10) });
     if (path === '/api/connectors' && method === 'GET') return json({ connectors: sim.connectors });
     if (path === '/api/connectors' && method === 'POST') { if (!data.name || !data.command) return err('Give the server a name and a command.'); sim.connectors.push({ id: nid('c'), name: data.name, command: data.command, args: data.args || '', on: false }); return json({ connectors: sim.connectors }); }
     if (path === '/api/connectors/remove') { sim.connectors = sim.connectors.filter((c) => c.id !== data.id); return json({ connectors: sim.connectors }); }
@@ -256,6 +278,18 @@
     if (path.startsWith('/api/bots/') && path.endsWith('/delete')) { sim.bots = sim.bots.filter((b) => b.id !== path.split('/')[3]); return json({ ok: true }); }
     return err('The preview does not know ' + path, 404);
   }
+
+  // The page reads its saved settings with one synchronous request at the very top; answer it here.
+  const realOpen = XMLHttpRequest.prototype.open, realSend = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.open = function (m, u) { this.__pv = /^\/api\/prefs/.test(u) ? u : ''; return realOpen.apply(this, arguments); };
+  XMLHttpRequest.prototype.send = function () {
+    if (this.__pv) {
+      Object.defineProperty(this, 'status', { value: 200 });
+      Object.defineProperty(this, 'responseText', { value: '{}' });
+      return;
+    }
+    return realSend.apply(this, arguments);
+  };
 
   const realFetch = window.fetch.bind(window);
   window.fetch = async function (input, init) {
