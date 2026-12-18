@@ -16,6 +16,9 @@ async function open(browser, size) {
   await page.goto(PAGE);
   await page.waitForTimeout(900);
   for (let i = 0; i < 6; i++) { const sk = await page.$('#welcome-skip:visible'); if (!sk) break; await sk.click(); await page.waitForTimeout(350); }
+  // After the welcome closes, "Setting Up Your Aether" shows what it found; skip it.
+  await page.waitForTimeout(1500);
+  const ss = await page.$('#setup-skip:visible'); if (ss) { await ss.click(); await page.waitForTimeout(400); }
   page.errs = errs;
   return page;
 }
