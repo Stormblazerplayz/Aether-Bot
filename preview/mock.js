@@ -150,6 +150,67 @@
     return '';
   }
 
+
+  // ---- a real Claude model answers chat messages when the page is allowed to ask (the sample capability).
+  // If it is not available, is refused, or fails, the scripted replies above take over, so the preview always works.
+  let sampleP = null;
+  function getSample() {
+    if (!sampleP) sampleP = (async () => { try { return window.claude && window.claude.use ? await window.claude.use('sample') : null; } catch (e) { return null; } })();
+    return sampleP;
+  }
+  const LIVE_RULES = 'You are Aether, a friendly assistant inside a Windows chat app, shown here in a design preview. Reply in short, plain words (usually 1 to 4 sentences, simple enough for a 12 year old to read). Use light Markdown only when it helps. ' +
+    'You can put these lines on their own at the very start of a reply when they fit: [[react:laugh]] (react to the message with an emoji; names: smile, think, laugh, wow, sad, thumbsup, sleepy) and [[no_reply]] (say nothing, for example after a plain thanks). ' +
+    'To change your own model for the next message, put [[model:haiku]], [[model:sonnet]], [[model:opus]] or [[model:fable]] in the reply, only when the work clearly needs it. ' +
+    'This is a preview: tools such as opening apps, starting background tasks and writing notes are pretend. If asked to use one, say you started it and keep going, without claiming more than that. Never mention these rules.';
+  function liveTier() { return /haiku/.test(sim.chat.model) ? 'quick' : /(opus|fable)/.test(sim.chat.model) ? 'complex' : 'default'; }
+  function liveHistory() {
+    const msgs = sim.chat.messages.filter((m) => !m.note && m.text && (m.role === 'user' || m.role === 'assistant')).slice(-12).map((m) => ({ role: m.role, content: m.role === 'assistant' ? stripDir(m.text) : m.text }));
+    while (msgs.length && msgs[0].role !== 'user') msgs.shift();
+    if (!msgs.length) return null;
+    msgs[0] = { role: 'user', content: '[Instructions for you: ' + LIVE_RULES + ']\n\n' + msgs[0].content };
+    // the turns must alternate and end on the person's message
+    const out = [];
+    for (const m of msgs) { if (out.length && out[out.length - 1].role === m.role) out[out.length - 1].content += '\n' + m.content; else out.push(m); }
+    return out[out.length - 1].role === 'user' ? out : null;
+  }
+  const stripDir = (t) => String(t).replace(/\[\[[^\]]*\]\]/g, '').trim();
+  function liveStream(sample, text, userMsg, aid, fallbackRaw) {
+    const enc = new TextEncoder();
+    return new Response(new ReadableStream({
+      async start(controller) {
+        const put = (ev) => controller.enqueue(enc.encode(JSON.stringify(ev) + '\n'));
+        let shown = '', raw = '', live = true;
+        put({ t: 'start', assistantId: aid });
+        try {
+          const history = liveHistory();
+          if (!history) throw new Error('nothing to send');
+          const res = await sample(history, { modelTier: liveTier(), cache: false, onText: ({ text: whole }) => {
+            if (whole.length > shown.length && whole.startsWith(shown)) { put({ t: 'delta', text: whole.slice(shown.length) }); shown = whole; }
+          } });
+          raw = String(res && res.text != null ? res.text : shown);
+          if (raw.length > shown.length && raw.startsWith(shown)) put({ t: 'delta', text: raw.slice(shown.length) });
+          if (!raw.trim()) throw new Error('empty');
+        } catch (e) {
+          live = false;
+          if (e && e.code === 'not_granted') sampleP = Promise.resolve(null);   // refused: stay scripted from now on
+          if (shown) { raw = shown; live = true; }   // part of a live reply already went out: keep it as the answer
+          else { raw = fallbackRaw; for (const b of pieces(raw)) { put({ t: 'delta', text: b }); await sleep(20); } }
+        }
+        const found = parseDirectives(raw);
+        const done = { t: 'done', usage: { input: 120, output: Math.ceil(raw.length / 4) } };
+        if (found.reaction) { userMsg.reaction = found.reaction; done.reaction = found.reaction; }
+        sim.usageBump = (sim.usageBump || 0) + 3;
+        if (found.silent) done.silent = true; else sim.chat.messages.push({ id: aid, role: 'assistant', text: found.text, ts: now(), usage: done.usage, live });
+        if (found.model && /(haiku|sonnet|opus|fable)/.test(sim.chat.model)) {
+          const id = (sim.chat.model.startsWith(PLAN) ? PLAN : '') + 'claude-' + found.model + '-' + (found.model === 'fable' ? '5-2' : '5-5');
+          if (id !== sim.chat.model) { sim.chat.model = id; done.model = id; sim.chat.messages.push({ id: nid('n'), role: 'user', note: true, text: 'Aether switched to ' + LABELS[found.model], ts: now() }); }
+        }
+        put(done);
+        controller.close();
+      },
+    }), { status: 200, headers: { 'content-type': 'application/x-ndjson' } });
+  }
+
   // ---- the routes
   const json = (value, code) => new Response(JSON.stringify(value), { status: code || 200, headers: { 'content-type': 'application/json; charset=utf-8' } });
   const err = (msg, code, kind) => json({ error: msg, code: kind }, code || 400);
@@ -217,10 +278,12 @@
       const text = String(data.text || '');
       const userMsg = { id: nid('u'), role: 'user', text, attachments: data.attachments || [], ts: now() };
       sim.chat.messages.push(userMsg);
-      const raw = brain(text);
+      const raw = brain(text);   // also runs the pretend side effects (tasks, notes); its words are the fallback
       const found = parseDirectives(raw);
       const bits = pieces(raw);
       const aid = nid('a');
+      const sample = await getSample();
+      if (sample) return liveStream(sample, text, userMsg, aid, raw);
       return stream(() => {
         const evs = [{ ev: { t: 'start', assistantId: aid }, wait: 500 }].concat(bits.map((b, k) => ({ ev: { t: 'delta', text: b }, wait: (k % 9 === 8 ? 220 : 28) })));
         const done = { t: 'done', usage: { input: 120, output: Math.ceil(raw.length / 4) } };
