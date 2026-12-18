@@ -4,9 +4,9 @@ import glob, os
 from PIL import Image, ImageDraw, ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-META = {"rest": 84, "typing": 82, "thinking": 121, "replying": 114, "working": 84, "error": 87, "afk": 77, "vibing": 95}  # ms per frame
+META = {"rest": 84, "typing": 82, "thinking": 121, "replying": 114, "working": 84, "error": 87, "afk": 77, "vibing": 95, "brief": 80}  # ms per frame
 NAMES = {"rest": "Resting", "typing": "You are typing", "thinking": "Thinking", "replying": "Answering",
-         "working": "Working on a long job", "error": "Something went wrong", "afk": "Away (AFK)", "vibing": "Listening to music"}
+         "working": "Working on a long job", "error": "Something went wrong", "afk": "Away (AFK)", "vibing": "Listening to music", "brief": "Morning brief"}
 font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 20)
 for st, avg in META.items():
     frames = []

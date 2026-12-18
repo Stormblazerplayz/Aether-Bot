@@ -7,7 +7,8 @@ The orb in Aether's header is drawn in pencil, like the reaction emojis, and cha
 | GIF | When |
 |---|---|
 | orb-rest.gif | Idle |
-| orb-typing.gif | You are typing in the message box (pencil ticks pop out on the right) |
+| orb-typing.gif | You are typing in the message box (three pencil ticks pop out on the right) |
+| orb-brief.gif | The morning brief arrives (12 s): 24 pencil rays all round the orb pulse outwards, mostly, and a little back in; they do not circle; warm glow |
 | orb-thinking.gif | Aether is thinking |
 | orb-replying.gif | Aether is answering (a ripple per streamed word) |
 | orb-working.gif | A long job (over 6 s with no words) or a background step: churning water, two pencil dots orbit the rim |

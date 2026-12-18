@@ -3832,6 +3832,7 @@
         if (state.chat && !state.busy) {
           await refreshChat(state.chat.id);
           toast('Your morning brief is ready.');
+          if (window.AetherOrb) window.AetherOrb.play('brief', 12000);
         }
       }
     } catch (err) {
