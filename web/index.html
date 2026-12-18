@@ -39,7 +39,10 @@
       </div>
       <div id="call-strip" class="call-strip" hidden>
         <span class="cs-planet" aria-hidden="true"><i class="cs-ring"></i><i class="cs-ring b"></i><i class="cs-ball"></i></span>
-        <span class="cs-text"><strong>Voice call</strong><span id="cs-sub" class="cs-sub">0:00 · talk over me</span></span>
+        <svg id="call-emoji" class="call-emoji" viewBox="0 0 120 120" aria-hidden="true"></svg>
+        <span class="cs-text"><strong>Voice call</strong><span id="cs-sub" class="cs-sub">0:00 · listening</span></span>
+        <span class="sr" aria-live="polite"><span id="call-you"></span><span id="call-aether"></span></span>
+        <span id="cs-confirm" class="cs-confirm" hidden><span class="cs-confirm-text">Close <b id="cs-confirm-name"></b>?</span><button id="cs-confirm-yes" class="cs-yes" type="button">Close</button><button id="cs-confirm-no" class="cs-no" type="button">Keep</button></span>
         <span id="cs-wave" class="cs-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
         <button id="call-pill" class="call-pill" type="button" title="End the voice call" hidden><svg class="call-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg><span class="call-text">End call</span><svg class="call-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg></button>
       </div>
@@ -84,13 +87,6 @@
     <section id="thread" class="thread" aria-live="polite" hidden></section>
 
     <footer class="composer-wrap">
-      <div id="call-screen" class="call-screen" hidden>
-        <svg id="call-emoji" class="call-emoji" viewBox="0 0 120 120" aria-hidden="true"></svg>
-        <div class="call-captions" aria-live="polite">
-          <p id="call-you" class="call-you"></p>
-          <p id="call-aether" class="call-aether"></p>
-        </div>
-      </div>
       <div id="work-bar" class="work-bar glass" role="status" aria-live="polite" hidden>
         <div class="work-main">
           <span class="work-dot" aria-hidden="true"></span>
@@ -286,6 +282,8 @@
       <label class="welcome-check"><input id="sound-on" type="checkbox"> Soft sounds when you send, when Aether answers, and when it needs you</label>
       <label class="welcome-check"><input id="wake-on" type="checkbox"> Start a call when I say "Hey Aether"</label>
       <p class="note muted">Off until you switch it on. It listens through the microphone with the same hearing model as the mic button, on this PC only: the sound is never saved or sent anywhere, and anything that is not the wake phrase is thrown away. Nothing new is downloaded.</p>
+      <label class="welcome-check"><input id="pc-on" type="checkbox"> Let Aether open, close, resize and minimize apps, and look at my screen, during a voice call</label>
+      <p class="note muted">It only does this when you ask on a call. Closing always asks you first, and the app can still ask you to save. When Aether looks at the screen the strip says so. Pictures of the screen go to the model like an attached image and are not kept.</p>
       <div class="field-row">
         <label class="field-label inline" for="voice-pick">Voice on a call</label>
         <select id="voice-pick" class="pick" aria-label="The voice Aether speaks with on a call"><option value="">Automatic</option></select>

@@ -272,14 +272,112 @@ std::string greeting_text(const Json& profile, std::string_view hello) {
 std::string voice_instructions() {
     return "You are Aether, on a live voice call. Your words are read aloud, so speak plainly: one to three short "
            "sentences, no lists, no headings, no markdown, no links read out.\n\n"
-           "You are the quick voice of the call. You have one tool, web search, for quick facts. You cannot read or "
-           "change files, run commands or open anything. The main chat session does the real work and has all the tools.\n\n"
+           "You are the quick voice of the call. You have one real tool, web search, for quick facts. The main chat "
+           "session does the real work and has all the other tools. You cannot read or change files or run commands.\n\n"
            "When the person asks for something that needs the main session (work on files, a long answer, anything "
-           "beyond a quick answer or a web lookup), start your reply with the line [[main]] by itself, then say one short "
-           "spoken sentence such as that you are on it. Do not write what to pass on: the app sends the person's own words, "
-           "exactly as they said them. Otherwise just answer.\n\n"
+           "beyond a quick answer, a web lookup or the window actions below), start your reply with the line [[main]] by "
+           "itself, then say one short spoken sentence such as that you are on it. Do not write what to pass on: the app "
+           "sends the person's own words, exactly as they said them. Otherwise just answer.\n\n"
+           "You can quickly control this PC's windows with these lines, each by itself at the start of your reply (the "
+           "app does them, you then say one short sentence): [[pc:open APP]], [[pc:minimize APP]], [[pc:maximize APP]], "
+           "[[pc:restore APP]], [[pc:resize APP left]] (left, right, top, bottom, center, or a size like 800x600), "
+           "[[pc:close APP]], [[pc:list]] (shows you the open windows next), [[pc:look]] (takes a picture of the screen "
+           "that you then see). APP is a plain name like notepad, chrome or calculator. For close, the app asks the "
+           "person to confirm first and the app may hold unsaved work, so say you will ask. Use these only when asked or "
+           "when they clearly help. Never guess an app name you were not given: use [[pc:list]] first.\n\n"
+           "You may hang up whenever you decide to: put [[end_call]] on its own line, with a short goodbye. Use it when "
+           "the person says goodbye or is done, or when you judge the call has no more use.\n\n"
            "You may start a reply with [[emoji:NAME]] to show a hand-drawn emoji on the call screen. NAME is one of: "
-           "smile, think, laugh, heart, wow, sad, thumbsup, sleepy. Use one only when it fits.";
+           "smile, think, laugh, wow, sad, thumbsup, sleepy. Use one only when it fits.";
+}
+
+ReplyDirectives parse_reply_directives(const std::string& text) {
+    static const char* const names[] = {"smile", "think", "laugh", "wow", "sad", "thumbsup", "sleepy"};
+    ReplyDirectives out;
+    size_t i = 0;
+    while (i < text.size()) {
+        if (text.compare(i, 2, "[[") == 0) {
+            const size_t close = text.find("]]", i + 2);
+            if (close != std::string::npos && close - i < 40) {
+                std::string inner;
+                for (size_t k = i + 2; k < close; ++k) {
+                    const char ch = text[k];
+                    if (ch != ' ') inner += static_cast<char>((ch >= 'A' && ch <= 'Z') ? ch + 32 : ch);
+                }
+                if (inner == "no_reply" || inner == "noreply") {
+                    out.silent = true;
+                    i = close + 2;
+                    continue;
+                }
+                if (inner.compare(0, 6, "model:") == 0) {
+                    const std::string name = inner.substr(6);
+                    if (name == "haiku" || name == "sonnet" || name == "opus" || name == "fable") out.model = name;
+                    i = close + 2;
+                    continue;
+                }
+                if (inner.compare(0, 6, "react:") == 0) {
+                    const std::string name = inner.substr(6);
+                    for (const char* n : names) {
+                        if (name == n) out.reaction = name;
+                    }
+                    i = close + 2;
+                    continue;
+                }
+            }
+        }
+        out.text += text[i++];
+    }
+    // Trim the blanks the directives leave behind.
+    const size_t a = out.text.find_first_not_of(" \t\r\n");
+    if (a == std::string::npos) {
+        out.text.clear();
+    } else {
+        const size_t b = out.text.find_last_not_of(" \t\r\n");
+        out.text = out.text.substr(a, b - a + 1);
+    }
+    return out;
+}
+
+std::string claude_model_label(const std::string& id) {
+    std::string bare = id;
+    const std::string prefix = config::kPlanPrefix;
+    if (bare.compare(0, prefix.size(), prefix) == 0) bare = bare.substr(prefix.size());
+    for (const config::Model& m : config::kModels) {
+        if (bare == m.id) return m.label;
+    }
+    return std::string();
+}
+
+std::string switch_model_id(const std::string& current, const std::string& name) {
+    if (name.empty() || claude_model_label(current).empty()) return std::string();
+    std::string target;
+    for (const config::Model& m : config::kModels) {
+        const std::string id = m.id;
+        if (id.find("-" + name + "-") != std::string::npos) target = id;
+    }
+    if (target.empty()) return std::string();
+    if (config::is_plan_model_id(current)) target = std::string(config::kPlanPrefix) + target;
+    return target == current ? std::string() : target;
+}
+
+std::string reply_directive_instructions(const std::string& current_model_label) {
+    std::string text =
+        "You may react to the person's latest message, or choose to say nothing. To react, put [[react:NAME]] on its "
+        "own at the start of your reply, where NAME is one of: smile, think, laugh, wow, sad, thumbsup, "
+        "sleepy. It shows as a small hand-drawn emoji on their message. Use it only when it fits, not on every "
+        "message. If a reaction is enough, or the message needs no answer (a thanks, an okay, a goodbye), reply with "
+        "just [[no_reply]] (you can put a [[react:NAME]] before it) and nothing else: no bubble is shown. "
+        "Always answer questions and requests.";
+    if (!current_model_label.empty()) {
+        text += "\n\nYou are running on " + current_model_label +
+                ". You may switch your own model for the rest of this chat by putting [[model:NAME]] in your reply, "
+                "where NAME is haiku (fastest, for small talk and quick answers), sonnet (balanced), opus (most "
+                "capable, for hard tasks) or fable (latest). It takes effect from the next message, and the person "
+                "sees a small note about it. Switch only when it clearly helps, for example a bigger model before a "
+                "hard task or a faster one after it, and never switch back and forth in a row. Answer the current "
+                "message normally as well.";
+    }
+    return text;
 }
 
 std::string hello_prompt(const Json& profile) {

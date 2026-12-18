@@ -329,10 +329,13 @@ class ChatTests(ServerCase):
         app.ask(main, "hello main")
         self.assertGreater(len(fake.calls[before]["tools"]), 3)
         self.assertNotIn("voice call", fake.calls[before]["system"] or "")
-        # The voice session follows the model picked for the chat.
+        # The voice session always runs on Haiku 5.5, whatever model the chat uses.
         self.assertEqual(app.post("/api/chats/%s/update" % main, {"model": "claude-sonnet-5-5"})[0], 200)
         app.post("/api/chats/%s/voice" % main)
-        self.assertEqual(app.chat(voice_id)["model"], "claude-sonnet-5-5")
+        self.assertEqual(app.chat(voice_id)["model"], "claude-haiku-5-5")  # with an API key and the key's model
+        self.assertEqual(app.post("/api/chats/%s/update" % main, {"model": "claude-plan:claude-opus-5-5"})[0], 200)
+        app.post("/api/chats/%s/voice" % main)
+        self.assertEqual(app.chat(voice_id)["model"], "claude-plan:claude-haiku-5-5")  # on the Claude plan, Haiku on the plan
         # Deleting the chat takes its voice session with it.
         self.assertEqual(app.post("/api/chats/%s/delete" % main)[0], 200)
         self.assertEqual(app.get("/api/chats/" + voice_id)[0], 404)
@@ -386,6 +389,52 @@ class ChatTests(ServerCase):
         self.assertTrue(chat.get("helloed"))
         # A second hello is refused: the chat already has messages.
         self.assertEqual(app.post("/api/chats/%s/hello" % chat_id, {"live": True})[0], 409)
+
+    def test_model_can_react_to_a_message(self):
+        app = self.app
+        app.save_key()
+        chat_id = app.new_chat()
+        events = app.ask(chat_id, "I won! [react]")
+        done = [e for e in events if e.get("t") == "done"][0]
+        self.assertEqual(done.get("reaction"), "laugh")
+        self.assertFalse(done.get("silent"))
+        chat = app.chat(chat_id)
+        user, reply = chat["messages"][-2], chat["messages"][-1]
+        self.assertEqual(user.get("reaction"), "laugh")
+        self.assertEqual(reply["text"], "Congrats on that!")  # the directive is not part of the text
+        # The model also saw that rule in its instructions.
+        self.assertIn("[[no_reply]]", fake.calls[-1]["system"])
+
+    def test_model_can_choose_not_to_reply(self):
+        app = self.app
+        app.save_key()
+        chat_id = app.new_chat()
+        events = app.ask(chat_id, "ok thanks [quiet]")
+        done = [e for e in events if e.get("t") == "done"][0]
+        self.assertTrue(done.get("silent"))
+        self.assertEqual(done.get("reaction"), "thumbsup")
+        chat = app.chat(chat_id)
+        self.assertEqual([m["role"] for m in chat["messages"]], ["user"])  # no empty bubble was saved
+        self.assertEqual(chat["messages"][0].get("reaction"), "thumbsup")
+        # The next message still works: nothing is left half-done.
+        events = app.ask(chat_id, "Hello again")
+        self.assertTrue(any(e.get("t") == "done" and not e.get("silent") for e in events))
+
+    def test_call_notes_are_saved_and_read_by_the_model(self):
+        app = self.app
+        app.save_key()
+        chat_id = app.new_chat()
+        status, note = app.post("/api/chats/%s/note" % chat_id, {"text": "Voice call started"})
+        self.assertEqual(status, 200, note)
+        self.assertTrue(note["note"])
+        self.assertEqual(app.post("/api/chats/%s/note" % chat_id, {"text": "   "})[0], 400)
+        self.assertEqual(app.post("/api/chats/%s/note" % chat_id, {"text": "x" * 201})[0], 400)
+        self.assertEqual(app.post("/api/chats/%s/note" % ("f" * 32), {"text": "hi"})[0], 404)
+        app.ask(chat_id, "Did we just talk?")
+        chat = app.chat(chat_id)
+        self.assertEqual([m.get("note", False) for m in chat["messages"]], [True, False, False])
+        sent = json.dumps(fake.calls[-1])
+        self.assertIn("Voice call started", sent)  # the model was told the call happened
 
     def test_live_hello_falls_back_to_the_template(self):
         app = self.app

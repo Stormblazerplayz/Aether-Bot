@@ -387,21 +387,27 @@
     receive: { notes: [[0, 784, 0.12, 0.9, 0.25], [0.07, 659, 0.2, 0.8, 0.2]] },
     done: { notes: [[0, 523, 0.18, 0.8, 0.3], [0.09, 659, 0.18, 0.8, 0.3], [0.18, 784, 0.34, 0.9, 0.35]] },
     ask: { notes: [[0, 659, 0.3, 0.9, 0.5], [0.17, 880, 0.42, 0.9, 0.5]] },
-    // The error tone, played twice in a row.
-    error: { notes: [[0, [233, 196], 0.26, 0.9, 0.1, 3], [0.1, [175, 147], 0.3, 0.7, 0.1, 3], [0.18, [233, 196], 0.26, 0.9, 0.1, 3], [0.28, [175, 147], 0.3, 0.7, 0.1, 3]] },
+    // The error tone (airy, soft), played twice in a row, the second while the first still rings.
+    error: { peak: 0.1, notes: [[0, [330, 277.2], 0.34, 0.9, 0.02, 3.2], [0.1, [247, 207.5], 0.38, 0.7, 0.02, 3.2], [0.18, [330, 277.2], 0.34, 0.9, 0.02, 3.2], [0.28, [247, 207.5], 0.38, 0.7, 0.02, 3.2]] },
     callStart: { notes: [[0, 523, 0.12, 0.8, 0.25], [0.1, 659, 0.12, 0.8, 0.25], [0.2, 880, 0.3, 0.9, 0.3]] },
     callEnd: { notes: [[0, 784, 0.12, 0.8, 0.25], [0.1, 587, 0.12, 0.8, 0.25], [0.2, 392, 0.3, 0.8, 0.25]] },
     toggle: { notes: [[0, 740, 0.07, 0.7, 0.1]] },
-    // Soft keyboard clicks while a reply is being written: [start seconds, level, pitch 0.8..1.2]. Made from a puff of
-    // noise and a low "thock", so no tone is heard. Quieter than the rest (peak 0.1).
-    typing: { peak: 0.1, clicks: [[0, 0.8, 1.05], [0.075, 0.6, 0.9], [0.15, 0.9, 1.15], [0.205, 0.55, 0.85], [0.31, 0.85, 1], [0.375, 0.6, 1.2]] },
+    // The mouse moving over a button: one very short, soft, round tick, much quieter than the others (peak 0.07).
+    hover: { peak: 0.07, notes: [[0, [1250, 1050], 0.05, 1, 0.05, 6]] },
+    // Key presses: three different single sounds, used in turn while a reply is written. Each is one short press.
+    typing1: { peak: 0.14, notes: [[0, [190, 105], 0.07, 1, 0.08, 5.5]] },   // soft muted thock
+    typing2: { peak: 0.1, notes: [[0, [2100, 1700], 0.03, 1, 0, 7]] },       // light tap
+    typing3: { peak: 0.12, notes: [[0, [520, 430], 0.05, 1, 0.05, 6.5]] },   // gentle low tick
   };
   const SFX_NAMES = Object.keys(SFX);
   const SFX_PEAK = 0.22;
 
   // The samples of one sound (floats -1..1). Every note has a soft 6 ms rise and an exponential fade, so nothing clicks.
   function sfxSamples(name, rate) {
-    const def = SFX[name];
+    return renderSfx(SFX[name], rate);
+  }
+
+  function renderSfx(def, rate) {
     if (!def) return new Float32Array(0);
     const sr = rate || SFX_RATE;
     let end = 0;
@@ -412,17 +418,14 @@
     const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 2147483648 - 1; };
     for (const [start, level, pitch] of def.clicks || []) {
       const first = Math.floor(start * sr);
-      const count = Math.floor(0.032 * sr);
-      let prev = 0;
+      const count = Math.floor(0.03 * sr);
+      let low = 0;
       for (let i = 0; i < count && first + i < out.length; i++) {
         const t = i / sr;
-        const rise = Math.min(1, t / 0.0008);
-        const edge = rnd();
-        const puff = (edge - prev * 0.6) * Math.exp(-t / 0.0022);     // a short, bright tick
-        prev = edge;
-        const thock = Math.sin(2 * Math.PI * 170 * pitch * t) * Math.exp(-t / 0.009) * 0.9;  // the key bottoming out
+        const rise = Math.min(1, t / 0.001);
+        low += (rnd() - low) * 0.2;                                   // soft noise: one plain click, nothing layered
         const tail = Math.min(1, (count - i) / (0.004 * sr));
-        out[first + i] += (puff * 0.55 + thock) * rise * tail * level;
+        out[first + i] += low * Math.exp(-t / 0.0045) * rise * tail * level;
       }
     }
     for (const [start, freq, len, level, bright, decay] of def.notes || []) {
@@ -497,20 +500,48 @@
   // What a voice session wrote: directives are stripped from the spoken words. [[main]] asks the app to pass the person's
   // own words on to the main session (the app sends their transcript as it was, never anything the model wrote), and
   // [[emoji:name]] picks a hand-drawn emoji for the call screen.
-  const VOICE_EMOJIS = ['smile', 'think', 'laugh', 'heart', 'wow', 'sad', 'thumbsup', 'sleepy'];
+  const VOICE_EMOJIS = ['smile', 'think', 'laugh', 'wow', 'sad', 'thumbsup', 'sleepy'];
+  const PC_ACTIONS = ['open', 'close', 'minimize', 'maximize', 'restore', 'resize', 'list', 'look'];
+  // One [[pc:...]] directive, such as "resize notepad left" or "open calculator": {action, name, arg}, or null.
+  function parsePcDirective(inner) {
+    const words = String(inner || '').trim().split(/\s+/).filter(Boolean);
+    const action = (words.shift() || '').toLowerCase();
+    if (!PC_ACTIONS.includes(action)) return null;
+    let arg = '';
+    if (action === 'resize' && words.length && /^(left|right|top|bottom|center|centre|\d{2,5}x\d{2,5})$/i.test(words[words.length - 1])) arg = words.pop().toLowerCase();
+    const name = words.join(' ').slice(0, 40);
+    if ((action !== 'list' && action !== 'look') && !name) return null;
+    return { action, name, arg };
+  }
+
+  // What the voice session said: its words to speak, plus its directives. [[main]] hands the request to the main chat,
+  // [[emoji:NAME]] shows a sketch, [[pc:ACTION APP]] is a quick window action, [[end_call]] hangs up.
   function parseVoiceReply(text) {
     let main = false;
     let emoji = null;
-    const speak = String(text || '').replace(/\[\[\s*(main|emoji\s*:\s*[a-z]+)\s*\]\]/gi, (all, what) => {
+    let endCall = false;
+    const pc = [];
+    const speak = String(text || '').replace(/\[\[\s*(main|end_?call|emoji\s*:\s*[a-z]+|pc\s*:[^\]\[]{1,60})\s*\]\]/gi, (all, what) => {
       const w = what.toLowerCase().replace(/\s+/g, '');
       if (w === 'main') main = true;
-      else if (!emoji) {
+      else if (w === 'end_call' || w === 'endcall') endCall = true;
+      else if (w.startsWith('pc:')) {
+        const found = parsePcDirective(what.replace(/^pc\s*:/i, ''));
+        if (found && pc.length < 3) pc.push(found);
+      } else if (!emoji) {
         const name = w.slice(6);
         if (VOICE_EMOJIS.includes(name)) emoji = name;
       }
       return ' ';
     }).replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, ' ').trim();
-    return { main, emoji, speak };
+    return { main, emoji, speak, pc, endCall };
+  }
+
+  // [[react:NAME]] and [[no_reply]] are directives to the app, never text: drop them (and a half-written one at the end).
+  function stripReplyDirectives(text) {
+    let out = String(text || '').replace(/\[\[\s*(?:react\s*:\s*[a-z]+|model\s*:\s*[a-z]+|no_?reply)\s*\]\]/gi, '');
+    out = out.replace(/\[\[[^\]]{0,40}$/, '').replace(/\[$/, '');
+    return out.replace(/^\s+/, '');
   }
 
   // Talking over Aether: the call watches the microphone level while Aether speaks. Aether's own voice leaks into the
@@ -535,5 +566,5 @@
     };
   }
 
-  return { createBargeGate, parseVoiceReply, voiceEmojis: VOICE_EMOJIS, escapeHtml, safeHref, renderMarkdown, createLineParser, cleanModelName, sfxSamples, wavBytes, sfxNames: SFX_NAMES, speechChunks };
+  return { parsePcDirective, stripReplyDirectives, createBargeGate, parseVoiceReply, voiceEmojis: VOICE_EMOJIS, escapeHtml, safeHref, renderMarkdown, createLineParser, cleanModelName, sfxSamples, renderSfx, wavBytes, sfxNames: SFX_NAMES, speechChunks };
 });

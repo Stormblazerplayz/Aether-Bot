@@ -65,6 +65,8 @@ private:
     void api_post(const HttpRequest& req, HttpResponse& res, const Json& body);
     void chat_action(HttpResponse& res, const std::string& chat_id, const std::string& action, const Json& body);
     void upload(HttpResponse& res, const Json& body);
+    void pc_tool(HttpResponse& res, const Json& body);
+    std::string voice_model(const std::string& main_model);
     void save_key(HttpResponse& res, const Json& body);
     void test_key(HttpResponse& res, const Json& body);
     void create_bot(HttpResponse& res, const Json& body);

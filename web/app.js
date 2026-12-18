@@ -659,6 +659,20 @@
         wrap.appendChild(row);
       }
       if (message.text) wrap.appendChild(el('div', 'bubble', message.text));
+      if (message.reaction && L.voiceEmojis.includes(message.reaction)) {
+        // Aether reacted to this message: a small hand-drawn emoji on its corner.
+        wrap.classList.add('reacted');
+        const chip = el('span', 'react');
+        chip.title = 'Aether reacted';
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('viewBox', '-6 -6 132 132');
+        svg.setAttribute('class', 'emo-react');
+        svg.setAttribute('aria-hidden', 'true');
+        svg.dataset.emoji = message.reaction;
+        svg.innerHTML = drawEmoji(message.reaction, 1003);
+        chip.appendChild(svg);
+        wrap.appendChild(chip);
+      }
       return wrap;
     }
     const wrap = el('div', 'msg assistant');
@@ -839,12 +853,24 @@
     keepScrolled(false);
   }
 
-  // Soft keyboard clicks while a reply is being written: one short burst at most every half second.
-  function typingTick() {
+  // Key presses while a reply is being written. Slow text gets one press now and then; when words arrive fast, a few
+  // presses play quickly in a row, each a little different in pitch and loudness, like real fast typing.
+  function typingTick(chars) {
     const now = Date.now();
-    if (!sound.on || now - (sound.lastTyping || 0) < 500) return;
+    if (!sound.on) return;
+    const gap = now - (sound.lastTyping || 0);
+    if (gap < 60) return;
     sound.lastTyping = now;
-    playSound('typing');
+    const fast = gap < 250 && (chars || 0) >= 8;
+    const presses = fast ? Math.min(4, 2 + Math.floor((chars || 0) / 30)) : 1;
+    for (let k = 0; k < presses; k++) {
+      const delay = k * (38 + Math.random() * 22);
+      const rate = 0.9 + Math.random() * 0.22;
+      const gain = 0.65 + Math.random() * 0.35;
+      const kind = 'typing' + (1 + (sound.typingIdx = ((sound.typingIdx || 0) + 1) % 3));  // the three key sounds take turns
+      if (delay === 0) playSound(kind, { rate, gain });
+      else setTimeout(() => playSound(kind, { rate, gain }), delay);
+    }
   }
 
   function onEvent(turn, event) {
@@ -852,12 +878,15 @@
     if (event.t === 'start') {
       turn.assistantId = event.assistantId;
     } else if (event.t === 'delta') {
-      turn.text += event.text;
-      typingTick();
+      turn.raw = (turn.raw || '') + event.text;
+      turn.text = L.stripReplyDirectives(turn.raw);
+      if (turn.text) typingTick((event.text || '').length);
       if (window.AetherOrb) window.AetherOrb.pulse();
       scheduleRender(turn);
     } else if (event.t === 'done' || event.t === 'stopped') {
       turn.done = true;
+      if (event.reaction) turn.reaction = event.reaction;
+      if (event.silent) turn.silent = true;
     } else if (event.t === 'error') {
       turn.done = true;
       turn.errored = true;
@@ -933,6 +962,7 @@
       setBusy(false);
       if (turn.errored) playSound('error');
       else if (turn.text) { playSound('receive'); speakReply(turn.text); }
+      else if (turn.reaction) playSound('toggle');
       await refreshChat(turn.chatId);
     }
   }
@@ -2893,7 +2923,7 @@
     if (!wake.on) return;
     wake.timer = setTimeout(() => {
       if (!wake.on) return;
-      if (call.on || hear.always || state.busy || hear.state !== 'idle') { wakeLoop(1500); return; }
+      if (call.on || hear.always || state.busy || hear.state === 'recording' || hear.state === 'transcribing') { wakeLoop(1500); return; }
       startHearing(true, 'wake');
     }, delay == null ? 400 : delay);
   }
@@ -3215,6 +3245,7 @@
 
   async function init() {
     bindEvents();
+    bindHoverSound();
     bindVibe();
     bindAgent();
     try {
@@ -3640,7 +3671,7 @@
   try { sound.on = localStorage.getItem(SOUND_KEY) !== '0'; } catch (err) { /* storage is off */ }
   window.AetherSfxLog = sound.log;  // what was asked to play, newest last (the page tests read it; nothing else does)
 
-  function playSound(name) {
+  function playSound(name, vary) {
     if (!sound.on) return;
     sound.log.push(name);
     if (sound.log.length > 200) sound.log.shift();
@@ -3657,11 +3688,40 @@
       }
       const src = sound.ctx.createBufferSource();
       src.buffer = sound.buffers[name];
-      src.connect(sound.ctx.destination);
+      if (vary && vary.rate && src.playbackRate) src.playbackRate.value = vary.rate;
+      if (vary && vary.gain && sound.ctx.createGain) {
+        const gain = sound.ctx.createGain();
+        gain.gain.value = vary.gain;
+        src.connect(gain);
+        gain.connect(sound.ctx.destination);
+      } else {
+        src.connect(sound.ctx.destination);
+      }
       src.start();
     } catch (err) {
       // No audio on this PC: the app works the same without it.
     }
+  }
+
+  // A soft tick when the mouse moves onto a button. Only a real mouse (not touch), never twice within 70 ms (a quick
+  // sweep across several buttons stays gentle), never twice on the same button in a row, and it follows the sound switch.
+  const HOVER_SELECTOR = 'button, [role="button"], a[href], summary, select, label.switch, .chip, .pill';
+  function bindHoverSound() {
+    let lastEl = null;
+    let lastAt = 0;
+    document.addEventListener('pointerover', (event) => {
+      if (event.pointerType && event.pointerType !== 'mouse') return;
+      const target = event.target && event.target.closest ? event.target.closest(HOVER_SELECTOR) : null;
+      if (!target || target === lastEl || target.disabled || target.getAttribute('aria-disabled') === 'true') return;
+      lastEl = target;
+      const now = Date.now();
+      if (now - lastAt < 70) return;
+      lastAt = now;
+      playSound('hover');
+    }, true);
+    document.addEventListener('pointerout', (event) => {
+      if (!event.relatedTarget || !event.relatedTarget.closest || !event.relatedTarget.closest(HOVER_SELECTOR)) lastEl = null;
+    }, true);
   }
 
   // ---- voice call: always-listening plus reading each reply aloud with a voice already installed in Windows
@@ -3689,10 +3749,10 @@
     $('#call-pill').classList.toggle('speaking', call.speaking);
     $('#call-pill').title = call.on ? (call.speaking ? 'Aether is speaking. Click to end the call.' : 'Aether is listening. Click to end the call.') : '';
     $('#listen-pill').hidden = !hear.always || call.on;
-    $('#call-screen').hidden = !call.on;
   }
 
   function stopSpeaking() {
+    call.endAfter = false;  // talking over the goodbye keeps the call going
     call.queue = [];
     call.speaking = false;
     stopMonitor();
@@ -3707,6 +3767,7 @@
       stopMonitor();
       clearInterval(call.pulse);
       renderCall();
+      if (call.on && call.endAfter) { call.endAfter = false; endCall(); return; }
       if (call.on) nextListen();
       return;
     }
@@ -3741,6 +3802,20 @@
   function callCaption(you, aether) {
     if (you !== undefined) $('#call-you').textContent = you;
     if (aether !== undefined) $('#call-aether').textContent = aether;
+    renderCallSub();
+  }
+
+  // The strip's second line: the last words said (Aether's if it spoke last), else the clock.
+  function renderCallSub() {
+    const sub = $('#cs-sub');
+    if (!sub) return;
+    const you = $('#call-you').textContent;
+    const aether = $('#call-aether').textContent;
+    const sec = Math.max(0, Math.floor((Date.now() - (call.startedAt || Date.now())) / 1000));
+    const looking = call.lookUntil && Date.now() < call.lookUntil;
+    const text = looking ? '\u25cf Looking at your screen' : aether ? 'Aether: ' + aether : you ? 'You: ' + you : callLength(sec) + (call.speaking ? ' \u00b7 speaking' : ' \u00b7 listening');
+    sub.textContent = text;
+    sub.title = text;
   }
 
   async function ensureVoiceSession() {
@@ -3752,7 +3827,7 @@
     return call.voiceId;
   }
 
-  async function askVoice(words) {
+  async function askVoice(words, attachments) {
     const id = await ensureVoiceSession();
     call.abort = new AbortController();
     let text = '';
@@ -3760,7 +3835,7 @@
     const res = await fetch('/api/chats/' + id + '/messages', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Aether-Token': TOKEN },
-      body: JSON.stringify({ text: words }),
+      body: JSON.stringify(attachments && attachments.length ? { text: words, attachments } : { text: words }),
       signal: call.abort.signal,
     });
     if (!res.ok) {
@@ -3786,26 +3861,114 @@
 
   // One thing the person said on the call. The words are exactly the transcript: if the voice session asks for the main
   // session, those same words are sent there, never a rewrite.
+  const PC_KEY = 'aether.pc';
+  const pcState = { on: true };
+  try { pcState.on = localStorage.getItem(PC_KEY) !== '0'; } catch (err) { /* storage is off */ }
+
+  async function pcCall(action, name, arg) {
+    return api('/api/pc', 'POST', { action, name, arg });
+  }
+
+  const YES_RE = /^\s*(yes|yeah|yep|yup|sure|ok|okay|do it|go ahead|close it|please do|confirm)\b/i;
+  const NO_RE = /^\s*(no|nope|nah|don'?t|do not|cancel|keep|stop|wait|never mind)\b/i;
+
+  function setPendingClose(name) {
+    call.pendingClose = name || '';
+    const chip = $('#cs-confirm');
+    chip.hidden = !call.pendingClose;
+    $('#cs-confirm-name').textContent = call.pendingClose;
+  }
+
+  // Quick window actions from the voice session. Closing is only asked here: the person says yes (or taps Close) first.
+  // Returns lines for the model about what happened, and a screenshot upload if it looked at the screen.
+  async function runPcActions(list) {
+    const lines = [];
+    let shot = null;
+    for (const act of list) {
+      if (!call.on) break;
+      if (!pcState.on) { lines.push('Window actions are switched off in Settings.'); break; }
+      if (act.action === 'close') {
+        setPendingClose(act.name);
+        speakReply('Close ' + act.name + '? It may have unsaved work.');
+        lines.push('Waiting for the person to confirm closing ' + act.name + '.');
+        continue;
+      }
+      try {
+        if (act.action === 'look') {
+          call.lookUntil = Date.now() + 4500;
+          renderCall();
+          setTimeout(renderCall, 4600);
+        }
+        const r = await pcCall(act.action, act.name, act.arg);
+        lines.push(r.text || (r.ok ? 'Done.' : 'That did not work.'));
+        if (r.ok && r.id) shot = { id: r.id, name: r.name || 'screen.jpg' };
+      } catch (err) {
+        lines.push('That did not work: ' + err.message);
+      }
+    }
+    return { lines, shot };
+  }
+
+  async function confirmClose(yes) {
+    const name = call.pendingClose;
+    if (!name) return;
+    setPendingClose('');
+    if (!yes) { callCaption(undefined, 'Okay, I will leave ' + name + ' open.'); return; }
+    try {
+      const r = await pcCall('close', name, '');
+      callCaption(undefined, r.text);
+      if (!r.ok) toast(r.text);
+    } catch (err) {
+      toast(err.message);
+    }
+  }
+
+  // The person's words on the call: a yes or no answers a pending "close it?" and goes no further.
   async function callUtterance(words) {
     if (call.thinking) {
       call.waiting.push(words);
       return;
     }
+    if (call.pendingClose) {
+      if (YES_RE.test(words)) { callCaption(words, ''); await confirmClose(true); nextListen(); return; }
+      if (NO_RE.test(words)) { callCaption(words, ''); await confirmClose(false); nextListen(); return; }
+      setPendingClose('');  // something else was said: the question is dropped
+    }
     call.thinking = true;
     callCaption(words, '');
     try {
-      const reply = L.parseVoiceReply(await askVoice(words));
-      if (!call.on) return;
-      if (reply.emoji) showEmoji(reply.emoji);
-      callCaption(undefined, reply.speak);
-      if (reply.speak) speakReply(reply.speak);
-      if (reply.main) {
-        for (let i = 0; i < 600 && state.busy && call.on; i++) await new Promise((r) => setTimeout(r, 100));
-        if (call.on && !state.busy) {
-          $('#input').value = words;
-          autosize();
-          await send();
+      let asked = words;
+      let attachments = null;
+      for (let round = 0; round < 3; round++) {
+        const reply = L.parseVoiceReply(await askVoice(asked, attachments));
+        if (!call.on) return;
+        if (reply.emoji) showEmoji(reply.emoji);
+        callCaption(undefined, reply.speak);
+        if (reply.speak) speakReply(reply.speak);
+        let followUp = false;
+        if (reply.pc.length) {
+          const done = await runPcActions(reply.pc);
+          const wantsResult = reply.pc.some((p) => p.action === 'list' || p.action === 'look');
+          if (wantsResult && call.on) {
+            asked = '[Result of your window action] ' + done.lines.join(' ');
+            attachments = done.shot ? [done.shot] : null;
+            followUp = true;
+          }
         }
+        if (reply.main) {
+          for (let i = 0; i < 600 && state.busy && call.on; i++) await new Promise((r) => setTimeout(r, 100));
+          if (call.on && !state.busy) {
+            $('#input').value = words;
+            autosize();
+            await send();
+          }
+        }
+        if (reply.endCall && call.on) {
+          if (call.speaking) call.endAfter = true;
+          else endCall();
+          return;
+        }
+        if (!followUp) break;
       }
     } catch (err) {
       if (call.on && err.name !== 'AbortError') {
@@ -3881,16 +4044,7 @@
     return pts;
   }
 
-  function heartPts(cx, cy, size) {
-    const pts = [];
-    for (let i = 0; i < 14; i++) {
-      const t = (i / 14) * Math.PI * 2;
-      pts.push([cx + (size * 16 * Math.pow(Math.sin(t), 3)) / 16, cy - (size * (13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t))) / 16]);
-    }
-    return pts;
-  }
-
-  const EMOJI_COLORS = { smile: '#ffe08a', think: '#a8d0ff', laugh: '#ffe08a', heart: '#ffa3b6', wow: '#ffc58a', sad: '#9dbcff', thumbsup: '#8cf7ae', sleepy: '#c3b5ff' };
+  const EMOJI_COLORS = { smile: '#ffe08a', think: '#a8d0ff', laugh: '#ffe08a', wow: '#ffc58a', sad: '#9dbcff', thumbsup: '#8cf7ae', sleepy: '#c3b5ff' };
 
   function drawEmoji(name, seed) {
     const rng = sketchRng(seed);
@@ -3921,11 +4075,6 @@
         body += strokes([[[36, 66], [60, 70], [84, 66], [80, 82], [60, 92], [40, 82], [36, 66]]], rng, 1.8, true);
         body += strokes([[[48, 86], [60, 80], [72, 86]]], rng, 1.2, false);
         body += strokes([[[22, 56], [20, 66]], [[98, 56], [100, 66]]], rng, 1.4, false);
-        break;
-      case 'heart':
-        body += '<path class="wash" style="fill:#ff6b8a;opacity:.5" d="' + smooth(heartPts(44, 52, 15), true) + '"/><path class="wash" style="fill:#ff6b8a;opacity:.5" d="' + smooth(heartPts(76, 52, 15), true) + '"/>';
-        body += strokes([heartPts(44, 52, 15), heartPts(76, 52, 15)], rng, 1.4, true);
-        body += strokes([arcPts(60, 64, 22, 0.3 * Math.PI, 0.7 * Math.PI, 6)], rng, 1.6, false);
         break;
       case 'wow':
         body += strokes([ring(44, 50, 6, 7, rng, 0), ring(76, 50, 6, 7, rng, 0)], rng, 1.2, true);
@@ -3964,7 +4113,7 @@
     svg.classList.add('pop');
     const calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (!calm) call.boilTimer = setInterval(paint, 140);
-    call.emojiTimer = setTimeout(hideEmoji, 9000);
+    call.emojiTimer = setTimeout(hideEmoji, 4000);  // a brief reaction, never a face that stays
   }
 
   function hideEmoji() {
@@ -4022,8 +4171,7 @@
   }
 
   function renderCallClock() {
-    const sec = Math.max(0, Math.floor((Date.now() - (call.startedAt || Date.now())) / 1000));
-    $('#cs-sub').textContent = callLength(sec) + ' \u00b7 talk over me';
+    renderCallSub();
   }
 
   function callLength(sec) {
@@ -4052,6 +4200,8 @@
 
   function endCall() {
     if (!call.on) return;
+    setPendingClose('');
+    call.lookUntil = 0;
     callEnded();
     call.on = false;
     if (call.abort) call.abort.abort();
@@ -4066,6 +4216,14 @@
 
   function bindCall() {
     bindWake();
+    $('#cs-confirm-yes').addEventListener('click', () => confirmClose(true));
+    $('#cs-confirm-no').addEventListener('click', () => confirmClose(false));
+    const pcBox = $('#pc-on');
+    pcBox.checked = pcState.on;
+    pcBox.addEventListener('change', () => {
+      pcState.on = pcBox.checked;
+      try { localStorage.setItem(PC_KEY, pcState.on ? '1' : '0'); } catch (err) { /* storage is off */ }
+    });
     $('#btn-call').addEventListener('click', startCall);
     $('#call-pill').addEventListener('click', endCall);
     const soundBox = $('#sound-on');

@@ -819,7 +819,7 @@ body::before { content: ""; position: fixed; inset: 0; pointer-events: none; z-i
 body.in-call .topbar { grid-template-columns: auto minmax(0, 1fr) auto; }
 body.in-call .topbar .pulse { display: none; }
 .call-strip { display: flex; align-items: center; gap: 14px; height: 54px; padding: 0 8px 0 8px; margin: 0 6px; min-width: 0; max-width: 820px; width: 100%; justify-self: center;
-  border-radius: 27px; background: linear-gradient(90deg, rgba(24, 60, 74, 0.85), rgba(12, 26, 40, 0.85)); border: 1px solid rgba(93, 240, 209, 0.3); box-shadow: 0 8px 26px rgba(0, 0, 0, 0.3); }
+  border-radius: 27px; background: linear-gradient(90deg, rgba(24, 60, 74, 0.85), rgba(12, 26, 40, 0.85)); border: 1px solid rgba(93, 240, 209, 0.3); }
 .call-strip[hidden] { display: none; }
 .cs-planet { position: relative; width: 38px; height: 38px; flex: none; }
 .cs-ball { position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(circle at 34% 30%, #d7fff6 0, #5df0d1 26%, #2bb7c9 58%, #2a6fd6 100%); box-shadow: 0 0 14px rgba(57, 229, 196, 0.4), inset -4px -5px 9px rgba(5, 30, 60, 0.45); }
@@ -828,11 +828,11 @@ body.in-call .topbar .pulse { display: none; }
 .call-strip.speaking .cs-ring { animation: csRing 1.3s ease-out infinite; }
 .call-strip.speaking .cs-ring.b { animation-delay: 0.45s; }
 @keyframes csRing { 0% { transform: scale(0.85); opacity: 0.7; } 100% { transform: scale(1.18); opacity: 0; } }
-.cs-text { display: grid; line-height: 1.2; min-width: 0; white-space: nowrap; }
+.cs-text { display: grid; line-height: 1.2; min-width: 0; white-space: nowrap; flex: 0 1 auto; overflow: hidden; }
 .cs-text strong { font-size: 14px; }
 .cs-sub { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
-.cs-wave { display: flex; align-items: center; gap: 3px; height: 30px; flex: 1; min-width: 0; justify-content: center; overflow: hidden; }
-.cs-wave i { width: 3px; height: 5px; border-radius: 2px; background: linear-gradient(#7cf5a0, #39e5c4); opacity: 0.45; }
+.cs-wave { display: flex; align-items: center; gap: 3px; height: 30px; flex: 1 1 60px; min-width: 40px; justify-content: center; overflow: hidden; }
+.cs-wave i { flex: none; width: 3px; height: 5px; border-radius: 2px; background: linear-gradient(#7cf5a0, #39e5c4); opacity: 0.45; }
 .call-strip.speaking .cs-wave i { opacity: 1; animation: csWave 0.9s ease-in-out infinite; }
 .cs-wave i:nth-child(3n) { animation-delay: 0.15s; } .cs-wave i:nth-child(3n+1) { animation-delay: 0.3s; } .cs-wave i:nth-child(5n) { animation-delay: 0.5s; }
 @keyframes csWave { 0%, 100% { height: 5px; } 50% { height: 26px; } }
@@ -889,3 +889,49 @@ body.in-call .topbar .pulse { display: none; }
 .file-ext { flex-shrink: 0; min-width: 42px; padding: 6px 4px; border-radius: 8px; text-align: center; font: 700 11px/1 "Segoe UI", sans-serif; text-transform: uppercase; background: rgba(77, 141, 255, 0.18); color: #bcd4ff; }
 .file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-go { flex-shrink: 0; font-size: 12.5px; color: var(--aqua); }
+.call-emoji:empty { display: none; }
+.cs-wave i:nth-child(4n+1) { height: 9px; } .cs-wave i:nth-child(4n+2) { height: 16px; } .cs-wave i:nth-child(4n+3) { height: 11px; } .cs-wave i:nth-child(4n) { height: 20px; }
+
+.call-strip .call-emoji { width: 40px; height: 40px; margin: 0 -2px 0 -4px; }
+.call-strip .call-emoji:empty { display: none; }
+.cs-sub { max-width: 240px; }
+.thread { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 22px); mask-image: linear-gradient(to bottom, transparent 0, #000 22px); }
+
+/* Aether's reaction: a small hand-drawn emoji on the corner of the person's message. */
+.msg.user.reacted { position: relative; margin-bottom: 34px; }
+.msg.user .react { position: absolute; right: 14px; bottom: -34px; width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center;
+  background: #0b1c28; border: 1px solid rgba(170, 255, 240, 0.3); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4); animation: emojipop 0.5s cubic-bezier(0.3, 1.5, 0.5, 1) both; }
+.emo-react { width: 36px; height: 36px; color: #eaf7f3; overflow: visible; }
+.emo-react path, .emo-react circle { fill: none; stroke: currentColor; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+.emo-react .wash { stroke: none; opacity: 0.9; }
+.emo-react .thin { stroke-width: 2.4; opacity: 0.7; }
+@media (prefers-reduced-motion: reduce) { .msg.user .react { animation: none; } }
+
+.call-strip { container-type: inline-size; }
+.call-strip .cs-text { flex: 1 1 auto; min-width: 0; }
+.call-strip .cs-sub { max-width: none; }
+.call-strip .cs-wave { flex: 0 1 64px; min-width: 0; }
+.call-strip:has(.call-emoji:not(:empty)) .cs-planet { display: none; }
+.call-strip:has(.call-emoji:not(:empty)) .call-emoji { margin: 0 0 0 -2px; width: 38px; height: 38px; }
+/* A narrow strip (the Tasks panel is open): the words matter more than the wave and the title. */
+@container (max-width: 470px) {
+  .call-strip { gap: 10px; }
+  .cs-wave, .cs-text strong { display: none; }
+  .call-strip .call-pill { padding: 0 12px; gap: 7px; }
+  .cs-sub { font-size: 13px; color: var(--ink2); }
+}
+
+.cs-confirm { display: inline-flex; align-items: center; gap: 8px; flex: none; padding: 4px 6px 4px 12px; border-radius: 99px; background: rgba(255, 207, 112, 0.12); border: 1px solid rgba(255, 207, 112, 0.5); color: #ffe3a6; font-size: 13px; white-space: nowrap; }
+.cs-confirm[hidden] { display: none; }
+.cs-confirm b { font-weight: 600; max-width: 110px; display: inline-block; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.cs-confirm button { border: 0; border-radius: 99px; padding: 5px 11px; font: inherit; font-weight: 600; cursor: pointer; }
+.cs-yes { background: #e5484d; color: #fff; }
+.cs-no { background: rgba(255, 255, 255, 0.12); color: #fff; }
+.call-strip:has(.cs-confirm:not([hidden])) .cs-wave, .call-strip:has(.cs-confirm:not([hidden])) .cs-text { display: none; }
+/* While "close it?" is asked, the strip makes room: no planet, and End call shrinks to its icon. */
+.call-strip:has(.cs-confirm:not([hidden])) .cs-planet, .call-strip:has(.cs-confirm:not([hidden])) .call-emoji { display: none; }
+.call-strip:has(.cs-confirm:not([hidden])) .call-pill .call-text, .call-strip:has(.cs-confirm:not([hidden])) .call-pill .call-ico:last-child { display: none; }
+.call-strip:has(.cs-confirm:not([hidden])) .call-pill { padding: 0 13px; }
+.cs-confirm { flex: 1 1 auto; justify-content: flex-start; min-width: 0; }
+.cs-confirm-text { margin-right: auto; }
+.cs-confirm-text { overflow: hidden; text-overflow: ellipsis; }

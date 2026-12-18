@@ -14,6 +14,7 @@
 #include <chrono>
 
 #include "messages.h"
+#include "pc.h"
 #include "status.h"
 #include "ollama.h"
 #include "search.h"
@@ -1520,6 +1521,7 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
     if (path == "/api/chats") return create_chat(res, body);
     if (path == "/api/chat/clear") return clear_chat(res);
     if (path == "/api/uploads") return upload(res, body);
+    if (path == "/api/pc") return pc_tool(res, body);
     std::string id, action;
     if (parse_chat_route(path, id, action) && !action.empty()) return chat_action(res, id, action, body);
     if (parse_item_route(path, "/api/bots/", {"update", "delete"}, id, action) && !action.empty()) {
@@ -1756,6 +1758,33 @@ void App::test_key(HttpResponse& res, const Json& body) {
     send_json(res, 200, ok);
 }
 
+// The model of a voice session: Haiku 5.5, through the Claude plan, or through the API key when the chat is using the key.
+std::string App::voice_model(const std::string& main_model) {
+    const bool has_key = get_key().has_value();
+    const bool main_on_plan = config::is_plan_model_id(main_model);
+    if (has_key && !main_on_plan) return "claude-haiku-5-5";
+    return std::string(config::kPlanPrefix) + "claude-haiku-5-5";
+}
+
+// The voice call's quick window tools. The page asks (it has Settings' switch and asks the person before a close);
+// this runs one small action. A screenshot is saved as an upload so the voice session can look at it.
+void App::pc_tool(HttpResponse& res, const Json& body) {
+    const std::string action = body.get_str("action");
+    PcResult r = pc_run(action, body.get_str("name"), body.get_str("arg"));
+    Json out = Json::object();
+    out.set("ok", Json(r.ok));
+    out.set("text", r.text);
+    if (r.ok && !r.image.empty()) {
+        const char* kind = sniff_image(r.image);
+        if (kind) {
+            out.set("id", store_.save_upload(r.image, kind));
+            out.set("name", "screen.jpg");
+            out.set("mediaType", media_type(kind));
+        }
+    }
+    send_json(res, 200, out);
+}
+
 void App::upload(HttpResponse& res, const Json& body) {
     const Json* data = body.find("data");
     if (!data || !data->is_string()) return send_error(res, 400, "No image data was sent.", "bad_request");
@@ -1862,7 +1891,7 @@ void App::chat_action(HttpResponse& res, const std::string& chat_id, const std::
                 }
             }
             if (voice_id.empty()) {
-                voice_id = store_.create_chat(config::kLightningBotId, main.get_str("model")).get_str("id");
+                voice_id = store_.create_chat(config::kLightningBotId, voice_model(main.get_str("model"))).get_str("id");
                 created = true;
                 store_.mutate_chat(voice_id, [&](Json& c) {
                     c.set("voiceFor", chat_id);
@@ -1872,10 +1901,9 @@ void App::chat_action(HttpResponse& res, const std::string& chat_id, const std::
                     c.set("title", "Voice call");
                 });
                 store_.mutate_chat(chat_id, [&](Json& c) { c.set("voiceChatId", voice_id); });
-            } else if (config::is_model(main.get_str("model")) || config::is_local_model_id(main.get_str("model")) ||
-                       config::is_plan_model_id(main.get_str("model"))) {
-                // The voice session follows the model picked for the chat.
-                store_.mutate_chat(voice_id, [&](Json& c) { c.set("model", main.get_str("model")); });
+            } else {
+                // The voice session always runs on Haiku 5.5, whatever the chat uses.
+                store_.mutate_chat(voice_id, [&](Json& c) { c.set("model", voice_model(main.get_str("model"))); });
             }
             Json out = Json::object();
             out.set("id", voice_id);
