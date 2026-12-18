@@ -99,6 +99,40 @@ int main() {
         CHECK(a[13] == "--tools" && a[14].empty());  // last, so no option is read as a tool name
     }
 
+    // ---- Aether's own tools through its MCP server ----
+    {
+        CHECK(claude_plan::is_native_tool("web_search") && claude_plan::is_native_tool("run_command"));
+        CHECK(!claude_plan::is_native_tool("threads") && !claude_plan::is_native_tool("notify"));
+        std::vector<std::string> names = claude_plan::mcp_tool_names({"web_search", "threads", "notify", "read_file", "todo"});
+        CHECK(names.size() == 3 && names[0] == "mcp__aether__threads" && names[1] == "mcp__aether__notify" &&
+              names[2] == "mcp__aether__todo");
+        Json cfg;
+        CHECK(Json::parse(claude_plan::mcp_config_json("http://127.0.0.1:5000/mcp", "tok"), cfg));
+        const Json& srv = cfg.at("mcpServers").at("aether");
+        CHECK(srv.get_str("type") == "http" && srv.get_str("url") == "http://127.0.0.1:5000/mcp" &&
+              srv.at("headers").get_str("X-Aether-Token") == "tok");
+        // No built-in tools, only Aether's: the server is loaded, the list of built-ins stays empty, the names are allowed.
+        std::vector<std::string> a = claude_plan::arguments("claude-sonnet-5-5", "C:\\x\\s.txt", {}, "", "C:\\x\\m.json", names);
+        size_t mc = 0, al = 0;
+        for (size_t i = 0; i < a.size(); ++i) {
+            if (a[i] == "--mcp-config") mc = i;
+            if (a[i] == "--allowedTools") al = i;
+        }
+        CHECK(mc > 0 && a[mc + 1] == "C:\\x\\m.json" && a[mc - 1] == "--strict-mcp-config");
+        CHECK(a[mc + 2] == "--no-session-persistence");  // the list option is closed before the next flag
+        CHECK(al > 0 && a[al + 1] == "mcp__aether__threads,mcp__aether__notify,mcp__aether__todo");
+        CHECK(a[a.size() - 2] == "--tools" && a.back().empty());
+        // With built-ins too: both lists, and --tools holds only the built-ins.
+        std::vector<std::string> b = claude_plan::arguments("claude-sonnet-5-5", "s", {"WebSearch"}, "", "m.json", names);
+        CHECK(b[b.size() - 2] == "--tools" && b.back() == "WebSearch");
+        bool joined = false;
+        for (const std::string& x : b) joined = joined || x == "WebSearch,mcp__aether__threads,mcp__aether__notify,mcp__aether__todo";
+        CHECK(joined);
+        // An empty file name or an empty list adds no server.
+        CHECK(claude_plan::arguments("m", "s", {}, "", "", names).size() == 15);
+        CHECK(claude_plan::arguments("m", "s", {}, "", "m.json", {}).size() == 15);
+    }
+
     // ---- Windows command lines ----
     CHECK(claude_plan::quote_windows_arg(L"abc") == L"abc");
     CHECK(claude_plan::quote_windows_arg(L"") == L"\"\"");

@@ -68,6 +68,7 @@ private:
     void handle(const HttpRequest& req, HttpResponse& res);
     bool allowed(const HttpRequest& req, HttpResponse& res, bool api) const;
     void api_get(const HttpRequest& req, HttpResponse& res);
+    void handle_mcp(const HttpRequest& req, HttpResponse& res);  // Aether's own tools, for Claude Code on the plan route
     void api_post(const HttpRequest& req, HttpResponse& res, const Json& body);
     void chat_action(HttpResponse& res, const std::string& chat_id, const std::string& action, const Json& body);
     void upload(HttpResponse& res, const Json& body);

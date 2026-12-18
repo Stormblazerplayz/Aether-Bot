@@ -1240,6 +1240,15 @@ body.in-call .auto-row { display: none; }
 .whatsnew-pill[hidden] { display: none; }
 .whatsnew-pill .icon-btn { width: 28px; height: 28px; font-size: 18px; line-height: 1; border-radius: 50%; }
 
+/* Where chat text scrolls under the bar, the bar's glass is cut away so the text shows through plainly
+   (the holes are made by trackTextUnderComposer in app.js). The buttons and the box stay solid. */
+.composer { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; position: relative; isolation: isolate; }
+.composer::before { content: ''; position: absolute; inset: -1px; z-index: -1; border-radius: inherit; pointer-events: none;
+  background: linear-gradient(180deg, rgba(18, 38, 50, 0.78), rgba(10, 24, 34, 0.82));
+  -webkit-backdrop-filter: blur(18px) saturate(140%); backdrop-filter: blur(18px) saturate(140%);
+  -webkit-mask-image: var(--composer-holes, none); mask-image: var(--composer-holes, none);
+  -webkit-mask-size: 100% 100%; mask-size: 100% 100%; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; }
+
 </style>
 </head>
 <body>
@@ -3805,6 +3814,62 @@ body.in-call .auto-row { display: none; }
     set();
     if (window.ResizeObserver) new ResizeObserver(set).observe(wrap);
     window.addEventListener('resize', set);
+  })();
+
+  // Where chat text sits under the floating bar, the bar's glass becomes see-through (a mask with holes).
+  (function trackTextUnderComposer() {
+    const bar = document.getElementById('composer');
+    const thread = document.getElementById('thread');
+    if (!bar || !thread || !window.requestAnimationFrame) return;
+    let queued = false;
+    const PAD = 3;
+    function textRects(box) {
+      const rects = [];
+      const inner = thread.querySelector('.thread-inner') || thread;
+      for (const message of inner.children) {
+        const mr = message.getBoundingClientRect();
+        if (mr.bottom < box.top || mr.top > box.bottom || mr.right < box.left || mr.left > box.right) continue;
+        const walker = document.createTreeWalker(message, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (!node.nodeValue.trim()) continue;
+          const parent = node.parentElement;
+          if (parent && (parent.closest('button, svg') || getComputedStyle(parent).visibility === 'hidden')) continue;
+          range.selectNodeContents(node);
+          for (const r of range.getClientRects()) {
+            if (r.width < 1 || r.height < 1) continue;
+            if (r.bottom < box.top || r.top > box.bottom || r.right < box.left || r.left > box.right) continue;
+            rects.push(r);
+          }
+        }
+      }
+      return rects;
+    }
+    function update() {
+      queued = false;
+      const box = bar.getBoundingClientRect();
+      if (!box.width || !box.height || thread.hidden) { bar.style.removeProperty('--composer-holes'); return; }
+      const holes = textRects(box);
+      if (!holes.length) { bar.style.removeProperty('--composer-holes'); return; }
+      const w = Math.round(box.width), h = Math.round(box.height);
+      let cut = '';
+      for (const r of holes.slice(0, 400)) {
+        const x = Math.max(0, r.left - box.left - PAD), y = Math.max(0, r.top - box.top - PAD);
+        const x2 = Math.min(w, r.right - box.left + PAD), y2 = Math.min(h, r.bottom - box.top + PAD);
+        if (x2 > x && y2 > y) cut += '<rect x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + (x2 - x).toFixed(1) + '" height="' + (y2 - y).toFixed(1) + '" rx="4" fill="black"/>';
+      }
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">' +
+        '<defs><mask id="m"><rect width="100%" height="100%" fill="white"/>' + cut + '</mask></defs>' +
+        '<rect width="100%" height="100%" fill="black" mask="url(#m)"/></svg>';
+      bar.style.setProperty('--composer-holes', 'url("data:image/svg+xml,' + encodeURIComponent(svg) + '")');
+    }
+    function schedule() { if (!queued) { queued = true; requestAnimationFrame(update); } }
+    thread.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('resize', schedule);
+    if (window.ResizeObserver) new ResizeObserver(schedule).observe(bar);
+    if (window.MutationObserver) new MutationObserver(schedule).observe(thread, { childList: true, subtree: true, characterData: true });
+    window.__composerHolesUpdate = update;  // for the page tests
+    schedule();
   })();
 
   // ---- small helpers
@@ -7940,20 +8005,58 @@ body.in-call .auto-row { display: none; }
   const notesUi = { list: [], editing: '' };
   const SPLIT_KEY = 'aether.split';
 
-  function setSplit(top) {
-    const t = Math.max(25, Math.min(75, Math.round(top)));
+  // The divider is a spring: the cards chase the pointer with a little overshoot, and wobble to rest when you let go.
+  const split = { pos: 58, vel: 0, target: 58, raf: 0, last: 0 };
+  const SPLIT_MIN = 25, SPLIT_MAX = 75;
+
+  function paintSplit(pos) {
     const col = $('#right-col');
-    col.style.setProperty('--split-top', String(t));
-    col.style.setProperty('--split-bot', String(100 - t));
-    $('#split-grip').setAttribute('aria-valuenow', String(t));
+    col.style.setProperty('--split-top', pos.toFixed(2));
+    col.style.setProperty('--split-bot', (100 - pos).toFixed(2));
+  }
+
+  function stepSplit(now) {
+    const dt = Math.min(0.032, Math.max(0.001, (now - split.last) / 1000));
+    split.last = now;
+    const stiffness = 190, damping = 9;  // under-damped: it overshoots about a third of the way, then settles
+    split.vel += (-stiffness * (split.pos - split.target) - damping * split.vel) * dt;
+    split.pos += split.vel * dt;
+    // Never past the panel limits, so a card is never squashed to nothing in the swing.
+    split.pos = Math.max(SPLIT_MIN - 12, Math.min(SPLIT_MAX + 12, split.pos));
+    paintSplit(split.pos);
+    if (Math.abs(split.pos - split.target) < 0.04 && Math.abs(split.vel) < 0.15) {
+      split.pos = split.target;
+      split.vel = 0;
+      paintSplit(split.pos);
+      split.raf = 0;
+      return;
+    }
+    split.raf = requestAnimationFrame(stepSplit);
+  }
+
+  function setSplit(top, jump) {
+    const t = Math.max(SPLIT_MIN, Math.min(SPLIT_MAX, Math.round(top * 10) / 10));
+    split.target = t;
+    $('#split-grip').setAttribute('aria-valuenow', String(Math.round(t)));
     try { localStorage.setItem(SPLIT_KEY, String(t)); } catch (err) { /* private mode */ }
+    const calm = jump || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (calm) {
+      split.pos = t;
+      split.vel = 0;
+      paintSplit(t);
+      return t;
+    }
+    if (!split.raf) {
+      split.last = performance.now();
+      split.raf = requestAnimationFrame(stepSplit);
+    }
     return t;
   }
 
   function bindSplit() {
     let saved = 58;
     try { saved = Number(localStorage.getItem(SPLIT_KEY)) || 58; } catch (err) { /* private mode */ }
-    setSplit(saved);
+    setSplit(saved, true);  // the first paint is not animated
     const grip = $('#split-grip');
     const col = $('#right-col');
     const fromPointer = (event) => {
@@ -8719,6 +8822,26 @@ body.in-call .auto-row { display: none; }
     if (!calm) call.boilTimer = setInterval(paint, 140);
     call.emojiTimer = setTimeout(hideEmoji, 4000);  // a brief reaction, never a face that stays
   }
+
+  // The reactions on messages shiver like the one on the call: one timer redraws every reaction that is on screen
+  // from a new seed a few times a second. It is a tiny pencil shiver (not a movement across the screen) and Storm
+  // asked for it to be animated, so it runs even when Windows has animations turned down; it pauses only while
+  // the window is hidden.
+  (function boilReactions() {
+    let frame = 0;
+    setInterval(() => {
+      if (document.hidden) return;
+      const list = document.querySelectorAll('.emo-react');
+      if (!list.length) return;
+      frame++;
+      const view = window.innerHeight;
+      for (const svg of list) {
+        const r = svg.getBoundingClientRect();
+        if (r.bottom < 0 || r.top > view || !svg.dataset.emoji) continue;
+        svg.innerHTML = drawEmoji(svg.dataset.emoji, 1000 + (frame % 3));
+      }
+    }, 140);
+  })();
 
   // ---- the orb drawn by hand, like the emojis: a wobbly pencil outline, a scribbled shine and a few shading lines,
   // redrawn from a new seed a few times a second so it shivers like a flip-book.

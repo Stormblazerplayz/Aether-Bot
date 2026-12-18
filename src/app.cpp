@@ -334,8 +334,17 @@ std::optional<UpstreamError> App::route_local(const Json& body, const std::funct
             files = files || t.name == "list_files" || t.name == "read_file" || t.name == "write_file" ||
                     t.name == "run_command";
         }
+        // Aether's other tools (threads, notify, notes, to-do, sounds, ...) have no Claude Code twin: they reach it
+        // through Aether's own small MCP server (see handle_mcp), named only for the tools that are on.
+        PlanMcp mcp;
+        mcp.url = url() + "mcp";
+        mcp.token = token_;
+        for (const std::string& n : on) {
+            if (!claude_plan::is_native_tool(n)) mcp.tools.push_back(n);
+        }
         return claude_plan_stream(id, body, store_.root() / "claude-plan", on_text, cancelled, usage,
-                                  claude_plan::plan_tools(on), files ? tools_->work_folder() : std::filesystem::path());
+                                  claude_plan::plan_tools(on), files ? tools_->work_folder() : std::filesystem::path(),
+                                  &mcp);
     }
     std::optional<LocalModel> found;
     for (const LocalModel& m : local_models()) {
@@ -1268,6 +1277,84 @@ bool App::allowed(const HttpRequest& req, HttpResponse& res, bool api) const {
     return true;
 }
 
+// Aether's own tools for Claude Code (the Claude plan route), as a minimal MCP server over HTTP: one JSON-RPC message
+// in, one JSON message out. Claude Code can call only what its --allowedTools list names, and every call goes
+// through the same ToolBox as the other routes, so Settings switches and limits apply the same way.
+void App::handle_mcp(const HttpRequest& req, HttpResponse& res) {
+    if (!allowed(req, res, true)) return;  // same address, origin and token checks as the page's own calls
+    Json msg;
+    if (!Json::parse(req.body, msg) || !msg.is_object()) {
+        return res.send(400, "application/json", R"({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}})");
+    }
+    const std::string method = msg.get_str("method");
+    const Json* id = msg.find("id");
+    if (!id) return res.send(202, "text/plain", "");  // a notification (such as initialized): no answer
+    Json reply = Json::object();
+    reply.set("jsonrpc", "2.0");
+    reply.set("id", *id);
+    const auto fail = [&](int code, const std::string& text) {
+        Json e = Json::object();
+        e.set("code", static_cast<long long>(code));
+        e.set("message", text);
+        reply.set("error", std::move(e));
+    };
+    const Json& params = msg.at("params");
+    if (method == "initialize") {
+        Json r = Json::object();
+        const std::string asked = params.get_str("protocolVersion");
+        r.set("protocolVersion", asked.empty() ? std::string("2025-03-26") : asked);
+        Json caps = Json::object();
+        Json tl = Json::object();
+        tl.set("listChanged", false);
+        caps.set("tools", std::move(tl));
+        r.set("capabilities", std::move(caps));
+        Json info = Json::object();
+        info.set("name", "aether");
+        info.set("version", config::kVersion);
+        r.set("serverInfo", std::move(info));
+        reply.set("result", std::move(r));
+    } else if (method == "ping") {
+        reply.set("result", Json::object());
+    } else if (method == "tools/list") {
+        Json list = Json::array();
+        for (const ToolSpec& t : tools_->enabled_tools()) {
+            if (claude_plan::is_native_tool(t.name)) continue;
+            Json one = Json::object();
+            one.set("name", t.name);
+            one.set("description", t.description);
+            one.set("inputSchema", t.schema);
+            list.push(std::move(one));
+        }
+        Json r = Json::object();
+        r.set("tools", std::move(list));
+        reply.set("result", std::move(r));
+    } else if (method == "tools/call") {
+        const std::string name = params.get_str("name");
+        bool listed = false;
+        for (const ToolSpec& t : tools_->enabled_tools()) {
+            if (t.name == name && !claude_plan::is_native_tool(name)) listed = true;
+        }
+        if (!listed) {
+            fail(-32602, "That tool is not on. Switch it on in Aether's Settings.");
+        } else {
+            const Json& args = params.at("arguments");
+            ToolResult run = tools_->run(name, args.is_object() ? args : Json::object());
+            Json block = Json::object();
+            block.set("type", "text");
+            block.set("text", run.text);
+            Json content = Json::array();
+            content.push(std::move(block));
+            Json r = Json::object();
+            r.set("content", std::move(content));
+            r.set("isError", !run.ok);
+            reply.set("result", std::move(r));
+        }
+    } else {
+        fail(-32601, "Method not found");
+    }
+    res.send(200, "application/json", reply.dump());
+}
+
 void App::handle(const HttpRequest& req, HttpResponse& res) {
     try {
         const std::string& path = req.path;
@@ -1293,6 +1380,7 @@ void App::handle(const HttpRequest& req, HttpResponse& res) {
                 not_found(res);
             }
         } else if (req.method == "POST") {
+            if (path == "/mcp") return handle_mcp(req, res);
             if (path.rfind("/api/", 0) != 0) return not_found(res);
             if (!allowed(req, res, true)) return;
             Json body;

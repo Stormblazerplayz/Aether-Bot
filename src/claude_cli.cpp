@@ -88,7 +88,8 @@ std::optional<UpstreamError> claude_plan_stream(const std::string& model_id, con
                                                 const fs::path& work_dir,
                                                 const std::function<bool(const std::string&)>& on_text,
                                                 const std::function<bool()>& cancelled, Usage& usage,
-                                                const std::vector<std::string>& tools, const fs::path& tool_dir) {
+                                                const std::vector<std::string>& tools, const fs::path& tool_dir,
+                                                const PlanMcp* mcp) {
     const std::string model(std::string_view(model_id).substr(std::string_view(config::kPlanPrefix).size()));
 
     std::optional<ClaudeCli> cli = find_claude_cli();
@@ -138,8 +139,22 @@ std::optional<UpstreamError> claude_plan_stream(const std::string& model_id, con
         fs::create_directories(tool_dir, ec);
     }
     const fs::path run_dir = in_folder ? tool_dir : work_dir;
+    // Aether's own tools (threads, notify, notes, ...): a small config file names its local MCP server.
+    std::string mcp_file;
+    std::vector<std::string> mcp_names;
+    if (mcp && !mcp->url.empty() && !mcp->tools.empty()) {
+        try {
+            const fs::path file = work_dir / "aether-mcp.json";
+            write_file_atomic(file, claude_plan::mcp_config_json(mcp->url, mcp->token));
+            mcp_file = narrow(file.wstring());
+            mcp_names = claude_plan::mcp_tool_names(mcp->tools);
+        } catch (const std::exception&) {
+            mcp_file.clear();  // the reply still works, without Aether's own tools
+        }
+    }
     for (const std::string& arg : claude_plan::arguments(model, narrow(system_file.wstring()), tools,
-                                                         in_folder ? narrow(tool_dir.wstring()) : std::string())) {
+                                                         in_folder ? narrow(tool_dir.wstring()) : std::string(),
+                                                         mcp_file, mcp_names)) {
         args.push_back(widen(arg));
     }
     std::wstring line = claude_plan::command_line(cli->path.wstring(), args, cli->is_cmd);

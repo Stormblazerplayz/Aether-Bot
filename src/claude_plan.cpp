@@ -106,22 +106,69 @@ std::vector<std::string> arguments(const std::string& model_id, const std::strin
 
 std::vector<std::string> arguments(const std::string& model_id, const std::string& system_file,
                                    const std::vector<std::string>& tools, const std::string& extra_dir) {
+    return arguments(model_id, system_file, tools, extra_dir, std::string(), {});
+}
+
+std::vector<std::string> arguments(const std::string& model_id, const std::string& system_file,
+                                   const std::vector<std::string>& tools, const std::string& extra_dir,
+                                   const std::string& mcp_file, const std::vector<std::string>& mcp_tools) {
     std::vector<std::string> args = arguments(model_id, system_file);
-    if (tools.empty()) return args;
+    const bool mcp = !mcp_file.empty() && !mcp_tools.empty();
+    if (tools.empty() && !mcp) return args;
+    if (mcp) {
+        // Right after --strict-mcp-config, before an option that is not a list: only this server is loaded.
+        for (size_t i = 0; i < args.size(); ++i) {
+            if (args[i] == "--no-session-persistence") {
+                args.insert(args.begin() + static_cast<std::ptrdiff_t>(i), {"--mcp-config", mcp_file});
+                break;
+            }
+        }
+    }
     args.pop_back();  // the empty tool list
     args.pop_back();  // --tools
     std::string joined;
     for (const std::string& t : tools) joined += (joined.empty() ? "" : ",") + t;
+    std::string allowed = joined;
+    if (mcp) {
+        for (const std::string& t : mcp_tools) allowed += (allowed.empty() ? "" : ",") + t;
+    }
     if (!extra_dir.empty()) {
         args.push_back("--add-dir");
         args.push_back(extra_dir);
     }
     // Pre-approved, so they run without a question nobody could answer; anything else stays refused.
     args.push_back("--allowedTools");
-    args.push_back(joined);
-    args.push_back("--tools");
+    args.push_back(allowed);
+    args.push_back("--tools");  // Claude Code's built-in tools only; an empty list means none
     args.push_back(joined);
     return args;
+}
+
+bool is_native_tool(const std::string& a) {
+    return a == "web_search" || a == "read_page" || a == "list_files" || a == "read_file" || a == "write_file" ||
+           a == "run_command";
+}
+
+std::vector<std::string> mcp_tool_names(const std::vector<std::string>& aether_tools) {
+    std::vector<std::string> out;
+    for (const std::string& a : aether_tools) {
+        if (!is_native_tool(a)) out.push_back(std::string("mcp__") + kMcpServerName + "__" + a);
+    }
+    return out;
+}
+
+std::string mcp_config_json(const std::string& url, const std::string& token) {
+    Json headers = Json::object();
+    headers.set("X-Aether-Token", token);
+    Json server = Json::object();
+    server.set("type", "http");
+    server.set("url", url);
+    server.set("headers", std::move(headers));
+    Json servers = Json::object();
+    servers.set(kMcpServerName, std::move(server));
+    Json root = Json::object();
+    root.set("mcpServers", std::move(servers));
+    return root.dump();
 }
 
 std::vector<std::string> plan_tools(const std::vector<std::string>& aether_tools) {
@@ -151,6 +198,8 @@ std::string tool_note(const std::string& line) {
     if (block.get_str("type") != "tool_use") return {};
     const std::string name = block.get_str("name");
     if (name.empty() || name.size() > 64) return {};
+    const std::string own = std::string("mcp__") + kMcpServerName + "__";
+    if (name.compare(0, own.size(), own) == 0) return "Used Aether's " + name.substr(own.size()) + " tool";
     return "Used Claude Code's " + name + " tool";
 }
 

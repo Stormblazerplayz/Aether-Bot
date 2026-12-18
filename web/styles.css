@@ -1230,3 +1230,12 @@ body.in-call .auto-row { display: none; }
 .whatsnew-pill { display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 16px; border-radius: 999px; font-size: 14px; }
 .whatsnew-pill[hidden] { display: none; }
 .whatsnew-pill .icon-btn { width: 28px; height: 28px; font-size: 18px; line-height: 1; border-radius: 50%; }
+
+/* Where chat text scrolls under the bar, the bar's glass is cut away so the text shows through plainly
+   (the holes are made by trackTextUnderComposer in app.js). The buttons and the box stay solid. */
+.composer { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; position: relative; isolation: isolate; }
+.composer::before { content: ''; position: absolute; inset: -1px; z-index: -1; border-radius: inherit; pointer-events: none;
+  background: linear-gradient(180deg, rgba(18, 38, 50, 0.78), rgba(10, 24, 34, 0.82));
+  -webkit-backdrop-filter: blur(18px) saturate(140%); backdrop-filter: blur(18px) saturate(140%);
+  -webkit-mask-image: var(--composer-holes, none); mask-image: var(--composer-holes, none);
+  -webkit-mask-size: 100% 100%; mask-size: 100% 100%; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; }
