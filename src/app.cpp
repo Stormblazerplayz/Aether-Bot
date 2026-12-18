@@ -8,6 +8,9 @@
 #include "brief.h"
 #include "claude_cli.h"
 #include "claude_plan.h"
+#include "computer.h"
+#include "computer_mcp.h"
+#include "orbit_pc.h"
 #include "config.h"
 #include "local_engine.h"
 #include <chrono>
@@ -119,6 +122,13 @@ App::App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream
       token_(new_token()) {
     upstream_.set_tools(tools_);
     tools_->set_agent([this](const Json& args) { return agent_tool(args); });
+    computer_ = std::make_shared<ComputerUse>(
+        data_dir, make_routed_backend(make_windows_backend(), make_orbit_backend(orbit_pc_find(data_dir)), ""));
+    {
+        std::shared_ptr<ComputerUse> cu = computer_;
+        tools_->set_computer([cu](const std::string& action, const Json& input) { return cu->run(action, input); },
+                             [cu] { cu->begin_task(); }, [cu] { cu->end_task(); });
+    }
     upstream_.set_local_route([this](const Json& body, const std::function<bool(const std::string&)>& on_text,
                                      const std::function<bool()>& cancelled, Usage& usage) {
         return route_local(body, on_text, cancelled, usage);
@@ -174,8 +184,40 @@ std::optional<UpstreamError> App::route_local(const Json& body, const std::funct
             files = files || t.name == "list_files" || t.name == "read_file" || t.name == "write_file" ||
                     t.name == "run_command";
         }
-        return claude_plan_stream(id, body, store_.root() / "claude-plan", on_text, cancelled, usage,
-                                  claude_plan::plan_tools(on), files ? tools_->work_folder() : std::filesystem::path());
+        // Computer use through the plan: Claude Code gets the computer as a tool of a tiny MCP server on a secret
+        // loopback path, so the same gate (asks, Stop, 40 actions) applies. Only to a reply the person asked for.
+        const bool wants_computer = allowed("computer") && !body.find("aetherNoComputer") && tools_->enabled("computer") &&
+                                    computer_->available();
+        std::string token;
+        if (wants_computer) {
+            std::lock_guard<std::mutex> g(mcp_lock_);
+            if (mcp_token_.empty()) mcp_token_ = token = new_token();  // one plan run at a time may use the computer
+        }
+        struct Scope {
+            App* app;
+            bool on;
+            ~Scope() {
+                if (!on) return;
+                {
+                    std::lock_guard<std::mutex> g(app->mcp_lock_);
+                    app->mcp_token_.clear();
+                }
+                app->tools_->end_reply();
+            }
+        } scope{this, !token.empty()};
+        Json request = body;
+        std::string mcp_config;
+        std::vector<std::string> mcp_tools;
+        if (!token.empty()) {
+            tools_->begin_reply();
+            cu_add_system_note(request);
+            mcp_config = computer_mcp_config(url() + "mcp/computer/" + token);
+            mcp_tools.push_back(kComputerMcpTool);
+        }
+        request.erase("aetherNoComputer");
+        return claude_plan_stream(id, request, store_.root() / "claude-plan", on_text, cancelled, usage,
+                                  claude_plan::plan_tools(on), files ? tools_->work_folder() : std::filesystem::path(),
+                                  mcp_config, mcp_tools);
     }
     std::optional<LocalModel> found;
     for (const LocalModel& m : local_models()) {
@@ -1080,6 +1122,7 @@ void App::handle(const HttpRequest& req, HttpResponse& res) {
                 not_found(res);
             }
         } else if (req.method == "POST") {
+            if (path.rfind("/mcp/computer/", 0) == 0) return computer_mcp(req, res);
             if (path.rfind("/api/", 0) != 0) return not_found(res);
             if (!allowed(req, res, true)) return;
             Json body;
@@ -1371,6 +1414,7 @@ void App::api_get(const HttpRequest& req, HttpResponse& res) {
     if (path == "/api/settings") return send_json(res, 200, settings_json());
     if (path == "/api/work") return send_json(res, 200, work_json());
     if (path == "/api/agent") return send_json(res, 200, agent_json());
+    if (path == "/api/computer") return send_json(res, 200, computer_->state());
     if (path == "/api/hear") return send_json(res, 200, hear_json());
     if (path == "/api/chat") return send_json(res, 200, store_.main_chat());
     if (path == "/api/audio-level") {
@@ -1420,6 +1464,7 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
     }
     if (path == "/api/settings") return update_settings(res, body);
     if (path.rfind("/api/agent/", 0) == 0) return agent_post(res, path, body);
+    if (path.rfind("/api/computer/", 0) == 0) return computer_post(res, path, body);
     if (path == "/api/work/start") return work_start(res, body);
     if (path == "/api/work/stop") return work_stop(res);
     if (path == "/api/work/say") return work_say(res, body);
@@ -1733,7 +1778,72 @@ void App::chat_action(HttpResponse& res, const std::string& chat_id, const std::
         store_.delete_chat(chat_id);
         return send_json(res, 200, ok_json(true));
     }
+    computer_->stop();  // the person's Stop also lets go of the mouse and keyboard
     send_json(res, 200, ok_json(active_.cancel(chat_id)));  // stop
+}
+
+// POST /mcp/computer/<secret>: the computer tool for a plan run (Claude Code), as MCP over HTTP.
+void App::computer_mcp(const HttpRequest& req, HttpResponse& res) {
+    if (!allowed(req, res, false)) return;
+    const std::string given = req.path.substr(std::string("/mcp/computer/").size());
+    bool ok;
+    {
+        std::lock_guard<std::mutex> g(mcp_lock_);
+        ok = !mcp_token_.empty() && constant_time_equals(given, mcp_token_);
+    }
+    if (!ok) return not_found(res);
+    Json message;
+    if (!Json::parse(req.body, message)) return send_error(res, 400, "The request is not valid JSON.", "bad_request");
+    const ComputerMcpRun run = [this](const std::string& action, const Json& input) {
+        return tools_->run_computer(action, input);
+    };
+    if (message.is_array()) {
+        Json out = Json::array();
+        for (const Json& m : message.items()) {
+            if (std::optional<Json> r = computer_mcp_handle(m, run)) out.push(std::move(*r));
+        }
+        if (out.size() == 0) return res.send(202, "text/plain", "");
+        return send_json(res, 200, out);
+    }
+    std::optional<Json> reply = computer_mcp_handle(message, run);
+    if (!reply) return res.send(202, "text/plain", "");
+    send_json(res, 200, *reply);
+}
+
+// POST /api/computer/<what>: mode (pick when to ask), answer (the page's Allow / Skip / Stop on an ask), stop.
+void App::computer_post(HttpResponse& res, const std::string& path, const Json& body) {
+    const std::string what = path.substr(std::string("/api/computer/").size());
+    if (what == "stop") {
+        computer_->stop();
+        return send_json(res, 200, computer_->state());
+    }
+    if (what == "mode" || what == "target") {  // "target": Aether's own PC or the real screen
+        try {
+            return send_json(res, 200, computer_->update(body));
+        } catch (const std::invalid_argument& e) {
+            return send_error(res, 400, e.what(), "bad_request");
+        }
+    }
+    if (what == "pc") {  // the buttons for Aether's own PC: view (open its window) and stop (shut it down)
+        const std::string action = body.get_str("action");
+        if (action != "view" && action != "stop") return send_error(res, 400, "The action must be view or stop.", "bad_request");
+        const std::string error = computer_->pc_action(action);
+        if (!error.empty()) return send_error(res, 409, error, "pc_failed");
+        return send_json(res, 200, computer_->state());
+    }
+    if (what == "answer") {
+        const std::string a = body.get_str("answer");
+        CuAnswer answer;
+        if (a == "allow") answer = CuAnswer::Allow;
+        else if (a == "task") answer = CuAnswer::AllowTask;
+        else if (a == "skip") answer = CuAnswer::Skip;
+        else if (a == "stop") answer = CuAnswer::Stop;
+        else return send_error(res, 400, "The answer must be allow, task, skip or stop.", "bad_request");
+        if (a == "stop") computer_->stop();
+        computer_->answer(body.get_str("id"), answer);  // false: the ask is already gone; nothing to do
+        return send_json(res, 200, computer_->state());
+    }
+    send_error(res, 404, "There is nothing at that address.", "not_found");
 }
 
 }  // namespace aether

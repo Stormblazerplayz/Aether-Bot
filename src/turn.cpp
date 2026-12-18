@@ -161,6 +161,7 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
 
     Json request = Json::object();
     request.set("model", model);
+    if (hidden) request.set("aetherNoComputer", true);  // a background step never gets the computer tool
     request.set("max_tokens", config::kMaxOutputTokens);
     request.set("messages", std::move(messages));
     const bool voice = !chat.get_str("voiceFor").empty();

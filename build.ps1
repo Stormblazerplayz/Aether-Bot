@@ -15,7 +15,7 @@ if ($LASTEXITCODE) { throw 'build failed' }
 if ($Test) {
     # Every C++ test program, so none is built and then never run.
     $suites = 'aether_tests', 'aether_local_tests', 'aether_model_tests', 'aether_history_tests', 'aether_vibe_tests',
-              'aether_gguf_tests', 'aether_plan_tests', 'aether_tools_tests', 'aether_work_tests', 'aether_hearing_tests', 'aether_brief_tests'
+              'aether_gguf_tests', 'aether_plan_tests', 'aether_tools_tests', 'aether_work_tests', 'aether_hearing_tests', 'aether_brief_tests', 'aether_computer_tests'
     foreach ($suite in $suites) {
         "== $suite" | Out-Host
         & (Join-Path $build "Release\$suite.exe") | Out-Host

@@ -1,6 +1,7 @@
 // Tests for the Claude plan route: the model ids, the prompt sent to Claude Code, the arguments
 // and command line for it, the lines it prints and the errors shown. Pure functions only: no
 // process is started and no sign-in is needed.
+#include <algorithm>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -97,6 +98,25 @@ int main() {
         CHECK(a[7] == "--system-prompt-file" && a[8] == "C:\\x\\system-prompt.txt");
         CHECK(a[12] == "dontAsk");
         CHECK(a[13] == "--tools" && a[14].empty());  // last, so no option is read as a tool name
+    }
+
+    // ---- arguments with an MCP server (computer use through the plan) ----
+    {
+        std::vector<std::string> none = claude_plan::arguments("m", "s.txt", {}, "", "", {});
+        CHECK(none == claude_plan::arguments("m", "s.txt"));  // no config, no change
+        std::vector<std::string> a = claude_plan::arguments("m", "s.txt", {}, "", "C:\\d\\mcp.json", {"mcp__aether__computer"});
+        const auto at = [&](const std::string& v) { return std::find(a.begin(), a.end(), v) - a.begin(); };
+        const long cfg = at("--mcp-config");
+        CHECK(cfg < static_cast<long>(a.size()) && a[static_cast<size_t>(cfg) + 1] == "C:\\d\\mcp.json");
+        CHECK(a[static_cast<size_t>(cfg) + 2] == "--strict-mcp-config");  // so the list of configs ends there
+        CHECK(a[a.size() - 4] == "--allowedTools" && a[a.size() - 3] == "mcp__aether__computer");
+        CHECK(a[a.size() - 2] == "--tools" && a[a.size() - 1].empty());  // no built-in tools, last
+        std::vector<std::string> b = claude_plan::arguments("m", "s.txt", {"WebSearch", "Read"}, "D:\\w", "C:\\d\\mcp.json",
+                                                            {"mcp__aether__computer"});
+        CHECK(b[b.size() - 3] == "WebSearch,Read,mcp__aether__computer" && b[b.size() - 2] == "--tools" &&
+              b[b.size() - 1] == "WebSearch,Read");
+        CHECK(std::find(b.begin(), b.end(), "--add-dir") != b.end());
+        CHECK(claude_plan::tool_note("{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_start\",\"content_block\":{\"type\":\"tool_use\",\"name\":\"mcp__aether__computer\"}}}") == "Used the computer");
     }
 
     // ---- Windows command lines ----

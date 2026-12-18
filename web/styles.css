@@ -862,3 +862,32 @@ body.in-call .topbar .pulse { display: none; }
 .cs-confirm { flex: 1 1 auto; justify-content: flex-start; min-width: 0; }
 .cs-confirm-text { margin-right: auto; }
 .cs-confirm-text { overflow: hidden; text-overflow: ellipsis; }
+
+/* computer use: the mode choice in Settings, and the bar that shows while Aether is in control */
+.cu-sec { margin-top: 16px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: rgba(255, 255, 255, 0.03); }
+.cu-sec h4 { margin: 0 0 4px; font-size: 14px; }
+.cu-sec kbd { padding: 0 5px; border: 1px solid var(--line); border-radius: 5px; font: 12px ui-monospace, Consolas, monospace; }
+.cu-opt { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; margin-top: 6px; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; }
+.cu-opt:has(input:checked) { border-color: rgba(57, 229, 196, 0.55); background: rgba(57, 229, 196, 0.07); }
+.cu-opt input { margin-top: 4px; accent-color: var(--aqua); }
+.cu-opt span span { display: block; font-size: 12.5px; color: var(--muted); }
+.cu-opt em { font-style: normal; font-size: 12px; color: var(--green); }
+.cu-h2 { margin: 14px 0 2px; font-size: 14px; }
+.cu-pc { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; font-size: 13px; }
+.cu-pc[hidden] { display: none; }
+.cu-pc-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+.cu-pc[data-state="running"] .cu-pc-dot, .cu-pc[data-state="booting"] .cu-pc-dot { background: var(--aqua); box-shadow: 0 0 8px rgba(57, 229, 196, 0.7); }
+.cu-pc[data-state="missing"] .cu-pc-dot { background: var(--amber); }
+.cu-pc-text { flex: 1 1 200px; min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
+.cu-pc button[disabled] { opacity: 0.45; cursor: default; }
+.cu-off { margin: 8px 0 0; padding: 6px 10px; border-radius: 10px; background: rgba(255, 207, 112, 0.1); color: var(--amber); font-size: 13px; }
+.cu-sec:not(.off) .cu-off { display: none; }
+.cu-bar { position: fixed; top: 10px; left: 0; right: 0; margin: 0 auto; z-index: 200; display: flex; align-items: center; gap: 12px; width: max-content; max-width: min(720px, calc(100vw - 24px)); padding: 8px 10px 8px 14px; border-radius: 16px; background: rgba(5, 16, 24, 0.96); border: 1px solid rgba(57, 229, 196, 0.7); box-shadow: 0 0 22px rgba(57, 229, 196, 0.4); animation: rise 0.2s ease both; }
+.cu-bar.risky { border-color: rgba(255, 207, 112, 0.8); box-shadow: 0 0 22px rgba(255, 207, 112, 0.35); }
+.cu-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--aqua); flex-shrink: 0; animation: pulse 1.2s infinite ease-in-out; }
+.cu-text { display: flex; flex-direction: column; min-width: 0; font-size: 14px; }
+.cu-text strong { overflow-wrap: anywhere; }
+.cu-why { font-size: 12.5px; color: var(--amber); }
+.cu-why:empty { display: none; }
+.cu-btns { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+@media (max-width: 560px) { .cu-bar { flex-direction: column; align-items: stretch; } }

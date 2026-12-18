@@ -118,6 +118,8 @@ std::vector<ToolSpec> make_tools() {
                              {"timeout_s", prop("integer", "Seconds before it is stopped")}},
                             {"command"}),
                  true});
+    t.push_back({"computer", "Computer use", "Let Aether use a computer: its own small PC by default, or your real screen if you pick that. Off until you switch it on.",
+                 "Claude's computer-use toolset: look at the screen and use the mouse and keyboard.", obj_schema({}, {}), true});
     return t;
 }
 
@@ -633,6 +635,11 @@ Json anthropic_tools(const std::vector<ToolSpec>& tools) {
     Json out = Json::array();
     for (const ToolSpec& t : tools) {
         Json j = Json::object();
+        if (t.name == "computer") {
+            j.set("type", "computer_toolset_20260801");  // Claude's own definition: no name, size or beta header
+            out.push(std::move(j));
+            continue;
+        }
         j.set("name", t.name);
         j.set("description", t.description);
         j.set("input_schema", t.schema);
@@ -697,13 +704,16 @@ bool ToolBox::enabled(const std::string& name) const {
     std::lock_guard<std::mutex> guard(lock_);
     load_locked();
     const Json& v = on_.at(name);
-    return v.is_bool() ? v.boolean(false) : true;  // every tool is on until the person switches it off
+    if (name == "computer") return v.is_bool() && v.boolean(false);  // computer use is off until the person switches it on
+    return v.is_bool() ? v.boolean(false) : true;  // every other tool is on until the person switches it off
 }
 
-std::vector<ToolSpec> ToolBox::enabled_tools() const {
+std::vector<ToolSpec> ToolBox::enabled_tools(bool with_computer) const {
     std::vector<ToolSpec> out;
-    for (const ToolSpec& t : all_tools())
+    for (const ToolSpec& t : all_tools()) {
+        if (t.name == "computer" && !with_computer) continue;
         if (enabled(t.name)) out.push_back(t);
+    }
     return out;
 }
 
@@ -803,10 +813,24 @@ std::string ToolBox::note(const std::string& name, const Json& a) {
     if (name == "read_file") return "Read the file " + q(a.get_str("path"));
     if (name == "write_file") return (a.at("append").boolean(false) ? "Added to " : "Wrote ") + q(a.get_str("path"));
     if (name == "run_command") return "Ran " + q(a.get_str("command"));
+    if (name == "computer") return "Used the computer";
     return "Used the " + name + " tool";
 }
 
+ToolResult ToolBox::run_computer(const std::string& action, const Json& input) {
+    if (!enabled("computer")) return {false, "Computer use is switched off in Settings. Do without it."};
+    if (!computer_) return {false, "Computer use is not available here."};
+    try {
+        ToolResult r = computer_(action, input);
+        r.text = clip_result(r.text, kMaxResultChars);
+        return r;
+    } catch (const std::exception&) {
+        return {false, "Computer use failed on this PC."};
+    }
+}
+
 ToolResult ToolBox::run(const std::string& name, const Json& args) {
+    if (name == "computer") return {false, "Use the computer's own actions (such as left_click), not a tool called computer."};
     const ToolSpec* spec = find_tool_spec(name);
     if (!spec) return {false, "There is no tool called " + name + "."};
     if (!enabled(name)) return {false, "The " + spec->label + " tool is switched off in Settings. Do without it."};
