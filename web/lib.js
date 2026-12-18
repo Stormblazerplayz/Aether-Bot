@@ -54,6 +54,9 @@
     }
   }
 
+  const AUDIO_EXT = ['mp3', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'aac', 'flac'];
+  const VIDEO_EXT = ['mp4', 'm4v', 'webm', 'ogv', 'mov'];
+
   function inline(raw) {
     const holders = [];
     const hold = (html) => {
@@ -64,6 +67,19 @@
 
     // Code spans first: nothing inside them is formatted.
     text = text.replace(/`([^`\n]+)`/g, (_, code) => hold('<code>' + escapeHtml(code) + '</code>'));
+
+    // A file Aether sent itself: ![name](/api/uploads/<id>) is a picture, ![name](/api/media/<id>.<ext>) a sound, a video
+    // or a file to download. Pictures and files from anywhere else are never loaded; they stay text.
+    text = text.replace(/!\[([^\]\n]*)\]\(\/api\/(uploads|media)\/([0-9a-f]{32})(?:\.([A-Za-z0-9]{1,8}))?\)/g, (_, alt, folder, id, ext) => {
+      const name = escapeHtml(alt);
+      if (folder === 'uploads' && !ext) return hold('<img class="reply-img" data-upload="' + id + '" alt="' + name + '">');
+      if (folder !== 'media' || !ext) return hold(name);
+      const e = ext.toLowerCase();
+      const file = id + '.' + e;
+      if (AUDIO_EXT.indexOf(e) !== -1) return hold('<audio class="reply-audio" data-media="' + file + '" controls preload="metadata"></audio>');
+      if (VIDEO_EXT.indexOf(e) !== -1) return hold('<video class="reply-video" data-media="' + file + '" controls preload="metadata"></video>');
+      return hold('<a class="file-card" href="#" data-media="' + file + '" data-name="' + name + '"><span class="file-ext">' + escapeHtml(e) + '</span><span class="file-name">' + name + '</span><span class="file-go">Download</span></a>');
+    });
 
     // [label](url), where the url may hold one level of brackets, as Wikipedia's do.
     text = text.replace(/\[([^\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g, (_, label, url) => {
@@ -382,8 +398,44 @@
     typing1: { peak: 0.14, notes: [[0, [190, 105], 0.07, 1, 0.08, 5.5]] },   // soft muted thock
     typing2: { peak: 0.1, notes: [[0, [2100, 1700], 0.03, 1, 0, 7]] },       // light tap
     typing3: { peak: 0.12, notes: [[0, [520, 430], 0.05, 1, 0.05, 6.5]] },   // gentle low tick
+    // Water sounds under Aether's voice in a call: small bubbles (a quick rising blip) and a soft ripple (a slow low sweep).
+    bubble1: { peak: 0.07, notes: [[0, [420, 1100], 0.09, 1, 0, 4]] },
+    bubble2: { peak: 0.06, notes: [[0, [560, 1500], 0.07, 1, 0, 5]] },
+    bubble3: { peak: 0.06, notes: [[0, [330, 820], 0.12, 1, 0, 3.5], [0.05, [900, 1700], 0.05, 0.4, 0, 6]] },
+    ripple: { peak: 0.05, notes: [[0, [300, 190], 0.28, 1, 0, 2.6], [0.04, [452, 285], 0.24, 0.5, 0, 3]] },
+    // The Settings gear: four quick little ratchet teeth that slow down as the gear turns, then one soft low clunk as it seats.
+    gear: { peak: 0.1, notes: [[0, [1800, 1300], 0.02, 0.8, 0.1, 7], [0.05, [1650, 1180], 0.02, 0.8, 0.1, 7], [0.098, [1500, 1080], 0.02, 0.85, 0.1, 7], [0.15, [1360, 960], 0.022, 0.9, 0.1, 7], [0.205, [250, 130], 0.1, 1, 0.12, 4.5]] },
+    // Scrolling: one tiny tick every so many pixels, even quieter than hover (peak 0.05). The person picks one of three.
+    scroll1: { peak: 0.05, notes: [[0, [980, 840], 0.04, 1, 0.04, 6.5]] },    // Tick: a small round tick
+    scroll2: { peak: 0.05, clicks: [[0, 1, 0]] },                              // Soft click: a dry paper-like click
+    scroll3: { peak: 0.05, notes: [[0, [400, 310], 0.05, 1, 0.05, 7]] },      // Tock: a low, woody tock
   };
   const SFX_NAMES = Object.keys(SFX);
+
+  // Auto model: which Claude model suits one message. Returns { tier: 'haiku'|'sonnet'|'opus'|'fable', why }.
+  function autoPickTier(text, opts) {
+    const t = String(text || '').trim();
+    const o = opts || {};
+    const len = t.length;
+    const lower = t.toLowerCase();
+    const hardWords = /\b(debug|refactor|architecture|algorithm|prove|analy[sz]e|research|compare|optimi[sz]e|migrate|design a|write a (?:full|complete)|step[- ]by[- ]step|code review|security|implement)\b/;
+    const bigWords = /\b(whole app|entire (?:app|project|codebase)|from scratch|full game|every file|all of it)\b/;
+    const codeLike = /```|function\s*\(|=>|#include|\bclass\s+\w+/.test(t);
+    if (len > 4000 || bigWords.test(lower) || (o.attachments > 2 && len > 400)) return { tier: 'fable', why: 'a very big job' };
+    if (len > 1200 || (codeLike && len > 300) || (hardWords.test(lower) && len > 80)) return { tier: 'opus', why: 'hard or long work' };
+    if (len <= 90 && !codeLike && !hardWords.test(lower) && !o.attachments && !/\b(write|make|build|create|explain|plan)\b/.test(lower)) return { tier: 'haiku', why: 'quick chat' };
+    return { tier: 'sonnet', why: 'a normal message' };
+  }
+
+  // The same model family and kind (plan or API) as `current`, in the wanted tier. Empty when `current` is not a Claude model.
+  function autoModelFor(current, tier) {
+    const ids = { haiku: 'claude-haiku-5-5', sonnet: 'claude-sonnet-5-5', opus: 'claude-opus-5-5', fable: 'claude-fable-5-2' };
+    const m = String(current || '');
+    const plan = m.indexOf('claude-plan:') === 0;
+    const base = plan ? m.slice(12) : m;
+    if (base.indexOf('claude-') !== 0 || !ids[tier]) return '';
+    return (plan ? 'claude-plan:' : '') + ids[tier];
+  }
   const SFX_PEAK = 0.22;
 
   // The samples of one sound (floats -1..1). Every note has a soft 6 ms rise and an exponential fade, so nothing clicks.
@@ -484,7 +536,7 @@
   // What a voice session wrote: directives are stripped from the spoken words. [[main]] asks the app to pass the person's
   // own words on to the main session (the app sends their transcript as it was, never anything the model wrote), and
   // [[emoji:name]] picks a hand-drawn emoji for the call screen.
-  const VOICE_EMOJIS = ['smile', 'think', 'laugh', 'heart', 'wow', 'sad', 'thumbsup', 'sleepy'];
+  const VOICE_EMOJIS = ['smile', 'think', 'laugh', 'wow', 'sad', 'thumbsup', 'sleepy'];
   const PC_ACTIONS = ['open', 'close', 'minimize', 'maximize', 'restore', 'resize', 'list', 'look'];
   // One [[pc:...]] directive, such as "resize notepad left" or "open calculator": {action, name, arg}, or null.
   function parsePcDirective(inner) {
@@ -504,11 +556,13 @@
     let main = false;
     let emoji = null;
     let endCall = false;
+    let muteMic = false;
     const pc = [];
-    const speak = String(text || '').replace(/\[\[\s*(main|end_?call|emoji\s*:\s*[a-z]+|pc\s*:[^\]\[]{1,60})\s*\]\]/gi, (all, what) => {
+    const speak = String(text || '').replace(/\[\[\s*(main|end_?call|mute_?mic|emoji\s*:\s*[a-z]+|pc\s*:[^\]\[]{1,60})\s*\]\]/gi, (all, what) => {
       const w = what.toLowerCase().replace(/\s+/g, '');
       if (w === 'main') main = true;
       else if (w === 'end_call' || w === 'endcall') endCall = true;
+      else if (w === 'mute_mic' || w === 'mutemic') muteMic = true;
       else if (w.startsWith('pc:')) {
         const found = parsePcDirective(what.replace(/^pc\s*:/i, ''));
         if (found && pc.length < 3) pc.push(found);
@@ -518,7 +572,7 @@
       }
       return ' ';
     }).replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, ' ').trim();
-    return { main, emoji, speak, pc, endCall };
+    return { main, emoji, speak, pc, endCall, muteMic };
   }
 
   // [[react:NAME]] and [[no_reply]] are directives to the app, never text: drop them (and a half-written one at the end).
@@ -550,5 +604,5 @@
     };
   }
 
-  return { parsePcDirective, stripReplyDirectives, createBargeGate, parseVoiceReply, voiceEmojis: VOICE_EMOJIS, escapeHtml, safeHref, renderMarkdown, createLineParser, cleanModelName, sfxSamples, renderSfx, wavBytes, sfxNames: SFX_NAMES, speechChunks };
+  return { parsePcDirective, stripReplyDirectives, createBargeGate, parseVoiceReply, autoPickTier, autoModelFor, voiceEmojis: VOICE_EMOJIS, escapeHtml, safeHref, renderMarkdown, createLineParser, cleanModelName, sfxSamples, renderSfx, wavBytes, sfxNames: SFX_NAMES, speechChunks };
 });

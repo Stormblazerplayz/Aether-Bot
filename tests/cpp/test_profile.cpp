@@ -86,12 +86,21 @@ int main() {
     CHECK(saved_profile(file).get_str("style") == "detailed");
     write_file_atomic(file, "not json");
     CHECK(!saved_profile(file).is_object());
+    // The person's own system prompt: trimmed, empty when missing, not mixed up with the profile.
+    CHECK(saved_system_prompt(file).empty());  // broken file
+    write_file_atomic(file, "{\"profile\": {\"name\": \"Ana\"}}");
+    CHECK(saved_system_prompt(file).empty());
+    write_file_atomic(file, "{\"systemPrompt\": \"  Answer like a pirate.\\nNever use lists.  \", \"profile\": {\"name\": \"Ana\"}}");
+    CHECK(saved_system_prompt(file) == "Answer like a pirate.\nNever use lists.");
+    CHECK(saved_profile(file).get_str("name") == "Ana");
+    write_file_atomic(file, "{\"systemPrompt\": 5}");
+    CHECK(saved_system_prompt(file).empty());
     std::filesystem::remove_all(dir);
 
     // Reply directives: [[react:NAME]] and [[no_reply]] come out of the text and are acted on.
     {
-        const ReplyDirectives a = parse_reply_directives("[[react:heart]] Congrats on the new time!");
-        CHECK(a.reaction == "heart" && !a.silent && a.text == "Congrats on the new time!");
+        const ReplyDirectives a = parse_reply_directives("[[react:laugh]] Congrats on the new time!");
+        CHECK(a.reaction == "laugh" && !a.silent && a.text == "Congrats on the new time!");
         const ReplyDirectives b = parse_reply_directives("[[react:thumbsup]][[no_reply]]");
         CHECK(b.reaction == "thumbsup" && b.silent && b.text.empty());
         const ReplyDirectives c = parse_reply_directives("  [[ NO_REPLY ]]\n");
@@ -109,6 +118,7 @@ int main() {
         CHECK(!e.silent && e.reaction.empty() && e.text == "Use [[wiki links]] like this. Array[[1]] stays.");
         CHECK(parse_reply_directives("").text.empty());
         CHECK(reply_directive_instructions().find("[[no_reply]]") != std::string::npos);
+        CHECK(voice_instructions().find("[[mute_mic]]") != std::string::npos && voice_instructions().find("ONLY when the person asks") != std::string::npos);
     }
 
     // The window tools' pure parts: safe names, aliases and where a window goes.

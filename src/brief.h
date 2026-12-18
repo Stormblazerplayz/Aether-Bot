@@ -17,12 +17,14 @@ namespace aether::brief {
 // Defaults: on, at 08:00 local time.
 inline constexpr int kDefaultHour = 8;
 inline constexpr int kDefaultMinute = 0;
+inline constexpr int kAllDays = 127;  // every day of the week
 
 struct Settings {
     bool enabled = true;
     int hour = kDefaultHour;     // 0 to 23
     int minute = kDefaultMinute; // 0 to 59
     std::string last_date;       // "YYYY-MM-DD" of the last brief written; empty when none
+    int days = kAllDays;         // which weekdays get a brief: bit 0 = Sunday ... bit 6 = Saturday
 };
 
 struct LocalTime {
@@ -57,8 +59,11 @@ inline constexpr size_t kMaxThreadLines = 4;
 
 bool valid_time(int hour, int minute);
 
-// True when the brief should be written now: it is switched on, the time has come today and no brief
-// was written today yet.
+// True when the weekday (0 = Sunday ... 6 = Saturday) is switched on in the days mask.
+bool day_enabled(int days, int weekday);
+
+// True when the brief should be written now: it is switched on, today is one of the chosen days, the
+// time has come today and no brief was written today yet.
 bool due(const Settings& s, const LocalTime& now);
 
 // The date in words, e.g. "Sunday, 13 December 2026".

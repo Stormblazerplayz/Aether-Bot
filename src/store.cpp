@@ -1,5 +1,7 @@
 #include "store.h"
 
+#include <cctype>
+
 #include <algorithm>
 
 #include "config.h"
@@ -53,6 +55,7 @@ static Json tidy_bot(const Json& saved) {
 Store::Store(fs::path root) : root_(std::move(root)) {
     fs::create_directories(root_ / "chats");
     fs::create_directories(root_ / "files");
+    fs::create_directories(root_ / "media");
 }
 
 void Store::write_bots(const Json& list) {
@@ -254,6 +257,22 @@ std::optional<fs::path> Store::upload_file(const std::string& id) const {
     return std::nullopt;
 }
 
+std::string Store::save_media(const std::string& bytes, const std::string& ext) {
+    std::string id = new_id();
+    write_file_atomic(root_ / "media" / (id + "." + ext), bytes);
+    return id;
+}
+
+std::optional<fs::path> Store::media_file(const std::string& id, const std::string& ext) const {
+    if (!is_hex_id(id) || ext.empty() || ext.size() > 8) return std::nullopt;
+    for (unsigned char c : ext)
+        if (!std::isalnum(c)) return std::nullopt;
+    std::error_code ec;
+    fs::path p = root_ / "media" / (id + "." + ext);
+    if (fs::is_regular_file(p, ec)) return p;
+    return std::nullopt;
+}
+
 void Store::delete_upload(const std::string& id) {
     if (auto p = upload_file(id)) {
         std::error_code ec;
@@ -327,6 +346,11 @@ Json Store::main_chat() {
         chat.set("merged", Json(false));
         write_chat(chat);
     }
+    if (exists && chat.at("messages").items().empty() && chat.at("helloed").truthy()) {
+        // An empty chat that still says "hello was said" (an older clear left it so): it gets its hello again.
+        chat.set("helloed", Json(false));
+        write_chat(chat);
+    }
     if (chat.at("merged").truthy()) {
         // Chats merged by an earlier build still carry the old hellos and error messages. This runs once.
         const Json* cleaned = chat.find("cleaned");
@@ -388,8 +412,32 @@ Json Store::clear_main_chat() {
     fs::create_directories(dir, ec);
     write_file_atomic(dir / ("chat-" + file_stamp() + ".json"), chat.dump());
     chat.set("messages", Json::array());
+    chat.set("helloed", Json(false));  // an emptied chat gets its hello again, or Aether would never reach out first
     write_chat(chat);
     return chat;
+}
+
+void Store::backup_chat_on_start() {
+    std::lock_guard<std::recursive_mutex> guard(lock_);
+    const fs::path source = root_ / "chats" / (std::string(config::kMainChatId) + ".json");
+    std::string text;
+    if (!read_file(source, text)) return;
+    Json chat;
+    if (!Json::parse(text, chat) || chat.at("messages").items().empty()) return;
+    std::error_code ec;
+    const fs::path dir = root_ / "backups";
+    fs::create_directories(dir, ec);
+    write_file_atomic(dir / ("chat-" + file_stamp() + ".json"), text);
+    std::vector<fs::path> files;
+    for (const auto& entry : fs::directory_iterator(dir, ec)) {
+        const std::string name = entry.path().filename().string();
+        if (name.rfind("chat-", 0) == 0) files.push_back(entry.path());
+    }
+    std::sort(files.begin(), files.end());
+    while (files.size() > 20) {
+        fs::remove(files.front(), ec);
+        files.erase(files.begin());
+    }
 }
 
 }  // namespace aether

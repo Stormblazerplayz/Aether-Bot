@@ -235,7 +235,7 @@ ReadResult read_request(SOCKET s, size_t max_body, HttpRequest& req) {
 
 HttpServer::~HttpServer() { stop(); }
 
-bool HttpServer::start(Handler handler, size_t max_body, std::string& error) {
+bool HttpServer::start(Handler handler, size_t max_body, std::string& error, unsigned short preferred_port) {
     static const bool winsock_ready = [] {
         WSADATA data;
         return WSAStartup(MAKEWORD(2, 2), &data) == 0;
@@ -247,24 +247,37 @@ bool HttpServer::start(Handler handler, size_t max_body, std::string& error) {
     auto state = std::make_shared<State>();
     state->handler = std::move(handler);
     state->max_body = max_body;
-    state->listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (state->listener == INVALID_SOCKET) {
-        error = "Could not create a socket.";
-        return false;
-    }
-    BOOL exclusive = TRUE;  // no other program may share this port
-    setsockopt(state->listener, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&exclusive),
-               sizeof exclusive);
+    // The page's storage (settings, welcome choices) belongs to the address, port included, so the same port is tried
+    // first on every launch; a busy port falls back to any free one.
     sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    addr.sin_port = 0;
-    int len = sizeof addr;
-    if (bind(state->listener, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0 ||
-        listen(state->listener, SOMAXCONN) != 0 ||
-        getsockname(state->listener, reinterpret_cast<sockaddr*>(&addr), &len) != 0) {
-        error = "Could not listen on this PC.";
+    bool bound = false;
+    for (const unsigned short want : {preferred_port, static_cast<unsigned short>(0)}) {
+        if (want == 0 && bound) break;
+        state->listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        if (state->listener == INVALID_SOCKET) {
+            error = "Could not create a socket.";
+            return false;
+        }
+        BOOL exclusive = TRUE;  // no other program may share this port
+        setsockopt(state->listener, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&exclusive),
+                   sizeof exclusive);
+        addr = sockaddr_in{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        addr.sin_port = htons(want);
+        int len = sizeof addr;
+        if (bind(state->listener, reinterpret_cast<sockaddr*>(&addr), sizeof addr) == 0 &&
+            listen(state->listener, SOMAXCONN) == 0 &&
+            getsockname(state->listener, reinterpret_cast<sockaddr*>(&addr), &len) == 0) {
+            bound = true;
+            break;
+        }
         closesocket(state->listener);
+        state->listener = INVALID_SOCKET;
+        if (want == 0) break;
+    }
+    if (!bound) {
+        error = "Could not listen on this PC.";
         return false;
     }
     port_ = ntohs(addr.sin_port);

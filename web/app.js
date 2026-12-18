@@ -6,7 +6,62 @@
 
   const L = window.AetherLib;
   const TOKEN = document.querySelector('meta[name="aether-token"]').content;
+
+  // The page's settings live in localStorage, which belongs to this address, and the port is new on every launch
+  // (and in an update). So the "aether.*" keys are mirrored to the app (prefs.json) and read back here, before any
+  // other code looks at them. A synchronous call is used on purpose: it is the app's own local server.
+  (function mirrorPrefs() {
+    let store;
+    let pending = { set: {}, remove: [] };
+    let timer = 0;
+    try {
+      store = window.localStorage;
+      if (!store) return;
+      const xhr = new XMLHttpRequest();
+      xhr.open('GET', '/api/prefs', false);
+      xhr.setRequestHeader('X-Aether-Token', TOKEN);
+      xhr.send();
+      if (xhr.status === 200) {
+        const saved = JSON.parse(xhr.responseText);
+        Object.keys(saved).forEach((key) => { if (typeof saved[key] === 'string') store.setItem(key, saved[key]); });
+        // Anything this address kept that the app does not have yet is sent over.
+        const extra = {};
+        for (let i = 0; i < store.length; i++) {
+          const key = store.key(i);
+          if (key && key.indexOf('aether.') === 0 && !(key in saved)) extra[key] = store.getItem(key);
+        }
+        if (Object.keys(extra).length) queue({ set: extra });
+      }
+    } catch (err) {
+      return;  // no storage or no answer: the page works with what it has
+    }
+    function queue(change) {
+      Object.assign(pending.set, change.set || {});
+      (change.remove || []).forEach((key) => { delete pending.set[key]; pending.remove.push(key); });
+      clearTimeout(timer);
+      timer = setTimeout(flush, 300);
+    }
+    function flush() {
+      const body = pending;
+      pending = { set: {}, remove: [] };
+      fetch('/api/prefs', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Aether-Token': TOKEN }, body: JSON.stringify(body) }).catch(() => {});
+    }
+    const proto = Object.getPrototypeOf(store);
+    const rawSet = proto.setItem, rawRemove = proto.removeItem;
+    proto.setItem = function (key, value) {
+      rawSet.call(this, key, value);
+      if (this === store && String(key).indexOf('aether.') === 0) queue({ set: { [key]: String(value) } });
+    };
+    proto.removeItem = function (key) {
+      rawRemove.call(this, key);
+      if (this === store && String(key).indexOf('aether.') === 0) queue({ remove: [key] });
+    };
+    window.addEventListener('pagehide', () => { if (Object.keys(pending.set).length || pending.remove.length) flush(); });
+  })();
   const MAX_FILES = 4;
+  const MAX_ATTACH_TOTAL = 24;     // what the server takes in one message (see config.h)
+  const VIDEO_FRAMES_PER_SHEET = 20; // 5 across, 4 down
+  const VIDEO_TYPES = ['video/mp4', 'video/webm', 'video/quicktime', 'video/ogg', 'video/x-m4v'];
   const MAX_BYTES = 5 * 1024 * 1024;
   const MAX_PIXELS = 8000; // Claude refuses an image longer than this on either side
   const ERROR_TITLES = {
@@ -87,15 +142,82 @@
   }
 
   function loadThumb(id, img, name) {
-    img.addEventListener('load', () => keepScrolled(false));
+    // A picture that finishes loading makes the thread taller; if the reader was at the bottom, stay there.
+    img.addEventListener('load', () => keepScrolled(threadStuck));
     thumbUrl(id).then((url) => {
       if (url) {
         img.src = url;
       } else {
-        img.alt = (name || 'image') + ' (no longer available)';
+        img.alt = (name || 'image') + ' (forgotten: old pictures are not kept, but Aether remembers what it showed)';
       }
     });
   }
+
+  // The composer floats over the chat; the chat keeps this much room at the bottom so the last line is never hidden.
+  (function trackComposerHeight() {
+    const wrap = document.querySelector('.composer-wrap');
+    if (!wrap) return;
+    const set = () => document.documentElement.style.setProperty('--composer-h', Math.ceil(wrap.getBoundingClientRect().height) + 'px');
+    set();
+    if (window.ResizeObserver) new ResizeObserver(set).observe(wrap);
+    window.addEventListener('resize', set);
+  })();
+
+  // Where chat text sits under the floating bar, the bar's glass becomes see-through (a mask with holes).
+  (function trackTextUnderComposer() {
+    const bar = document.getElementById('composer');
+    const thread = document.getElementById('thread');
+    if (!bar || !thread || !window.requestAnimationFrame) return;
+    let queued = false;
+    const PAD = 3;
+    function textRects(box) {
+      const rects = [];
+      const inner = thread.querySelector('.thread-inner') || thread;
+      for (const message of inner.children) {
+        const mr = message.getBoundingClientRect();
+        if (mr.bottom < box.top || mr.top > box.bottom || mr.right < box.left || mr.left > box.right) continue;
+        const walker = document.createTreeWalker(message, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (!node.nodeValue.trim()) continue;
+          const parent = node.parentElement;
+          if (parent && (parent.closest('button, svg') || getComputedStyle(parent).visibility === 'hidden')) continue;
+          range.selectNodeContents(node);
+          for (const r of range.getClientRects()) {
+            if (r.width < 1 || r.height < 1) continue;
+            if (r.bottom < box.top || r.top > box.bottom || r.right < box.left || r.left > box.right) continue;
+            rects.push(r);
+          }
+        }
+      }
+      return rects;
+    }
+    function update() {
+      queued = false;
+      const box = bar.getBoundingClientRect();
+      if (!box.width || !box.height || thread.hidden) { bar.style.removeProperty('--composer-holes'); return; }
+      const holes = textRects(box);
+      if (!holes.length) { bar.style.removeProperty('--composer-holes'); return; }
+      const w = Math.round(box.width), h = Math.round(box.height);
+      let cut = '';
+      for (const r of holes.slice(0, 400)) {
+        const x = Math.max(0, r.left - box.left - PAD), y = Math.max(0, r.top - box.top - PAD);
+        const x2 = Math.min(w, r.right - box.left + PAD), y2 = Math.min(h, r.bottom - box.top + PAD);
+        if (x2 > x && y2 > y) cut += '<rect x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + (x2 - x).toFixed(1) + '" height="' + (y2 - y).toFixed(1) + '" rx="4" fill="black"/>';
+      }
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">' +
+        '<defs><mask id="m"><rect width="100%" height="100%" fill="white"/>' + cut + '</mask></defs>' +
+        '<rect width="100%" height="100%" fill="black" mask="url(#m)"/></svg>';
+      bar.style.setProperty('--composer-holes', 'url("data:image/svg+xml,' + encodeURIComponent(svg) + '")');
+    }
+    function schedule() { if (!queued) { queued = true; requestAnimationFrame(update); } }
+    thread.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('resize', schedule);
+    if (window.ResizeObserver) new ResizeObserver(schedule).observe(bar);
+    if (window.MutationObserver) new MutationObserver(schedule).observe(thread, { childList: true, subtree: true, characterData: true });
+    window.__composerHolesUpdate = update;  // for the page tests
+    schedule();
+  })();
 
   // ---- small helpers
   function toast(message) {
@@ -146,7 +268,8 @@
     const node = el('span', 'avatar c-' + (bot.color || 'aqua') + (extra ? ' ' + extra : ''));
     node.setAttribute('aria-hidden', 'true');
     if (bot.builtin === 'lightning') {
-      node.innerHTML = ICON_BOLT;
+      node.classList.add('dot');   // Aether's own dot, the same orb the app used at the top of the rail
+      node.appendChild(el('i', 'aether-dot'));
     } else {
       const first = Array.from((bot.name || '').trim())[0] || '?';
       node.textContent = first.toUpperCase();
@@ -164,12 +287,35 @@
     }
   }
 
+  // The model picker has two tabs: Claude (your plan or key) and On this PC (local models). Each lists only its own.
+  function modelGroup(id) { return usesThisPc(id) ? 'local' : 'claude'; }
+
+  function fillModelPicker(current) {
+    const select = $('#model-select');
+    const tab = state.modelTab || modelGroup(current);
+    state.modelTab = tab;
+    state.lastModel = state.lastModel || {};
+    if (current) state.lastModel[modelGroup(current)] = current;  // each tab remembers the model last used in it
+    const own = state.models.filter((m) => modelGroup(m.id) === tab);
+    const pairs = own.map((m) => [m.id, modelText(m)]);
+    if (!pairs.length) pairs.push(['', state.models.length && tab === 'claude' ? 'No Claude model yet' : 'No model on this PC yet']);
+    fillSelect(select, pairs);
+    markUnsupported(select);
+    select.disabled = !own.length;
+    const back = state.lastModel[tab];
+    select.value = own.some((m) => m.id === current) ? current : own.some((m) => m.id === back) ? back : (own[0] ? own[0].id : '');
+    for (const button of document.querySelectorAll('#model-tabs button')) {
+      const on = button.dataset.tab === tab;
+      button.setAttribute('aria-selected', String(on));
+      button.classList.toggle('on', on);
+    }
+  }
+
   function fillModels() {
     const models = state.models.map((m) => [m.id, modelText(m)]);
     if (!models.length) models.push(['', 'No model on this PC yet']);
-    fillSelect($('#model-select'), models);
+    fillModelPicker(state.chat ? state.chat.model : state.draftModel || currentBot().model);
     fillSelect($('#bot-model'), models);
-    markUnsupported($('#model-select'));
     markUnsupported($('#bot-model'));
   }
 
@@ -246,6 +392,11 @@
     else if (state.hasKey) text = 'Key saved on this PC';
     box.querySelector('.txt').textContent = text;
     box.title = text;
+    const keyState = $('#key-state');
+    if (keyState) {
+      keyState.textContent = state.keyError ? 'Needs saving again' : state.hasKey ? 'Key saved' : 'No key saved';
+      keyState.classList.toggle('ok', !!state.hasKey && !state.keyError);
+    }
   }
 
   function nearBottom() {
@@ -253,9 +404,11 @@
     return thread.scrollHeight - thread.scrollTop - thread.clientHeight < 160;
   }
 
+  let threadStuck = true;  // the reader is at the bottom of the thread (kept by the scroll listener below)
   function keepScrolled(force) {
     const thread = $('#thread');
     if (force || nearBottom()) thread.scrollTop = thread.scrollHeight;
+    if (force === true) threadStuck = true;  // asked to go to the bottom: stay there while pictures load
   }
 
   function copyText(text, button) {
@@ -294,6 +447,226 @@
     });
   }
 
+  // Sounds, videos and files Aether sent: fetched with the page's token, then played or saved from memory.
+  const mediaUrls = new Map();
+  function mediaUrl(file) {
+    if (!mediaUrls.has(file)) {
+      mediaUrls.set(file, fetch('/api/media/' + file, { headers: { 'X-Aether-Token': TOKEN } })
+        .then((res) => (res.ok ? res.blob() : Promise.reject(new Error('gone'))))
+        .then((blob) => URL.createObjectURL(blob))
+        .catch(() => { mediaUrls.delete(file); return null; }));
+    }
+    return mediaUrls.get(file);
+  }
+
+  function hydrateMedia(root) {
+    for (const node of root.querySelectorAll('[data-media]')) {
+      const file = node.dataset.media;
+      node.removeAttribute('data-media');
+      if (node.tagName === 'A') {
+        node.addEventListener('click', async (event) => {
+          event.preventDefault();
+          const url = await mediaUrl(file);
+          if (!url) { toast('That file is no longer available.'); return; }
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = node.dataset.name || file;
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+        });
+      } else {
+        node.addEventListener('loadeddata', () => keepScrolled(threadStuck));
+        mediaUrl(file).then((url) => {
+          if (url) node.src = url;
+          else node.replaceWith(el('span', 'muted small', '(that file is no longer available)'));
+        });
+      }
+    }
+  }
+
+  // Pictures Aether put in a reply: loaded with the page's token, clickable for pins, with the pins already made on them.
+  function hydrateImages(root) {
+    hydrateMedia(root);
+    for (const img of root.querySelectorAll('img[data-upload]')) {
+      const id = img.dataset.upload;
+      img.removeAttribute('data-upload');
+      img.classList.add('zoomable');
+      img.title = 'Click to comment on a spot';
+      loadThumb(id, img, img.alt);
+      const att = { id, name: img.alt || 'picture', mediaType: '' };
+      img.addEventListener('click', () => openPinView(att));
+      const frame = el('span', 'att-wrap reply-pic');
+      img.replaceWith(frame);
+      frame.appendChild(img);
+      // the last time the person pinned this picture
+      let pins = [];
+      for (const m of (state.chat && state.chat.messages) || []) {
+        for (const a of m.attachments || []) if (a.id === id && a.pins && a.pins.length) pins = a.pins;
+      }
+      pins.forEach((pin, i) => frame.appendChild(pinDot(pin, i + 1, 'small')));
+    }
+  }
+
+  // ---- pinned comments: click an image in the chat, drop pins on the spots you mean, send them with the picture
+  const pinView = { att: null, pins: [], draft: null, url: null };
+
+  function pinDot(pin, number, size) {
+    const dot = el('span', 'pin-dot' + (size ? ' ' + size : '') + (number === 0 ? ' draft' : ''), number ? String(number) : '');
+    dot.style.left = pin.x + '%';
+    dot.style.top = pin.y + '%';
+    if (pin.note) dot.title = pin.note;
+    return dot;
+  }
+
+  function drawPins() {
+    const wrap = $('#pin-stage .pin-wrap');
+    for (const dot of wrap.querySelectorAll('.pin-dot')) dot.remove();
+    pinView.pins.forEach((pin, i) => wrap.appendChild(pinDot(pin, i + 1)));
+    if (pinView.draft) wrap.appendChild(pinDot(pinView.draft, 0));
+    const list = $('#pin-list');
+    list.textContent = '';
+    pinView.pins.forEach((pin, i) => {
+      const li = el('li');
+      const text = el('span', 'pin-text', pin.note || '(no words)');
+      const remove = el('button', '', '×');
+      remove.type = 'button';
+      remove.setAttribute('aria-label', 'Remove pin ' + (i + 1));
+      remove.addEventListener('click', () => {
+        pinView.pins.splice(i, 1);
+        drawPins();
+      });
+      li.append(pinDot(pin, i + 1), text, remove);
+      list.appendChild(li);
+    });
+    $('#pin-send').disabled = !pinView.pins.length;
+    $('#pin-send').textContent = pinView.pins.length > 1 ? 'Send ' + pinView.pins.length + ' comments to Aether' : 'Send to Aether';
+  }
+
+  async function openPinView(att) {
+    if (!att.id) return;
+    pinView.att = att;
+    pinView.pins = [];
+    pinView.draft = null;
+    $('#pin-form').hidden = true;
+    setNote('#pin-msg', '');
+    const stage = $('#pin-stage');
+    stage.textContent = '';
+    const wrap = el('div', 'pin-wrap');
+    const img = el('img');
+    img.id = 'pin-img';
+    img.alt = att.name || 'image';
+    img.draggable = false;
+    wrap.appendChild(img);
+    stage.appendChild(wrap);
+    wrap.addEventListener('click', (event) => {
+      const box = img.getBoundingClientRect();
+      if (!box.width || !box.height) return;
+      const x = Math.min(100, Math.max(0, ((event.clientX - box.left) / box.width) * 100));
+      const y = Math.min(100, Math.max(0, ((event.clientY - box.top) / box.height) * 100));
+      if (pinView.pins.length >= 10) {
+        setNote('#pin-msg', 'Ten pins is the most for one picture.', 'err');
+        return;
+      }
+      pinView.draft = { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 };
+      $('#pin-note-label').textContent = 'Pin ' + (pinView.pins.length + 1) + ' at ' + Math.round(x) + '% across, ' + Math.round(y) + '% down';
+      $('#pin-note').value = '';
+      $('#pin-form').hidden = false;
+      setNote('#pin-msg', '');
+      drawPins();
+      $('#pin-note').focus();
+    });
+    $('#pin-view').hidden = false;
+    drawPins();
+    const url = await thumbUrl(att.id);
+    if (url) img.src = url;
+    else setNote('#pin-msg', 'That picture is no longer available.', 'err');
+  }
+
+  function closePinView() {
+    $('#pin-view').hidden = true;
+    pinView.att = null;
+    pinView.draft = null;
+  }
+
+  function addPinComment() {
+    if (!pinView.draft) return;
+    pinView.pins.push({ x: pinView.draft.x, y: pinView.draft.y, note: $('#pin-note').value.trim() });
+    pinView.draft = null;
+    $('#pin-form').hidden = true;
+    drawPins();
+  }
+
+  // A zoomed-in square around one pin, as a PNG, so the model sees the spot up close.
+  function cropAround(img, pin) {
+    const w = img.naturalWidth, h = img.naturalHeight;
+    const side = Math.max(64, Math.round(Math.min(w, h) * 0.4));
+    const sw = Math.min(side, w), sh = Math.min(side, h);
+    const sx = Math.min(w - sw, Math.max(0, Math.round((pin.x / 100) * w - sw / 2)));
+    const sy = Math.min(h - sh, Math.max(0, Math.round((pin.y / 100) * h - sh / 2)));
+    const scale = Math.min(1, 512 / Math.max(sw, sh));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(sw * scale));
+    canvas.height = Math.max(1, Math.round(sh * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+    // a small ring where the pin is, so the spot is not lost in the crop
+    const cx = ((pin.x / 100) * w - sx) * scale, cy = ((pin.y / 100) * h - sy) * scale;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#ffcf70';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 12, 0, Math.PI * 2);
+    ctx.stroke();
+    return canvas.toDataURL('image/png').split(',')[1];
+  }
+
+  function pinMessageText(att, pins, crops) {
+    const name = att.name || 'image';
+    const lines = [pins.length === 1 ? 'Comment on `' + name + '`:' : 'Comments on `' + name + '`:'];
+    pins.forEach((p, i) => {
+      lines.push('Pin ' + (i + 1) + ' (at ' + Math.round(p.x) + '% from the left, ' + Math.round(p.y) + '% from the top): ' + (p.note || '(no words)'));
+    });
+    lines.push('', 'The first picture is the whole image. ' + (crops ? 'After it come close-ups of the first ' + crops + (crops === 1 ? ' pin' : ' pins') + ', in order, each with a yellow ring on the spot.' : ''));
+    return lines.join('\n');
+  }
+
+  async function sendPins() {
+    const att = pinView.att;
+    const pins = pinView.pins.slice();
+    if (!att || !pins.length) return;
+    if (state.busy) {
+      setNote('#pin-msg', 'Aether is still answering. Try again in a moment.', 'err');
+      return;
+    }
+    if (!canChat()) {
+      closePinView();
+      openSettings(keylessModels().length ? 'Add your API key to start chatting.' : NO_KEY_HELP);
+      return;
+    }
+    $('#pin-send').disabled = true;
+    setNote('#pin-msg', 'Cutting out the spots…');
+    try {
+      const img = $('#pin-img');
+      if (!img.naturalWidth) throw new Error('The picture has not finished loading.');
+      const sentAtts = [{ id: att.id, name: att.name, mediaType: att.mediaType, pins: pins }];
+      // The whole picture plus a close-up per pin, up to the most images one message may carry.
+      for (let i = 0; i < pins.length && sentAtts.length < MAX_FILES; i++) {
+        const saved = await api('/api/uploads', 'POST', { name: 'close-up of pin ' + (i + 1) + '.png', data: cropAround(img, pins[i]) });
+        sentAtts.push({ id: saved.id, name: saved.name || 'close-up of pin ' + (i + 1) + '.png', mediaType: saved.mediaType });
+      }
+      const text = pinMessageText(att, pins, sentAtts.length - 1);
+      closePinView();
+      if (!state.chat) await loadMainChat();
+      state.chat.messages.push({ id: 'local', role: 'user', text, attachments: sentAtts });
+      playSound('send');
+      const turn = startTurnUI(true);
+      await runTurn(turn, { body: { text, attachments: sentAtts }, restore: null });
+    } catch (err) {
+      setNote('#pin-msg', err.message, 'err');
+      $('#pin-send').disabled = false;
+    }
+  }
+
   // Aether keeps one chat. Its saved copy is fetched here and everything else reads from state.chat.
   async function loadMainChat() {
     let chat = await api('/api/chat');
@@ -324,7 +697,8 @@
     $('#head-sub').textContent = sub;
     $('#head-sub').hidden = sub === $('#chat-title').textContent;  // "Aether / Aether" says the same twice
     $('#head-bot').replaceChildren(avatar(bot));
-    $('#model-select').value = chat ? chat.model : state.draftModel || bot.model;
+    state.modelTab = '';  // follow the model in use
+    fillModelPicker(chat ? chat.model : state.draftModel || bot.model);
     $('#input').placeholder = 'Message ' + bot.name;
     $('#hero-avatar').replaceChildren(avatar(bot, 'big'));
     let title = 'What should ' + bot.name + ' help with?';
@@ -333,6 +707,38 @@
     $('#hero-title').textContent = title;
     $('#hero-sub').textContent = 'Chat with ' + bot.name + ' on this PC.';
     updateKeyStatus();   // the side status always names the model the picker shows
+    updateAutoRow();
+  }
+
+  // ---- Auto model: Aether picks the best Claude model for each message (only while a Claude model is in use).
+  const AUTO_KEY = 'aether.auto';
+  const TIER_NAME = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus', fable: 'Fable' };
+  const auto = { on: false };
+  try { auto.on = localStorage.getItem(AUTO_KEY) === '1'; } catch (err) { /* storage is off */ }
+  function currentModelId() { return state.chat ? state.chat.model : state.draftModel || currentBot().model; }
+  function updateAutoRow() {
+    const row = $('#auto-row');
+    if (!row) return;
+    const claude = !!L.autoModelFor(currentModelId(), 'sonnet');
+    row.hidden = !claude;
+    $('#auto-model').checked = auto.on;
+    if (!auto.on) $('#auto-note').textContent = '';
+  }
+  // Before a message goes out: choose the tier, switch the chat to it, and say so. Never changes a model that is not Claude.
+  async function autoPickFor(text, attachments) {
+    if (!auto.on || !state.chat) return;
+    const pick = L.autoPickTier(text, { attachments: attachments.length });
+    const model = L.autoModelFor(state.chat.model, pick.tier);
+    if (!model) return;
+    $('#auto-note').textContent = 'picked ' + TIER_NAME[pick.tier] + ' \u00b7 ' + pick.why;
+    if (model === state.chat.model) return;
+    try {
+      const updated = await api('/api/chats/' + state.chat.id + '/update', 'POST', { model });
+      if (state.chat && state.chat.id === updated.id) state.chat.model = updated.model;
+      state.modelTab = '';
+      fillModelPicker(state.chat.model);
+      updateKeyStatus();
+    } catch (err) { /* keep the current model; the message still goes out */ }
   }
 
   function renderChips() {
@@ -342,17 +748,22 @@
     for (const item of state.pending) {
       const chip = el('div', 'chip' + (item.uploading ? ' busy' : ''));
       const img = el('img');
-      img.src = item.previewUrl;
+      if (item.previewUrl) img.src = item.previewUrl;
+      else img.style.display = 'none';  // a video's thumbnail is its first sheet, which is not made yet
       img.alt = item.name;
-      const label = el('span', '', item.uploading ? item.name + ' (uploading)' : item.name);
+      const label = el('span', '', item.sheets
+        ? (item.uploading ? item.name + ' (' + (item.progress || 'working') + ')' : item.name + ' · ' + item.sheets.length + (item.sheets.length === 1 ? ' sheet' : ' sheets'))
+        : (item.uploading ? item.name + ' (uploading)' : item.name));
       const remove = el('button', '', '×');
       remove.type = 'button';
       remove.setAttribute('aria-label', 'Remove ' + item.name);
       remove.addEventListener('click', () => {
-        URL.revokeObjectURL(item.previewUrl);
+        if (item.cancel) item.cancel();
+        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
         state.pending = state.pending.filter((other) => other !== item);
         renderChips();
       });
+      item.labelEl = label;
       chip.append(img, label, remove);
       box.appendChild(chip);
     }
@@ -415,10 +826,15 @@
       if (message.attachments && message.attachments.length) {
         const row = el('div', 'att-row');
         for (const att of message.attachments) {
-          const img = el('img');
+          const img = el('img', 'zoomable');
           img.alt = att.name || 'image';
+          img.title = 'Click to comment on a spot';
           loadThumb(att.id, img, att.name);
-          row.appendChild(img);
+          img.addEventListener('click', () => openPinView(att));
+          const frame = el('span', 'att-wrap');
+          frame.appendChild(img);
+          for (const [i, pin] of (att.pins || []).entries()) frame.appendChild(pinDot(pin, i + 1, 'small'));
+          row.appendChild(frame);
         }
         wrap.appendChild(row);
       }
@@ -445,7 +861,8 @@
     const body = el('div', 'reply-body');
     if (message.text) {
       const md = el('div', 'md');
-      md.innerHTML = L.renderMarkdown(message.text);
+      fillMd(md, message.text);
+      hydrateImages(md);
       body.appendChild(md);
     }
     if (message.error) body.appendChild(errorNode(message.errorKind, message.error));
@@ -493,6 +910,7 @@
     });
     if (work.data && work.data.inStep) inner.appendChild(workLiveNode(bot));
     thread.appendChild(inner);
+    renderQueued();
     if (keepPosition && !wasNear) thread.scrollTop = top;
     else keepScrolled(true);
   }
@@ -578,10 +996,54 @@
     if (justSent && last && last.classList.contains('user')) last.classList.add('fresh');
     const node = pendingNode(currentBot());
     inner.appendChild(node.wrap);
+    renderQueued();
     $('#thread').hidden = false;
     $('#empty').hidden = true;
     keepScrolled(true);
     return { chatId: state.chat.id, botId: currentBot().id, wrap: node.wrap, body: node.body, md: null, text: '', frame: 0, done: false };
+  }
+
+  // Tool lines ("Used Claude Code's Bash tool.", "Searched the web for ...") are collapsed into one quiet row, such as
+  // "2 steps" (as in Squall), that opens on a click to show each line. A group stays open (or shut) while the reply streams.
+  const TOOL_NOTE = /^(Used|Searched|Read|Worked out|Checked|Sent|Listed|Looked|Opened|Saved|Wrote|Edited|Managed|Updated|Made|Moved|Ran|Played|Started|Changed|Deleted|Added|Asked|Took|Found)\b[^]{0,200}\.$/;
+  function isToolNote(node) {
+    if (!node || node.nodeName !== 'P' || node.childNodes.length !== 1 || node.firstChild.nodeName !== 'EM') return false;
+    return TOOL_NOTE.test(node.textContent.trim());
+  }
+  // Older chats saved Claude Code's own tool names ("Used Claude Code's Bash tool."): shown in plain words instead.
+  const CC_TOOL_WORDS = { Bash: 'Ran a command', Read: 'Read a file', Write: 'Wrote a file', Edit: 'Edited a file', MultiEdit: 'Edited a file',
+    Glob: 'Searched the files', Grep: 'Searched the files', WebSearch: 'Searched the web', WebFetch: 'Read a web page' };
+  function plainToolLine(line) {
+    return line.replace(/^Used Claude Code's (\S+) tool\.?$/, (all, name) => (CC_TOOL_WORDS[name] || 'Used a tool') + '.')
+      .replace(/^Used Aether's (\S+) tool\.?$/, (all, name) => 'Used the ' + name + ' tool.');
+  }
+  function fillMd(md, text) {
+    const wasOpen = Array.from(md.querySelectorAll('details.toolgroup')).map((d) => d.open);
+    md.innerHTML = L.renderMarkdown(text.replace(/_Used (?:Claude Code|Aether)'s \S+ tool\._/g, (m) => '_' + plainToolLine(m.slice(1, -1)) + '_'));
+    let index = 0;
+    let child = md.firstElementChild;
+    while (child) {
+      if (!isToolNote(child)) { child = child.nextElementSibling; continue; }
+      const notes = [];
+      let last = child;
+      while (last && isToolNote(last)) { notes.push(last); last = last.nextElementSibling; }
+      const group = document.createElement('details');
+      group.className = 'toolgroup';
+      group.open = !!wasOpen[index++];
+      const head = document.createElement('summary');
+      head.textContent = notes.length + (notes.length === 1 ? ' step' : ' steps');
+      group.appendChild(head);
+      const list = document.createElement('ul');
+      for (const n of notes) {
+        const li = document.createElement('li');
+        li.textContent = n.textContent.trim();
+        list.appendChild(li);
+      }
+      group.appendChild(list);
+      md.insertBefore(group, notes[0]);
+      for (const n of notes) n.remove();
+      child = last;
+    }
   }
 
   function renderLive(turn) {
@@ -592,7 +1054,8 @@
       turn.body.appendChild(turn.md);
     }
     const follow = nearBottom();
-    turn.md.innerHTML = L.renderMarkdown(turn.text);
+    fillMd(turn.md, turn.text);
+    hydrateImages(turn.md);
     if (follow) keepScrolled(true);
   }
 
@@ -660,11 +1123,8 @@
   function setBusy(busy, botId) {
     state.busy = busy;
     state.busyBotId = busy ? botId : null;
-    const button = $('#btn-send');
-    button.classList.toggle('stop', busy);
-    button.setAttribute('aria-label', busy ? 'Stop' : 'Send message');
-    button.title = busy ? 'Stop' : 'Send';
-    $('#btn-attach').disabled = busy;
+    syncSendButton();
+    $('#btn-attach').disabled = false;
     document.body.classList.toggle('thinking', busy);
     const pulse = $('#pulse');
     if (pulse) {
@@ -723,14 +1183,92 @@
       state.controller = null;
       setBusy(false);
       if (turn.errored) playSound('error');
-      else if (turn.text) { playSound('receive'); speakReply(turn.text); }
+      else if (turn.text) { playSound('receive'); speakReply(turn.text); needAttention(); }
       else if (turn.reaction) playSound('toggle');
+      setTimeout(() => refreshLimits(false), 1500);  // the reply brought fresh usage numbers: show them
       await refreshChat(turn.chatId);
+      setTimeout(() => { drainQueue(); }, 0);
     }
   }
 
+  // Messages written while Aether is still replying wait here and go out, in order, the moment the reply ends.
+  // They show at once as "Queued" bubbles under the reply, and can be taken back with the x.
+  const queue = [];
+  function renderQueued() {
+    const inner = document.querySelector('#thread .thread-inner');
+    for (const old of document.querySelectorAll('#thread .msg.queued')) old.remove();
+    if (!inner || !queue.length) return;
+    for (const item of queue) {
+      const wrap = el('div', 'msg user queued');
+      if (item.attachments.length) wrap.appendChild(el('div', 'att-row', item.attachments.length + (item.attachments.length === 1 ? ' picture' : ' pictures')));
+      if (item.text) wrap.appendChild(el('div', 'bubble', item.text));
+      const foot = el('div', 'queued-foot');
+      foot.appendChild(el('span', 'tag', 'Queued: sends when Aether is done'));
+      const undo = el('button', 'queued-x', '\u00D7');
+      undo.type = 'button';
+      undo.title = 'Take this message back';
+      undo.setAttribute('aria-label', 'Take this message back');
+      undo.addEventListener('click', () => {
+        const at = queue.indexOf(item);
+        if (at >= 0) queue.splice(at, 1);
+        const input = $('#input');
+        if (!input.value.trim()) { input.value = item.text; autosize(); }
+        state.pending = item.pending.concat(state.pending);
+        renderChips();
+        renderQueued();
+        syncSendButton();
+      });
+      foot.appendChild(undo);
+      wrap.appendChild(foot);
+      inner.appendChild(wrap);
+    }
+    keepScrolled(true);
+  }
+  // While Aether replies the button is Stop; once there is something typed it becomes Send (the message is queued).
+  function syncSendButton() {
+    const button = $('#btn-send');
+    const typed = !!$('#input').value.trim() || state.pending.length > 0;
+    const stop = state.busy && !typed;
+    button.classList.toggle('stop', stop);
+    button.setAttribute('aria-label', stop ? 'Stop' : state.busy ? 'Send after this reply' : 'Send message');
+    button.title = stop ? 'Stop' : state.busy ? 'Send after this reply' : 'Send';
+  }
+  function queueMessage() {
+    const input = $('#input');
+    const text = input.value.trim();
+    if (state.pending.some((p) => p.uploading)) { toast('Wait for the image to finish uploading.'); return; }
+    const attachments = pendingAttachments();
+    if (!text && !attachments.length) return;
+    if (queue.length >= 5) { toast('Five messages are already waiting. Let Aether catch up first.'); return; }
+    queue.push({ text, attachments: attachments.map((a) => ({ id: a.id, name: a.name, mediaType: a.mediaType })), pending: state.pending.slice(), video: videoNote(state.pending), at: Date.now() });
+    input.value = '';
+    autosize();
+    clearPending();
+    playSound('send');
+    renderQueued();
+    syncSendButton();
+  }
+  async function drainQueue() {
+    if (state.busy || workActive() || !queue.length) return;
+    const item = queue.shift();
+    const input = $('#input');
+    const typed = input.value;
+    const typedPending = state.pending;
+    input.value = item.text;
+    state.pending = item.pending;
+    renderChips();
+    const running = send();  // takes the message and clears the box at once (before its first wait)
+    input.value = typed;
+    state.pending = typedPending;
+    autosize();
+    renderChips();
+    renderQueued();
+    syncSendButton();
+    await running;
+  }
+
   async function send() {
-    if (state.busy) return;
+    if (state.busy) { queueMessage(); return; }
     if (workActive()) {
       await sayToWork();
       return;
@@ -741,35 +1279,40 @@
       toast('Wait for the image to finish uploading.');
       return;
     }
-    const attachments = state.pending.filter((p) => p.id);
+    const attachments = pendingAttachments();
+    const videoLine = videoNote(state.pending);
     if (!text && !attachments.length) return;
     if (!canChat()) {
       openSettings(keylessModels().length ? 'Add your API key to start chatting.' : NO_KEY_HELP);
       return;
     }
     const snapshot = state.pending.slice();
-    try {
-      if (!state.chat) await loadMainChat();
-    } catch (err) {
-      toast(err.message);
-      return;
-    }
-    if (!state.chat) return;
     const sentText = input.value;
+    // The message leaves the box at once, so nothing typed afterwards can be mixed into it.
     input.value = '';
     autosize();
     clearPending();
-    const sentAtts = attachments.map((a) => ({ id: a.id, name: a.name, mediaType: a.mediaType }));
-    state.chat.messages.push({ id: 'local', role: 'user', text, attachments: sentAtts });
-    playSound('send');
-    const turn = startTurnUI(true);
     const restore = () => {
       input.value = sentText;
       autosize();
       state.pending = snapshot;
       renderChips();
     };
-    await runTurn(turn, { body: { text, attachments: sentAtts }, restore });
+    try {
+      if (!state.chat) await loadMainChat();
+    } catch (err) {
+      toast(err.message);
+      restore();
+      return;
+    }
+    if (!state.chat) { restore(); return; }
+    await autoPickFor(text, attachments);
+    const sentAtts = attachments.map((a) => ({ id: a.id, name: a.name, mediaType: a.mediaType }));
+    const sentBody = videoLine ? (text ? text + '\n\n' + videoLine : videoLine) : text;
+    state.chat.messages.push({ id: 'local', role: 'user', text: sentBody, attachments: sentAtts });
+    playSound('send');
+    const turn = startTurnUI(true);
+    await runTurn(turn, { body: { text: sentBody, attachments: sentAtts }, restore });
   }
 
   async function regenerate() {
@@ -805,12 +1348,16 @@
 
   async function addFiles(fileList) {
     for (const file of Array.from(fileList || [])) {
-      if (state.pending.length >= MAX_FILES) {
+      if (isVideoFile(file)) {
+        await addVideo(file);
+        continue;
+      }
+      if (pendingImageCount() >= MAX_FILES) {
         toast('Up to ' + MAX_FILES + ' images per message.');
         break;
       }
       if (IMAGE_TYPES.indexOf(file.type) === -1) {
-        toast(file.name + ': only PNG, JPEG, GIF and WEBP images can be attached.');
+        toast(file.name + ': only PNG, JPEG, GIF and WEBP images, or MP4 and WEBM videos, can be attached.');
         continue;
       }
       if (file.size > MAX_BYTES) {
@@ -838,6 +1385,176 @@
     }
   }
 
+
+  // ---- videos: Aether does not get the video. The page watches it at 1 frame per second, puts 20 frames on each
+  // contact sheet (5 across, 4 down, every frame stamped with its time) and sends the sheets, which costs a few
+  // pictures instead of a whole video.
+  function isVideoFile(file) {
+    return VIDEO_TYPES.indexOf(file.type) !== -1 || /\.(mp4|m4v|mov|webm|ogv)$/i.test(file.name || '');
+  }
+
+  // Pictures in the composer: single images count as one, a video counts as its sheets.
+  function pendingAttachments() {
+    const out = [];
+    for (const p of state.pending) {
+      if (p.sheets) for (const sheet of p.sheets) out.push(sheet);
+      else if (p.id) out.push(p);
+    }
+    return out;
+  }
+  function pendingImageCount() {
+    return state.pending.filter((p) => !p.sheets).length;
+  }
+
+  function clock(seconds) {
+    const s = Math.max(0, Math.round(seconds));
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+    return (h ? h + ':' + String(m).padStart(2, '0') : String(m)) + ':' + String(r).padStart(2, '0');
+  }
+
+  // Which moments to take: one a second, or fewer when the video is longer than the sheets can hold.
+  // Returns {times: [seconds], step, sheets}. Pure, so it can be tested with plain numbers.
+  function planFrames(duration, maxSheets) {
+    const perSheet = VIDEO_FRAMES_PER_SHEET;
+    const maxFrames = Math.max(1, maxSheets) * perSheet;
+    const total = Math.max(1, Math.floor(duration) + 1);          // a 47.3 s video has moments 0..47
+    const step = Math.max(1, Math.ceil(total / maxFrames));
+    const times = [];
+    for (let t = 0; t < total && times.length < maxFrames; t += step) times.push(Math.min(t, Math.max(0, duration - 0.05)));
+    return { times, step, sheets: Math.ceil(times.length / perSheet) };
+  }
+
+  function openVideo(url) {
+    return new Promise((resolve, reject) => {
+      const video = document.createElement('video');
+      video.muted = true;
+      video.preload = 'auto';
+      video.playsInline = true;
+      const timer = setTimeout(() => reject(new Error('timeout')), 15000);
+      video.onloadedmetadata = () => {
+        clearTimeout(timer);
+        if (!isFinite(video.duration) || video.duration <= 0 || !video.videoWidth) reject(new Error('empty'));
+        else resolve(video);
+      };
+      video.onerror = () => { clearTimeout(timer); reject(new Error('unreadable')); };
+      video.src = url;
+    });
+  }
+
+  function seekTo(video, seconds) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { video.onseeked = null; reject(new Error('seek timeout')); }, 10000);
+      video.onseeked = () => { clearTimeout(timer); video.onseeked = null; resolve(); };
+      video.currentTime = seconds;
+    });
+  }
+
+  function canvasToJpeg(canvas) {
+    return new Promise((resolve, reject) => canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('no picture'))), 'image/jpeg', 0.82));
+  }
+
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(',').pop());
+      reader.onerror = () => reject(new Error('The sheet could not be read.'));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  async function addVideo(file) {
+    const budget = MAX_ATTACH_TOTAL - pendingAttachments().length;
+    const maxSheets = Math.min(20, budget);
+    if (maxSheets < 1) {
+      toast('That is already as many pictures as one message can hold.');
+      return;
+    }
+    const item = { name: file.name, uploading: true, id: null, sheets: [], mediaType: 'image/jpeg', previewUrl: '', progress: 'opening' };
+    state.pending.push(item);
+    renderChips();
+    const url = URL.createObjectURL(file);
+    let cancelled = false;
+    item.cancel = () => { cancelled = true; };
+    try {
+      let video;
+      try {
+        video = await openVideo(url);
+      } catch (err) {
+        throw new Error(file.name + ' could not be opened here. Try an MP4 (H.264) or WEBM video.');
+      }
+      const plan = planFrames(video.duration, maxSheets);
+      const landscape = video.videoWidth >= video.videoHeight;
+      const cellW = landscape ? 320 : 180, cellH = landscape ? 180 : 320;
+      const cols = 5, band = 30;
+      const stem = file.name.replace(/\.[^.]*$/, '') || 'video';
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      const total = plan.times.length;
+      for (let sheet = 0; sheet < plan.sheets; sheet++) {
+        const part = plan.times.slice(sheet * VIDEO_FRAMES_PER_SHEET, (sheet + 1) * VIDEO_FRAMES_PER_SHEET);
+        const rows = Math.ceil(part.length / cols);
+        canvas.width = cols * cellW;
+        canvas.height = band + rows * cellH;
+        ctx.fillStyle = '#05080c';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = '#e8f6f2';
+        ctx.font = '600 16px "Segoe UI", sans-serif';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(file.name + '  ·  sheet ' + (sheet + 1) + ' of ' + plan.sheets + '  ·  ' + clock(part[0]) + ' to ' + clock(part[part.length - 1]) +
+          (plan.step > 1 ? '  ·  one frame every ' + plan.step + ' s' : '  ·  one frame per second'), 10, band / 2);
+        for (let i = 0; i < part.length; i++) {
+          if (cancelled) throw new Error('cancelled');
+          await seekTo(video, part[i]);
+          const scale = Math.min(cellW / video.videoWidth, cellH / video.videoHeight);
+          const w = Math.round(video.videoWidth * scale), h = Math.round(video.videoHeight * scale);
+          const x = (i % cols) * cellW, y = band + Math.floor(i / cols) * cellH;
+          ctx.drawImage(video, x + Math.round((cellW - w) / 2), y + Math.round((cellH - h) / 2), w, h);
+          // the time of the frame, in a dark label so it reads on any picture
+          const label = clock(part[i]);
+          ctx.font = '700 15px "Segoe UI", sans-serif';
+          const tw = ctx.measureText(label).width + 12;
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+          ctx.fillRect(x + 4, y + cellH - 24, tw, 20);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(label, x + 10, y + cellH - 13);
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+          ctx.strokeRect(x + 0.5, y + 0.5, cellW - 1, cellH - 1);
+          item.progress = 'frame ' + (sheet * VIDEO_FRAMES_PER_SHEET + i + 1) + ' of ' + total;
+          // only the words change, so a click on the little x is never lost to a redraw
+          if (item.labelEl) item.labelEl.textContent = item.name + ' (' + item.progress + ')';
+        }
+        const blob = await canvasToJpeg(canvas);
+        const name = stem + '-sheet-' + (sheet + 1) + '-of-' + plan.sheets + '.jpg';
+        if (blob.size > MAX_BYTES) throw new Error('A sheet from ' + file.name + ' is larger than 5 MB.');
+        const saved = await api('/api/uploads', 'POST', { name, data: await blobToBase64(blob) });
+        item.sheets.push({ id: saved.id, name, mediaType: saved.mediaType });
+        if (!item.previewUrl) item.previewUrl = URL.createObjectURL(blob);
+      }
+      item.uploading = false;
+      item.id = item.sheets[0].id;
+      item.duration = video.duration;
+      item.step = plan.step;
+      item.frames = total;
+      renderChips();
+    } catch (err) {
+      state.pending = state.pending.filter((other) => other !== item);
+      if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      if (err.message !== 'cancelled') toast(err.message);
+      renderChips();
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  // The line that tells Aether what the sheets are, added to the message text.
+  function videoNote(items) {
+    return items.filter((p) => p.sheets && p.sheets.length && !p.uploading).map((p) => {
+      const n = p.sheets.length;
+      return '🎞 Video ' + p.name + ' (' + clock(p.duration) + '): ' + n + (n === 1 ? ' contact sheet' : ' contact sheets') + ', ' +
+        (p.step > 1 ? 'one frame every ' + p.step + ' seconds' : 'one frame per second') + ', ' + VIDEO_FRAMES_PER_SHEET + ' frames per sheet, in order, each stamped with its time.';
+    }).join('\n');
+  }
+
   // 0 when the file is not a picture the page can open.
   function longestSide(url) {
     return new Promise((resolve) => {
@@ -858,55 +1575,209 @@
   }
 
   // ---- settings and the key
+  // ---- connectors (MCP servers): a list with a switch each, their tools, and the permission question
+  let connData = [];
+  const connOpen = new Set();  // connectors whose tool list is open, kept across redraws
+  let connTimer = null;
+  const CONN_STATE = {
+    off: 'Off',
+    starting: 'Starting…',
+    ready: 'Connected',
+    error: 'Could not start',
+  };
+
+  function connDetail(c) {
+    if (c.type === 'coreshell') return 'Notes in ' + (c.vault || '');
+    return c.type === 'http' ? c.url : [c.command, c.args].filter(Boolean).join(' ');
+  }
+
+  function toolRow(c, tool) {
+    const row = el('li', 'conn-tool');
+    const text = el('div', 'conn-tool-text');
+    const name = el('strong', '', tool.name);
+    if (tool.readOnly) name.appendChild(el('span', 'tool-tag ok', 'Only reads'));
+    text.append(name, el('span', 'muted small', tool.description || 'No description.'));
+    const pick = el('select', 'conn-mode');
+    pick.setAttribute('aria-label', 'What happens when Aether wants to use ' + tool.name);
+    for (const [value, label] of [['allow', 'Always allow'], ['ask', 'Ask first'], ['block', 'Blocked']]) {
+      const option = el('option', '', label);
+      option.value = value;
+      pick.appendChild(option);
+    }
+    pick.value = tool.mode;
+    pick.addEventListener('change', async () => {
+      try {
+        const data = await api('/api/connectors/tool', 'POST', { id: c.id, tool: tool.name, mode: pick.value });
+        renderConnectors(data.connectors);
+      } catch (err) {
+        pick.value = tool.mode;
+        setNote('#conn-msg', err.message, 'err');
+      }
+    });
+    row.append(text, pick);
+    return row;
+  }
+
+  function connItem(c) {
+    const li = el('li', 'connector' + (c.state === 'error' ? ' bad' : ''));
+    const top = el('div', 'connector-top');
+    const sw = el('input');
+    sw.type = 'checkbox';
+    sw.checked = !!c.enabled;
+    sw.className = 'conn-switch';
+    sw.setAttribute('aria-label', 'Switch ' + c.name + ' on or off');
+    sw.addEventListener('change', async () => {
+      sw.disabled = true;
+      try {
+        const data = await api('/api/connectors/enable', 'POST', { id: c.id, on: sw.checked });
+        renderConnectors(data.connectors);
+        if (sw.checked) scheduleConnRefresh();
+      } catch (err) {
+        sw.checked = !sw.checked;
+        sw.disabled = false;
+        setNote('#conn-msg', err.message, 'err');
+      }
+    });
+    const text = el('div', 'connector-text');
+    const title = el('strong', '', c.name);
+    title.appendChild(el('span', 'tool-tag', c.type === 'coreshell' ? 'Built in' : c.type === 'http' ? 'Web address' : 'Program'));
+    text.append(title, el('span', 'muted small', connDetail(c)));
+    const remove = el('button', 'btn ghost danger small-btn', 'Remove');
+    remove.type = 'button';
+    remove.addEventListener('click', async () => {
+      if (!(await confirmBox('Remove ' + c.name + '? Aether stops using it and forgets its token.', 'Remove'))) return;
+      try {
+        const data = await api('/api/connectors/remove', 'POST', { id: c.id });
+        connOpen.delete(c.id);
+        renderConnectors(data.connectors);
+        setNote('#conn-msg', 'Removed ' + c.name + '.');
+      } catch (err) {
+        setNote('#conn-msg', err.message, 'err');
+      }
+    });
+    top.append(sw, text, remove);
+    li.appendChild(top);
+
+    const status = el('p', 'conn-status ' + c.state);
+    const tools = c.tools || [];
+    let line = CONN_STATE[c.state] || c.state;
+    if (c.state === 'ready') line += (c.serverName ? ' to ' + c.serverName : '') + ' · ' + tools.length + (tools.length === 1 ? ' tool' : ' tools');
+    status.textContent = line;
+    li.appendChild(status);
+    if (c.state === 'error' && c.error) li.appendChild(el('p', 'note err small', c.error));
+
+    if (c.state === 'ready' && tools.length) {
+      const details = el('details', 'conn-tools');
+      details.open = connOpen.has(c.id);
+      details.addEventListener('toggle', () => {
+        if (details.open) connOpen.add(c.id);
+        else connOpen.delete(c.id);
+      });
+      details.appendChild(el('summary', '', 'Tools (' + tools.length + ')'));
+      const list = el('ul', 'conn-tool-list');
+      for (const t of tools) list.appendChild(toolRow(c, t));
+      details.appendChild(list);
+      li.appendChild(details);
+    }
+    return li;
+  }
+
   function renderConnectors(list) {
+    connData = list || [];
     const ul = $('#connector-list');
     ul.textContent = '';
-    if (!list.length) {
-      const empty = document.createElement('li');
-      empty.className = 'muted small';
-      empty.textContent = 'No servers added yet.';
-      ul.appendChild(empty);
-      return;
+    if (!connData.length) {
+      ul.appendChild(el('li', 'muted small', 'No connectors yet. Add one below.'));
+    } else {
+      for (const c of connData) ul.appendChild(connItem(c));
     }
-    for (const c of list) {
-      const li = document.createElement('li');
-      li.className = 'connector';
-      const text = document.createElement('div');
-      text.className = 'connector-text';
-      const name = document.createElement('strong');
-      name.textContent = c.name;
-      const cmd = document.createElement('span');
-      cmd.className = 'muted small';
-      cmd.textContent = [c.command, c.args].filter(Boolean).join(' ');
-      text.append(name, cmd);
-      const off = document.createElement('span');
-      off.className = 'muted small';
-      off.textContent = 'Off';
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'btn ghost danger small-btn';
-      remove.textContent = 'Remove';
-      remove.addEventListener('click', async () => {
-        try {
-          const data = await api('/api/connectors/remove', 'POST', { id: c.id });
-          renderConnectors(data.connectors);
-          setNote('#conn-msg', 'Removed ' + c.name + '.');
-        } catch (err) {
-          setNote('#conn-msg', err.message, 'err');
-        }
-      });
-      li.append(text, off, remove);
-      ul.appendChild(li);
-    }
+    startAskPolling();
   }
 
   async function loadConnectors() {
     try {
       const data = await api('/api/connectors');
       renderConnectors(data.connectors);
+      if (connData.some((c) => c.state === 'starting')) scheduleConnRefresh();
     } catch (err) {
       setNote('#conn-msg', err.message, 'err');
     }
+  }
+
+  // A server that is starting is looked at again until it is ready or has failed.
+  function scheduleConnRefresh() {
+    clearTimeout(connTimer);
+    connTimer = setTimeout(() => {
+      if (!$('#settings').hidden) loadConnectors();
+    }, 1200);
+  }
+
+  let askBusy = false;
+  let askTimer = null;
+  function startAskPolling() {
+    const wanted = connData.some((c) => c.enabled);
+    if (wanted && !askTimer) askTimer = setInterval(pollAsks, 1500);
+    if (!wanted && askTimer) {
+      clearInterval(askTimer);
+      askTimer = null;
+    }
+  }
+
+  async function pollAsks() {
+    if (askBusy || document.hidden) return;
+    let data;
+    try {
+      data = await api('/api/connectors/asks');
+    } catch (err) {
+      return;
+    }
+    const next = (data.asks || [])[0];
+    if (!next) return;
+    askBusy = true;
+    try {
+      const answer = await askConnector(next);
+      await api('/api/connectors/answer', 'POST', { id: next.id, allow: answer !== 'no', always: answer === 'always' });
+    } catch (err) {
+      // The question ran out of time before it was answered; nothing to do.
+    }
+    askBusy = false;
+  }
+
+  function askConnector(ask) {
+    return new Promise((resolve) => {
+      const modal = $('#conn-ask');
+      $('#conn-ask-text').textContent = 'Aether wants to use “' + ask.tool + '” from ' + ask.connector + '.';
+      $('#conn-ask-args').textContent = 'It would send: ' + ask.summary;
+      modal.hidden = false;
+      const finish = (value) => {
+        modal.hidden = true;
+        for (const id of ['yes', 'always', 'no']) $('#conn-ask-' + id).onclick = null;
+        resolve(value);
+      };
+      $('#conn-ask-yes').onclick = () => finish('yes');
+      $('#conn-ask-always').onclick = () => finish('always');
+      $('#conn-ask-no').onclick = () => finish('no');
+      $('#conn-ask-no').focus();
+    });
+  }
+
+  const CONN_EXAMPLES = {
+    files: { name: 'Files', command: 'npx', args: '-y @modelcontextprotocol/server-filesystem "C:\\Users"' },
+    memory: { name: 'Memory', command: 'npx', args: '-y @modelcontextprotocol/server-memory' },
+  };
+
+  function setConnKind(kind) {
+    for (const b of document.querySelectorAll('#connector-form .seg-btn')) {
+      const on = b.dataset.kind === kind;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    $('#conn-stdio-fields').hidden = kind !== 'stdio';
+    $('#conn-http-fields').hidden = kind !== 'http';
+  }
+
+  function connKind() {
+    return $('#conn-kind-http').classList.contains('on') ? 'http' : 'stdio';
   }
 
   function openSettings(message) {
@@ -916,6 +1787,7 @@
     loadMemoryBudget();
     loadMorningBrief();
     loadSettingsProfile();
+    loadSounds(true);
     $('#hear-source').value = hearSource();
     $('#hear-always').checked = hear.always;
     $('#key-input').value = '';
@@ -924,9 +1796,128 @@
     } else if (state.keyError) {
       setNote('#key-msg', state.keyError, 'err');
     } else {
-      setNote('#key-msg', state.hasKey ? 'A key is saved. Paste a new one to replace it.' : 'No key saved yet.');
+      setNote('#key-msg', state.hasKey ? 'A key is saved. Paste a new one to replace it.' : '');
     }
     setTimeout(() => $('#key-input').focus(), 30);
+  }
+
+  // ---- Sound library (Settings): search, play, remove, add a folder.
+  const sounds = { shown: 40, audio: null, playingId: null, urls: new Map(), poll: 0, search: 0 };
+
+  function soundBlob(sound) {
+    const key = sound.id + '.' + sound.ext;
+    if (!sounds.urls.has(key)) {
+      sounds.urls.set(key, fetch('/api/sounds/' + key, { headers: { 'X-Aether-Token': TOKEN } })
+        .then((res) => (res.ok ? res.blob() : Promise.reject(new Error('gone'))))
+        .then((blob) => URL.createObjectURL(blob))
+        .catch(() => { sounds.urls.delete(key); return null; }));
+    }
+    return sounds.urls.get(key);
+  }
+
+  function stopSound() {
+    if (sounds.audio) { sounds.audio.pause(); sounds.audio = null; }
+    sounds.playingId = null;
+    for (const b of document.querySelectorAll('.sound-play.on')) { b.classList.remove('on'); b.textContent = '\u25B6'; b.setAttribute('aria-label', 'Play ' + (b.dataset.name || 'sound')); }
+  }
+
+  async function toggleSound(sound, button) {
+    if (sounds.playingId === sound.id) { stopSound(); return; }
+    stopSound();
+    const url = await soundBlob(sound);
+    if (!url) { toast('That sound is no longer available.'); return; }
+    const audio = new Audio(url);
+    sounds.audio = audio;
+    sounds.playingId = sound.id;
+    button.classList.add('on');
+    button.textContent = '\u25A0';
+    button.setAttribute('aria-label', 'Stop ' + sound.name);
+    audio.addEventListener('ended', () => { if (sounds.audio === audio) stopSound(); });
+    audio.play().catch(() => { if (sounds.audio === audio) stopSound(); toast('That sound could not be played.'); });
+  }
+
+  function soundLength(s) { return s.seconds > 0 ? (s.seconds < 10 ? s.seconds.toFixed(1) : Math.round(s.seconds)) + ' s' : ''; }
+
+  function renderSounds(data, wanted) {
+    const list = $('#sound-list');
+    stopSound();
+    list.textContent = '';
+    const rows = data.sounds.slice(0, wanted);
+    if (!rows.length) {
+      list.appendChild(el('li', 'sound-empty note muted', data.total ? 'No sounds match. Try fewer or different words.' : (data.busy ? 'Adding the starting sounds...' : 'The library is empty. Add a folder of sounds below.')));
+    }
+    for (const s of rows) {
+      const li = el('li', 'sound-item');
+      const play = el('button', 'sound-play', '\u25B6');
+      play.type = 'button';
+      play.dataset.name = s.name;
+      play.setAttribute('aria-label', 'Play ' + s.name);
+      play.addEventListener('click', () => toggleSound(s, play));
+      const text = el('div', 'sound-text');
+      text.appendChild(el('span', 'sound-name', s.name));
+      const meta = [soundLength(s), s.tags.join(', '), s.description].filter(Boolean).join(' \u00B7 ');
+      if (meta) text.appendChild(el('span', 'sound-meta', meta));
+      const src = el('span', 'sound-src', s.source || 'Unknown');
+      const del = el('button', 'sound-del', '\u00D7');
+      del.type = 'button';
+      del.title = 'Remove from the library';
+      del.setAttribute('aria-label', 'Remove ' + s.name + ' from the library');
+      del.addEventListener('click', async () => {
+        if (!await confirmBox('Remove "' + s.name + '" from the sound library? The original file is not touched.', 'Remove')) return;
+        try { await api('/api/sounds/remove', 'POST', { id: s.id }); loadSounds(); } catch (err) { setNote('#sound-msg', err.message, 'err'); }
+      });
+      li.append(play, text, src, del);
+      list.appendChild(li);
+    }
+    $('#sound-more').hidden = data.sounds.length <= wanted;
+  }
+
+  async function loadSounds(reset) {
+    if (reset) sounds.shown = 40;
+    const q = $('#sound-q').value.trim();
+    const source = $('#sound-source').value;
+    try {
+      const data = await api('/api/sounds?limit=' + (sounds.shown + 1) + '&q=' + encodeURIComponent(q) + '&source=' + encodeURIComponent(source));
+      // The source list follows the library; keep what the person picked.
+      const select = $('#sound-source');
+      const names = Object.keys(data.sources).sort();
+      const have = Array.from(select.options).slice(1).map((o) => o.value);
+      if (names.join('|') !== have.join('|')) {
+        const keep = select.value;
+        while (select.options.length > 1) select.remove(1);
+        for (const n of names) { const o = el('option', '', n + ' (' + data.sources[n] + ')'); o.value = n; select.appendChild(o); }
+        select.value = names.includes(keep) ? keep : '';
+      }
+      const parts = names.map((n) => n + ' ' + data.sources[n]);
+      $('#sound-stats').textContent = data.total + (data.total === 1 ? ' sound' : ' sounds') + (parts.length ? ' \u00B7 ' + parts.join(' \u00B7 ') : '') + (data.busy ? ' \u00B7 adding more...' : '');
+      renderSounds(data, sounds.shown);
+      clearTimeout(sounds.poll);
+      if (data.busy && !$('#settings').hidden) sounds.poll = setTimeout(() => loadSounds(), 1500);
+    } catch (err) {
+      setNote('#sound-msg', err.message, 'err');
+    }
+  }
+
+  async function addSoundFolder() {
+    const folder = $('#sound-folder').value.trim();
+    if (!folder) { setNote('#sound-msg', 'Type the folder to add sounds from.', 'err'); return; }
+    setNote('#sound-msg', '');
+    try {
+      await api('/api/sounds/import', 'POST', { folder: folder, source: 'Added by you' });
+      setNote('#sound-msg', 'Copying the sounds in. Your originals stay where they are.', 'ok');
+      $('#sound-folder').value = '';
+      loadSounds();
+    } catch (err) {
+      setNote('#sound-msg', err.message, 'err');
+    }
+  }
+
+  function wireSounds() {
+    $('#sound-q').addEventListener('input', () => { clearTimeout(sounds.search); sounds.search = setTimeout(() => loadSounds(true), 180); });
+    $('#sound-source').addEventListener('change', () => loadSounds(true));
+    $('#sound-more').addEventListener('click', () => { sounds.shown += 40; loadSounds(); });
+    $('#sound-add').addEventListener('click', addSoundFolder);
+    $('#sound-folder').addEventListener('keydown', (e) => { if (e.key === 'Enter') addSoundFolder(); });
   }
 
   // The About you section in Settings: the same answers the welcome asks for.
@@ -937,8 +1928,32 @@
       $('#set-name').value = profile.name || '';
       $('#set-use').value = profile.use || '';
       for (const box of document.querySelectorAll('input[name="set-style"]')) box.checked = box.value === profile.style;
+      $('#set-system').value = data.systemPrompt || '';
+      systemSaved = $('#set-system').value;
+      updateSystemCount();
     } catch (err) {
       setNote('#set-profile-msg', err.message, 'err');
+    }
+  }
+
+  // Your own instructions: one text box, saved on its own, sent by the server with every reply.
+  let systemSaved = '';
+  function updateSystemCount() {
+    const box = $('#set-system');
+    const changed = box.value !== systemSaved;
+    $('#set-system-count').textContent = box.value.length + ' / 20000' + (changed ? ' · not saved yet' : '');
+  }
+
+  async function saveSystemPrompt(text) {
+    try {
+      const data = await api('/api/settings', 'POST', { systemPrompt: text });
+      const saved = (data && typeof data.systemPrompt === 'string') ? data.systemPrompt : text.trim();
+      $('#set-system').value = saved;
+      systemSaved = saved;
+      updateSystemCount();
+      setNote('#set-system-msg', saved ? 'Saved. Aether uses it from the next reply.' : 'Cleared.', 'ok');
+    } catch (err) {
+      setNote('#set-system-msg', err.message, 'err');
     }
   }
 
@@ -954,6 +1969,7 @@
   }
 
   function closeSettings() {
+    stopSound();
     $('#settings').hidden = true;
     $('#key-input').value = '';
     $('#input').focus();
@@ -1205,6 +2221,15 @@
     }
   }
 
+  // The closed side pill is a small lump on the edge: pressing it opens the pill again.
+  function bindLump() {
+    $('#sidebar').addEventListener('click', () => {
+      const app = $('#app');
+      const closed = wide.matches ? app.classList.contains('side-closed') : !app.classList.contains('side-open');
+      if (closed) toggleSidebar();
+    });
+  }
+
   function closeSidebarOnNarrow() {
     if (!wide.matches) $('#app').classList.remove('side-open');
   }
@@ -1278,12 +2303,17 @@
     $('#mem-budget').addEventListener('change', (event) => saveMemoryBudget(event.target.value));
     $('#brief-on').addEventListener('change', (event) => saveMorningBrief({ enabled: event.target.checked }));
     $('#brief-time').addEventListener('change', briefTimeChanged);
+    $('#brief-days').addEventListener('change', briefDaysChanged);
     bindWork();
     bindHearing();
     $('#head-bot').addEventListener('click', () => openBotEditor(currentBot()));
     $('#btn-sidebar').addEventListener('click', toggleSidebar);
-    $('#btn-settings').addEventListener('click', () => openSettings());
+    $('#btn-settings').addEventListener('click', () => { playSound('gear'); openSettings(); });
     $('#set-profile-save').addEventListener('click', saveSettingsProfile);
+    wireSounds();
+    $('#set-system').addEventListener('input', () => { updateSystemCount(); setNote('#set-system-msg', ''); });
+    $('#set-system-save').addEventListener('click', () => saveSystemPrompt($('#set-system').value));
+    $('#set-system-clear').addEventListener('click', () => { $('#set-system').value = ''; saveSystemPrompt(''); });
     $('#welcome-next').addEventListener('click', () => welcomeStep(1));
     $('#welcome-back').addEventListener('click', () => welcomeStep(-1));
     $('#welcome-skip').addEventListener('click', () => closeWelcome(false));
@@ -1298,33 +2328,105 @@
       closeSettings();
       openWelcome();
     });
+    for (const b of document.querySelectorAll('#connector-form .seg-btn')) {
+      b.addEventListener('click', () => setConnKind(b.dataset.kind));
+    }
+    for (const b of document.querySelectorAll('#connector-form [data-example]')) {
+      b.addEventListener('click', () => {
+        const ex = CONN_EXAMPLES[b.dataset.example];
+        setConnKind('stdio');
+        $('#conn-name').value = ex.name;
+        $('#conn-command').value = ex.command;
+        $('#conn-args').value = ex.args;
+        setNote('#conn-msg', 'Check the folder in the arguments, then press Add connector.');
+      });
+    }
     $('#connector-form').addEventListener('submit', async (event) => {
       event.preventDefault();
       setNote('#conn-msg', '');
+      const kind = connKind();
       try {
-        await api('/api/connectors', 'POST', {
+        const added = await api('/api/connectors', 'POST', {
           name: $('#conn-name').value,
+          type: kind,
           command: $('#conn-command').value,
           args: $('#conn-args').value,
+          url: $('#conn-url').value,
+          token: $('#conn-token').value,
         });
-        $('#conn-name').value = '';
-        $('#conn-command').value = '';
-        $('#conn-args').value = '';
+        for (const id of ['name', 'command', 'args', 'url', 'token']) $('#conn-' + id).value = '';
+        connOpen.add(added.id);
         await loadConnectors();
-        setNote('#conn-msg', 'Added. It is off until you switch it on.');
+        setNote('#conn-msg', 'Added. Switch it on when you want Aether to use it.', 'ok');
       } catch (err) {
         setNote('#conn-msg', err.message, 'err');
       }
     });
+    // Only the reader scrolling up un-sticks the thread. Redrawing the thread or a picture loading also moves it, so a
+    // scroll counts only just after the reader used the wheel, touch, keys or the scrollbar.
+    let lastTop = 0;
+    let lastInput = 0;
+    for (const type of ['wheel', 'touchstart', 'touchmove', 'keydown', 'mousedown']) {
+      $('#thread').addEventListener(type, () => { lastInput = performance.now(); }, { passive: true });
+    }
+    $('#thread').addEventListener('scroll', () => {
+      const top = $('#thread').scrollTop;
+      if (nearBottom()) threadStuck = true;
+      else if (top < lastTop && performance.now() - lastInput < 800) threadStuck = false;
+      lastTop = top;
+    }, { passive: true });
+    $('#pin-close').addEventListener('click', closePinView);
+    $('#pin-view').addEventListener('click', (event) => { if (event.target === $('#pin-view')) closePinView(); });
+    $('#pin-form').addEventListener('submit', (event) => { event.preventDefault(); addPinComment(); });
+    // how big the circles and their comments are, remembered
+    const applyPinSize = (percent) => {
+      const v = Math.max(70, Math.min(200, Math.round(percent / 10) * 10 || 100));
+      document.documentElement.style.setProperty('--pin-scale', String(v / 100));
+      $('#pin-size').value = String(v);
+      $('#pin-size-out').textContent = v + '%';
+      return v;
+    };
+    let savedPinSize = 100;
+    try { savedPinSize = Number(localStorage.getItem('aether.pinSize')) || 100; } catch (err) { /* private window */ }
+    applyPinSize(savedPinSize);
+    $('#pin-size').addEventListener('input', () => {
+      const v = applyPinSize(Number($('#pin-size').value));
+      try { localStorage.setItem('aether.pinSize', String(v)); } catch (err) { /* not remembered */ }
+    });
+    $('#pin-cancel').addEventListener('click', () => { pinView.draft = null; $('#pin-form').hidden = true; drawPins(); });
+    $('#pin-note').addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); addPinComment(); }
+    });
+    $('#pin-send').addEventListener('click', sendPins);
+    $('#zoom-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      setNote('#zoom-msg', '');
+      try {
+        await api('/api/zoom/join', 'POST', { link: $('#zoom-link').value });
+        setNote('#zoom-msg', 'Asked Zoom to join. Press Join in the Zoom window if it asks.', 'ok');
+      } catch (err) {
+        setNote('#zoom-msg', err.message, 'err');
+      }
+    });
     $('#chat-title').addEventListener('dblclick', renameTitle);
     $('#model-select').addEventListener('change', (event) => setModel(event.target.value));
+    $('#model-tabs').addEventListener('click', (event) => {
+      const button = event.target.closest('button[data-tab]');
+      if (!button) return;
+      state.modelTab = button.dataset.tab;
+      const current = state.chat ? state.chat.model : state.draftModel || currentBot().model;
+      fillModelPicker(current);
+      const select = $('#model-select');
+      // Opening the other tab picks its first model (when it has one) so the tab and the model never disagree.
+      if (!select.disabled && select.value && select.value !== current) setModel(select.value);
+    });
 
     const input = $('#input');
-    input.addEventListener('input', autosize);
+    input.addEventListener('input', () => { autosize(); syncSendButton(); });
     input.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
-        if (!state.busy) send();
+        send();
       }
     });
     input.addEventListener('paste', (event) => {
@@ -1336,7 +2438,7 @@
     });
 
     $('#btn-send').addEventListener('click', () => {
-      if (state.busy) {
+      if (state.busy && !($('#input').value.trim() || state.pending.length)) {
         stopReply();
       } else {
         send();
@@ -1403,6 +2505,10 @@
         $('#confirm-cancel').click();
       } else if (!$('#welcome').hidden) {
         return; // the welcome is a full-screen step: only Next, Back or Skip move it
+      } else if (!$('#limit-modal').hidden) {
+        $('#limit-close').click();
+      } else if (!$('#dash-modal').hidden) {
+        $('#dash-close').click();
       } else if (!$('#agent-modal').hidden) {
         closeAgent();
       } else if (!$('#work-modal').hidden) {
@@ -1540,27 +2646,37 @@
     const count = ORBIT.length;
     const planets = $('#welcome-planets').children;
     const big = Math.max(1, Math.min(1.9, k * 0.85));
+    const core = stage.querySelector('.stage-core');
+    // The planet of the current page leaves the ring, moves to the middle of the orbit and grows to the core's size;
+    // the core steps back behind it.
+    const centerScale = core ? Math.max(2.4, (core.clientWidth * 1.05) / 40) : 4;
+    let hold = 0;
     for (let n = 0; n < planets.length; n++) {
       const i = n;   // slot on the ring
       const page = ORBIT[n];
       const pull = planetPull[page] || 0;
-      const free = ((i / count) + stagePhase) * Math.PI * 2 + Math.PI / 2;
-      const ang = free + shortestTurn(Math.PI / 2 - free) * pull;  // the front of the ring is at +90 degrees
+      const ease = pull * pull * (3 - 2 * pull);
+      hold = Math.max(hold, ease);
+      const ang = ((i / count) + stagePhase) * Math.PI * 2 + Math.PI / 2;
       const ex = Math.cos(ang) * 215 * kx;
       const ey = Math.sin(ang) * 82 * ky;
-      const x = ex * Math.cos(tilt) - ey * Math.sin(tilt);
-      const y = ex * Math.sin(tilt) + ey * Math.cos(tilt) + pull * 14 * k;
+      const ringX = ex * Math.cos(tilt) - ey * Math.sin(tilt);
+      const ringY = ex * Math.sin(tilt) + ey * Math.cos(tilt);
+      const x = ringX * (1 - ease);
+      const y = ringY * (1 - ease);
       const depth = (Math.sin(ang) + 1) / 2;                       // 0 at the back, 1 at the front
-      const scale = (0.5 + depth * 0.62 + pull * 0.2) * big;
+      const ringScale = (0.5 + depth * 0.62) * big;
+      const scale = ringScale + (centerScale - ringScale) * ease;
       const node = planets[n];
       node.style.transform = 'translate(calc(-50% + ' + x.toFixed(1) + 'px), calc(-50% + ' + y.toFixed(1) + 'px)) scale(' + scale.toFixed(3) + ')';
-      node.style.zIndex = String(depth > 0.5 ? 10 + Math.round(depth * 10) : Math.round(depth * 10));
-      // A planet drifting past the held one at the front fades out of the way instead of covering it.
-      const gap = page === welcomePage ? 2 : Math.abs(shortestTurn(Math.PI / 2 - ang));
-      const clear = Math.min(1, gap / 0.9);
-      node.style.opacity = String(((0.55 + depth * 0.45) * (0.45 + 0.55 * clear)).toFixed(3));
-      node.style.setProperty('--lab', clear.toFixed(2));
+      node.style.zIndex = ease > 0.02 ? '30' : String(depth > 0.5 ? 10 + Math.round(depth * 10) : Math.round(depth * 10));
+      node.style.opacity = String((((0.55 + depth * 0.45) * (1 - ease)) + ease).toFixed(3));
+      node.style.setProperty('--lab', String((1 - ease).toFixed(2)));   // the name hides while the planet is big in the middle
       node.classList.toggle('on', page === welcomePage);
+    }
+    if (core) {
+      core.style.opacity = String((1 - 0.85 * hold).toFixed(3));
+      core.style.transform = 'translate(-50%, -50%) scale(' + (1 - 0.12 * hold).toFixed(3) + ')';
     }
   }
 
@@ -1665,7 +2781,7 @@
     // The welcome's pick is also the model for the next chat, so it is saved even though the one chat already exists.
     state.draftModel = value;
     saveDraftModel(value);
-    if (!state.chat) $('#model-select').value = value;
+    if (!state.chat) fillModelPicker(value);
     updateKeyStatus();
   }
 
@@ -1708,6 +2824,7 @@
 
   // ---- tools: the switches Settings and the welcome share
   const TOOLS_RISKY_TEXT = {
+    zoom_join: 'Let Aether open Zoom meetings from links you give it? It joins as you, through the Zoom app on this PC, and Zoom may turn your microphone on.',
     write_file: 'Let Aether write and change files in its work folder? It cannot reach anything outside that folder.',
     run_command: 'Let Aether run commands on this PC? They run hidden, in its work folder, and are stopped after a time limit. '
       + 'A command can change anything your Windows account can, so only switch this on when you trust the model.',
@@ -1820,6 +2937,19 @@
     const hour = String(brief.hour).padStart(2, '0');
     const minute = String(brief.minute).padStart(2, '0');
     $('#brief-time').value = hour + ':' + minute;
+    const days = Array.isArray(brief.days) ? brief.days : [0, 1, 2, 3, 4, 5, 6];
+    for (const box of document.querySelectorAll('#brief-days input[data-day]')) {
+      box.checked = days.includes(Number(box.dataset.day));
+    }
+  }
+
+  function briefDaysChanged() {
+    const days = [];
+    for (const box of document.querySelectorAll('#brief-days input[data-day]')) {
+      if (box.checked) days.push(Number(box.dataset.day));
+    }
+    days.sort((a, b) => a - b);
+    saveMorningBrief({ days });
   }
 
   async function loadMorningBrief() {
@@ -1835,7 +2965,9 @@
     try {
       const data = await api('/api/settings', 'POST', { morningBrief: change });
       if (data.morningBrief) showBrief(data.morningBrief);
-      setNote('#brief-msg', 'Saved.', 'ok');
+      const none = data.morningBrief && Array.isArray(data.morningBrief.days) && !data.morningBrief.days.length;
+      if (none) setNote('#brief-msg', 'Saved. No days are picked, so no brief will be written.', 'ok');
+      else setNote('#brief-msg', 'Saved.', 'ok');
     } catch (err) {
       setNote('#brief-msg', err.message, 'err');
       loadMorningBrief();
@@ -1851,6 +2983,33 @@
       return;
     }
     saveMorningBrief({ hour: Number(match[1]), minute: Number(match[2]) });
+  }
+
+  // ---- "what's new": after an update Aether offers to explain it. The explanation is the model's own words
+  // (it reads the build's change list through the whats_new tool); nothing here is a fixed message.
+  function checkNewBuild() {
+    const build = state.build;
+    if (!build) return;
+    let seen = null;
+    try { seen = localStorage.getItem('aether.lastBuild'); } catch (e) { /* storage blocked: treat as seen */ return; }
+    try { localStorage.setItem('aether.lastBuild', build); } catch (e) { return; }
+    const hasChat = !!(state.chat && state.chat.messages && state.chat.messages.some((m) => !m.hidden && !m.note));
+    if (!seen || seen === build || !hasChat) return;  // first launch, same build, or a brand new chat: nothing to announce
+    const pill = $('#whatsnew-pill');
+    pill.hidden = false;
+    $('#whatsnew-close').onclick = () => { pill.hidden = true; };
+    $('#whatsnew-ask').onclick = () => {
+      pill.hidden = true;
+      askWhatsNew();
+    };
+  }
+
+  function askWhatsNew() {
+    if (state.busy) { toast('Wait for the reply to finish first.'); return; }
+    const input = $('#input');
+    input.value = "What's new in this update?";
+    autosize();
+    send();
   }
 
   // ---- save a copy of the chat as a Markdown file
@@ -2070,7 +3229,7 @@
       const dots = node.body.querySelector('.typing');
       if (dots) dots.remove();
       const md = el('div', 'md streaming');
-      md.innerHTML = L.renderMarkdown(text);
+      fillMd(md, text);
       node.body.appendChild(md);
     }
     return node.wrap;
@@ -2243,6 +3402,8 @@
   const WAKE_KEY = 'aether.wake';
   const WAKE_RE = /\b(?:hey|hi|okay|ok)\s*,?\s+(?:aether|ether|ethel|either)\b[\s,.!?]*(.*)$/i;
   const wake = { on: false, timer: 0, fails: 0 };
+  const WAKE_MIN_KEY = 'aether.wakeMin';
+  const wakeMin = { on: true };
 
   function renderWake() {
     $('#wake-pill').hidden = !(wake.on && !call.on);
@@ -2287,6 +3448,8 @@
     wake.fails = 0;
     const m = WAKE_RE.exec((data.text || '').trim());
     if (!m) { wakeLoop(300); return; }
+    // Asked by name: the window comes up (even from the taskbar) so the person can see the call.
+    if (wakeMin.on) api('/api/window/front', 'POST', {}).catch(() => { /* the call still starts */ });
     startCall().then(() => {
       const rest = (m[1] || '').trim();
       if (rest.split(/\s+/).filter(Boolean).length >= 2 && call.on) callUtterance(rest);
@@ -2295,6 +3458,12 @@
 
   function bindWake() {
     $('#wake-on').addEventListener('change', (event) => setWake(event.target.checked));
+    try { wakeMin.on = localStorage.getItem(WAKE_MIN_KEY) !== '0'; } catch (err) { wakeMin.on = true; }
+    $('#wake-min').checked = wakeMin.on;
+    $('#wake-min').addEventListener('change', (event) => {
+      wakeMin.on = event.target.checked;
+      try { localStorage.setItem(WAKE_MIN_KEY, wakeMin.on ? '1' : '0'); } catch (err) { /* storage is off */ }
+    });
     $('#wake-pill').addEventListener('click', () => setWake(false));
     let saved = false;
     try { saved = localStorage.getItem(WAKE_KEY) === '1'; } catch (err) { saved = false; }
@@ -2306,6 +3475,7 @@
   // mode: undefined (a clip to send), 'monitor' (level only, while Aether speaks: never written down) or 'wake'
   // (listening for "Hey Aether": the words are checked and thrown away unless they are the wake phrase).
   async function startHearing(auto, mode) {
+    if (call.on && call.muted) return false;  // Aether muted the mic because the person asked; only the Unmute button undoes it
     if (hear.state === 'recording' || hear.state === 'transcribing') return false;
     try {
       hear.monitor = mode === 'monitor';
@@ -2585,15 +3755,332 @@
     setInterval(vibeCheck, 1000);
   }
 
+  // ---- the Claude plan limit ring: what Claude Code reports (outer ring: 5 hours, thin inner ring: 7 days)
+  const limits = { data: null, timer: 0, lastProbe: 0, live: 0 };
+
+  function resetText(sec) {
+    const ms = sec * 1000 - Date.now();
+    if (ms <= 0) return 'resets now';
+    const mins = Math.round(ms / 60000);
+    if (mins < 90) return 'resets in ' + mins + ' min';
+    const hours = Math.round(ms / 3600000);
+    if (hours < 48) return 'resets in ' + hours + ' h';
+    return 'resets in ' + Math.round(ms / 86400000) + ' days';
+  }
+
+  function levelOf(percent) {
+    return percent >= 85 ? 'hot' : percent >= 60 ? 'warm' : 'cool';
+  }
+
+  function renderLimits() {
+    const btn = $('#limit-ring');
+    const data = limits.data;
+    if (!data || !data.cli) {
+      btn.hidden = true;
+      return;
+    }
+    btn.hidden = false;
+    const five = data.five_hour || {};
+    const week = data.seven_day || {};
+    const set = (id, w) => {
+      const el = $(id);
+      el.style.strokeDasharray = (w.known ? w.percent : 0) + ' 100';
+      el.dataset.level = w.known ? levelOf(w.percent) : '';
+    };
+    set('#lr-five', five);
+    set('#lr-week', week);
+    btn.classList.toggle('unknown', !data.known);
+    btn.classList.toggle('probing', !!data.probing);
+    $('#lr-num').textContent = five.known ? String(five.percent) : week.known ? String(week.percent) : '--';
+    const lines = [];
+    if (five.known) lines.push('5 hours: ' + five.percent + '% used, ' + resetText(five.resets_at));
+    if (week.known) lines.push('7 days: ' + week.percent + '% used, ' + resetText(week.resets_at));
+    if (!lines.length) lines.push('Claude plan limit: not read yet. Click to check.');
+    else lines.push('Click to check again.');
+    renderLimitModal();
+    btn.title = lines.join('\n');
+    btn.setAttribute('aria-label', lines.join('. '));
+  }
+
+  // The enlarged view: both rings big, how much is used, and when each one resets.
+  function resetClock(sec) {
+    const d = new Date(sec * 1000);
+    const now = new Date();
+    const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    return d.toDateString() === now.toDateString() ? 'today at ' + time : d.toLocaleDateString([], { weekday: 'long' }) + ' at ' + time;
+  }
+  function renderLimitModal() {
+    if ($('#limit-modal').hidden) return;
+    const data = limits.data || {};
+    for (const [key, w] of [['five', data.five_hour || {}], ['week', data.seven_day || {}]]) {
+      const arc = $('#lm-' + key);
+      arc.style.strokeDasharray = (w.known ? w.percent : 0) + ' 100';
+      arc.dataset.level = w.known ? levelOf(w.percent) : '';
+      $('#lm-' + key + '-num').innerHTML = w.known ? w.percent + '<small>%</small>' : '--';
+      $('#lm-' + key + '-text').textContent = w.known ? w.percent + '% used. ' + resetText(w.resets_at).replace(/^resets/, 'Resets') + ' (' + resetClock(w.resets_at) + ').' : 'Not read yet.';
+    }
+    $('#limit-note').textContent = data.probing ? 'Checking now...' : data.known ? 'These numbers update by themselves: after every reply and every few minutes.' : 'Not read yet. It tries again by itself.';
+  }
+  function openLimitModal() {
+    $('#limit-modal').hidden = false;
+    renderLimitModal();
+    // No button: it reads again now (a tiny check only if the numbers are over 5 minutes old) and then every 10 seconds while open.
+    const stale = !limits.data || limits.data.age_s < 0 || limits.data.age_s > 300;
+    refreshLimits(stale && Date.now() - limits.lastProbe > 300000);
+    clearInterval(limits.live);
+    limits.live = setInterval(() => { if ($('#limit-modal').hidden) clearInterval(limits.live); else refreshLimits(false); }, 10000);
+  }
+
+  async function refreshLimits(probe) {
+    try {
+      limits.data = await api(probe ? '/api/limits/refresh' : '/api/limits', probe ? 'POST' : 'GET', probe ? {} : undefined);
+      if (probe) limits.lastProbe = Date.now();
+      renderLimits();
+      // A check runs in the background; look again when it should be done.
+      if (limits.data && limits.data.probing) setTimeout(() => refreshLimits(false), 6000);
+    } catch (err) {
+      // The ring just stays as it was; the rest of the app is not affected.
+    }
+  }
+
+  function startLimits() {
+    $('#limit-ring').addEventListener('click', openLimitModal);
+    $('#limit-close').addEventListener('click', () => { $('#limit-modal').hidden = true; clearInterval(limits.live); });
+    $('#limit-modal').addEventListener('click', (event) => { if (event.target === $('#limit-modal')) $('#limit-close').click(); });
+    refreshLimits(false).then(() => {
+      if (limits.data && limits.data.cli && !limits.data.known) refreshLimits(true);
+    });
+    if (limits.timer) clearInterval(limits.timer);
+    limits.timer = setInterval(() => {
+      if (document.hidden) return;
+      // The numbers come with every chat turn; a tiny check only when they are 15 minutes old.
+      const old = !limits.data || limits.data.age_s < 0 || limits.data.age_s > 900;
+      refreshLimits(old && Date.now() - limits.lastProbe > 900000);
+    }, 30000);
+  }
+
+  // ---- updating without closing: a new Aether.exe waits next to this one; the update screen covers the window while the
+  // app swaps itself. The window stays; a voice call in progress is handed over and carried on by the new page.
+  const upd = { data: null, timer: 0, running: false, shown: false };
+  const UP_STEPS = ['checking', 'saving', 'swapping', 'starting', 'switching'];
+  const sleepMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  function upShow(mode, title, sub, error) {
+    const el = $('#update-screen');
+    el.hidden = false;
+    el.className = 'update-screen ' + mode;
+    $('#up-title').textContent = title;
+    $('#up-sub').textContent = sub;
+    const err = $('#up-error');
+    err.hidden = !error;
+    err.textContent = error || '';
+    $('.up-actions').hidden = mode === 'running' || mode === 'done';
+    $('#up-go').textContent = mode === 'failed' ? 'Try again' : 'Update now';
+    $('#up-later').textContent = mode === 'failed' ? 'Close' : 'Later';
+    $('#up-steps').hidden = mode === 'idle';
+    $('.up-bar').hidden = mode === 'idle';
+    upd.shown = true;
+  }
+
+  function upPhase(phase) {
+    // A phase that is not a step (idle, failed) leaves every step unmarked: nothing is "in progress".
+    const at = phase === 'done' || phase === 'closing' ? UP_STEPS.length : UP_STEPS.indexOf(phase);
+    document.querySelectorAll('#up-steps li').forEach((li, i) => {
+      li.classList.toggle('ok', i < at);
+      li.classList.toggle('now', i === at);
+    });
+    $('#up-fill').style.width = Math.round((Math.max(0, at) / UP_STEPS.length) * 100) + '%';
+  }
+
+  function upHide() {
+    $('#update-screen').hidden = true;
+    upd.shown = false;
+  }
+
+  function renderUpdateButton() {
+    $('#btn-update').hidden = !(upd.data && upd.data.available) || upd.running;
+  }
+
+  async function pollUpdate() {
+    if (upd.running) return;
+    try {
+      upd.data = await api('/api/update');
+      renderUpdateButton();
+    } catch (err) {
+      // The server is busy or gone; the button stays as it was.
+    }
+  }
+
+  function openUpdate() {
+    if (upd.running) return;
+    const sub = call.on
+      ? 'Your call stays on. Aether waits for a quiet moment, then the call pauses for a few seconds and carries on by itself.'
+      : 'Aether swaps to it in a few seconds. This window stays open and your chats are kept.';
+    upShow('idle', 'A new Aether is ready', sub, '');
+    upPhase('none');
+  }
+
+  async function startUpdate() {
+    if (upd.running) return;
+    upd.running = true;
+    renderUpdateButton();
+    const wasAlways = hear.always;
+    let held = false;
+    const restore = () => {
+      upd.running = false;
+      if (held) {
+        hear.always = wasAlways;
+        if (call.on) nextListen();
+      }
+      renderUpdateButton();
+    };
+    const fail = (message) => {
+      upShow('failed', 'The update did not go through', 'Nothing changed. Aether is still the version you had.', message);
+      upPhase('none');
+      restore();
+    };
+    upShow('running', 'Updating Aether', call.on ? 'Waiting for a quiet moment in your call...' : 'Please keep this window open. It will not close.', '');
+    upPhase('checking');
+    const handover = {};
+    if (call.on) {
+      // Wait until Aether is not speaking or thinking (up to 20 seconds), so the pause falls between sentences.
+      for (let i = 0; i < 66 && (call.speaking || call.thinking); i++) await sleepMs(300);
+      handover.call = {
+        startedAt: call.startedAt || Date.now(),
+        voiceId: call.voiceId || '',
+        voiceFor: call.voiceFor || '',
+        chatId: state.chat ? state.chat.id : '',
+      };
+      // The recorder belongs to this process: it is let go now, and the new page starts it again.
+      held = true;
+      hear.always = false;
+      try { if (hear.state === 'recording') await stopHearing(false); } catch (err) { /* nothing to stop */ }
+      $('#up-sub').textContent = 'Your call is on hold for a few seconds. It carries on by itself.';
+    } else {
+      $('#up-sub').textContent = 'Please keep this window open. It will not close.';
+    }
+    try {
+      await api('/api/update/apply', 'POST', { handover });
+    } catch (err) {
+      return fail(err.message);
+    }
+    // Watch the steps. When this process ends (the window closes behind the new one) the calls stop answering.
+    for (let misses = 0; ;) {
+      await sleepMs(350);
+      let data;
+      try {
+        data = await api('/api/update');
+        misses = 0;
+      } catch (err) {
+        if (++misses >= 4) {
+          upShow('done', 'Aether is updated', 'Switching to the new window...', '');
+          upPhase('done');
+          return;
+        }
+        continue;
+      }
+      if (data.phase === 'failed') return fail(data.error || 'The new version could not be installed.');
+      upPhase(data.phase);
+      if (data.phase === 'closing') {
+        upShow('done', 'Aether is updated', 'Switching to the new window...', '');
+        upPhase('done');
+        return;
+      }
+    }
+  }
+
+  // The new page, right after an update: carry on with what the old page handed over.
+  function resumeCall(h) {
+    if (call.on || !h || !h.startedAt) return;
+    call.on = true;
+    call.startedAt = h.startedAt;
+    if (h.voiceId && h.voiceFor && state.chat && h.voiceFor === state.chat.id) {
+      call.voiceId = h.voiceId;
+      call.voiceFor = h.voiceFor;
+    }
+    clearInterval(call.clock);
+    call.clock = setInterval(renderCallClock, 1000);
+    renderCallClock();
+    renderCall();
+    setAlwaysListening(true);
+  }
+
+  async function finishUpdateBoot(info) {
+    const h = info.handover || {};
+    if (h.call) resumeCall(h.call);
+    try { await api('/api/update/ready', 'POST', {}); } catch (err) { /* the old window then closes by itself after its wait */ }
+    $('#up-sub').textContent = h.call ? 'You are on the new version. Your call carries on.' : 'You are on the new version.';
+    await sleepMs(1600);
+    upHide();
+  }
+
+  function startUpdates() {
+    $('#btn-update').addEventListener('click', openUpdate);
+    $('#up-go').addEventListener('click', startUpdate);
+    $('#up-later').addEventListener('click', upHide);
+    if (upd.timer) clearInterval(upd.timer);
+    upd.timer = setInterval(() => { pollUpdate(); pollBrief(); }, 45000);
+    pollUpdate();
+    pollBrief();
+    refreshContext();
+    setInterval(() => { if (!state.busy) refreshContext(); }, 15000);
+  }
+
+  // What the chat costs per message: the part sent in full plus short notes about older messages (an estimate).
+  function tokenText(n) {
+    return n >= 10000 ? Math.round(n / 1000) + 'k' : n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n);
+  }
+  async function refreshContext() {
+    const node = $('#ctx-text');
+    if (!node) return;
+    try {
+      const c = await api('/api/context');
+      if (!c || typeof c.tokens !== 'number') return;
+      node.textContent = '\u2248 ' + tokenText(c.tokens) + ' tokens per message';
+      node.title = 'Estimate of what each message costs to send. ' + (c.leftOut
+        ? c.leftOut + ' older messages are kept as short notes instead of being sent in full. The old way would have sent about ' + tokenText(c.tokensBefore) + '.'
+        : 'The whole chat still fits.')
+        + (c.lastInput >= 0 ? ' The last reply really used ' + tokenText(c.lastInput) + ' input tokens.' : '');
+      node.hidden = false;
+    } catch (err) {
+      node.hidden = true;
+    }
+  }
+
+  // The morning brief is written into the main chat by the app once a day (at the set time, or when Aether is first open
+  // after it). A page that is already open learns about it here and shows it, instead of waiting for a restart.
+  const briefSeen = { day: null };
+  async function pollBrief() {
+    try {
+      const data = await api('/api/brief');
+      if (briefSeen.day === null) {
+        briefSeen.day = data.day;
+        return;
+      }
+      if (data.day && data.day !== briefSeen.day) {
+        briefSeen.day = data.day;
+        if (state.chat && !state.busy) {
+          await refreshChat(state.chat.id);
+          toast('Your morning brief is ready.');
+          if (window.AetherOrb) window.AetherOrb.play('brief', 12000);
+        }
+      }
+    } catch (err) {
+      // Try again at the next check.
+    }
+  }
+
   async function init() {
     bindEvents();
     bindHoverSound();
+    bindScrollSound();
     bindVibe();
     bindAgent();
     try {
       const info = await api('/api/state');
       state.hasKey = info.hasKey;
       state.keyError = info.keyError;
+      state.build = info.build || "";
       state.models = info.models;
       state.colors = info.colors;
       state.bots = info.bots;
@@ -2603,14 +4090,31 @@
       fillModels();
       renderSwatches();
       updateKeyStatus();
+      startLimits();
+      startUpdates();
+      // Started by an update? Show the update screen straight away, and carry the voice call on once the chat is loaded.
+      let updatedInfo = null;
+      try {
+        const u = await api('/api/update');
+        if (u.just_updated) {
+          updatedInfo = u;
+          upShow('done', 'Aether is updated', 'Getting everything ready...', '');
+          upPhase('done');
+        }
+      } catch (err) {
+        // No update state: a normal start.
+      }
       // The message box never keeps text from an earlier launch: the browser can restore a stale line on reload.
       $('#input').value = '';
       autosize();
       await loadMainChat();
+      if (updatedInfo) finishUpdateBoot(updatedInfo);
       const firstRun = !welcomeHidden();
       // A first run is the first time Aether is seen: any older messages move to the archive (never deleted), so
       // the chat starts empty and Aether reaches out first once the welcome closes.
-      if (firstRun && state.chat && state.chat.messages && state.chat.messages.length) {
+      // Never when the person has written in it: a new window profile or address must not wipe a real chat.
+      const hasRealChat = !!(state.chat && state.chat.messages && state.chat.messages.some((m) => m.role === 'user' && !m.hidden && !m.note));
+      if (firstRun && !hasRealChat && state.chat && state.chat.messages && state.chat.messages.length) {
         try {
           const fresh = await api('/api/chat/clear', 'POST', {});
           state.chat = fresh;
@@ -2623,6 +4127,8 @@
       // The welcome comes first; the hello follows when it closes.
       if (firstRun) welcomeGreetAfter = true;
       else await greetNewChat();
+      checkNewBuild();
+      loadConnectors();  // servers that were left on are starting; this also begins listening for their questions
       await pollWork();
     } catch (err) {
       updateKeyStatus();
@@ -2830,6 +4336,7 @@
 
   function bindAgent() {
     bindTasks();
+    bindLump();
     bindCall();
     $('#btn-threads').addEventListener('click', openAgent);
     $('#agent-modal').addEventListener('click', (event) => {
@@ -2919,7 +4426,6 @@
     sub.title = lastNote || sub.textContent;
     row.append(sub);
     row.title = t.title;
-    row.addEventListener('click', openAgent);
     return row;
   }
 
@@ -2936,7 +4442,6 @@
       agentPost('resolve', { id: p.id, approve: true });
     });
     row.append(start);
-    row.addEventListener('click', openAgent);
     return row;
   }
 
@@ -2984,10 +4489,244 @@
 
   function setTasksOpen(on) {
     tasksUi.open = on;
-    $('#tasks').hidden = !on;
+    $('#right-col').hidden = !on;
     $('#app').classList.toggle('tasks-open', on);
     try { localStorage.setItem(TASKS_KEY, on ? '1' : '0'); } catch (err) { /* private mode */ }
-    if (on) renderTasks();
+    if (on) { renderTasks(); setRtab(rtab); }
+  }
+
+
+  // ---- Notes card under Tasks in the right sidebar, with a draggable divider between the two cards
+  const notesUi = { list: [], editing: '' };
+  const SPLIT_KEY = 'aether.split';
+
+  // The divider is a spring: the cards chase the pointer with a little overshoot, and wobble to rest when you let go.
+  const split = { pos: 58, vel: 0, target: 58, raf: 0, last: 0 };
+  const SPLIT_MIN = 25, SPLIT_MAX = 75;
+
+  function paintSplit(pos) {
+    const col = $('#right-col');
+    col.style.setProperty('--split-top', pos.toFixed(2));
+    col.style.setProperty('--split-bot', (100 - pos).toFixed(2));
+  }
+
+  function stepSplit(now) {
+    const dt = Math.min(0.032, Math.max(0.001, (now - split.last) / 1000));
+    split.last = now;
+    const stiffness = 190, damping = 9;  // under-damped: it overshoots about a third of the way, then settles
+    split.vel += (-stiffness * (split.pos - split.target) - damping * split.vel) * dt;
+    split.pos += split.vel * dt;
+    // Never past the panel limits, so a card is never squashed to nothing in the swing.
+    split.pos = Math.max(SPLIT_MIN - 12, Math.min(SPLIT_MAX + 12, split.pos));
+    paintSplit(split.pos);
+    if (Math.abs(split.pos - split.target) < 0.04 && Math.abs(split.vel) < 0.15) {
+      split.pos = split.target;
+      split.vel = 0;
+      paintSplit(split.pos);
+      split.raf = 0;
+      return;
+    }
+    split.raf = requestAnimationFrame(stepSplit);
+  }
+
+  function setSplit(top, jump) {
+    const t = Math.max(SPLIT_MIN, Math.min(SPLIT_MAX, Math.round(top * 10) / 10));
+    split.target = t;
+    $('#split-grip').setAttribute('aria-valuenow', String(Math.round(t)));
+    try { localStorage.setItem(SPLIT_KEY, String(t)); } catch (err) { /* private mode */ }
+    const calm = jump || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (calm) {
+      split.pos = t;
+      split.vel = 0;
+      paintSplit(t);
+      return t;
+    }
+    if (!split.raf) {
+      split.last = performance.now();
+      split.raf = requestAnimationFrame(stepSplit);
+    }
+    return t;
+  }
+
+  function bindSplit() {
+    let saved = 58;
+    try { saved = Number(localStorage.getItem(SPLIT_KEY)) || 58; } catch (err) { /* private mode */ }
+    setSplit(saved, true);  // the first paint is not animated
+    const grip = $('#split-grip');
+    const col = $('#right-col');
+    const fromPointer = (event) => {
+      const box = col.getBoundingClientRect();
+      return ((event.clientY - box.top) / box.height) * 100;
+    };
+    grip.addEventListener('pointerdown', (event) => {
+      grip.setPointerCapture(event.pointerId);
+      grip.classList.add('drag');
+      setSplit(fromPointer(event));
+    });
+    grip.addEventListener('pointermove', (event) => { if (grip.classList.contains('drag')) setSplit(fromPointer(event)); });
+    const end = () => grip.classList.remove('drag');
+    grip.addEventListener('pointerup', end);
+    grip.addEventListener('pointercancel', end);
+    grip.addEventListener('dblclick', () => setSplit(58));
+    grip.addEventListener('keydown', (event) => {
+      const now = Number(grip.getAttribute('aria-valuenow')) || 58;
+      if (event.key === 'ArrowUp') { event.preventDefault(); setSplit(now - 4); }
+      if (event.key === 'ArrowDown') { event.preventDefault(); setSplit(now + 4); }
+    });
+  }
+
+  // ---- lower card tabs: Notes, Sounds (history with replay), Dashboards (html pages Aether made in the work folder)
+  let rtab = 'notes';
+  function setRtab(tab) {
+    rtab = tab;
+    for (const b of document.querySelectorAll('#rtabs button')) { const on = b.dataset.rtab === tab; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); }
+    $('#notes-body').hidden = tab !== 'notes';
+    $('#sounds-body').hidden = tab !== 'sounds';
+    $('#dash-body').hidden = tab !== 'dash';
+    $('#notes-new').hidden = tab !== 'notes';
+    if (tab === 'notes') loadNotes();
+    if (tab === 'sounds') renderSoundHistory();
+    if (tab === 'dash') loadDashboards();
+  }
+  function agoText(ms) {
+    const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+    if (s < 5) return 'just now';
+    if (s < 60) return s + ' s ago';
+    if (s < 3600) return Math.floor(s / 60) + ' min ago';
+    return Math.floor(s / 3600) + ' h ago';
+  }
+  function renderSoundHistory() {
+    const body = $('#sounds-body');
+    body.textContent = '';
+    if (!soundHistory.length) { body.appendChild(el('div', 'tasks-empty', 'No sounds yet. When Aether makes one, it shows up here and you can play it again.')); return; }
+    for (const item of soundHistory) {
+      const row = el('div', 'snd-row');
+      const text = el('div', 'snd-text');
+      text.append(el('strong', '', SOUND_LABELS[item.name] || item.name), el('small', '', agoText(item.at)));
+      const play = el('button', 'snd-play');
+      play.type = 'button';
+      play.setAttribute('aria-label', 'Play ' + (SOUND_LABELS[item.name] || item.name) + ' again');
+      play.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+      play.addEventListener('click', () => playSound(item.name, { replay: true }));
+      row.append(text, play);
+      body.appendChild(row);
+    }
+  }
+  async function loadDashboards() {
+    const body = $('#dash-body');
+    let list = [];
+    try { list = (await api('/api/dashboards')).dashboards || []; } catch (err) { list = []; }
+    body.textContent = '';
+    if (!list.length) { body.appendChild(el('div', 'tasks-empty', 'No dashboards yet. Ask Aether to make one and it saves a page here.')); return; }
+    for (const d of list) {
+      const row = el('button', 'dash-row');
+      row.type = 'button';
+      const text = el('div', 'dash-text');
+      text.append(el('strong', '', d.name.replace(/\.html?$/i, '')), el('small', '', d.modified ? agoText(d.modified) : ''));
+      row.appendChild(text);
+      row.addEventListener('click', () => openDashboard(d));
+      body.appendChild(row);
+    }
+  }
+  async function openDashboard(d) {
+    try {
+      const res = await fetch('/api/dashboards/' + encodeURIComponent(d.name), { headers: { 'X-Aether-Token': TOKEN } });
+      if (!res.ok) throw new Error('That dashboard is gone.');
+      $('#dash-title').textContent = d.name.replace(/\.html?$/i, '');
+      // A fresh sandboxed frame each time: its scripts run, but it cannot reach Aether or the page's storage.
+      const frame = document.createElement('iframe');
+      frame.className = 'dash-frame';
+      frame.title = 'Dashboard';
+      frame.setAttribute('sandbox', 'allow-scripts');
+      frame.srcdoc = await res.text();
+      $('#dash-stage').replaceChildren(frame);
+      $('#dash-modal').hidden = false;
+    } catch (err) { toast(err.message); }
+  }
+  function bindRtabs() {
+    $('#rtabs').addEventListener('click', (event) => { const b = event.target.closest('button[data-rtab]'); if (b) setRtab(b.dataset.rtab); });
+    $('#dash-close').addEventListener('click', () => { $('#dash-modal').hidden = true; $('#dash-stage').replaceChildren(); });
+    $('#dash-modal').addEventListener('click', (event) => { if (event.target === $('#dash-modal')) $('#dash-close').click(); });
+  }
+
+  async function loadNotes() {
+    try {
+      const data = await api('/api/notes');
+      notesUi.list = data.notes || [];
+    } catch (err) {
+      notesUi.list = [];
+    }
+    renderNotes();
+  }
+
+  function noteTitle(text) {
+    const first = String(text || '').split('\n').find((l) => l.trim()) || 'Empty note';
+    return first.length > 60 ? first.slice(0, 57) + '...' : first;
+  }
+
+  function renderNotes() {
+    const body = $('#notes-body');
+    if (!body) return;
+    body.textContent = '';
+    if (!notesUi.list.length) {
+      body.appendChild(el('div', 'tasks-empty', 'No notes yet. Press + to write one. Aether can write notes here too.'));
+      return;
+    }
+    let focusAfter = null;
+    for (const note of notesUi.list) {
+      const card = el('div', 'note-card' + (notesUi.editing === note.id ? ' editing' : ''));
+      if (notesUi.editing === note.id) {
+        const area = el('textarea', 'note-edit');
+        area.value = note.text;
+        area.rows = 4;
+        area.setAttribute('aria-label', 'Note text');
+        let saved = false;
+        const save = async () => {
+          if (saved) return;
+          saved = true;
+          notesUi.editing = '';
+          const text = area.value.trim();
+          try {
+            if (!text) await api('/api/notes/' + note.id + '/delete', 'POST', {});
+            else if (text !== note.text) await api('/api/notes/' + note.id + '/update', 'POST', { text });
+          } catch (err) { toast(err.message); }
+          loadNotes();
+        };
+        area.addEventListener('blur', save);
+        area.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.preventDefault(); area.blur(); } });
+        card.appendChild(area);
+        focusAfter = area;
+      } else {
+        const lines = String(note.text).split('\n');
+        const open = el('button', 'note-open');
+        open.type = 'button';
+        open.append(el('strong', '', noteTitle(note.text)), el('span', '', lines.slice(1).join(' ').trim() || ' '));
+        open.addEventListener('click', () => { notesUi.editing = note.id; renderNotes(); });
+        const del = el('button', 'icon-btn note-del');
+        del.type = 'button';
+        del.setAttribute('aria-label', 'Delete this note');
+        del.title = 'Delete';
+        del.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+        del.addEventListener('click', async () => {
+          try { await api('/api/notes/' + note.id + '/delete', 'POST', {}); } catch (err) { toast(err.message); }
+          loadNotes();
+        });
+        card.append(open, del);
+      }
+      body.appendChild(card);
+    }
+    if (focusAfter) focusAfter.focus();
+  }
+
+  async function newNote() {
+    try {
+      const made = await api('/api/notes', 'POST', { text: '' });
+      notesUi.list.unshift(made);
+      notesUi.editing = made.id;
+      renderNotes();
+    } catch (err) {
+      toast(err.message);
+    }
   }
 
   function bindTasks() {
@@ -2995,7 +4734,8 @@
     try { saved = localStorage.getItem(TASKS_KEY) || '1'; } catch (err) { /* private mode */ }
     setTasksOpen(saved !== '0');
     $('#tasks-close').addEventListener('click', () => setTasksOpen(false));
-    $('#tasks-manage').addEventListener('click', openAgent);
+    $('#notes-new').addEventListener('click', newNote);
+    bindSplit();
     $('#btn-threads').addEventListener('click', (event) => {
       if (window.innerWidth >= 1000) {
         event.stopImmediatePropagation();
@@ -3039,8 +4779,16 @@
   try { sound.on = localStorage.getItem(SOUND_KEY) !== '0'; } catch (err) { /* storage is off */ }
   window.AetherSfxLog = sound.log;  // what was asked to play, newest last (the page tests read it; nothing else does)
 
+  // The sounds Aether made, for the Sounds tab (quiet ticks like hover, typing and water are left out).
+  const SOUND_LABELS = { send: 'Message sent', receive: 'Aether answered', done: 'Work finished', ask: 'Aether needs you', error: 'Something went wrong', callStart: 'Call started', callEnd: 'Call ended', toggle: 'Switch flipped' };
+  const soundHistory = [];
   function playSound(name, vary) {
     if (!sound.on) return;
+    if (SOUND_LABELS[name] && !(vary && vary.replay)) {
+      soundHistory.unshift({ name, at: Date.now() });
+      if (soundHistory.length > 40) soundHistory.pop();
+      if (rtab === 'sounds') renderSoundHistory();
+    }
     sound.log.push(name);
     if (sound.log.length > 200) sound.log.shift();
     try {
@@ -3071,6 +4819,48 @@
     }
   }
 
+  // A tiny tick while the PERSON scrolls: one every 56 pixels, never more than about 15 a second. Scrolling the page makes
+  // by itself (a reply being written keeps the bottom in view) is told apart by whether the wheel, a finger, a key or the
+  // scroll bar was used just before, so only real scrolling ticks. It follows the sound switch and has its own choice.
+  const SCROLL_KEY = 'aether.scrollSound';
+  const SCROLL_CHOICES = ['scroll1', 'scroll2', 'scroll3', 'off'];
+  const scrolling = { choice: 'scroll1', until: 0, held: false, acc: 0, lastAt: 0, last: new WeakMap() };
+  try { const saved = localStorage.getItem(SCROLL_KEY); if (SCROLL_CHOICES.includes(saved)) scrolling.choice = saved; } catch (err) { /* storage is off */ }
+  function bindScrollSound() {
+    const touch = () => { scrolling.until = Date.now() + 250; };
+    document.addEventListener('wheel', touch, { capture: true, passive: true });
+    document.addEventListener('touchmove', touch, { capture: true, passive: true });
+    document.addEventListener('keydown', (event) => {
+      const tag = event.target && event.target.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', ' '].includes(event.key)) touch();
+    }, true);
+    document.addEventListener('pointerdown', (event) => {
+      const t = event.target;
+      // A press on a scroll bar: the click lands to the right of the element's content.
+      if (t && t.clientWidth && t.scrollHeight > t.clientHeight && event.offsetX >= t.clientWidth) scrolling.held = true;
+    }, true);
+    const release = () => { scrolling.held = false; };
+    document.addEventListener('pointerup', release, true);
+    document.addEventListener('pointercancel', release, true);
+    document.addEventListener('scroll', (event) => {
+      const t = event.target === document ? document.scrollingElement : event.target;
+      if (!t) return;
+      const y = t.scrollTop;
+      const before = scrolling.last.get(t);
+      scrolling.last.set(t, y);
+      if (before === undefined || !sound.on || scrolling.choice === 'off') return;
+      if (!scrolling.held && Date.now() > scrolling.until) { scrolling.acc = 0; return; }
+      scrolling.acc += Math.abs(y - before);
+      if (scrolling.acc < 56) return;
+      const now = Date.now();
+      if (now - scrolling.lastAt < 65) return;
+      scrolling.acc = 0;
+      scrolling.lastAt = now;
+      playSound(scrolling.choice, { rate: 0.94 + Math.random() * 0.12, gain: 0.8 + Math.random() * 0.2 });
+    }, true);
+  }
+
   // A soft tick when the mouse moves onto a button. Only a real mouse (not touch), never twice within 70 ms (a quick
   // sweep across several buttons stays gentle), never twice on the same button in a row, and it follows the sound switch.
   const HOVER_SELECTOR = 'button, [role="button"], a[href], summary, select, label.switch, .chip, .pill';
@@ -3093,7 +4883,7 @@
   }
 
   // ---- voice call: always-listening plus reading each reply aloud with a voice already installed in Windows
-  const call = { on: false, speaking: false, queue: [], pulse: 0, voiceId: '', voiceFor: '', thinking: false, waiting: [], abort: null, emojiTimer: 0, boilTimer: 0 };
+  const call = { on: false, speaking: false, queue: [], pulse: 0, voiceId: '', voiceFor: '', thinking: false, muted: false, waiting: [], abort: null, emojiTimer: 0, boilTimer: 0 };
 
   function voiceList() {
     return window.speechSynthesis && window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
@@ -3106,10 +4896,33 @@
     return voices.find((v) => v.voiceURI === saved) || voices.find((v) => v.localService && /^en/i.test(v.lang)) || voices.find((v) => /^en/i.test(v.lang)) || null;
   }
 
+  // Water sounds: while Aether speaks in a call, small bubbles and soft ripples play at random, quietly, like the orb is water.
+  const WATER_KEY = 'aether.water';
+  const water = { on: true, timer: 0, last: '' };
+  try { water.on = localStorage.getItem(WATER_KEY) !== '0'; } catch (err) { /* storage is off */ }
+  function stopWater() { clearTimeout(water.timer); water.timer = 0; }
+  function startWater() {
+    if (water.timer || !water.on) return;
+    const tick = () => {
+      water.timer = 0;
+      if (!call.on || !call.speaking || !water.on || !sound.on) return;
+      const pool = ['bubble1', 'bubble2', 'bubble3', 'bubble1', 'bubble2', 'ripple'].filter((n) => n !== water.last);
+      const name = pool[Math.floor(Math.random() * pool.length)];
+      water.last = name;
+      playSound(name, { rate: 0.85 + Math.random() * 0.4, gain: 0.6 + Math.random() * 0.4 });
+      water.timer = setTimeout(tick, 140 + Math.random() * 280);
+    };
+    water.timer = setTimeout(tick, 60);
+  }
+  window.AetherWater = water;
+
   function renderCall() {
+    if (call.on && call.speaking) startWater(); else stopWater();
     $('#call-pill').hidden = !call.on;
     $('#call-strip').hidden = !call.on;
     $('#call-strip').classList.toggle('speaking', call.speaking);
+    $('#call-strip').classList.toggle('muted', call.on && call.muted);
+    $('#cs-unmute').hidden = !(call.on && call.muted);
     document.body.classList.toggle('in-call', call.on);
     renderWake();
     if (!call.on) wakeLoop(1500);
@@ -3181,7 +4994,7 @@
     const aether = $('#call-aether').textContent;
     const sec = Math.max(0, Math.floor((Date.now() - (call.startedAt || Date.now())) / 1000));
     const looking = call.lookUntil && Date.now() < call.lookUntil;
-    const text = looking ? '\u25cf Looking at your screen' : aether ? 'Aether: ' + aether : you ? 'You: ' + you : callLength(sec) + (call.speaking ? ' \u00b7 speaking' : ' \u00b7 listening');
+    const text = looking ? '\u25cf Looking at your screen' : aether ? 'Aether: ' + aether : you ? 'You: ' + you : callLength(sec) + (call.muted ? ' \u00b7 mic muted' : call.speaking ? ' \u00b7 speaking' : ' \u00b7 listening');
     sub.textContent = text;
     sub.title = text;
   }
@@ -3291,6 +5104,23 @@
     }
   }
 
+  // Muting the mic on a call. Aether may do it only when the person asks (checked here, not just in its instructions).
+  const MUTE_ASK_RE = /\b(mute|silence)\b.{0,20}\b(me|my|mic|microphone)\b|\b(mute|silence) (me|the mic|my mic|my microphone|it)\b|\bturn (off|down) (my|the) (mic|microphone)\b|\bstop listening( to me)?\b/i;
+  async function muteMic(on) {
+    call.muted = !!on;
+    if (on) {
+      clearTimeout(hear.waitTimer);
+      try {
+        await stopMonitor();  // the loudness watch used while Aether speaks
+        if (hear.state === 'recording') await stopHearing(false);
+      } catch (err) { /* it had already stopped */ }
+    } else {
+      nextListen();
+    }
+    renderCall();
+    renderCallSub();
+  }
+
   // The person's words on the call: a yes or no answers a pending "close it?" and goes no further.
   async function callUtterance(words) {
     if (call.thinking) {
@@ -3330,6 +5160,10 @@
             autosize();
             await send();
           }
+        }
+        if (reply.muteMic && call.on) {
+          // Only when the person asked in these very words. A mute Aether decided on by itself is ignored.
+          if (MUTE_ASK_RE.test(words)) await muteMic(true);
         }
         if (reply.endCall && call.on) {
           if (call.speaking) call.endAfter = true;
@@ -3412,16 +5246,7 @@
     return pts;
   }
 
-  function heartPts(cx, cy, size) {
-    const pts = [];
-    for (let i = 0; i < 14; i++) {
-      const t = (i / 14) * Math.PI * 2;
-      pts.push([cx + (size * 16 * Math.pow(Math.sin(t), 3)) / 16, cy - (size * (13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t))) / 16]);
-    }
-    return pts;
-  }
-
-  const EMOJI_COLORS = { smile: '#ffe08a', think: '#a8d0ff', laugh: '#ffe08a', heart: '#ffa3b6', wow: '#ffc58a', sad: '#9dbcff', thumbsup: '#8cf7ae', sleepy: '#c3b5ff' };
+  const EMOJI_COLORS = { smile: '#ffe08a', think: '#a8d0ff', laugh: '#ffe08a', wow: '#ffc58a', sad: '#9dbcff', thumbsup: '#8cf7ae', sleepy: '#c3b5ff' };
 
   function drawEmoji(name, seed) {
     const rng = sketchRng(seed);
@@ -3452,11 +5277,6 @@
         body += strokes([[[36, 66], [60, 70], [84, 66], [80, 82], [60, 92], [40, 82], [36, 66]]], rng, 1.8, true);
         body += strokes([[[48, 86], [60, 80], [72, 86]]], rng, 1.2, false);
         body += strokes([[[22, 56], [20, 66]], [[98, 56], [100, 66]]], rng, 1.4, false);
-        break;
-      case 'heart':
-        body += '<path class="wash" style="fill:#ff6b8a;opacity:.5" d="' + smooth(heartPts(44, 52, 15), true) + '"/><path class="wash" style="fill:#ff6b8a;opacity:.5" d="' + smooth(heartPts(76, 52, 15), true) + '"/>';
-        body += strokes([heartPts(44, 52, 15), heartPts(76, 52, 15)], rng, 1.4, true);
-        body += strokes([arcPts(60, 64, 22, 0.3 * Math.PI, 0.7 * Math.PI, 6)], rng, 1.6, false);
         break;
       case 'wow':
         body += strokes([ring(44, 50, 6, 7, rng, 0), ring(76, 50, 6, 7, rng, 0)], rng, 1.2, true);
@@ -3498,6 +5318,55 @@
     call.emojiTimer = setTimeout(hideEmoji, 4000);  // a brief reaction, never a face that stays
   }
 
+  // The reactions on messages shiver like the one on the call: one timer redraws every reaction that is on screen
+  // from a new seed a few times a second. It is a tiny pencil shiver (not a movement across the screen) and Storm
+  // asked for it to be animated, so it runs even when Windows has animations turned down; it pauses only while
+  // the window is hidden.
+  (function boilReactions() {
+    let frame = 0;
+    setInterval(() => {
+      if (document.hidden) return;
+      const list = document.querySelectorAll('.emo-react');
+      if (!list.length) return;
+      frame++;
+      const view = window.innerHeight;
+      for (const svg of list) {
+        const r = svg.getBoundingClientRect();
+        if (r.bottom < 0 || r.top > view || !svg.dataset.emoji) continue;
+        svg.innerHTML = drawEmoji(svg.dataset.emoji, 1000 + (frame % 3));
+      }
+    }, 140);
+  })();
+
+  // ---- the orb drawn by hand, like the emojis: a wobbly pencil outline, a scribbled shine and a few shading lines,
+  // redrawn from a new seed a few times a second so it shivers like a flip-book.
+  function drawOrbSketch(seed) {
+    const rng = sketchRng(seed);
+    let out = strokes([ring(24, 24, 16.6, 16.4, rng, rng() * 2)], rng, 0.9, true);
+    out += strokes([arcPts(24, 24, 11.5, 3.55, 4.55, 5)], rng, 0.6, false);                    // the shine, up on the left
+    out += strokes([[[13.5, 14.2], [15.6, 12.2]]], rng, 0.5, false);
+    out += strokes([[[30, 36.5], [35, 31.5]], [[26.5, 38.4], [34.4, 34.5]], [[33, 28.5], [36.8, 26]]], rng, 0.6, false);  // shade
+    return out;
+  }
+
+  window.AetherTest = { fillMd };  // for the page checks
+  window.AetherSketch = { drawEmoji, drawOrbSketch };  // the drawings, for the checks and the emoji sheet
+
+  function startOrbSketch() {
+    const svg = document.querySelector('#pulse svg');
+    if (!svg || svg.querySelector('#orb-sketch')) return;
+    const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    g.id = 'orb-sketch';
+    g.setAttribute('class', 'orb-sketch');
+    g.setAttribute('aria-hidden', 'true');
+    svg.appendChild(g);
+    let frame = 0;
+    const paint = () => { g.innerHTML = drawOrbSketch(7000 + (frame++ % 4)); };
+    paint();
+    const calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!calm) setInterval(() => { if (!document.hidden) paint(); }, 170);
+  }
+
   function hideEmoji() {
     clearInterval(call.boilTimer);
     clearTimeout(call.emojiTimer);
@@ -3508,16 +5377,21 @@
   }
 
   // ---- barge-in: while Aether speaks, the microphone is only watched for loudness (nothing is recorded for writing down).
+  let monitorWanted = false;  // true from the moment the loudness watch is asked for until it is asked to stop
   async function startMonitor() {
+    monitorWanted = true;
     hear.gate = L.createBargeGate();
     // A clip that was being recorded may hold Aether's voice: it is thrown away, never written down.
     if (hear.state === 'recording' && !hear.monitor) await stopHearing(false);
     if (hear.state === 'idle' || hear.state === 'done' || hear.state === 'error') {
       if (await startHearing(false, 'monitor')) pollHearing();
+      // Speech ended (or the mic was muted) while the watch was still starting: it must not stay on, or it blocks listening.
+      if ((!monitorWanted || !call.on) && hear.state === 'recording') { await stopHearing(false); hear.monitor = false; hear.gate = null; }
     }
   }
 
   async function stopMonitor() {
+    monitorWanted = false;
     if (hear.monitor && hear.state === 'recording') await stopHearing(false);
     hear.monitor = false;
     hear.gate = null;
@@ -3532,6 +5406,51 @@
     clearTimeout(hear.waitTimer);
     hear.waitTimer = setTimeout(() => { if (call.on && !call.thinking) startHearing(true); }, 120);
   }
+
+  // ---- the top bezel pulses when an answer arrives while this window is not in front (until it is)
+  const attention = { on: false, title: '', since: 0, timer: 0 };
+  // Whether this window is really in front. WebView2 can report document.hasFocus() false even while the window is the
+  // front one, so the app is asked directly (the page's own answer is only the fallback).
+  async function windowInFront() {
+    try {
+      const r = await api('/api/window/state', 'POST', {});
+      if (r && typeof r.front === 'boolean') return r.front;
+    } catch (e) { /* not available: use the page's own idea */ }
+    return document.hasFocus();
+  }
+  async function needAttention() {
+    if (attention.on) return;
+    if (document.hasFocus() || await windowInFront()) return;
+    if (attention.on) return;
+    attention.on = true;
+    attention.since = Date.now();
+    attention.title = document.title;
+    document.title = '\u25CF ' + attention.title.replace(/^\u25CF /, '');
+    $('#bezel-pulse').hidden = false;
+    api('/api/window/flash', 'POST', {}).catch(() => { /* the page pulse still shows */ });
+    // It must never keep pulsing while the person is looking at the window: check now and then.
+    clearInterval(attention.timer);
+    attention.timer = setInterval(async () => {
+      if (!attention.on) { clearInterval(attention.timer); return; }
+      if (document.hasFocus() || await windowInFront()) clearAttention();
+    }, 1500);
+  }
+  function clearAttention() {
+    clearInterval(attention.timer);
+    if (!attention.on) return;
+    attention.on = false;
+    $('#bezel-pulse').hidden = true;
+    document.title = attention.title || document.title;
+  }
+  // Any sign the person is here (the window came forward, a click, a key, the mouse moving over it) ends the pulse.
+  const presence = () => { if (attention.on && Date.now() - attention.since > 700) clearAttention(); };
+  window.addEventListener('focus', clearAttention);
+  window.addEventListener('pointerdown', clearAttention, true);
+  window.addEventListener('keydown', presence, true);
+  window.addEventListener('mousemove', presence, { passive: true });
+  window.addEventListener('wheel', presence, { passive: true });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && document.hasFocus()) clearAttention(); });
+  window.AetherTest = Object.assign(window.AetherTest || {}, { needAttention, clearAttention, attention });
 
   async function startCall() {
     if (call.on) return;
@@ -3586,6 +5505,7 @@
     call.lookUntil = 0;
     callEnded();
     call.on = false;
+    call.muted = false;
     if (call.abort) call.abort.abort();
     call.waiting = [];
     callCaption('', '');
@@ -3608,12 +5528,37 @@
     });
     $('#btn-call').addEventListener('click', startCall);
     $('#call-pill').addEventListener('click', endCall);
+    $('#cs-unmute').addEventListener('click', () => { muteMic(false); playSound('toggle'); });
+    bindRtabs();
+    startOrbSketch();
+    const autoBox = $('#auto-model');
+    autoBox.checked = auto.on;
+    autoBox.addEventListener('change', () => {
+      auto.on = autoBox.checked;
+      try { localStorage.setItem(AUTO_KEY, auto.on ? '1' : '0'); } catch (err) { /* storage is off */ }
+      $('#auto-note').textContent = auto.on ? 'picks for each message' : '';
+      playSound('toggle');
+    });
+    const waterBox = $('#water-on');
+    waterBox.checked = water.on;
+    waterBox.addEventListener('change', () => {
+      water.on = waterBox.checked;
+      try { localStorage.setItem(WATER_KEY, water.on ? '1' : '0'); } catch (err) { /* storage is off */ }
+      if (water.on) playSound('bubble1'); else stopWater();
+    });
     const soundBox = $('#sound-on');
     soundBox.checked = sound.on;
     soundBox.addEventListener('change', () => {
       sound.on = soundBox.checked;
       try { localStorage.setItem(SOUND_KEY, sound.on ? '1' : '0'); } catch (err) { /* storage is off */ }
       if (sound.on) playSound('toggle');
+    });
+    const scrollPick = $('#scroll-sound');
+    scrollPick.value = scrolling.choice;
+    scrollPick.addEventListener('change', () => {
+      scrolling.choice = SCROLL_CHOICES.includes(scrollPick.value) ? scrollPick.value : 'scroll1';
+      try { localStorage.setItem(SCROLL_KEY, scrolling.choice); } catch (err) { /* storage is off */ }
+      if (scrolling.choice !== 'off') playSound(scrolling.choice);  // so the person hears what they picked
     });
     const pick = $('#voice-pick');
     const fillVoices = () => {

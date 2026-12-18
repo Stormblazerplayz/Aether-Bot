@@ -1,12 +1,16 @@
 #include "tools.h"
+#include "whats_new.h"
 
 #include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <ctime>
 #include <stdexcept>
 
+#include "config.h"
+#include "messages.h"
 #include "search.h"
 #include "util.h"
 
@@ -62,6 +66,22 @@ std::vector<ToolSpec> make_tools() {
                  false});
     t.push_back({"get_time", "Date and time", "Today's date, the time and the weekday on this PC.",
                  "Get the current date, time, weekday and time zone of this PC.", obj_schema({}, {}), false});
+    t.push_back({"whats_new", "What's new", "What changed in this Aether update (Aether explains it in its own words).",
+                 "Get the list of changes in the Aether build that is running and in earlier builds. Use it whenever the "
+                 "person asks what is new, what changed, or what an update did. Then explain it in your OWN words: short, "
+                 "plain, grouped by what matters to them, with one or two things to try. Never paste the list and never "
+                 "invent changes that are not in it. If they ask about something it does not mention, say it is not in "
+                 "the change list.",
+                 obj_schema({{"builds", prop("integer", "How many builds to read, newest first (default 1, at most 5)")}}, {}),
+                 false});
+    t.push_back({"notify", "Windows notifications", "Pop up a Windows notification (a toast in the corner of the screen).",
+                 "Send a Windows notification, a small toast in the corner of the screen. Use it when the person asked "
+                 "to be told something, or when a background job finishes or needs them and they may not be looking "
+                 "at this window. A short title and one or two sentences. Never spam: one every few seconds at most.",
+                 obj_schema({{"title", prop("string", "A short title (optional)")},
+                             {"text", prop("string", "What to tell the person, one or two sentences")}},
+                            {"text"}),
+                 false});
     t.push_back({"notes", "Notes", "Notes Aether keeps for you between chats and restarts.",
                  "Keep notes that last between chats and restarts. action save (give title and text; the same title "
                  "replaces that note), list, read (give title), or delete (give title).",
@@ -117,6 +137,50 @@ std::vector<ToolSpec> make_tools() {
                  obj_schema({{"command", prop("string", "The command line")},
                              {"timeout_s", prop("integer", "Seconds before it is stopped")}},
                             {"command"}),
+                 true});
+    t.push_back({"send_file", "Send files and media", "Show pictures, GIFs, sounds, videos and files from the work folder in the chat.",
+                 "Send a file from the work folder into the chat: a picture or GIF (up to 5 MB), a sound, a video, or any "
+                 "other file such as a PDF or text file (up to 25 MB). The result gives one line of the form "
+                 "![name](/api/...): put that line, exactly as given, in your reply where the file should appear. "
+                 "Pictures can be clicked to pin comments on exact spots; sounds and videos play in the chat; other "
+                 "files show as a download card. Never put any other address in that form.",
+                 obj_schema({{"path", prop("string", "The file, relative to the work folder")},
+                             {"name", prop("string", "For a sound: a short name to keep it under in the sound library")},
+                             {"tags", prop("string", "For a sound: comma-separated tags, such as \"laser, scifi, short\"")},
+                             {"description", prop("string", "For a sound: one line saying what it sounds like")}},
+                            {"path"}),
+                 false});
+    t.push_back({"sound_search", "Sound library", "Find sounds Aether kept before, to reuse them.",
+                 "Search the sound library: every sound you made or were given is kept there with a name, tags and a "
+                 "description (it also holds all Brawl Bots and Farside sounds and Aether's own interface sounds). Look "
+                 "here BEFORE making a new sound, and reuse a fitting one. Each hit shows an id; give the id to "
+                 "sound_send to play it in the chat. An empty query lists the newest sounds. Words must all match.",
+                 obj_schema({{"query", prop("string", "Words to look for, such as \"explosion\" or \"laser\"")},
+                             {"source", prop("string", "Only this source, such as \"Brawl Bots\" or \"Farside\"")},
+                             {"limit", prop("integer", "How many hits (default 10, at most 40)")},
+                             {"offset", prop("integer", "Skip this many hits, to page through more (default 0)")}},
+                            {}),
+                 false});
+    t.push_back({"sound_send", "Play a library sound", "Put a sound from the library into the chat.",
+                 "Send a sound from the sound library into the chat by its id (from sound_search). The result gives one "
+                 "line of the form ![name](/api/media/...): put it, exactly as given, in your reply.",
+                 obj_schema({{"id", prop("string", "The sound's id from sound_search")}}, {"id"}), false});
+    t.push_back({"sound_save", "Save a sound", "Add a sound from the work folder to the sound library.",
+                 "Add a sound file from the work folder (wav, mp3, ogg, flac, m4a, aac, opus) to the sound library with a "
+                 "name, tags and a description, so it can be found and reused later. Sounds you send with send_file are "
+                 "saved automatically; use this for a sound you made but did not send.",
+                 obj_schema({{"path", prop("string", "The sound file, relative to the work folder")},
+                             {"name", prop("string", "A short name")},
+                             {"tags", prop("string", "Comma-separated tags")},
+                             {"description", prop("string", "One line saying what it sounds like")}},
+                            {"path", "name"}),
+                 false});
+    t.push_back({"zoom_join", "Join Zoom meetings", "Open a Zoom invitation link in the Zoom app on this PC, as the person who is signed in there.",
+                 "Join a Zoom meeting from its invitation link by opening it in the Zoom app on this PC. It joins as the "
+                 "person signed in to Zoom, not as a separate bot. Only use it when the user asks you to join a meeting "
+                 "and gives the link.",
+                 obj_schema({{"link", prop("string", "The invitation link, such as https://zoom.us/j/123456789?pwd=abc")}},
+                            {"link"}),
                  true});
     return t;
 }
@@ -398,6 +462,58 @@ const ToolSpec* find_tool_spec(const std::string& name) {
 }
 
 // ---- pure helpers
+
+std::optional<std::string> zoom_join_url(const std::string& raw, std::string& error) {
+    const std::string link = trim(raw);
+    const char* bad = "That is not a Zoom meeting link. It looks like https://zoom.us/j/123456789?pwd=...";
+    size_t scheme = link.find("://");
+    if (link.size() > 600 || scheme == std::string::npos || (link.compare(0, scheme, "https") != 0)) {
+        error = bad;
+        return std::nullopt;
+    }
+    size_t host_end = link.find_first_of("/?#", scheme + 3);
+    std::string host = link.substr(scheme + 3, host_end == std::string::npos ? std::string::npos : host_end - scheme - 3);
+    for (char& c : host) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    auto ends = [&](const std::string& tail) { return host.size() >= tail.size() && host.compare(host.size() - tail.size(), tail.size(), tail) == 0; };
+    bool zoom_host = host == "zoom.us" || ends(".zoom.us") || host == "zoomgov.com" || ends(".zoomgov.com");
+    for (unsigned char c : host)
+        if (!(std::isalnum(c) || c == '.' || c == '-')) zoom_host = false;  // no user@, no port, no odd characters
+    if (!zoom_host || host_end == std::string::npos || link[host_end] != '/') {
+        error = bad;
+        return std::nullopt;
+    }
+    std::string rest = link.substr(host_end + 1);
+    std::string query;
+    size_t q = rest.find_first_of("?#");
+    if (q != std::string::npos) {
+        if (rest[q] == '?') query = rest.substr(q + 1, rest.find('#', q) == std::string::npos ? std::string::npos : rest.find('#', q) - q - 1);
+        rest = rest.substr(0, q);
+    }
+    // /j/<id>  (also /wc/join/<id> and /s/<id>)
+    std::string id;
+    size_t last = rest.find_last_of('/');
+    std::string tail = last == std::string::npos ? rest : rest.substr(last + 1);
+    std::string head = last == std::string::npos ? "" : rest.substr(0, last);
+    if (head == "j" || head == "wc/join" || head == "s") id = tail;
+    if (id.size() < 9 || id.size() > 11 || id.find_first_not_of("0123456789") != std::string::npos) {
+        error = bad;
+        return std::nullopt;
+    }
+    std::string pwd;
+    for (size_t pos = 0; pos <= query.size();) {
+        size_t amp = query.find('&', pos);
+        std::string pair = query.substr(pos, amp == std::string::npos ? std::string::npos : amp - pos);
+        if (pair.rfind("pwd=", 0) == 0) pwd = pair.substr(4);
+        if (amp == std::string::npos) break;
+        pos = amp + 1;
+    }
+    for (unsigned char c : pwd)
+        if (!(std::isalnum(c) || c == '.' || c == '-' || c == '_')) {
+            error = "That link's password has odd characters. Open the invitation in Zoom yourself.";
+            return std::nullopt;
+        }
+    return "zoommtg://" + host + "/join?action=join&confno=" + id + (pwd.empty() ? "" : "&pwd=" + pwd);
+}
 
 std::optional<double> calculate(const std::string& expression, std::string& error) {
     if (expression.size() > 500) {
@@ -697,13 +813,17 @@ bool ToolBox::enabled(const std::string& name) const {
     std::lock_guard<std::mutex> guard(lock_);
     load_locked();
     const Json& v = on_.at(name);
-    return v.is_bool() ? v.boolean(false) : true;  // every tool is on until the person switches it off
+    // Every tool is on until the person switches it off, except the one that opens another program.
+    return v.is_bool() ? v.boolean(false) : name != "zoom_join";
 }
 
 std::vector<ToolSpec> ToolBox::enabled_tools() const {
     std::vector<ToolSpec> out;
     for (const ToolSpec& t : all_tools())
         if (enabled(t.name)) out.push_back(t);
+    if (extra_) {
+        for (ToolSpec& t : extra_->list()) out.push_back(std::move(t));
+    }
     return out;
 }
 
@@ -776,6 +896,8 @@ std::string ToolBox::note(const std::string& name, const Json& a) {
     if (name == "read_page") return "Read " + utf8_prefix(a.get_str("url"), 120);
     if (name == "calculator") return "Worked out " + q(a.get_str("expression"));
     if (name == "get_time") return "Checked the date and time";
+    if (name == "whats_new") return "Read what is new in this update";
+    if (name == "notify") return "Sent a Windows notification";
     if (name == "notes") {
         std::string act = a.get_str("action");
         if (act == "save") return "Saved the note " + q(a.get_str("title"));
@@ -803,10 +925,32 @@ std::string ToolBox::note(const std::string& name, const Json& a) {
     if (name == "read_file") return "Read the file " + q(a.get_str("path"));
     if (name == "write_file") return (a.at("append").boolean(false) ? "Added to " : "Wrote ") + q(a.get_str("path"));
     if (name == "run_command") return "Ran " + q(a.get_str("command"));
+    if (name == "zoom_join") return "Opened a Zoom meeting";
+    if (name == "send_file") return "Sent " + q(a.get_str("path"));
+    if (name == "sound_search") return a.get_str("query").empty() ? "Looked through the sound library" : "Searched the sound library for " + q(a.get_str("query"));
+    if (name == "sound_send") return "Played a sound from the library";
+    if (name == "sound_save") return "Saved a sound to the library: " + q(a.get_str("name"));
+    if (name.rfind("mcp__", 0) == 0) {
+        // mcp__<connector>__<tool>
+        size_t cut = name.find("__", 5);
+        if (cut != std::string::npos) return "Used " + name.substr(cut + 2) + " from " + name.substr(5, cut - 5);
+    }
     return "Used the " + name + " tool";
 }
 
 ToolResult ToolBox::run(const std::string& name, const Json& args) {
+    if (name.rfind("mcp__", 0) == 0) {
+        // A connector's tool: the hub checks the connector is on, the tool is not blocked, and asks the person if needed.
+        if (!extra_) return {false, "Connectors are not available here."};
+        if (!args.is_object()) return {false, "The arguments must be a JSON object."};
+        try {
+            ToolResult r = extra_->call(name, args);
+            r.text = clip_result(r.text, kMaxResultChars);
+            return r;
+        } catch (const std::exception&) {
+            return {false, "That connector tool failed on this PC."};
+        }
+    }
     const ToolSpec* spec = find_tool_spec(name);
     if (!spec) return {false, "There is no tool called " + name + "."};
     if (!enabled(name)) return {false, "The " + spec->label + " tool is switched off in Settings. Do without it."};
@@ -829,6 +973,10 @@ ToolResult ToolBox::run(const std::string& name, const Json& args) {
             r = v ? ToolResult{true, format_number(*v)} : ToolResult{false, error};
         } else if (name == "get_time") {
             r = run_time();
+        } else if (name == "whats_new") {
+            r = run_whats_new(args);
+        } else if (name == "notify") {
+            r = run_notify(args);
         } else if (name == "notes") {
             r = run_notes(args);
         } else if (name == "todo") {
@@ -841,6 +989,19 @@ ToolResult ToolBox::run(const std::string& name, const Json& args) {
             r = run_read_file(args);
         } else if (name == "write_file") {
             r = run_write_file(args);
+        } else if (name == "send_file") {
+            r = run_send_file(args);
+        } else if (name == "sound_search") {
+            r = run_sound_search(args);
+        } else if (name == "sound_send") {
+            r = run_sound_send(args);
+        } else if (name == "sound_save") {
+            r = run_sound_save(args);
+        } else if (name == "zoom_join") {
+            auto url = zoom_join_url(args.get_str("link"), error);
+            if (!url) return {false, error};
+            r = open_ && open_(*url, error) ? ToolResult{true, "Zoom was asked to join the meeting. The person may need to press Join or allow the microphone in the Zoom window."}
+                                           : ToolResult{false, "Zoom could not be opened: " + error};
         } else if (name == "run_command") {
             std::string command = trim(args.get_str("command"));
             if (command.empty() || command.size() > 4000) return {false, "Give a command of 1 to 4000 characters."};
@@ -858,6 +1019,118 @@ ToolResult ToolBox::run(const std::string& name, const Json& args) {
     } catch (const std::exception&) {
         return {false, "The " + spec->label + " tool failed on this PC."};
     }
+}
+
+namespace {
+
+std::string xml_escape(const std::string& text) {
+    std::string out;
+    for (char c : text) {
+        if (c == '&') out += "&amp;";
+        else if (c == '<') out += "&lt;";
+        else if (c == '>') out += "&gt;";
+        else if (c == '"') out += "&quot;";
+        else if (c == '\'') out += "&apos;";
+        else out += c;
+    }
+    return out;
+}
+
+std::string base64(const std::string& bytes) {
+    static const char* kChars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    size_t i = 0;
+    while (i + 2 < bytes.size()) {
+        unsigned v = (static_cast<unsigned char>(bytes[i]) << 16) | (static_cast<unsigned char>(bytes[i + 1]) << 8) |
+                     static_cast<unsigned char>(bytes[i + 2]);
+        out += kChars[(v >> 18) & 63]; out += kChars[(v >> 12) & 63]; out += kChars[(v >> 6) & 63]; out += kChars[v & 63];
+        i += 3;
+    }
+    if (i + 1 == bytes.size()) {
+        unsigned v = static_cast<unsigned char>(bytes[i]) << 16;
+        out += kChars[(v >> 18) & 63]; out += kChars[(v >> 12) & 63]; out += "==";
+    } else if (i + 2 == bytes.size()) {
+        unsigned v = (static_cast<unsigned char>(bytes[i]) << 16) | (static_cast<unsigned char>(bytes[i + 1]) << 8);
+        out += kChars[(v >> 18) & 63]; out += kChars[(v >> 12) & 63]; out += kChars[(v >> 6) & 63]; out += '=';
+    }
+    return out;
+}
+
+// PowerShell takes -EncodedCommand as base64 of UTF-16LE, so no quoting of the person's words can break it.
+std::string utf16le(const std::string& utf8) {
+    std::string out;
+    for (size_t i = 0; i < utf8.size();) {
+        unsigned char c = static_cast<unsigned char>(utf8[i]);
+        unsigned cp = c;
+        size_t n = 1;
+        if (c >= 0xF0 && i + 3 < utf8.size()) { cp = ((c & 7) << 18) | ((utf8[i + 1] & 63) << 12) | ((utf8[i + 2] & 63) << 6) | (utf8[i + 3] & 63); n = 4; }
+        else if (c >= 0xE0 && i + 2 < utf8.size()) { cp = ((c & 15) << 12) | ((utf8[i + 1] & 63) << 6) | (utf8[i + 2] & 63); n = 3; }
+        else if (c >= 0xC0 && i + 1 < utf8.size()) { cp = ((c & 31) << 6) | (utf8[i + 1] & 63); n = 2; }
+        i += n;
+        if (cp >= 0x10000) {
+            cp -= 0x10000;
+            unsigned hi = 0xD800 + (cp >> 10), lo = 0xDC00 + (cp & 0x3FF);
+            out += static_cast<char>(hi & 255); out += static_cast<char>(hi >> 8);
+            out += static_cast<char>(lo & 255); out += static_cast<char>(lo >> 8);
+        } else {
+            out += static_cast<char>(cp & 255); out += static_cast<char>(cp >> 8);
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+ToolResult ToolBox::run_notify(const Json& args) {
+    std::string text = trim(args.get_str("text"));
+    std::string title = trim(args.get_str("title"));
+    if (text.empty()) return {false, "The notification has no text."};
+    text = utf8_prefix(text, 220);
+    title = utf8_prefix(title.empty() ? std::string("Aether") : title, 60);
+    if (!command_) return {false, "Notifications are not available here."};
+    const auto now = std::chrono::steady_clock::now();
+    if (last_notify_.time_since_epoch().count() != 0 && now - last_notify_ < std::chrono::seconds(4))
+        return {false, "Too many notifications at once. Wait a few seconds."};
+    last_notify_ = now;
+    // A toast through Windows' own notification classes, shown under PowerShell's app name (no setup needed).
+    const std::string script =
+        "$ErrorActionPreference='Stop';"
+        "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime] | Out-Null;"
+        "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType=WindowsRuntime] | Out-Null;"
+        "$x=New-Object Windows.Data.Xml.Dom.XmlDocument;"
+        "$x.LoadXml('<toast><visual><binding template=\"ToastGeneric\"><text>" + xml_escape(title) + "</text><text>" +
+        xml_escape(text) + "</text></binding></visual></toast>'.Replace('&apos;',[string][char]39));"
+        "$t=New-Object Windows.UI.Notifications.ToastNotification $x;"
+        "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show($t)";
+    std::string error;
+    const std::string command =
+        "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand " + base64(utf16le(script));
+    fs::path folder = work_folder();
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    auto out = command_(command, folder, 20, error);
+    if (!out) return {false, "The notification could not be sent: " + error};
+    if (out->find("Exception") != std::string::npos || out->find("rror") != std::string::npos)
+        return {false, "Windows did not show the notification: " + utf8_prefix(*out, 200)};
+    return {true, "The notification was shown."};
+}
+
+ToolResult ToolBox::run_whats_new(const Json& args) const {
+    long long want = args.at("builds").is_number() ? args.at("builds").integer(1) : 1;
+    if (want < 1) want = 1;
+    if (want > 5) want = 5;
+    const std::string all = whats_new::kChanges;
+    // Entries are separated by a blank line; they are stored newest first.
+    std::string out = std::string("The running build is ") + whats_new::kBuild + ". Changes, newest first:\n\n";
+    size_t pos = 0;
+    for (long long i = 0; i < want && pos < all.size(); ++i) {
+        size_t end = all.find("\n\n", pos);
+        out += all.substr(pos, end == std::string::npos ? std::string::npos : end - pos);
+        out += "\n\n";
+        if (end == std::string::npos) break;
+        pos = end + 2;
+    }
+    return {true, out};
 }
 
 ToolResult ToolBox::run_time() const {
@@ -1025,6 +1298,150 @@ ToolResult ToolBox::run_list_files(const Json& args) {
     for (size_t i = 0; i < entries.size() && i < 400; ++i) out += entries[i].second + "\n";
     if (entries.size() > 400) out += "[more entries were left out]\n";
     return {true, rtrim(out)};
+}
+
+std::optional<MediaInfo> media_info(const std::string& raw_ext) {
+    std::string ext;
+    for (unsigned char c : raw_ext) ext += static_cast<char>(std::tolower(c));
+    static const std::pair<const char*, const char*> pictures[] = {
+        {"png", "image/png"}, {"jpg", "image/jpeg"}, {"jpeg", "image/jpeg"}, {"gif", "image/gif"}, {"webp", "image/webp"}};
+    static const std::pair<const char*, const char*> audio[] = {
+        {"mp3", "audio/mpeg"}, {"wav", "audio/wav"}, {"ogg", "audio/ogg"}, {"oga", "audio/ogg"}, {"opus", "audio/ogg"},
+        {"m4a", "audio/mp4"}, {"aac", "audio/aac"}, {"flac", "audio/flac"}};
+    static const std::pair<const char*, const char*> video[] = {
+        {"mp4", "video/mp4"}, {"m4v", "video/mp4"}, {"webm", "video/webm"}, {"ogv", "video/ogg"}, {"mov", "video/quicktime"}};
+    // Programs and scripts Windows would run, and pages a browser would run: never sent.
+    static const char* const never[] = {"exe", "bat", "cmd", "com", "scr", "msi", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf",
+                                        "hta", "lnk", "dll", "jar", "reg", "html", "htm", "svg", "xhtml", "url", "cpl", "inf", "pif"};
+    if (ext.empty() || ext.size() > 8) return std::nullopt;
+    for (unsigned char c : ext)
+        if (!std::isalnum(c)) return std::nullopt;
+    for (const char* n : never)
+        if (ext == n) return std::nullopt;
+    for (const auto& e : pictures) if (ext == e.first) return MediaInfo{"picture", e.second};
+    for (const auto& e : audio) if (ext == e.first) return MediaInfo{"audio", e.second};
+    for (const auto& e : video) if (ext == e.first) return MediaInfo{"video", e.second};
+    return MediaInfo{"file", "application/octet-stream"};
+}
+
+static std::vector<std::string> split_tags(const std::string& text) {
+    std::vector<std::string> out;
+    std::string cur;
+    for (char c : text) {
+        if (c == ',' || c == ';' || c == '\n') { if (!trim(cur).empty()) out.push_back(trim(cur)); cur.clear(); }
+        else cur += c;
+    }
+    if (!trim(cur).empty()) out.push_back(trim(cur));
+    return out;
+}
+
+static std::string sound_line(const SoundInfo& s) {
+    std::string tags;
+    for (const auto& t : s.tags) tags += (tags.empty() ? "" : ", ") + t;
+    char len[32] = "";
+    if (s.seconds > 0) std::snprintf(len, sizeof len, ", %.1f s", s.seconds);
+    return "- " + s.name + " [" + s.source + len + "] id " + s.id + (tags.empty() ? "" : " | tags: " + tags) +
+           (s.description.empty() ? "" : " | " + s.description);
+}
+
+ToolResult ToolBox::run_sound_search(const Json& args) {
+    if (!sounds_) return {false, "The sound library is not available here."};
+    long long limit = std::clamp<long long>(args.at("limit").integer(10), 1, 40);
+    long long offset = std::max<long long>(args.at("offset").integer(0), 0);
+    // Ask for everything that matches so the total is real, then page through it.
+    auto all = sounds_->search(args.get_str("query"), args.get_str("source"), static_cast<size_t>(1000000));
+    if (all.empty()) return {true, "No sounds match" + std::string(trim(args.get_str("query")).empty() ? "" : " that") +
+                                       ". The library holds " + std::to_string(sounds_->count()) + " sounds; try fewer or different words."};
+    if (static_cast<size_t>(offset) >= all.size())
+        return {true, "Only " + std::to_string(all.size()) + " sounds match; offset " + std::to_string(offset) + " is past the end."};
+    const size_t from = static_cast<size_t>(offset);
+    const size_t to = std::min(all.size(), from + static_cast<size_t>(limit));
+    std::string out = std::to_string(all.size()) + " sound" + (all.size() == 1 ? "" : "s") + " match (the library holds " +
+                      std::to_string(sounds_->count()) + "); showing " + std::to_string(from + 1) + " to " + std::to_string(to) +
+                      (to < all.size() ? ". Use offset " + std::to_string(to) + " for the next page" : "") +
+                      ". Use sound_send with an id to play one:\n";
+    for (size_t i = from; i < to; ++i) out += sound_line(all[i]) + "\n";
+    return {true, out};
+}
+
+ToolResult ToolBox::run_sound_send(const Json& args) {
+    if (!sounds_) return {false, "The sound library is not available here."};
+    if (!send_file_) return {false, "Sending files is not available here."};
+    const std::string id = trim(args.get_str("id"));
+    if (!is_hex_id(id)) return {false, "That is not a sound id. Use an id from sound_search."};
+    SoundInfo info;
+    auto bytes = sounds_->read(id, &info);
+    if (!bytes) return {false, "There is no sound with that id in the library."};
+    std::string error;
+    auto address = send_file_(*bytes, info.ext, false, error);
+    if (!address) return {false, "The sound could not be sent: " + error};
+    std::string clean;
+    for (char c : info.name) clean += (c == '[' || c == ']' || c == '(' || c == ')' || c == '\n' || c == '\r') ? ' ' : c;
+    return {true, "The sound is ready. Put this line in your reply, exactly as it is, where it should appear:\n![" + clean + "](" + *address + ")"};
+}
+
+ToolResult ToolBox::run_sound_save(const Json& args) {
+    if (!sounds_) return {false, "The sound library is not available here."};
+    std::string error;
+    auto p = path_inside(work_folder(), args.get_str("path"), error);
+    if (!p) return {false, error};
+    std::error_code ec;
+    if (!fs::is_regular_file(*p, ec)) return {false, "There is no file \"" + args.get_str("path") + "\" in the work folder."};
+    std::string ext = p->extension().string();
+    if (!ext.empty()) ext.erase(0, 1);
+    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (!SoundLibrary::audio_ext(ext)) return {false, "That is not a sound file (wav, mp3, ogg, flac, m4a, aac or opus)."};
+    if (fs::file_size(*p, ec) > SoundLibrary::kMaxBytes) return {false, "Sounds must be 25 MB or smaller."};
+    std::string bytes;
+    if (!read_file(*p, bytes)) return {false, "That file could not be read."};
+    bool added = false;
+    auto saved = sounds_->add(bytes, ext, args.get_str("name"), split_tags(args.get_str("tags")), args.get_str("description"),
+                              "Made by Aether", error, &added);
+    if (!saved) return {false, "The sound could not be saved: " + error};
+    return {true, std::string(added ? "Saved" : "That exact sound was already in the library; kept its entry") + ": " + sound_line(*saved)};
+}
+
+ToolResult ToolBox::run_send_file(const Json& args) {
+    std::string error;
+    auto p = path_inside(work_folder(), args.get_str("path"), error);
+    if (!p) return {false, error};
+    std::error_code ec;
+    if (!fs::is_regular_file(*p, ec)) return {false, "There is no file \"" + args.get_str("path") + "\" in the work folder."};
+    std::string ext = p->extension().string();
+    if (!ext.empty()) ext.erase(0, 1);
+    auto info = media_info(ext);
+    if (!info) return {false, "Files of that kind (programs, scripts, web pages) cannot be sent."};
+    const bool picture = info->kind == "picture";
+    const size_t limit = picture ? config::kMaxImageBytes : 25u * 1024 * 1024;
+    if (fs::file_size(*p, ec) > limit) return {false, picture ? "Pictures must be 5 MB or smaller." : "Files must be 25 MB or smaller."};
+    std::string bytes;
+    if (!read_file(*p, bytes)) return {false, "That file could not be read."};
+    if (picture) {
+        const char* kind = sniff_image(bytes);
+        if (!kind) return {false, "That is not really a PNG, JPEG, GIF or WEBP picture."};
+        ext = kind;  // what is inside, not what the name says
+    }
+    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (!send_file_) return {false, "Sending files is not available here."};
+    auto address = send_file_(bytes, ext, picture, error);
+    if (!address) return {false, "The file could not be saved: " + error};
+    std::string name = args.get_str("path");
+    size_t cut = name.find_last_of("/\\");
+    if (cut != std::string::npos) name = name.substr(cut + 1);
+    std::string clean;
+    for (char c : name) clean += (c == '[' || c == ']' || c == '(' || c == ')' || c == '\n' || c == '\r') ? ' ' : c;
+    std::string kept;
+    if (info->kind == "audio" && sounds_ && SoundLibrary::audio_ext(ext)) {
+        // Every sound Aether makes goes into the library, so it can be found and reused later.
+        std::string stem = p->stem().string();
+        for (char& c : stem) if (c == '_' || c == '-') c = ' ';
+        std::string title = trim(args.get_str("name"));
+        std::string err2;
+        auto saved = sounds_->add(bytes, ext, title.empty() ? stem : title, split_tags(args.get_str("tags")),
+                                  args.get_str("description"), "Made by Aether", err2);
+        if (saved) kept = " It is also kept in the sound library as \"" + saved->name + "\" (id " + saved->id + ").";
+    }
+    return {true, "The " + info->kind + " is ready. Put this line in your reply, exactly as it is, where it should appear:\n![" + clean + "](" + *address + ")" + kept};
 }
 
 ToolResult ToolBox::run_read_file(const Json& args) {

@@ -2,11 +2,39 @@
 
 namespace aether::claude_plan {
 
+std::string image_extension(const std::string& t) {
+    if (t == "image/png") return "png";
+    if (t == "image/jpeg" || t == "image/jpg") return "jpg";
+    if (t == "image/gif") return "gif";
+    if (t == "image/webp") return "webp";
+    return std::string();
+}
+
+void attach_images(Prompt& prompt, const std::vector<std::string>& paths) {
+    std::string out;
+    const std::string& t = prompt.transcript;
+    size_t at = 0;
+    while (at < t.size()) {
+        const size_t open = t.find("{{image:", at);
+        if (open == std::string::npos) { out += t.substr(at); break; }
+        const size_t close = t.find("}}", open);
+        if (close == std::string::npos) { out += t.substr(at); break; }
+        out += t.substr(at, open - at);
+        const std::string num = t.substr(open + 8, close - open - 8);
+        size_t n = 0;
+        bool digits = !num.empty() && num.size() < 6;
+        for (char c : num) { if (c < '0' || c > '9') digits = false; else n = n * 10 + static_cast<size_t>(c - '0'); }
+        if (digits && n < paths.size()) out += "[picture attached: " + paths[n] + " (open it with the Read tool to look at it)]";
+        at = close + 2;
+    }
+    prompt.transcript = out;
+}
+
 namespace {
 
 // The text of one message's content: a string, or the text blocks joined by new lines. An image
 // block is named, since the claude program takes text only.
-std::string content_text(const Json& content, bool& has_image) {
+std::string content_text(const Json& content, bool& has_image, std::vector<PromptImage>* images = nullptr) {
     if (content.is_string()) return content.str();
     std::string out;
     if (!content.is_array()) return out;
@@ -17,7 +45,13 @@ std::string content_text(const Json& content, bool& has_image) {
             piece = block.get_str("text");
         } else if (type == "image") {
             has_image = true;
-            piece = "[an image was attached here]";
+            const Json& source = block.at("source");
+            if (images && !source.get_str("data").empty() && !image_extension(source.get_str("media_type")).empty()) {
+                images->push_back({source.get_str("media_type"), source.get_str("data")});
+                piece = "{{image:" + std::to_string(images->size() - 1) + "}}";
+            } else {
+                piece = "[an image was attached here]";
+            }
         }
         if (piece.empty()) continue;
         if (!out.empty()) out += "\n";
@@ -65,12 +99,8 @@ bool build_prompt(const Json& request, Prompt& out, std::string& error) {
     for (size_t i = 0; i < messages.size(); ++i) {
         const Json& m = messages[i];
         bool has_image = false;
-        std::string text = content_text(m.at("content"), has_image);
-        // An older image is named in the text; only the newest message may not carry one.
-        if (has_image && i + 1 == messages.size()) {
-            error = "Images cannot be sent through your Claude plan yet. Pick a Claude API model for images.";
-            return false;
-        }
+        // Only the newest message carries real pictures; an older one is already named in its text.
+        std::string text = content_text(m.at("content"), has_image, i + 1 == messages.size() ? &out.images : nullptr);
         if (text.empty()) continue;
         out.transcript += (m.get_str("role") == "assistant" ? "Assistant: " : "User: ") + text + "\n\n";
     }
@@ -106,22 +136,69 @@ std::vector<std::string> arguments(const std::string& model_id, const std::strin
 
 std::vector<std::string> arguments(const std::string& model_id, const std::string& system_file,
                                    const std::vector<std::string>& tools, const std::string& extra_dir) {
+    return arguments(model_id, system_file, tools, extra_dir, std::string(), {});
+}
+
+std::vector<std::string> arguments(const std::string& model_id, const std::string& system_file,
+                                   const std::vector<std::string>& tools, const std::string& extra_dir,
+                                   const std::string& mcp_file, const std::vector<std::string>& mcp_tools) {
     std::vector<std::string> args = arguments(model_id, system_file);
-    if (tools.empty()) return args;
+    const bool mcp = !mcp_file.empty() && !mcp_tools.empty();
+    if (tools.empty() && !mcp) return args;
+    if (mcp) {
+        // Right after --strict-mcp-config, before an option that is not a list: only this server is loaded.
+        for (size_t i = 0; i < args.size(); ++i) {
+            if (args[i] == "--no-session-persistence") {
+                args.insert(args.begin() + static_cast<std::ptrdiff_t>(i), {"--mcp-config", mcp_file});
+                break;
+            }
+        }
+    }
     args.pop_back();  // the empty tool list
     args.pop_back();  // --tools
     std::string joined;
     for (const std::string& t : tools) joined += (joined.empty() ? "" : ",") + t;
+    std::string allowed = joined;
+    if (mcp) {
+        for (const std::string& t : mcp_tools) allowed += (allowed.empty() ? "" : ",") + t;
+    }
     if (!extra_dir.empty()) {
         args.push_back("--add-dir");
         args.push_back(extra_dir);
     }
     // Pre-approved, so they run without a question nobody could answer; anything else stays refused.
     args.push_back("--allowedTools");
-    args.push_back(joined);
-    args.push_back("--tools");
+    args.push_back(allowed);
+    args.push_back("--tools");  // Claude Code's built-in tools only; an empty list means none
     args.push_back(joined);
     return args;
+}
+
+bool is_native_tool(const std::string& a) {
+    return a == "web_search" || a == "read_page" || a == "list_files" || a == "read_file" || a == "write_file" ||
+           a == "run_command";
+}
+
+std::vector<std::string> mcp_tool_names(const std::vector<std::string>& aether_tools) {
+    std::vector<std::string> out;
+    for (const std::string& a : aether_tools) {
+        if (!is_native_tool(a)) out.push_back(std::string("mcp__") + kMcpServerName + "__" + a);
+    }
+    return out;
+}
+
+std::string mcp_config_json(const std::string& url, const std::string& token) {
+    Json headers = Json::object();
+    headers.set("X-Aether-Token", token);
+    Json server = Json::object();
+    server.set("type", "http");
+    server.set("url", url);
+    server.set("headers", std::move(headers));
+    Json servers = Json::object();
+    servers.set(kMcpServerName, std::move(server));
+    Json root = Json::object();
+    root.set("mcpServers", std::move(servers));
+    return root.dump();
 }
 
 std::vector<std::string> plan_tools(const std::vector<std::string>& aether_tools) {
@@ -151,7 +228,29 @@ std::string tool_note(const std::string& line) {
     if (block.get_str("type") != "tool_use") return {};
     const std::string name = block.get_str("name");
     if (name.empty() || name.size() > 64) return {};
-    return "Used Claude Code's " + name + " tool";
+    // Plain words about what was done, in Aether's own voice: the person never sees Claude Code's tool names.
+    const std::string own = std::string("mcp__") + kMcpServerName + "__";
+    if (name.compare(0, own.size(), own) == 0) {
+        const std::string t = name.substr(own.size());
+        if (t == "threads") return "Managed threads";
+        if (t == "notify") return "Sent a Windows notification";
+        if (t == "notes") return "Used your notes";
+        if (t == "todo") return "Updated the to-do list";
+        if (t == "whats_new") return "Read what is new in this update";
+        if (t == "calculator") return "Worked out a sum";
+        if (t == "get_time") return "Checked the date and time";
+        if (t == "send_file") return "Sent a file";
+        if (t.compare(0, 6, "sound_") == 0) return "Used the sound library";
+        return "Used the " + t + " tool";
+    }
+    if (name == "Bash") return "Ran a command";
+    if (name == "Read") return "Read a file";
+    if (name == "Write") return "Wrote a file";
+    if (name == "Edit" || name == "MultiEdit" || name == "NotebookEdit") return "Edited a file";
+    if (name == "Glob" || name == "Grep") return "Searched the files";
+    if (name == "WebSearch") return "Searched the web";
+    if (name == "WebFetch") return "Read a web page";
+    return "Used a tool";
 }
 
 std::wstring quote_windows_arg(std::wstring_view arg) {

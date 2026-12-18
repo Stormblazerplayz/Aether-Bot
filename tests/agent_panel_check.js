@@ -101,6 +101,13 @@ function startApi(port) {
   return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve({ server, log, board })));
 }
 
+// The Tasks panel has no settings button any more: on a narrow window the Threads button opens the thread manager.
+async function openThreadSettings(page) {
+  await page.setViewportSize({ width: 900, height: 818 });
+  await page.click('#btn-threads');
+  await page.setViewportSize({ width: 1143, height: 818 });
+}
+
 (async () => {
   fs.mkdirSync(SHOTS, { recursive: true });
   const port = 18803;
@@ -127,7 +134,7 @@ function startApi(port) {
     await page.locator('.tasks-tab', { hasText: 'Scheduled' }).click();
     check('Scheduled shows only running threads', (await page.locator('.task-row').count()) === 1);
     await page.locator('.tasks-tab', { hasText: 'Suggested' }).click();
-    check('Suggested is empty with a note', (await page.locator('.tasks-empty').innerText()).includes('Nothing suggested'));
+    check('Suggested is empty with a note', (await page.locator('#tasks-body .tasks-empty').innerText()).includes('Nothing suggested'));
     await page.locator('.tasks-tab', { hasText: 'All' }).click();
     await page.fill('#tasks-goal', 'Sort my photos');
     await page.press('#tasks-goal', 'Enter');
@@ -138,7 +145,7 @@ function startApi(port) {
     check('the close button hides the panel', await page.locator('#tasks').isHidden());
     await page.click('#btn-threads');
     check('the Threads button brings it back', await page.locator('#tasks').isVisible());
-    await page.click('#tasks-manage');
+    await openThreadSettings(page);
     await page.waitForSelector('#agent-modal:not([hidden])');
     check('three thread cards (two seeded, one added in the panel)', (await page.locator('.agent-thread').count()) === 3);
     check('empty text hidden', await page.locator('#agent-empty').isHidden());
@@ -189,7 +196,7 @@ function startApi(port) {
     check('badge shows 1', (await page.locator('#threads-badge').innerText()) === '1');
     check('window title counts', (await page.title()) === '(1) Aether');
     await page.screenshot({ path: path.join(SHOTS, 'threads-panel.png') });
-    await page.getByRole('button', { name: 'No' }).click();
+    await page.getByRole('button', { name: 'No', exact: true }).click();
     await page.waitForFunction(() => !document.querySelector('.agent-ask'));
     check('No clears the request', (await page.locator('#threads-badge').isHidden()) && (await page.title()) === 'Aether');
     check('No keeps the thread', (await page.locator('.agent-thread').count()) === 4);
@@ -200,7 +207,7 @@ function startApi(port) {
     await page.waitForFunction(() => !document.querySelector('#threads-badge').hidden, null, { timeout: 8000 });
     check('badge appears on its own', (await page.locator('#threads-badge').innerText()) === '1');
     check('a toast tells him', (await page.locator('body').innerText()).includes('needs your answer'));
-    await page.click('#tasks-manage');
+    await openThreadSettings(page);
     await page.getByRole('button', { name: 'Allow once' }).click();
     await page.waitForFunction(() => !document.querySelector('.agent-ask'));
     check('Allow once posts approve', log.posts.some((p) => p.what === 'resolve' && p.data.id === 'p2' && p.data.approve === true && p.data.always === false));

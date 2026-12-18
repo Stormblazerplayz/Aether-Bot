@@ -9,3 +9,4 @@ __pycache__/
 data/
 *.log
 .env
+preview/_mock_built.js

@@ -31,6 +31,8 @@ Json build_api_messages(const Json& messages, const ImageLoader& load_image,
 bool clean_profile(const Json& in, Json& out, std::string& error);
 // The profile saved in settings.json under "profile", or an empty value when there is none.
 Json saved_profile(const std::filesystem::path& settings_file);
+// The person's own system prompt (Settings > Your own instructions), sent with every reply; empty when there is none.
+std::string saved_system_prompt(const std::filesystem::path& settings_file);
 // Lines for the system prompt about the person, or nothing when no answer was given.
 std::string profile_instructions(const Json& profile);
 // The first greeting of a chat: the default text, or one that uses the person's name and use.
@@ -72,6 +74,10 @@ std::string switch_model_id(const std::string& current, const std::string& name)
 std::string claude_model_label(const std::string& id);
 
 // The paragraph that tells the model about those two directives (chat only, not the voice call).
+// For a model that cannot call tools (Claude plan, a model on this PC): when the person's latest message asks what
+// is new or what changed, the newest change list to explain in its own words. Empty for any other message.
+std::string whats_new_context(const std::string& latest_user_text);
+
 std::string reply_directive_instructions(const std::string& current_model_label = std::string());
 
 }  // namespace aether

@@ -18,7 +18,7 @@ Work mode: a message starting "[Work mode, step N]" gets a distinct step reply e
 "Progress:" and "Next:" lines; a goal with [repeat] gets the same reply every step, and
 [slow-work] streams slowly (for Stop).
 "Plan a small app..." gets a sample build answer (the README picture). Anything else
-answers "You said: <text>." [react] answers with a [[react:heart]] directive, [quiet] with [[react:thumbsup]][[no_reply]] (split across pieces). A key containing "reject" gets 401.
+answers "You said: <text>." [react] answers with a [[react:laugh]] directive, [quiet] with [[react:thumbsup]][[no_reply]] (split across pieces). A key containing "reject" gets 401.
 """
 import json
 import re
@@ -342,7 +342,7 @@ class FakeAnthropic:
         elif "[refusal]" in newest:
             pieces, stop_reason = [], "refusal"
         elif "[react]" in newest:
-            pieces = ["[[react:heart]] ", "Congrats on that!"]
+            pieces = ["[[react:laugh]] ", "Congrats on that!"]
         elif "[quiet]" in newest:
             pieces = ["[[react:thumb", "sup]]", "[[no_", "reply]]"]
         elif "[max-tokens]" in newest:

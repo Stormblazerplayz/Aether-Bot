@@ -225,6 +225,17 @@ static void test_messages() {
     CHECK(clean_bot_name("a\xE2\x80\xAEg\x1b") == "ag");
     CHECK(clean_bot_name(" \n ").empty());
     CHECK(utf8_count(clean_bot_name(std::string(90, 'n'))) == 40);
+
+    // What's new: only a question about changes brings the change list along (for models without tools).
+    CHECK(!whats_new_context("hello there").empty() == false);
+    CHECK(!whats_new_context("What's new in this update?").empty());
+    CHECK(!whats_new_context("whats new").empty());
+    CHECK(!whats_new_context("what changed?").empty());
+    CHECK(!whats_new_context("What\xE2\x80\x99s new").empty());  // a curly apostrophe
+    CHECK(whats_new_context("update my todo list").empty());
+    const std::string news = whats_new_context("what's new");
+    CHECK(news.find("BUILD 2026-12-18") != std::string::npos && news.find("BUILD 2026-12-17") == std::string::npos);
+    CHECK(news.find("own words") != std::string::npos);
 }
 
 static void test_bots(const fs::path& dir) {
@@ -504,8 +515,33 @@ static void test_main_chat(const fs::path& dir) {
         if (entry.path().extension() == L".json") archived = true;
     }
     CHECK(archived);
+    // An empty chat left with helloed=true by an older build is repaired on load.
+    {
+        Json stale = store.main_chat();
+        stale.set("helloed", Json(true));
+        store.mutate_chat(config::kMainChatId, [&](Json& c) { c.set("helloed", Json(true)); });
+        CHECK(!store.main_chat().at("helloed").truthy());
+    }
+    // An emptied chat says hello again (Aether reaches out first), once.
+    CHECK(store.say_hello(config::kMainChatId, config::kHelloHiddenText, config::kHelloText));
     CHECK(!store.say_hello(config::kMainChatId, config::kHelloHiddenText, config::kHelloText));
     CHECK(store.get_chat(a.get_str("id")).at("messages").size() == 1);
+
+    // Every start keeps a copy of a chat that has messages (so no update can lose one); an empty chat makes no copy.
+    {
+        const fs::path backups = dir / "backups";
+        int before = 0;
+        for (const auto& e : fs::directory_iterator(backups, ec)) before += e.path().filename().string().rfind("chat-", 0) == 0;
+        store.backup_chat_on_start();
+        int after = 0;
+        for (const auto& e : fs::directory_iterator(backups, ec)) after += e.path().filename().string().rfind("chat-", 0) == 0;
+        CHECK(after == before + 1);
+        store.clear_main_chat();
+        store.backup_chat_on_start();
+        int empty = 0;
+        for (const auto& e : fs::directory_iterator(backups, ec)) empty += e.path().filename().string().rfind("chat-", 0) == 0;
+        CHECK(empty == after);
+    }
 }
 
 int main() {

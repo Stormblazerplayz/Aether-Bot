@@ -116,7 +116,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     int code = 0;
     try {
         Assets assets{resource(instance, IDR_INDEX), resource(instance, IDR_STYLES), resource(instance, IDR_APPJS),
-                      resource(instance, IDR_LIBJS), resource(instance, IDR_LIGHTNING), resource(instance, IDR_ORBJS)};
+                      resource(instance, IDR_LIBJS), resource(instance, IDR_LIGHTNING), resource(instance, IDR_ORBJS), resource(instance, IDR_SOUNDPACK)};
         ApiEndpoint endpoint;
         std::string base = env_var(L"AETHER_API_BASE");  // a stand-in API on this PC, for tests
         if (!base.empty()) {

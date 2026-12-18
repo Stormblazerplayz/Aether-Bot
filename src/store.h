@@ -49,11 +49,16 @@ public:
     Json main_chat();
     // Empties the main chat after keeping its messages in archive/chat-<time>.json. Never deletes data.
     Json clear_main_chat();
+    // Copies the chat file into backups/ (once per start, only when it holds messages); the newest 20 are kept.
+    void backup_chat_on_start();
     Json list_chats() const;  // newest first
     void delete_chat(const std::string& id);
 
     std::string save_upload(const std::string& bytes, const std::string& ext);
     std::optional<std::filesystem::path> upload_file(const std::string& id) const;
+    // Files Aether sends in the chat (sounds, videos, documents): kept apart from the person's picture uploads.
+    std::string save_media(const std::string& bytes, const std::string& ext);
+    std::optional<std::filesystem::path> media_file(const std::string& id, const std::string& ext) const;
     void delete_upload(const std::string& id);
 
 private:

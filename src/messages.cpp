@@ -1,4 +1,6 @@
 #include "messages.h"
+#include "whats_new.h"
+#include <cctype>
 #include <filesystem>
 
 #include <deque>
@@ -239,6 +241,13 @@ Json saved_profile(const std::filesystem::path& settings_file) {
     return profile && profile->is_object() ? *profile : Json();
 }
 
+std::string saved_system_prompt(const std::filesystem::path& settings_file) {
+    std::string text;
+    Json settings;
+    if (!read_file(settings_file, text) || !Json::parse(text, settings) || !settings.is_object()) return std::string();
+    return trim(settings.get_str("systemPrompt"));
+}
+
 std::string profile_instructions(const Json& profile) {
     if (!profile.is_object()) return std::string();
     const std::string name = profile.get_str("name");
@@ -280,12 +289,15 @@ std::string voice_instructions() {
            "when they clearly help. Never guess an app name you were not given: use [[pc:list]] first.\n\n"
            "You may hang up whenever you decide to: put [[end_call]] on its own line, with a short goodbye. Use it when "
            "the person says goodbye or is done, or when you judge the call has no more use.\n\n"
+           "You can mute the person's microphone with [[mute_mic]] on its own line, but ONLY when the person asks you to "
+           "(for example \"mute my mic\"). Never mute it on your own. You cannot unmute it: the person does that with the "
+           "Unmute button, so say so in a few words.\n\n"
            "You may start a reply with [[emoji:NAME]] to show a hand-drawn emoji on the call screen. NAME is one of: "
-           "smile, think, laugh, heart, wow, sad, thumbsup, sleepy. Use one only when it fits.";
+           "smile, think, laugh, wow, sad, thumbsup, sleepy. Use one only when it fits.";
 }
 
 ReplyDirectives parse_reply_directives(const std::string& text) {
-    static const char* const names[] = {"smile", "think", "laugh", "heart", "wow", "sad", "thumbsup", "sleepy"};
+    static const char* const names[] = {"smile", "think", "laugh", "wow", "sad", "thumbsup", "sleepy"};
     ReplyDirectives out;
     size_t i = 0;
     while (i < text.size()) {
@@ -353,14 +365,38 @@ std::string switch_model_id(const std::string& current, const std::string& name)
     return target == current ? std::string() : target;
 }
 
+std::string whats_new_context(const std::string& latest_user_text) {
+    std::string t;
+    for (char c : latest_user_text) {
+        if (c == '\xE2') continue;  // part of a curly apostrophe: "what's" and "what\xE2\x80\x99s" then match alike
+        t += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    static const char* const kAsks[] = {"new in", "what's new", "whats new", "what is new", "what changed",
+                                        "what did the update", "what does the update", "update do", "changelog",
+                                        "change list", "release notes", "new features", "what's different"};
+    bool asks = false;
+    for (const char* a : kAsks) {
+        if (t.find(a) != std::string::npos) asks = true;
+    }
+    if (t.find("what\x80\x99s new") != std::string::npos) asks = true;
+    if (!asks) return std::string();
+    std::string all = whats_new::kChanges;
+    size_t end = all.find("\n\n");
+    if (end != std::string::npos) all = all.substr(0, end);
+    return std::string("The person asked what is new in Aether. This is the change list of the build that is running (") +
+           whats_new::kBuild +
+           "). Explain it in your own words: short, plain, grouped by what matters to them, and one or two things "
+           "to try. Do not paste it, and do not mention changes that are not listed.\n\n" + all;
+}
+
 std::string reply_directive_instructions(const std::string& current_model_label) {
     std::string text =
         "You may react to the person's latest message, or choose to say nothing. To react, put [[react:NAME]] on its "
-        "own at the start of your reply, where NAME is one of: smile, think, laugh, heart, wow, sad, thumbsup, "
+        "own at the start of your reply, where NAME is one of: smile, think, laugh, wow, sad, thumbsup, "
         "sleepy. It shows as a small hand-drawn emoji on their message. Use it only when it fits, not on every "
-        "message. If a reaction is enough, or the message needs no answer (a thanks, an okay, a goodbye), reply with "
-        "just [[no_reply]] (you can put a [[react:NAME]] before it) and nothing else: no bubble is shown. "
-        "Always answer questions and requests.";
+        "message. If a reaction is enough, or the message is only a thanks, an okay or a goodbye (a few words, no question, no request), reply with "
+        "just [[react:NAME]][[no_reply]] and nothing else: no bubble is shown. Never use [[no_reply]] without a "
+        "reaction. Always answer questions and requests, and anything you are not sure about.";
     if (!current_model_label.empty()) {
         text += "\n\nYou are running on " + current_model_label +
                 ". You may switch your own model for the rest of this chat by putting [[model:NAME]] in your reply, "

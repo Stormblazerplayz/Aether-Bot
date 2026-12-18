@@ -25,6 +25,8 @@
 #include "json.h"
 #include "local_engine.h"
 #include "local_models.h"
+#include "mcp.h"
+#include "soundlib.h"
 #include "store.h"
 #include "tools.h"
 #include "turn.h"
@@ -43,6 +45,7 @@ struct Assets {
     std::string lib_js;
     std::string lightning;  // the Lightning instructions
     std::string orb_js;     // the blue dot's waves
+    std::string sound_pack; // the sounds the library starts with (Brawl Bots + Aether's own), see tools/build_sound_pack.py
 };
 
 class App {
@@ -60,6 +63,11 @@ public:
     const std::filesystem::path& data_dir() const { return store_.root(); }
 
 private:
+    void seed_coreshell(const std::filesystem::path& data_dir);
+    void seed_sounds(const std::filesystem::path& data_dir);
+    void sounds_get(const HttpRequest& req, HttpResponse& res);
+    void sounds_post(HttpResponse& res, const std::string& path, const Json& body);
+    Json sounds_json(const std::string& query, const std::string& source, size_t limit);
     void handle(const HttpRequest& req, HttpResponse& res);
     void serve_lab(const HttpRequest& req, HttpResponse& res);
     void serve_lab_models(const HttpRequest& req, HttpResponse& res);
@@ -67,6 +75,7 @@ private:
     bool lab_ready() const;
     bool allowed(const HttpRequest& req, HttpResponse& res, bool api) const;
     void api_get(const HttpRequest& req, HttpResponse& res);
+    void handle_mcp(const HttpRequest& req, HttpResponse& res);  // Aether's own tools, for Claude Code on the plan route
     void api_post(const HttpRequest& req, HttpResponse& res, const Json& body);
     void chat_action(HttpResponse& res, const std::string& chat_id, const std::string& action, const Json& body);
     void upload(HttpResponse& res, const Json& body);
@@ -77,6 +86,10 @@ private:
     void create_bot(HttpResponse& res, const Json& body);
     void add_connector(HttpResponse& res, const Json& body);
     void remove_connector(HttpResponse& res, const Json& body);
+    void connector_action(HttpResponse& res, const std::string& what, const Json& body);
+    Json connector_asks();
+    bool ask_person(const mcp::Ask& ask, bool& always);  // blocks until the person answers (or 2 minutes pass)
+    std::string connector_token(const std::string& id);
     void bot_action(HttpResponse& res, const std::string& bot_id, const std::string& action, const Json& body);
     void create_chat(HttpResponse& res, const Json& body);
     void clear_chat(HttpResponse& res);
@@ -139,7 +152,23 @@ private:
 
     Store store_;
     std::shared_ptr<ToolBox> tools_;
+    std::shared_ptr<SoundLibrary> sounds_;  // every sound Aether has made or been given, found by name and tags
+    std::thread sounds_thread_;             // first-run seeding or a folder the person added
+    std::atomic<bool> sounds_stop_{false};
+    std::atomic<bool> sounds_busy_{false};
+    std::mutex sounds_lock_;
     Connectors connectors_;
+    std::shared_ptr<mcp::Hub> hub_;  // the connectors' servers; its tools reach the model through tools_
+    struct PendingAsk {
+        std::string id;
+        mcp::Ask ask;
+        int answer = 0;  // 0 waiting, 1 allowed, 2 refused
+        bool always = false;
+    };
+    std::vector<PendingAsk> asks_;
+    std::mutex asks_lock_;
+    std::condition_variable asks_wake_;
+    bool asks_quit_ = false;
     KeyVault vault_;
     Upstream upstream_;
     Assets assets_;

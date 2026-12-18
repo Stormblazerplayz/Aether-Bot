@@ -340,6 +340,36 @@ class ChatTests(ServerCase):
         self.assertEqual(app.post("/api/chats/%s/delete" % main)[0], 200)
         self.assertEqual(app.get("/api/chats/" + voice_id)[0], 404)
 
+    def test_own_system_prompt_is_saved_and_sent_with_every_reply(self):
+        app = self.app
+        app.save_key()
+        status, data = app.get("/api/settings")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["systemPrompt"], "")
+        status, _ = app.post("/api/settings", {"systemPrompt": "  Answer like a pirate.\r\nNever use lists.  "})
+        self.assertEqual(status, 200)
+        self.assertEqual(app.get("/api/settings")[1]["systemPrompt"], "Answer like a pirate.\nNever use lists.")
+        chat = app.new_chat()
+        before = len(fake.calls)
+        self.assertEqual(app.ask(chat, "hello")[-1]["t"], "done")
+        self.assertIn("Answer like a pirate.\nNever use lists.", fake.calls[before]["system"].replace("\r\n", "\n"))
+        # it sits beside the About you lines, not instead of them
+        self.assertEqual(app.post("/api/settings", {"profile": {"name": "Sam", "use": "", "style": ""}})[0], 200)
+        before = len(fake.calls)
+        self.assertEqual(app.ask(chat, "again")[-1]["t"], "done")
+        system = fake.calls[before]["system"]
+        self.assertIn("pirate", system)
+        self.assertIn("Sam", system)
+        # too long, or not text: refused and the saved one stays
+        self.assertEqual(app.post("/api/settings", {"systemPrompt": "x" * 20001})[0], 400)
+        self.assertEqual(app.post("/api/settings", {"systemPrompt": 5})[0], 400)
+        self.assertEqual(app.get("/api/settings")[1]["systemPrompt"], "Answer like a pirate.\nNever use lists.")
+        # empty goes back to nothing
+        self.assertEqual(app.post("/api/settings", {"systemPrompt": ""})[0], 200)
+        before = len(fake.calls)
+        self.assertEqual(app.ask(chat, "third")[-1]["t"], "done")
+        self.assertNotIn("pirate", fake.calls[before]["system"] or "")
+
     def test_live_hello_comes_from_the_model(self):
         app = self.app
         app.save_key()
@@ -366,11 +396,11 @@ class ChatTests(ServerCase):
         chat_id = app.new_chat()
         events = app.ask(chat_id, "I won! [react]")
         done = [e for e in events if e.get("t") == "done"][0]
-        self.assertEqual(done.get("reaction"), "heart")
+        self.assertEqual(done.get("reaction"), "laugh")
         self.assertFalse(done.get("silent"))
         chat = app.chat(chat_id)
         user, reply = chat["messages"][-2], chat["messages"][-1]
-        self.assertEqual(user.get("reaction"), "heart")
+        self.assertEqual(user.get("reaction"), "laugh")
         self.assertEqual(reply["text"], "Congrats on that!")  # the directive is not part of the text
         # The model also saw that rule in its instructions.
         self.assertIn("[[no_reply]]", fake.calls[-1]["system"])
@@ -742,6 +772,20 @@ class ReplyTests(ServerCase):
         app.post("/api/chats/%s/delete" % chat)
         self.assertEqual(app.request("GET", "/api/uploads/" + up["id"])[0], 404)
 
+    def test_pins_on_an_image_are_kept_clamped_and_capped(self):
+        app = self.app
+        chat = app.new_chat()
+        up = app.upload(PNG)[1]
+        pins = [{"x": 84.04, "y": 56}, {"x": -5, "y": 250, "note": "  far corner  "}, {"x": "no", "y": 1}]
+        pins += [{"x": 1, "y": 1, "note": "n" * 400}] * 12
+        events = app.ask(chat, "📍 Pin 1", attachments=[{"id": up["id"], "name": "shot.png", "pins": pins}])
+        self.assertEqual(events[-1]["t"], "done")
+        kept = app.chat(chat)["messages"][0]["attachments"][0]["pins"]
+        self.assertEqual(len(kept), 10)  # the bad one is dropped, the rest capped at ten
+        self.assertEqual(kept[0], {"x": 84.0, "y": 56.0, "note": ""})
+        self.assertEqual(kept[1], {"x": 0.0, "y": 100.0, "note": "far corner"})
+        self.assertEqual(len(kept[2]["note"]), 300)
+
     def test_a_refused_image_does_not_stick_to_the_chat(self):
         app = self.app
         chat = app.new_chat()
@@ -761,7 +805,7 @@ class ReplyTests(ServerCase):
             ({"text": "   "}, 400, "bad_request"),
             ({"text": 5}, 400, "bad_request"),
             ({"text": "x" * 60001}, 413, "too_large"),
-            ({"text": "a", "attachments": [{"id": "0" * 32}] * 5}, 400, "bad_request"),
+            ({"text": "a", "attachments": [{"id": "0" * 32}] * 25}, 400, "bad_request"),
             ({"text": "a", "attachments": "nope"}, 400, "bad_request"),
             ({"text": "a", "attachments": [{"id": "0" * 32}]}, 400, "bad_attachment"),
             ({"regenerate": True}, 400, "bad_request"),

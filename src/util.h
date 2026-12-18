@@ -41,4 +41,12 @@ void write_file_atomic(const std::filesystem::path& path, std::string_view data)
 bool constant_time_equals(std::string_view a, std::string_view b);
 std::string env_var(const wchar_t* name);
 
+// Brings this app's own window up (restores it if minimized). False when there is none (tests, other systems).
+bool raise_own_window();
+// Flashes this app's window title and taskbar button until it is in front. False when there is no window.
+bool flash_own_window();
+// True when this app's own window is the one in front (the user is looking at it). False when another window is, or
+// when the window cannot be found. Never changes anything.
+bool own_window_in_front();
+
 }  // namespace aether

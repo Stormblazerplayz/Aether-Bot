@@ -52,7 +52,7 @@ public:
     HttpServer(const HttpServer&) = delete;
     HttpServer& operator=(const HttpServer&) = delete;
 
-    bool start(Handler handler, size_t max_body, std::string& error);
+    bool start(Handler handler, size_t max_body, std::string& error, unsigned short preferred_port = 0);
     unsigned short port() const { return port_; }
     // Stops accepting and waits briefly for requests in progress.
     void stop();

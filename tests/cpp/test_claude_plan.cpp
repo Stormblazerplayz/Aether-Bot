@@ -69,12 +69,31 @@ int main() {
         CHECK(p.system.empty());
     }
     {
-        // An image in the newest message cannot be sent, so the request fails with a reason.
-        Json request = parse("{\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"image\",\"source\":{}}]}]}");
+        // A picture in the newest message is carried as a file: the transcript gets a marker, then the path.
+        Json request = parse(
+            "{\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"Look at this\"},"
+            "{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\"aGk=\"}},"
+            "{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/jpeg\",\"data\":\"aGk=\"}}]}]}");
         claude_plan::Prompt p;
         std::string error;
-        CHECK(!claude_plan::build_prompt(request, p, error));
-        CHECK(error.find("Images cannot be sent") == 0);
+        CHECK(claude_plan::build_prompt(request, p, error));
+        CHECK(p.images.size() == 2 && p.images[0].media_type == "image/png" && p.images[1].data == "aGk=");
+        CHECK(p.transcript.find("{{image:0}}") != std::string::npos && p.transcript.find("{{image:1}}") != std::string::npos);
+        claude_plan::attach_images(p, {"C:\\x\\a.png", "C:\\x\\b.jpg"});
+        CHECK(p.transcript.find("{{") == std::string::npos);
+        CHECK(p.transcript.find("[picture attached: C:\\x\\a.png (open it with the Read tool to look at it)]") != std::string::npos);
+        CHECK(p.transcript.find("C:\\x\\b.jpg") != std::string::npos);
+        // A picture that could not be saved is dropped, not left as a marker.
+        claude_plan::Prompt q;
+        CHECK(claude_plan::build_prompt(request, q, error));
+        claude_plan::attach_images(q, {"", "C:\\x\\b.jpg"});
+        CHECK(q.transcript.find("{{") == std::string::npos && q.transcript.find("b.jpg") != std::string::npos);
+        // An image with no data (or an odd type) is only named; the request still goes.
+        Json bare = parse("{\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"image\",\"source\":{}}]}]}");
+        claude_plan::Prompt r;
+        CHECK(claude_plan::build_prompt(bare, r, error) && r.images.empty() && r.transcript.find("[an image was attached here]") != std::string::npos);
+        CHECK(claude_plan::image_extension("image/webp") == "webp" && claude_plan::image_extension("image/jpeg") == "jpg" &&
+              claude_plan::image_extension("text/plain").empty());
     }
     {
         Json empty = parse("{\"messages\":[]}");
@@ -97,6 +116,57 @@ int main() {
         CHECK(a[7] == "--system-prompt-file" && a[8] == "C:\\x\\system-prompt.txt");
         CHECK(a[12] == "dontAsk");
         CHECK(a[13] == "--tools" && a[14].empty());  // last, so no option is read as a tool name
+    }
+
+    // ---- Aether's own tools through its MCP server ----
+    {
+        CHECK(claude_plan::is_native_tool("web_search") && claude_plan::is_native_tool("run_command"));
+        CHECK(!claude_plan::is_native_tool("threads") && !claude_plan::is_native_tool("notify"));
+        std::vector<std::string> names = claude_plan::mcp_tool_names({"web_search", "threads", "notify", "read_file", "todo"});
+        CHECK(names.size() == 3 && names[0] == "mcp__aether__threads" && names[1] == "mcp__aether__notify" &&
+              names[2] == "mcp__aether__todo");
+        Json cfg;
+        CHECK(Json::parse(claude_plan::mcp_config_json("http://127.0.0.1:5000/mcp", "tok"), cfg));
+        const Json& srv = cfg.at("mcpServers").at("aether");
+        CHECK(srv.get_str("type") == "http" && srv.get_str("url") == "http://127.0.0.1:5000/mcp" &&
+              srv.at("headers").get_str("X-Aether-Token") == "tok");
+        // No built-in tools, only Aether's: the server is loaded, the list of built-ins stays empty, the names are allowed.
+        std::vector<std::string> a = claude_plan::arguments("claude-sonnet-5-5", "C:\\x\\s.txt", {}, "", "C:\\x\\m.json", names);
+        size_t mc = 0, al = 0;
+        for (size_t i = 0; i < a.size(); ++i) {
+            if (a[i] == "--mcp-config") mc = i;
+            if (a[i] == "--allowedTools") al = i;
+        }
+        CHECK(mc > 0 && a[mc + 1] == "C:\\x\\m.json" && a[mc - 1] == "--strict-mcp-config");
+        CHECK(a[mc + 2] == "--no-session-persistence");  // the list option is closed before the next flag
+        CHECK(al > 0 && a[al + 1] == "mcp__aether__threads,mcp__aether__notify,mcp__aether__todo");
+        CHECK(a[a.size() - 2] == "--tools" && a.back().empty());
+        // With built-ins too: both lists, and --tools holds only the built-ins.
+        std::vector<std::string> b = claude_plan::arguments("claude-sonnet-5-5", "s", {"WebSearch"}, "", "m.json", names);
+        CHECK(b[b.size() - 2] == "--tools" && b.back() == "WebSearch");
+        bool joined = false;
+        for (const std::string& x : b) joined = joined || x == "WebSearch,mcp__aether__threads,mcp__aether__notify,mcp__aether__todo";
+        CHECK(joined);
+        // An empty file name or an empty list adds no server.
+        CHECK(claude_plan::arguments("m", "s", {}, "", "", names).size() == 15);
+        CHECK(claude_plan::arguments("m", "s", {}, "", "m.json", {}).size() == 15);
+    }
+
+    // ---- tool lines say what was done, never the name of Claude Code's tools ----
+    {
+        const auto line = [](const std::string& tool) {
+            return "{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_start\",\"content_block\":{\"type\":\"tool_use\",\"name\":\"" + tool + "\"}}}";
+        };
+        CHECK(claude_plan::tool_note(line("Bash")) == "Ran a command");
+        CHECK(claude_plan::tool_note(line("Read")) == "Read a file");
+        CHECK(claude_plan::tool_note(line("Edit")) == "Edited a file");
+        CHECK(claude_plan::tool_note(line("Grep")) == "Searched the files");
+        CHECK(claude_plan::tool_note(line("WebSearch")) == "Searched the web");
+        CHECK(claude_plan::tool_note(line("SomethingNew")) == "Used a tool");
+        CHECK(claude_plan::tool_note(line("mcp__aether__threads")) == "Managed threads");
+        CHECK(claude_plan::tool_note(line("mcp__aether__sound_send")) == "Used the sound library");
+        CHECK(claude_plan::tool_note(line("Bash")).find("Claude") == std::string::npos);
+        CHECK(claude_plan::tool_note("{\"type\":\"result\"}").empty());
     }
 
     // ---- Windows command lines ----

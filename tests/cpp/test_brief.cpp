@@ -73,6 +73,46 @@ static void test_due() {
     CHECK(!due(bad, at(2026, 12, 13, 23, 59)));  // a damaged time never fires
 }
 
+static void test_days() {
+    CHECK(day_enabled(kAllDays, 0) && day_enabled(kAllDays, 6));
+    CHECK(!day_enabled(kAllDays, 7) && !day_enabled(kAllDays, -1));
+    Settings weekdays;
+    weekdays.days = 0b0111110;  // Monday to Friday
+    CHECK(!due(weekdays, at(2026, 12, 13, 9, 0)));  // Sunday
+    CHECK(due(weekdays, at(2026, 12, 14, 9, 0)));   // Monday
+    CHECK(due(weekdays, at(2026, 12, 18, 9, 0)));   // Friday
+    CHECK(!due(weekdays, at(2026, 12, 19, 9, 0)));  // Saturday
+    CHECK(!due(weekdays, at(2026, 12, 14, 7, 59))); // right day, too early
+    Settings none;
+    none.days = 0;
+    CHECK(!due(none, at(2026, 12, 14, 9, 0)));      // no days, never fires
+
+    Json saved = Json::object();
+    Json list = Json::array();
+    list.push(Json(1));
+    list.push(Json(5));
+    saved.set("days", std::move(list));
+    Settings s = from_json(saved);
+    CHECK(s.days == ((1 << 1) | (1 << 5)));
+    Json out = to_json(s);
+    CHECK(out.at("days").items().size() == 2 && out.at("days").items()[1].integer() == 5);
+    CHECK(from_json(to_json(s)).days == s.days);
+
+    CHECK(from_json(Json::object()).days == kAllDays);  // nothing saved: every day
+    Json empty = Json::object();
+    empty.set("days", Json::array());
+    CHECK(from_json(empty).days == 0);                  // an empty list is a real choice
+    Json bad = Json::object();
+    Json badlist = Json::array();
+    badlist.push(Json(2));
+    badlist.push(Json(9));
+    bad.set("days", std::move(badlist));
+    CHECK(from_json(bad).days == kAllDays);             // a bad entry: the list is ignored
+    Json wrong = Json::object();
+    wrong.set("days", Json("monday"));
+    CHECK(from_json(wrong).days == kAllDays);
+}
+
 static void test_settings() {
     Json j = Json::object();
     Settings d = from_json(j);  // nothing saved yet
@@ -150,6 +190,7 @@ static void test_text() {
 int main() {
     test_calendar();
     test_due();
+    test_days();
     test_settings();
     test_text();
     // Threads in the brief: none -> nothing added; counts, a line each, and the waiting requests.

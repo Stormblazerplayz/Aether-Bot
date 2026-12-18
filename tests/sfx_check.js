@@ -30,7 +30,7 @@ function check(name, ok, detail) {
 }
 
 function startApi(port) {
-  const log = { messages: [], voiceMessages: [], voiceCalls: 0, hearStarts: 0, hearCancels: 0, monitorStarts: 0, monitorStops: 0, monitorTranscribed: 0, level: 0 };
+  const log = { messages: [], voiceMessages: [], voiceCalls: 0, hearStarts: 0, front: 0, hearCancels: 0, monitorStarts: 0, monitorStops: 0, monitorTranscribed: 0, level: 0 };
   let monitorId = 0;
   log.notes = [];
   log.pc = [];
@@ -110,9 +110,9 @@ function startApi(port) {
         res.writeHead(200, { 'content-type': 'application/x-ndjson' });
         const answer = replyTo(data.text);
         if (/\[react\]/.test(data.text)) {
-          messages[messages.length - 2].reaction = 'heart';
+          messages[messages.length - 2].reaction = 'laugh';
           messages[messages.length - 1].text = 'Congrats on that!';
-          for (const e of [{ t: 'start', assistantId: 'a1' }, { t: 'delta', text: '[[react:he' }, { t: 'delta', text: 'art]] Congrats ' }, { t: 'delta', text: 'on that!' }, { t: 'done', reaction: 'heart' }]) res.write(JSON.stringify(e) + '\n');
+          for (const e of [{ t: 'start', assistantId: 'a1' }, { t: 'delta', text: '[[react:la' }, { t: 'delta', text: 'ugh]] Congrats ' }, { t: 'delta', text: 'on that!' }, { t: 'done', reaction: 'laugh' }]) res.write(JSON.stringify(e) + '\n');
           return res.end();
         }
         if (/\[quiet\]/.test(data.text)) {
@@ -124,6 +124,7 @@ function startApi(port) {
         for (const e of [{ t: 'start', assistantId: 'a1' }, { t: 'delta', text: answer.slice(0, 12) }, { t: 'delta', text: answer.slice(12) }, { t: 'done' }]) res.write(JSON.stringify(e) + '\n');
         return res.end();
       }
+      if (p === '/api/window/front') { log.front += 1; return json(200, { ok: true }); }
       if (p === '/api/hear/start') {
         if (data.monitor) { log.monitorStarts += 1; monitorId = 9000 + log.monitorStarts; return json(200, { id: monitorId, state: 'recording', seconds: 0, level: 0, monitor: true }); }
         monitorId = 0; log.hearStarts += 1; clip += 1; cancelledClips.delete(clip); return json(200, { id: clip, state: 'recording', seconds: 0, level: 0 });
@@ -181,8 +182,9 @@ const STUBS = () => {
 
   // ---- the sounds themselves
   const names = L.sfxNames;
-  const PEAKS = { hover: 0.07, error: 0.1, typing1: 0.14, typing2: 0.1, typing3: 0.12 };
-  check('twelve sounds are defined', names.length === 12, names);
+  const PEAKS = { hover: 0.07, error: 0.1, typing1: 0.14, typing2: 0.1, typing3: 0.12, bubble1: 0.07, bubble2: 0.06, bubble3: 0.06, ripple: 0.05, gear: 0.1, scroll1: 0.05, scroll2: 0.05, scroll3: 0.05 };
+  const TINY = ['hover', 'typing2', 'scroll1', 'scroll2', 'scroll3'];
+  check('twenty sounds are defined (12 + 3 bubbles + ripple + gear + 3 scroll)', names.length === 20 && names.includes('gear'), names);
   for (const name of names) {
     const rate = 44100;
     const s = L.sfxSamples(name, rate);
@@ -190,8 +192,8 @@ const STUBS = () => {
     let energy = 0;
     for (const v of s) { peak = Math.max(peak, Math.abs(v)); energy += v * v; }
     const secs = s.length / rate;
-    check(name + ': short (' + secs.toFixed(2) + ' s) and quiet (peak ' + peak.toFixed(3) + ')', secs > (name === 'hover' || name === 'typing2' ? 0.04 : 0.08) && secs < (name === 'error' ? 1.1 : 0.8) && (PEAKS[name] ? (peak > PEAKS[name] - 0.001 && peak <= PEAKS[name] + 0.0001) : (peak > 0.2 && peak <= 0.2201)));
-    check(name + ': not silent, starts and ends at zero', energy > (name === 'hover' ? 0.1 : 1) && s[0] === 0 && Math.abs(s[s.length - 1]) < 0.001);
+    check(name + ': short (' + secs.toFixed(2) + ' s) and quiet (peak ' + peak.toFixed(3) + ')', secs > (TINY.includes(name) ? 0.04 : 0.08) && secs < (name === 'error' ? 1.1 : 0.8) && (PEAKS[name] ? (peak > PEAKS[name] - 0.001 && peak <= PEAKS[name] + 0.0001) : (peak > 0.2 && peak <= 0.2201)));
+    check(name + ': not silent, starts and ends at zero', energy > (/^(hover|bubble|ripple|gear)/.test(name) ? 0.1 : name.startsWith('scroll') ? 0.01 : 1) && s[0] === 0 && Math.abs(s[s.length - 1]) < 0.001);
     let jump = 0;
     for (let i = 1; i < s.length; i++) jump = Math.max(jump, Math.abs(s[i] - s[i - 1]));
     check(name + ': no click (biggest step ' + jump.toFixed(3) + ')', jump < 0.12);
@@ -261,6 +263,13 @@ const STUBS = () => {
     check('send then receive sounds', sounds.indexOf('send') >= 0 && sounds.indexOf('receive') > sounds.indexOf('send'), sounds);
     check('the page really asked the audio to play them', (await page.evaluate(() => window.__started)) >= 2);
     check('no reading aloud outside a call', (await page.evaluate(() => window.__spoken.length)) === 0);
+    // the Settings gear button plays the gear sound (and not when sound is off: see the muted checks below)
+    const g0 = (await sfxLog()).filter((n) => n === 'gear').length;
+    await page.click('#btn-settings');
+    check('pressing the Settings button plays the gear sound', (await sfxLog()).filter((n) => n === 'gear').length === g0 + 1, await sfxLog());
+    await page.keyboard.press('Escape');
+    await page.mouse.move(5, 5);
+    await page.waitForTimeout(700);
     // hovering a button makes one soft tick; a fast sweep over several buttons makes only one; touch makes none
     const hovers = async () => (await sfxLog()).filter((n) => n === 'hover').length;
     const h0 = await hovers();
@@ -276,6 +285,53 @@ const STUBS = () => {
     await page.waitForTimeout(120);
     await page.evaluate(() => document.querySelector('#btn-call').dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'touch' })));
     check('touch makes no hover tick', (await hovers()) === h1 + 1);
+    await page.mouse.move(5, 5);
+
+    // scrolling: a tick every so many pixels only when the PERSON scrolls, throttled, with its own choice and the sound switch
+    await page.evaluate(() => {
+      const filler = document.createElement('div');
+      filler.id = 'scroll-filler';
+      filler.style.cssText = 'height:6000px';
+      document.querySelector('#thread').appendChild(filler);
+    });
+    const scroller = await page.evaluateHandle(() => { let n = document.querySelector('#thread'); while (n && n !== document.documentElement) { const o = getComputedStyle(n).overflowY; if ((o === 'auto' || o === 'scroll') && n.scrollHeight > n.clientHeight) return n; n = n.parentElement; } return document.scrollingElement; });
+    const ticks = async (name) => (await sfxLog()).filter((n) => n === name).length;
+    await page.evaluate((el) => { el.scrollTop = 0; }, scroller);
+    await page.waitForTimeout(150);
+    const t0 = await ticks('scroll1');
+    await page.evaluate((el) => { el.scrollTop = 2400; }, scroller);
+    await page.waitForTimeout(200);
+    check('scrolling made by the page itself makes no tick', (await ticks('scroll1')) === t0, (await ticks('scroll1')) - t0);
+    const box = await scroller.evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+    await page.mouse.move(box.x, box.y);
+    const t1 = await ticks('scroll1');
+    for (let i = 0; i < 12; i++) { await page.mouse.wheel(0, -100); await page.waitForTimeout(30); }
+    await page.waitForTimeout(250);
+    const made = (await ticks('scroll1')) - t1;
+    check('scrolling with the wheel ticks about every 56 pixels, softly (' + made + ' ticks for 1200 px)', made >= 5 && made <= 22, made);
+    const t2 = await ticks('scroll1');
+    await page.evaluate((el) => { el.scrollTop = 5000; }, scroller);
+    await page.waitForTimeout(150);
+    check('one big jump by the page right after is still silent', (await ticks('scroll1')) === t2);
+    await page.evaluate(() => { const s = document.querySelector('#scroll-sound'); s.value = 'scroll3'; s.dispatchEvent(new Event('change')); });
+    const t3 = await ticks('scroll3');
+    check('picking a scroll sound plays it once so you hear it', t3 >= 1);
+    await page.mouse.move(box.x, box.y);
+    for (let i = 0; i < 6; i++) { await page.mouse.wheel(0, 120); await page.waitForTimeout(30); }
+    await page.waitForTimeout(250);
+    check('the picked sound is the one that ticks', (await ticks('scroll3')) > t3 && (await ticks('scroll1')) === t2);
+    check('the choice is remembered', (await page.evaluate(() => localStorage.getItem('aether.scrollSound'))) === 'scroll3');
+    await page.evaluate(() => { const s = document.querySelector('#scroll-sound'); s.value = 'off'; s.dispatchEvent(new Event('change')); });
+    const t4 = (await sfxLog()).length;
+    for (let i = 0; i < 6; i++) { await page.mouse.wheel(0, -120); await page.waitForTimeout(30); }
+    await page.waitForTimeout(200);
+    check('Off makes no scroll tick', (await sfxLog()).slice(t4).every((n) => !n.startsWith('scroll')));
+    await page.evaluate(() => { const s = document.querySelector('#scroll-sound'); s.value = 'scroll2'; s.dispatchEvent(new Event('change')); const b = document.querySelector('#sound-on'); b.checked = false; b.dispatchEvent(new Event('change')); });
+    const t5 = (await sfxLog()).length;
+    for (let i = 0; i < 6; i++) { await page.mouse.wheel(0, 120); await page.waitForTimeout(30); }
+    await page.waitForTimeout(200);
+    check('with the sound switch off nothing ticks', (await sfxLog()).length === t5);
+    await page.evaluate(() => { const b = document.querySelector('#sound-on'); b.checked = true; b.dispatchEvent(new Event('change')); document.querySelector('#scroll-filler').remove(); });
     await page.mouse.move(5, 5);
 
     // a call: the voice session answers quickly, passes the person's own words to the main chat when it must, and reads out loud
@@ -398,6 +454,7 @@ const STUBS = () => {
     log.queue.push('Hey Aether, what is two plus two');
     await page.waitForSelector('#call-pill:not([hidden])', { timeout: 20000 });
     check('saying Hey Aether starts a call', await page.locator('#call-strip').isVisible() && await page.locator('#wake-pill').isHidden());
+    check('and brings the window up (the minimized switch is on by default)', log.front === 1, log.front);
     for (let i = 0; i < 40 && !log.voiceMessages.some((m) => m === 'what is two plus two'); i++) await page.waitForTimeout(250);
     check('what came after the phrase is the first thing said on the call', log.voiceMessages.some((m) => m === 'what is two plus two'), log.voiceMessages);
     await page.click('#call-pill');
@@ -421,7 +478,7 @@ const STUBS = () => {
     await page.click('#btn-send');
     await page.waitForSelector('.msg.user .react');
     const textsAfterReact = await page.locator('.msg.assistant .md').allInnerTexts();
-    check('the model\'s reaction shows as a sketched emoji on the message', (await page.locator('.msg.user .react svg path').count()) >= 6 && (await page.locator('.msg.user .react svg').getAttribute('data-emoji')) === 'heart');
+    check('the model\'s reaction shows as a sketched emoji on the message', (await page.locator('.msg.user .react svg path').count()) >= 6 && (await page.locator('.msg.user .react svg').getAttribute('data-emoji')) === 'laugh');
     check('the directive never shows as text', textsAfterReact.every((x) => !x.includes('[[')) && textsAfterReact[textsAfterReact.length - 1] === 'Congrats on that!', textsAfterReact);
     await page.screenshot({ path: path.join(SHOTS, 'reaction.png') });
     const bubblesBefore = await page.locator('.msg.assistant').count();
