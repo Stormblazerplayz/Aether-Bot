@@ -1615,6 +1615,35 @@ body.hd #work-modal.popover .btn { padding: 6px 16px; font-size: 17px; }
 body.hd #work-modal.popover .modal-head { padding-bottom: 4px; }
 body.hd #work-modal.popover .modal-foot { padding-top: 6px; }
 
+/* the small version: one line to type, one row of times, the long explanation behind a ? */
+.work-info { font-weight: 700; margin-left: auto; margin-right: 6px; }
+#work-modal:not(.popover) .work-info { display: none; }
+#work-modal.popover .modal-head { padding-bottom: 0; }
+#work-modal.popover .modal-card { padding: 10px 16px 12px; }
+#work-modal.popover .modal-sec > p.muted, #work-modal.popover #work-tools-line { display: none; }
+#work-modal.popover.show-info .modal-sec > p.muted, #work-modal.popover.show-info #work-tools-line { display: block; font-size: 14px; line-height: 1.3; }
+#work-modal.popover .field-label { display: none; }
+#work-modal.popover .modal-sec { margin-top: 2px; padding: 4px 0; border-top: 0 !important; }
+#work-modal.popover .modal-sec h3 { font-size: 14px; margin: 2px 0 4px; }
+#work-modal.popover .modal-sec h3::before { display: none; }
+#work-modal.popover #work-goal-input { min-height: 40px; height: 40px; resize: none; overflow-y: auto; padding: 8px 12px; line-height: 1.35; background-image: none !important; }
+#work-modal.popover .time-chips { display: flex; flex-wrap: nowrap; gap: 4px; }
+#work-modal.popover .time-chip { flex: 1 1 0; min-width: 0; padding: 5px 0; font-size: 0; text-align: center; }
+#work-modal.popover .time-chip::before { content: attr(data-short); font-size: 14px; }
+#work-modal.popover .modal-foot { padding-top: 4px; gap: 6px; }
+#work-modal.popover .modal-foot .btn { padding: 5px 14px; font-size: 14px; }
+body.hd #work-modal.popover .modal-card { padding: 12px 20px 14px; border-radius: 22px 26px 20px 28px; }
+body.hd #work-modal.popover .modal-head h2 { font-size: 24px; }
+body.hd #work-modal.popover .modal-head { margin: 0 -20px; padding: 2px 20px 0; }
+body.hd #work-modal.popover .modal-sec { padding: 4px 0; }
+body.hd #work-modal.popover .modal-sec.ink-host { border-top: 0 !important; padding: 4px 0; margin-top: 2px; }
+body.hd #work-modal.popover .modal-sec h3 { font-size: 17px; margin: 2px 0 3px; }
+body.hd #work-modal.popover .modal-sec textarea { height: 42px; min-height: 42px; padding: 6px 12px; font-size: 17px; line-height: 1.3; }
+body.hd #work-modal.popover .time-chip { padding: 3px 0; font-size: 0; }
+body.hd #work-modal.popover .time-chip::before { font-size: 15px; }
+body.hd #work-modal.popover .btn { padding: 4px 14px; font-size: 16px; }
+body.hd #work-modal.popover.show-info .modal-sec > p.muted, body.hd #work-modal.popover.show-info #work-tools-line { font-size: 15px; }
+
 </style>
 </head>
 <body>
@@ -2182,6 +2211,7 @@ body.hd #work-modal.popover .modal-foot { padding-top: 6px; }
   <div class="modal-card glass" role="dialog" aria-modal="true" aria-labelledby="work-modal-title">
     <header class="modal-head">
       <h2 id="work-modal-title">Keep working</h2>
+      <button id="work-info" class="icon-btn work-info" type="button" aria-label="What does this do?" aria-expanded="false" title="What does this do?">?</button>
       <button class="icon-btn" type="button" data-close aria-label="Close">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
       </button>
@@ -2189,7 +2219,7 @@ body.hd #work-modal.popover .modal-foot { padding-top: 6px; }
     <section class="modal-sec">
       <p class="muted">Aether works on its own, step after step: it plans, uses its tools, checks the result and carries on without waiting for you. You can still type to it, and Stop ends it at once.</p>
       <label class="field-label" for="work-goal-input">What should Aether work on?</label>
-      <textarea id="work-goal-input" rows="5" maxlength="4000" placeholder="For example: Write a short guide to the planets, one planet per step, and keep it in a note."></textarea>
+      <textarea id="work-goal-input" rows="5" maxlength="4000" placeholder="What should Aether work on?"></textarea>
     </section>
     <section class="modal-sec">
       <h3>For how long?</h3>
@@ -7793,6 +7823,8 @@ body.hd #work-modal.popover .modal-foot { padding-top: 6px; }
     const box = $('#work-times');
     box.replaceChildren(...WORK_TIMES.map(([minutes, label]) => {
       const chip = el('button', 'time-chip', label);
+      chip.dataset.short = label === 'Until I stop it' ? '\u221e' : label.replace(' min', 'm').replace(/ hours?/, 'h');
+      chip.title = label;
       chip.type = 'button';
       chip.setAttribute('role', 'radio');
       chip.setAttribute('aria-checked', String(minutes === work.minutes));
@@ -7840,16 +7872,27 @@ body.hd #work-modal.popover .modal-foot { padding-top: 6px; }
     const c = composer && composer.getBoundingClientRect(), a = anchor && anchor.getBoundingClientRect();
     if (modal.hidden || !c || !a || !c.width) { card.style.left = card.style.bottom = card.style.maxHeight = ''; modal.classList.remove('popover'); return; }
     modal.classList.add('popover');
-    const width = Math.min(560, window.innerWidth - 16);
+    growWorkGoal();
+    const width = Math.min(window.innerWidth - 16, Math.max(320, Math.min(400, Math.round(c.width * 0.4))));
     card.style.width = width + 'px';
     card.style.left = Math.max(8, Math.min(a.left - 12, window.innerWidth - width - 8)) + 'px';
     card.style.bottom = Math.max(8, window.innerHeight - c.top + 10) + 'px';
     card.style.maxHeight = Math.max(160, c.top - 24) + 'px';
   }
+  // The goal box is one line that grows as you type, up to four lines.
+  function growWorkGoal() {
+    const box = $('#work-goal-input');
+    if (!$('#work-modal').classList.contains('popover')) { box.rows = 5; box.style.height = ''; return; }
+    box.rows = 1;
+    box.style.height = 'auto';
+    box.style.height = Math.min(130, Math.max(40, box.scrollHeight + 2)) + 'px';
+  }
   window.addEventListener('resize', () => { if (!$('#work-modal').hidden) placeWorkPopover(); });
 
   function closeWorkModal() {
     $('#work-modal').hidden = true;
+    $('#work-modal').classList.remove('show-info');
+    $('#work-info').setAttribute('aria-expanded', 'false');
     const card = $('#work-modal .modal-card');
     card.style.left = card.style.bottom = card.style.maxHeight = card.style.width = '';
   }
@@ -8089,6 +8132,12 @@ body.hd #work-modal.popover .modal-foot { padding-top: 6px; }
     $('#work-again').addEventListener('click', () => openWorkModal(work.data && work.data.goal));
     $('#work-modal').addEventListener('click', (event) => {
       if (event.target.closest('[data-close]') || event.target === $('#work-modal')) closeWorkModal();
+    });
+    $('#work-goal-input').addEventListener('input', growWorkGoal);
+    $('#work-info').addEventListener('click', () => {
+      const on = $('#work-modal').classList.toggle('show-info');
+      $('#work-info').setAttribute('aria-expanded', String(on));
+      placeWorkPopover();
     });
     $('#work-goal-input').addEventListener('keydown', (event) => {
       if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {

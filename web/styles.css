@@ -1605,3 +1605,32 @@ body.hd #work-modal.popover .time-chips { gap: 6px; }
 body.hd #work-modal.popover .btn { padding: 6px 16px; font-size: 17px; }
 body.hd #work-modal.popover .modal-head { padding-bottom: 4px; }
 body.hd #work-modal.popover .modal-foot { padding-top: 6px; }
+
+/* the small version: one line to type, one row of times, the long explanation behind a ? */
+.work-info { font-weight: 700; margin-left: auto; margin-right: 6px; }
+#work-modal:not(.popover) .work-info { display: none; }
+#work-modal.popover .modal-head { padding-bottom: 0; }
+#work-modal.popover .modal-card { padding: 10px 16px 12px; }
+#work-modal.popover .modal-sec > p.muted, #work-modal.popover #work-tools-line { display: none; }
+#work-modal.popover.show-info .modal-sec > p.muted, #work-modal.popover.show-info #work-tools-line { display: block; font-size: 14px; line-height: 1.3; }
+#work-modal.popover .field-label { display: none; }
+#work-modal.popover .modal-sec { margin-top: 2px; padding: 4px 0; border-top: 0 !important; }
+#work-modal.popover .modal-sec h3 { font-size: 14px; margin: 2px 0 4px; }
+#work-modal.popover .modal-sec h3::before { display: none; }
+#work-modal.popover #work-goal-input { min-height: 40px; height: 40px; resize: none; overflow-y: auto; padding: 8px 12px; line-height: 1.35; background-image: none !important; }
+#work-modal.popover .time-chips { display: flex; flex-wrap: nowrap; gap: 4px; }
+#work-modal.popover .time-chip { flex: 1 1 0; min-width: 0; padding: 5px 0; font-size: 0; text-align: center; }
+#work-modal.popover .time-chip::before { content: attr(data-short); font-size: 14px; }
+#work-modal.popover .modal-foot { padding-top: 4px; gap: 6px; }
+#work-modal.popover .modal-foot .btn { padding: 5px 14px; font-size: 14px; }
+body.hd #work-modal.popover .modal-card { padding: 12px 20px 14px; border-radius: 22px 26px 20px 28px; }
+body.hd #work-modal.popover .modal-head h2 { font-size: 24px; }
+body.hd #work-modal.popover .modal-head { margin: 0 -20px; padding: 2px 20px 0; }
+body.hd #work-modal.popover .modal-sec { padding: 4px 0; }
+body.hd #work-modal.popover .modal-sec.ink-host { border-top: 0 !important; padding: 4px 0; margin-top: 2px; }
+body.hd #work-modal.popover .modal-sec h3 { font-size: 17px; margin: 2px 0 3px; }
+body.hd #work-modal.popover .modal-sec textarea { height: 42px; min-height: 42px; padding: 6px 12px; font-size: 17px; line-height: 1.3; }
+body.hd #work-modal.popover .time-chip { padding: 3px 0; font-size: 0; }
+body.hd #work-modal.popover .time-chip::before { font-size: 15px; }
+body.hd #work-modal.popover .btn { padding: 4px 14px; font-size: 16px; }
+body.hd #work-modal.popover.show-info .modal-sec > p.muted, body.hd #work-modal.popover.show-info #work-tools-line { font-size: 15px; }

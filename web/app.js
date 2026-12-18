@@ -3161,6 +3161,8 @@
     const box = $('#work-times');
     box.replaceChildren(...WORK_TIMES.map(([minutes, label]) => {
       const chip = el('button', 'time-chip', label);
+      chip.dataset.short = label === 'Until I stop it' ? '\u221e' : label.replace(' min', 'm').replace(/ hours?/, 'h');
+      chip.title = label;
       chip.type = 'button';
       chip.setAttribute('role', 'radio');
       chip.setAttribute('aria-checked', String(minutes === work.minutes));
@@ -3208,16 +3210,27 @@
     const c = composer && composer.getBoundingClientRect(), a = anchor && anchor.getBoundingClientRect();
     if (modal.hidden || !c || !a || !c.width) { card.style.left = card.style.bottom = card.style.maxHeight = ''; modal.classList.remove('popover'); return; }
     modal.classList.add('popover');
-    const width = Math.min(560, window.innerWidth - 16);
+    growWorkGoal();
+    const width = Math.min(window.innerWidth - 16, Math.max(320, Math.min(400, Math.round(c.width * 0.4))));
     card.style.width = width + 'px';
     card.style.left = Math.max(8, Math.min(a.left - 12, window.innerWidth - width - 8)) + 'px';
     card.style.bottom = Math.max(8, window.innerHeight - c.top + 10) + 'px';
     card.style.maxHeight = Math.max(160, c.top - 24) + 'px';
   }
+  // The goal box is one line that grows as you type, up to four lines.
+  function growWorkGoal() {
+    const box = $('#work-goal-input');
+    if (!$('#work-modal').classList.contains('popover')) { box.rows = 5; box.style.height = ''; return; }
+    box.rows = 1;
+    box.style.height = 'auto';
+    box.style.height = Math.min(130, Math.max(40, box.scrollHeight + 2)) + 'px';
+  }
   window.addEventListener('resize', () => { if (!$('#work-modal').hidden) placeWorkPopover(); });
 
   function closeWorkModal() {
     $('#work-modal').hidden = true;
+    $('#work-modal').classList.remove('show-info');
+    $('#work-info').setAttribute('aria-expanded', 'false');
     const card = $('#work-modal .modal-card');
     card.style.left = card.style.bottom = card.style.maxHeight = card.style.width = '';
   }
@@ -3457,6 +3470,12 @@
     $('#work-again').addEventListener('click', () => openWorkModal(work.data && work.data.goal));
     $('#work-modal').addEventListener('click', (event) => {
       if (event.target.closest('[data-close]') || event.target === $('#work-modal')) closeWorkModal();
+    });
+    $('#work-goal-input').addEventListener('input', growWorkGoal);
+    $('#work-info').addEventListener('click', () => {
+      const on = $('#work-modal').classList.toggle('show-info');
+      $('#work-info').setAttribute('aria-expanded', String(on));
+      placeWorkPopover();
     });
     $('#work-goal-input').addEventListener('keydown', (event) => {
       if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
