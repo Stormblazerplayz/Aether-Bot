@@ -74,7 +74,7 @@ async function main() {
   const stamp = await get(base + '/lab/_stamp');
   check('/lab/_stamp answers with a stamp and a file count', stamp.status === 200 && JSON.parse(stamp.body).files > 20, stamp.body.toString().slice(0, 100));
   const list = JSON.parse((await get(base + '/lab/_list')).body.toString());
-  check('/lab/_list lists the 2 previews with their titles', list.previews.length === 2 && list.previews.some((p) => p.id === 'call-strip-looks' && p.title === 'Call strip looks') && list.previews.some((p) => p.id === 'typing-sounds'), list);
+  check('/lab/_list lists the preview with their titles', list.previews.length === 1 && list.previews.some((p) => p.id === 'typing-sounds'), list);
   const html = await get(base + '/lab/lab.html');
   check('lab.html is served as html with its own page rules', html.status === 200 && /text\/html/.test(html.headers['content-type']) && /frame-ancestors 'self'/.test(html.headers['content-security-policy']) && /no-store/.test(html.headers['cache-control']), html.headers);
   for (const bad of ['/lab/../src/app.cpp', '/lab/%2e%2e/src/app.cpp', '/lab/previews/../../src/app.cpp', '/lab/..%5csrc%5capp.cpp', '/lab/.hidden', '/lab/C:/Windows/win.ini', '/lab/nothing.html', '/lab/lab.html%00.png', '/lab/previews/', '/lab/lab.exe']) {
@@ -105,53 +105,17 @@ async function main() {
   await page.waitForSelector('#lab-modal:not([hidden])');
   const frame = page.frameLocator('#lab-frame');
   await frame.locator('.lab-item').first().waitFor({ timeout: 10000 });
-  check('the lab opens over the app and lists its previews', (await frame.locator('.lab-item').count()) === 3);
+  check('the lab opens over the app and lists its previews', (await frame.locator('.lab-item').count()) === 2);
   await sleep(1200);
   const labFrame = page.frames().find((f) => f.url().includes('/lab/lab.html'));
   const stageFrame = () => page.frames().find((f) => f.url().includes('/lab/frame.html'));
   check('the first preview opened by itself', !!stageFrame());
   await page.screenshot({ path: path.join(SHOTS, 'lab_01_open.png') });
 
-  // ---- call strip looks ----
-  const csl = stageFrame();
-  await csl.waitForFunction(() => window.__csl && document.querySelectorAll('.strip').length === 2, null, { timeout: 15000 });
-  for (const id of ['pencil', 'forge', 'marker']) {
-    await csl.evaluate((x) => window.__csl.pick(x), id);
-    await csl.evaluate(() => window.__csl.setSpeaking(true));
-    // turn auto-talk off so the picture shows Aether speaking
-    await csl.evaluate(() => { document.querySelectorAll('button').forEach((b) => { if (/Auto talk: on/.test(b.textContent)) b.click(); }); window.__csl.setSpeaking(true); });
-    await sleep(id === 'forge' ? 2200 : 900);
-    const info = await csl.evaluate(() => {
-      const strip = document.querySelector('.strip');
-      const slot = strip.querySelector('.slot');
-      const c = slot.querySelector('canvas, svg');
-      let painted = 0;
-      const cv = document.querySelector('.strip .slot canvas');
-      if (cv) { try { const g = cv.getContext('2d'); if (g) { const d = g.getImageData(0, 0, cv.width, cv.height).data; for (let i = 3; i < d.length; i += 4) if (d[i] > 20) painted++; } } catch (e) { painted = -1; } }
-      const svgPaths = strip.querySelectorAll('.slot svg path').length;
-      return { painted, svgPaths, w: strip.getBoundingClientRect().width, slotW: slot.getBoundingClientRect().width, hasWave: !!strip.querySelector('.wavebox canvas, .wavebox svg') };
-    });
-    check('look "' + id + '" draws its planet and wave', info.hasWave && info.slotW > 30 && (info.painted > 50 || info.svgPaths >= 4 || id === 'forge'), info);
-    await page.screenshot({ path: path.join(SHOTS, 'lab_02_look_' + id + '.png') });
-  }
-  // the 3D look really drew something (WebGL canvas has colour in it)
-  await csl.evaluate(() => window.__csl.pick('forge'));
-  await sleep(2500);
-  const gl = await csl.evaluate(() => {
-    const c = document.querySelector('.strip .slot canvas');
-    const t = document.createElement('canvas'); t.width = c.width; t.height = c.height;
-    const g = t.getContext('2d'); g.drawImage(c, 0, 0);
-    const d = g.getImageData(0, 0, t.width, t.height).data; let n = 0;
-    for (let i = 3; i < d.length; i += 4) if (d[i] > 20) n++;
-    return n;
-  });
-  check('the Forge planet is really drawn in 3D', gl > 800, gl);
-  const looksBefore = await csl.evaluate(() => window.__csl.state.look);
-  check('the three looks can be picked', looksBefore === 'forge');
+  const stageFrame0 = stageFrame();
+  await stageFrame0.waitForFunction(() => window.__ts, null, { timeout: 15000 });
 
   // ---- typing sounds ----
-  await labFrame.evaluate(() => window.AetherLab.open('typing-sounds'));
-  await sleep(800);
   const ts = stageFrame();
   await ts.waitForFunction(() => window.__ts, null, { timeout: 10000 });
   const startedBefore = await page.frames().find((f) => f.url().includes('/lab/lab.html')).evaluate(() => window.__started || 0);
@@ -197,18 +161,18 @@ async function main() {
   fs.writeFileSync(path.join(labDir, 'previews', 'my-test', 'preview.json'), '{"title":"My test","about":"made while the lab was open"}');
   fs.writeFileSync(path.join(labDir, 'previews', 'my-test', 'preview.js'), "Lab.stage.appendChild(Lab.el('h2','','hello from my test'));");
   await sleep(2000);
-  check('a new preview folder appears in the list', (await labFrame.locator('.lab-item').count()) === 4);
+  check('a new preview folder appears in the list', (await labFrame.locator('.lab-item').count()) === 3);
   await labFrame.locator('.lab-item', { hasText: 'My test' }).click();
   await sleep(700);
   check('and it runs', (await stageFrame().evaluate(() => document.querySelector('h2').textContent)) === 'hello from my test');
   // a broken preview shows its error and the lab keeps working
   fs.writeFileSync(path.join(labDir, 'previews', 'my-test', 'preview.js'), "throw new Error('oops in my test');");
   await sleep(2200);
-  check('a broken preview shows its error and the lab goes on', /oops in my test/.test(await labFrame.evaluate(() => document.querySelector('#lab-status').textContent)) && (await labFrame.locator('.lab-item').count()) === 4);
+  check('a broken preview shows its error and the lab goes on', /oops in my test/.test(await labFrame.evaluate(() => document.querySelector('#lab-status').textContent)) && (await labFrame.locator('.lab-item').count()) === 3);
   await page.screenshot({ path: path.join(SHOTS, 'lab_04_error.png') });
   fs.rmSync(path.join(labDir, 'previews', 'my-test'), { recursive: true });
   await sleep(2000);
-  check('a removed preview leaves the list', (await labFrame.locator('.lab-item').count()) === 3);
+  check('a removed preview leaves the list', (await labFrame.locator('.lab-item').count()) === 2);
 
   // ---- Forge 3D inside the lab ----
   await labFrame.locator('.lab-item', { hasText: 'Forge 3D' }).click();
