@@ -62,6 +62,8 @@ public:
 private:
     void handle(const HttpRequest& req, HttpResponse& res);
     void serve_lab(const HttpRequest& req, HttpResponse& res);
+    void serve_lab_models(const HttpRequest& req, HttpResponse& res);
+    std::mutex models_lock_;
     bool lab_ready() const;
     bool allowed(const HttpRequest& req, HttpResponse& res, bool api) const;
     void api_get(const HttpRequest& req, HttpResponse& res);

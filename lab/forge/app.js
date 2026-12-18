@@ -13,6 +13,7 @@ import { SHAPES, shapeOf } from './shapes.js?v=4';
 import { meshFromSolid, meshGrain } from './solidmesh.js?v=3';
 // models made by code: the catalog names one of these ({ kind: 'builder', builder: 'sedan' }) and gets back named parts, each with its own colour and material
 const BUILDERS = { sedan: buildSedanParts, chest: () => buildChestParts(), chestopen: () => buildChestParts({ open: 108 }) };
+import * as Library from '../library.js?v=1';
 import { historySave, historyAll, historyClear, historyStats, formatBytes, entryBytes } from './history.js?v=3';
 
 const PALETTE = ['#c7ccd6', '#e0843c', '#6ea8e8', '#7cc06a', '#c97be0', '#e0b25a', '#5ad0c4', '#e5615a'];
@@ -2343,6 +2344,53 @@ function captureParts() {
   });
 }
 
+// ---- model library: every model Forge makes is also kept in Aether's model library (searchable, reusable) ----
+function captureLibraryParts() {
+  return [...objects.values()].map(o => {
+    const m = worldMesh(o);
+    const vertices = [];
+    for (const v of m.vertices) vertices.push(v.x, v.y, v.z);
+    const part = { name: o.name, vertices, indices: m.indices.slice() };
+    try { part.color = '#' + new THREE.Color(o.color).getHexString(); } catch { /* no colour */ }
+    return part;
+  });
+}
+
+let librarySaveTimer = 0;
+function saveToLibrary(prompt) {
+  clearTimeout(librarySaveTimer);
+  // a moment later, so the picture is taken after the model is drawn
+  librarySaveTimer = setTimeout(() => {
+    if (!objects.size) return;
+    let parts;
+    try { parts = captureLibraryParts(); } catch { return; }
+    Library.save({ prompt: prompt || lastPrompt || '', parts, thumb: captureThumb(), source: 'forge' }).then((r) => {
+      if (r && r.isNew) toast('Saved to your model library: ' + r.card.name, false, { ms: 2200 });
+      document.getElementById('btnLibrary')?.classList.toggle('has', !!r);
+    }).catch((err) => toast('Could not save to the library: ' + (err && err.message || err), true));
+  }, 450);
+}
+
+async function openFromLibrary() {
+  let id = '';
+  try { id = sessionStorage.getItem('aether.lib.open') || ''; sessionStorage.removeItem('aether.lib.open'); } catch { /* storage off */ }
+  if (!id) return;
+  try {
+    const { card, model } = await Library.use(id);
+    loadPayload({ parts: model.parts.map(p => ({ name: p.name, vertices: p.vertices, indices: p.indices })), source: 'library' }, { record: false });
+    lastPrompt = card.prompt || card.name;
+    const promptBox = document.getElementById('prompt');
+    if (promptBox) promptBox.value = lastPrompt;
+    const crumb = document.getElementById('crumb');
+    if (crumb) crumb.textContent = card.name + ' · from your library';
+    toast('Opened from your library: ' + card.name, false);
+  } catch (err) { toast('Could not open that model: ' + (err && err.message || err), true); }
+}
+
+document.getElementById('btnLibrary')?.addEventListener('click', () => {
+  try { window.parent.AetherLab.open('model-library'); } catch { toast('The library opens inside the Lab.', true); }
+});
+
 function captureThumb() {
   try {
     const src = renderer.domElement;
@@ -2446,6 +2494,7 @@ function bakeLiveHistory() {
     history.splice(i, 1);
     history.unshift(cur);
   }
+  saveToLibrary(cur.prompt);
   const saved = {
     ...cur,
     data: clonePayload(cur.data),
@@ -2496,6 +2545,7 @@ function pushHistory(prompt, data, extra = {}) {
   }
   if (history.length > 16) history.pop();
   renderHistory();
+  saveToLibrary(prompt);
   historyBakeSave = historySave({
     ...entry,
     data: clonePayload(entry.data),
@@ -4257,6 +4307,7 @@ window.addEventListener('popstate', () => {
   applyUrlState();
 });
 setInterval(probeEngine, 8000);
+openFromLibrary();
 document.getElementById('enginePill')?.addEventListener('click', () => {
   probeEngine().then(() => toast(engineOnline ? 'Engine connected.' : 'Engine offline — local catalog.'));
 });

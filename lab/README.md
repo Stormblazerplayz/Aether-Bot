@@ -31,6 +31,24 @@ It shows up in the list while the Lab is open. A mistake shows in the top bar an
 The **Forge 3D** entry in the Lab is Storm's text-to-3D modeler (copied from `Documents\Projects\Forge3D\web`, offline
 catalog only; the C# server parts are not part of Aether). Make a 3D part there, export it, use it in a preview.
 
+## Model library
+
+Every model Forge 3D makes is saved by itself to Aether's model library (the **Library** button in Forge, or the *Model
+library* preview). Files live in `<Aether data folder>\models\<id>.meta.json` (the card) and `<id>.model.json` (the mesh), so
+they survive restarts. The same model made twice is one entry. Search by name, prompt words or tag; rename, tag, favourite,
+download as OBJ, back up and restore, or open it back in Forge 3D.
+
+Reuse it in any preview:
+
+```js
+const Lib = await Lab.library();
+const { model } = await Lib.use(id);          // counts one use
+const group = Lib.toThree(await Lab.three(), model);
+```
+
+Routes (same-origin only; writes need the page's `Origin` and an `X-Aether-Lab: 1` header): `GET /lab/_models`,
+`GET /lab/_models/<id>`, `PUT /lab/_models/<id>` `{meta, model}`, `DELETE /lab/_models/<id>`. Test: `node tests/model_library_check.js`.
+
 ## Safety
 
 The Lab serves only plain web files (`.html .js .mjs .css .json .svg .png .jpg .obj .md .txt`), no `..`, no hidden files,

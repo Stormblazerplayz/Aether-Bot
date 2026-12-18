@@ -1130,6 +1130,7 @@ void App::serve_lab(const HttpRequest& req, HttpResponse& res) {
         out.set("bytes", size_sum);
         return res.send(200, kJson, out.dump(), headers);
     }
+    if (rel == "_models" || rel.rfind("_models/", 0) == 0) return serve_lab_models(req, res);
     if (rel == "_list") {
         // Preview folders: lab/previews/<name>/preview.json  {"title":..,"about":..}
         Json list = Json::array();
@@ -1173,6 +1174,90 @@ void App::serve_lab(const HttpRequest& req, HttpResponse& res) {
     res.send(200, mime, body, headers);
 }
 
+// ---- the model library: every 3D model Aether makes, kept as files in <data>\models so it survives restarts ----
+// <id>.meta.json  small card (name, prompt, tags, picture, counts); <id>.model.json  the mesh parts.
+// GET /lab/_models -> {"models":[meta...]}; GET /lab/_models/<id> -> the model file;
+// PUT /lab/_models/<id> {"meta":{..},"model":{..}}; DELETE /lab/_models/<id>.
+// Writes need the page's own Origin and the X-Aether-Lab header, so another web page cannot make a browser send them.
+namespace {
+bool model_id_ok(const std::string& id) {
+    if (id.empty() || id.size() > 64) return false;
+    for (unsigned char c : id) {
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '-')) return false;
+    }
+    return true;
+}
+constexpr size_t kMaxModelFiles = 3000;
+}  // namespace
+
+void App::serve_lab_models(const HttpRequest& req, HttpResponse& res) {
+    namespace fs = std::filesystem;
+    const std::vector<std::pair<std::string, std::string>> headers = {{"Content-Security-Policy", kLabCsp}};
+    const fs::path dir = store_.root() / "models";
+    std::string rest = req.path.size() > 13 ? req.path.substr(13) : "";  // after "/lab/_models"
+    if (!rest.empty() && rest[0] == '/') rest.erase(0, 1);
+    std::error_code ec;
+    if (req.method == "GET" && rest.empty()) {
+        std::lock_guard<std::mutex> guard(models_lock_);
+        std::vector<std::string> names;
+        for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+            const std::string name = it->path().filename().string();
+            if (name.size() > 10 && name.compare(name.size() - 10, 10, ".meta.json") == 0) names.push_back(name);
+            if (names.size() >= kMaxModelFiles) break;
+        }
+        std::sort(names.begin(), names.end());
+        Json list = Json::array();
+        for (const std::string& name : names) {
+            std::string text;
+            Json meta;
+            if (read_file(dir / name, text) && Json::parse(text, meta) && meta.is_object()) list.push(meta);
+        }
+        Json out = Json::object();
+        out.set("models", list);
+        return res.send(200, kJson, out.dump(), headers);
+    }
+    if (!model_id_ok(rest)) return send_error(res, 400, "That model name is not valid.", "bad_request");
+    if (req.method == "GET") {
+        std::lock_guard<std::mutex> guard(models_lock_);
+        std::string body;
+        if (!read_file(dir / (rest + ".model.json"), body)) return not_found(res);
+        return res.send(200, kJson, body, headers);
+    }
+    // Writes: same-origin page only.
+    const std::string* origin = req.header("origin");
+    const std::string* mark = req.header("x-aether-lab");
+    if (!origin || origin->empty() || !mark || *mark != "1") {
+        return send_error(res, 403, "Open the model library from Aether's own Lab.", "forbidden");
+    }
+    if (req.method == "DELETE") {
+        std::lock_guard<std::mutex> guard(models_lock_);
+        fs::remove(dir / (rest + ".meta.json"), ec);
+        fs::remove(dir / (rest + ".model.json"), ec);
+        Json out = Json::object();
+        out.set("ok", true);
+        return res.send(200, kJson, out.dump(), headers);
+    }
+    if (req.method != "PUT") return send_error(res, 405, "Not allowed.", "bad_request");
+    Json body;
+    if (!Json::parse(req.body, body) || !body.is_object()) return send_error(res, 400, "The request is not valid JSON.", "bad_request");
+    const Json* meta = body.find("meta");
+    const Json* model = body.find("model");
+    if (!meta || !meta->is_object() || !model || !model->is_object()) {
+        return send_error(res, 400, "A model needs meta and model.", "bad_request");
+    }
+    std::lock_guard<std::mutex> guard(models_lock_);
+    fs::create_directories(dir, ec);
+    size_t count = 0;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) ++count;
+    const bool exists = fs::exists(dir / (rest + ".meta.json"), ec);
+    if (!exists && count / 2 >= kMaxModelFiles) return send_error(res, 507, "The model library is full (3000 models).", "full");
+    write_file_atomic(dir / (rest + ".model.json"), model->dump());
+    write_file_atomic(dir / (rest + ".meta.json"), meta->dump());
+    Json out = Json::object();
+    out.set("ok", true);
+    res.send(200, kJson, out.dump(), headers);
+}
+
 void App::handle(const HttpRequest& req, HttpResponse& res) {
     try {
         const std::string& path = req.path;
@@ -1211,6 +1296,9 @@ void App::handle(const HttpRequest& req, HttpResponse& res) {
             }
             if (!body.is_object()) return send_error(res, 400, "The request must be a JSON object.", "bad_request");
             api_post(req, res, body);
+        } else if ((req.method == "PUT" || req.method == "DELETE") && path.rfind("/lab/_models", 0) == 0) {
+            if (!allowed(req, res, false)) return;
+            serve_lab_models(req, res);
         } else {
             send_error(res, 405, "Not allowed.", "bad_request");
         }

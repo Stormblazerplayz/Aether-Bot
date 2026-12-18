@@ -5,6 +5,7 @@
  *   Lab.soundDef({notes:[...]})  play a new sound made from notes, to try one before it is added
  *   Lab.three()                  Forge 3D's three.js, loaded when asked: const THREE = await Lab.three();
  *   Lab.forge()                  Forge 3D's own modelling code (Primitives, CSG, Mesh), loaded when asked
+ *   Lab.library()                the model library: list, get, use, search, save, toThree, toOBJ (every Forge 3D model is kept there)
  *   Lab.el(tag, className, text) a small helper to build elements */
 (function () {
   'use strict';
@@ -36,6 +37,7 @@
     soundDef: (def) => tell({ lab: 'soundDef', def }),
     three: () => import('/lab/forge/vendor/three.module.js'),
     forge: () => import('/lab/forge/engine.js'),
+    library: () => import('/lab/library.js?v=1'),
     el(tag, className, text) {
       const n = document.createElement(tag);
       if (className) n.className = className;

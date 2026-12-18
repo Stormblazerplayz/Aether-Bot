@@ -74,7 +74,7 @@ async function main() {
   const stamp = await get(base + '/lab/_stamp');
   check('/lab/_stamp answers with a stamp and a file count', stamp.status === 200 && JSON.parse(stamp.body).files > 20, stamp.body.toString().slice(0, 100));
   const list = JSON.parse((await get(base + '/lab/_list')).body.toString());
-  check('/lab/_list lists the preview with their titles', list.previews.length === 1 && list.previews.some((p) => p.id === 'typing-sounds'), list);
+  check('/lab/_list lists the preview with their titles', list.previews.length === 2 && list.previews.some((p) => p.id === 'typing-sounds') && list.previews.some((p) => p.id === 'model-library'), list);
   const html = await get(base + '/lab/lab.html');
   check('lab.html is served as html with its own page rules', html.status === 200 && /text\/html/.test(html.headers['content-type']) && /frame-ancestors 'self'/.test(html.headers['content-security-policy']) && /no-store/.test(html.headers['cache-control']), html.headers);
   for (const bad of ['/lab/../src/app.cpp', '/lab/%2e%2e/src/app.cpp', '/lab/previews/../../src/app.cpp', '/lab/..%5csrc%5capp.cpp', '/lab/.hidden', '/lab/C:/Windows/win.ini', '/lab/nothing.html', '/lab/lab.html%00.png', '/lab/previews/', '/lab/lab.exe']) {
@@ -88,7 +88,7 @@ async function main() {
   const api = await get(base + '/api/state');
   check('the API still wants its token', api.status === 403, api.status);
 
-  const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+  const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   await context.addInitScript(STUBS);
   await context.addInitScript(() => { try { if (location.pathname === '/') localStorage.setItem('aether.welcome.hidden', '1'); } catch (e) { /* storage off */ } });
@@ -105,7 +105,8 @@ async function main() {
   await page.waitForSelector('#lab-modal:not([hidden])');
   const frame = page.frameLocator('#lab-frame');
   await frame.locator('.lab-item').first().waitFor({ timeout: 10000 });
-  check('the lab opens over the app and lists its previews', (await frame.locator('.lab-item').count()) === 2);
+  check('the lab opens over the app and lists its previews', (await frame.locator('.lab-item').count()) === 3);
+  await frame.locator('.lab-item', { hasText: 'Typing sounds' }).click();
   await sleep(1200);
   const labFrame = page.frames().find((f) => f.url().includes('/lab/lab.html'));
   const stageFrame = () => page.frames().find((f) => f.url().includes('/lab/frame.html'));
@@ -161,18 +162,18 @@ async function main() {
   fs.writeFileSync(path.join(labDir, 'previews', 'my-test', 'preview.json'), '{"title":"My test","about":"made while the lab was open"}');
   fs.writeFileSync(path.join(labDir, 'previews', 'my-test', 'preview.js'), "Lab.stage.appendChild(Lab.el('h2','','hello from my test'));");
   await sleep(2000);
-  check('a new preview folder appears in the list', (await labFrame.locator('.lab-item').count()) === 3);
+  check('a new preview folder appears in the list', (await labFrame.locator('.lab-item').count()) === 4);
   await labFrame.locator('.lab-item', { hasText: 'My test' }).click();
   await sleep(700);
   check('and it runs', (await stageFrame().evaluate(() => document.querySelector('h2').textContent)) === 'hello from my test');
   // a broken preview shows its error and the lab keeps working
   fs.writeFileSync(path.join(labDir, 'previews', 'my-test', 'preview.js'), "throw new Error('oops in my test');");
   await sleep(2200);
-  check('a broken preview shows its error and the lab goes on', /oops in my test/.test(await labFrame.evaluate(() => document.querySelector('#lab-status').textContent)) && (await labFrame.locator('.lab-item').count()) === 3);
+  check('a broken preview shows its error and the lab goes on', /oops in my test/.test(await labFrame.evaluate(() => document.querySelector('#lab-status').textContent)) && (await labFrame.locator('.lab-item').count()) === 4);
   await page.screenshot({ path: path.join(SHOTS, 'lab_04_error.png') });
   fs.rmSync(path.join(labDir, 'previews', 'my-test'), { recursive: true });
   await sleep(2000);
-  check('a removed preview leaves the list', (await labFrame.locator('.lab-item').count()) === 2);
+  check('a removed preview leaves the list', (await labFrame.locator('.lab-item').count()) === 3);
 
   // ---- Forge 3D inside the lab ----
   await labFrame.locator('.lab-item', { hasText: 'Forge 3D' }).click();
