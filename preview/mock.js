@@ -243,9 +243,11 @@
   const norm = (pth) => String(pth || '').replace(/\//g, '\\').replace(/\\+$/, '');
   const fsKey = (pth) => norm(pth).toLowerCase();
   const sizeText = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : n >= 1e3 ? Math.round(n / 1e3) + ' KB' : n + ' B');
+  // His 7-day limit resets on a Friday (09:00 UTC, the next one after now).
+  const nextFriday = (t) => { const d = new Date(t * 1000); d.setUTCHours(9, 0, 0, 0); let add = (5 - d.getUTCDay() + 7) % 7; d.setUTCDate(d.getUTCDate() + add); if (d.getTime() / 1000 <= t) d.setUTCDate(d.getUTCDate() + 7); return Math.floor(d.getTime() / 1000); };
   const usageNow = () => {
     const t = Math.floor(Date.now() / 1000), bump = sim.usageBump || 0;
-    return { five: { percent: Math.min(100, 41 + bump), resets_at: t + 2 * 3600 + 600 }, week: { percent: Math.min(100, 63 + Math.floor(bump / 3)), resets_at: t + 3 * 86400 } };
+    return { five: { percent: Math.min(100, 41 + bump), resets_at: t + 2 * 3600 + 600 }, week: { percent: Math.min(100, 63 + Math.floor(bump / 3)), resets_at: nextFriday(t) } };
   };
   const when = (sec) => new Date(sec * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
   function appState() {
