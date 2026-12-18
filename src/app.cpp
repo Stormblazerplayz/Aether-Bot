@@ -1,4 +1,5 @@
 #include "app.h"
+#include "notes_server.h"
 
 #include <algorithm>
 #include <ctime>
@@ -108,6 +109,29 @@ std::string apply_bot_fields(const Json& body, Json& bot) {
 
 }  // namespace
 
+// Connects Coreshell, Storm's notes app, the first time Aether starts on a PC where its vault is. It is a normal
+// connector after that (switch off, remove, change what asks), and a removed one stays removed.
+void App::seed_coreshell(const std::filesystem::path& data_dir) {
+    if (!env_var(L"AETHER_API_BASE").empty() && env_var(L"AETHER_NOTES_VAULT").empty()) return;  // test runs
+    const std::filesystem::path marker = data_dir / "coreshell-seeded";
+    std::error_code ec;
+    if (std::filesystem::exists(marker, ec)) return;
+    std::filesystem::path vault = mcp::find_coreshell_vault();
+    if (vault.empty()) return;
+    try {
+        for (const Json& c : connectors_.list().at("connectors").items())
+            if (c.get_str("type") == "coreshell") return;
+        Json fields = Json::object();
+        fields.set("name", "Coreshell notes");
+        fields.set("type", "coreshell");
+        fields.set("vault", vault.u8string());
+        Json item = connectors_.add(fields);
+        connectors_.set_enabled(item.get_str("id"), true);
+        write_file_atomic(marker, "1");
+    } catch (const std::exception&) {
+    }
+}
+
 App::App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream)
     : store_(data_dir),
       tools_(std::make_shared<ToolBox>(data_dir)),
@@ -120,6 +144,8 @@ App::App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream
     hub_ = std::make_shared<mcp::Hub>(connectors_);
     hub_->set_token_source([this](const std::string& id) { return connector_token(id); });
     hub_->set_asker([this](const mcp::Ask& ask, bool& always) { return ask_person(ask, always); });
+    hub_->set_notes_backup(data_dir / "notes-backup");
+    seed_coreshell(data_dir);
     tools_->set_extra(hub_);
     tools_->set_open(open_external_url);
     tools_->set_send_file([this](const std::string& bytes, const std::string& ext, bool picture, std::string& error) -> std::optional<std::string> {

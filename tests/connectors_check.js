@@ -52,6 +52,13 @@ function startApi(port) {
         res.writeHead(code, { 'content-type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify(value));
       };
+      if (url.pathname === '/__seed') {
+        const names = [['search_notes', 'Search Storm\'s Coreshell notes.', 'allow', true], ['read_note', 'Read one Coreshell note in full.', 'allow', true], ['list_notes', 'List the notes and folders in one Coreshell folder.', 'allow', true],
+          ['create_note', 'Create a new note in the Coreshell vault. Asks first.', 'ask', false], ['edit_note', 'Change one piece of a Coreshell note.', 'ask', false], ['append_to_note', 'Add text to the end of a Coreshell note.', 'ask', false]];
+        model.connectors.push({ id: 'cs1', name: 'Coreshell notes', type: 'coreshell', vault: 'C:\\Users\\Stormblazer\\Documents\\Projects\\Coreshell\\Vault', command: '', args: '', url: '', hasToken: false, enabled: true,
+          toolModes: {}, reads: 5, tools: names.map((n) => ({ name: n[0], description: n[1], mode: n[2], readOnly: n[3] })) });
+        return json(200, {});
+      }
       if (url.pathname === '/__ask') {
         model.asks.push({ id: 'ask' + nextId++, connector: 'Notes', tool: 'write_note', summary: 'title="Shopping", text="milk, eggs"' });
         return json(200, {});
@@ -252,6 +259,19 @@ function startApi(port) {
     await page.click('#confirm-ok');
     await page.waitForFunction(() => document.querySelectorAll('.connector').length === 2);
     check('Remove takes the card away', !(await page.locator('#connector-list').innerText()).includes('Zoom notes'));
+
+    // Coreshell notes, built in
+    await page.evaluate(() => fetch('/__seed'));
+    await page.reload();
+    await page.click('#btn-settings');
+    await page.waitForFunction(() => [...document.querySelectorAll('.connector')].some((c) => c.innerText.includes('Coreshell notes')));
+    const cs = page.locator('.connector', { hasText: 'Coreshell notes' });
+    check('Coreshell shows as built in, with the notes folder', (await cs.innerText()).includes('Built in') && (await cs.innerText()).includes('Notes in C:\\Users\\Stormblazer\\Documents\\Projects\\Coreshell\\Vault'));
+    check('it is on and connected with 6 tools', await cs.locator('.conn-switch').isChecked() && (await cs.locator('.conn-status').innerText()) === 'Connected to FakeServer · 6 tools');
+    await cs.locator('.conn-tools summary').click();
+    check('reading is allowed and changing asks first', (await cs.locator('.conn-tool').nth(0).locator('select').inputValue()) === 'allow' && (await cs.locator('.conn-tool').nth(3).locator('select').inputValue()) === 'ask' && (await cs.locator('.conn-tool').nth(5).locator('select').inputValue()) === 'ask');
+    await cs.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: path.join(SHOTS, 'coreshell-connector.png'), clip: await cs.boundingBox() });
   } catch (err) {
     check('the run finished', false, String(err && err.stack || err));
   }

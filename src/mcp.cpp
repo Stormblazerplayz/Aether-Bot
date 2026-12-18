@@ -5,6 +5,7 @@
 #include <deque>
 #include <set>
 
+#include "notes_server.h"
 #include "util.h"
 
 #ifdef _WIN32
@@ -783,7 +784,10 @@ void Client::close() {
 
 Hub::Hub(Connectors& connectors, TransportFn make) : connectors_(connectors), make_(std::move(make)) {
     if (!make_) {
-        make_ = [](const Json& c, const std::string& token, std::string& error) -> std::unique_ptr<Transport> {
+        make_ = [this](const Json& c, const std::string& token, std::string& error) -> std::unique_ptr<Transport> {
+            if (c.get_str("type", "stdio") == "coreshell") {
+                return make_notes_transport(std::filesystem::u8path(c.get_str("vault")), notes_backup_, error);
+            }
             if (c.get_str("type", "stdio") == "http") return make_http_transport(c.get_str("url"), token, error);
             return make_stdio_transport(c.get_str("command"), c.get_str("args"), error);
         };
@@ -810,7 +814,7 @@ Hub::~Hub() {
 }
 
 std::string Hub::fingerprint_of(const Json& c) {
-    return c.get_str("type", "stdio") + "|" + c.get_str("command") + "|" + c.get_str("args") + "|" + c.get_str("url") + "|" +
+    return c.get_str("type", "stdio") + "|" + c.get_str("command") + "|" + c.get_str("args") + "|" + c.get_str("url") + "|" + c.get_str("vault") + "|" +
            (c.at("hasToken").boolean(false) ? "t" : "n");
 }
 

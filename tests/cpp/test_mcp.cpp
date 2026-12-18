@@ -12,6 +12,7 @@
 #include "connectors.h"
 #include "json.h"
 #include "mcp.h"
+#include "notes_server.h"
 #include "tools.h"
 #include "util.h"
 
@@ -461,6 +462,184 @@ static int run_http(const std::string& base) {
     return g_failed ? 1 : 0;
 }
 
+// ---- Coreshell notes, built in: a vault made here (with CRLF notes, hidden folders and a name with spaces)
+static std::string slurp(const fs::path& p) {
+    std::string s;
+    read_file(p, s);
+    return s;
+}
+static void put(const fs::path& p, const std::string& data) {
+    fs::create_directories(p.parent_path());
+    write_file_atomic(p, data);
+}
+static int count_files(const fs::path& dir) {
+    int n = 0;
+    std::error_code ec;
+    if (!fs::exists(dir, ec)) return 0;
+    for (auto& e : fs::directory_iterator(dir, ec)) n += e.is_regular_file() ? 1 : 0;
+    return n;
+}
+
+static void test_notes(const fs::path& root) {
+    fs::path vault = root / "vault", data = root / "data";
+    put(vault / "Projects" / "Aether.md", "# Aether\r\nChat app for Storm.\r\nZoom is planned.\r\n");
+    put(vault / "Projects" / "Farside.md", "# Farside\nA C++ game. Aether is not part of it.\n");
+    put(vault / "Ideas" / "Dev Days.md", "A 2D game developer sim.\n");
+    put(vault / "Home.md", "Welcome. See [[Aether]].\n");
+    put(vault / ".git" / "config.md", "secret git thing\n");
+    put(vault / ".obsidian" / "app.md", "hidden settings\n");
+    put(vault / "Projects" / "notes.txt", "not a markdown note\n");
+    put(root / "outside.md", "outside the vault\n");
+
+    std::string error;
+    CHECK(note_path(vault, "Projects/Aether", error).has_value());
+    CHECK(note_path(vault, "Projects\\Aether.md", error).has_value());
+    CHECK(note_path(vault, "/Projects/Aether.md", error).has_value());
+    CHECK(!note_path(vault, "../outside.md", error).has_value());
+    CHECK(!note_path(vault, ".git/config.md", error).has_value());
+    CHECK(!note_path(vault, ".obsidian/app", error).has_value());
+    CHECK(!note_path(vault, "Projects/notes.txt", error).has_value() && has(error, "Markdown"));
+    CHECK(!note_path(vault, "C:/Windows/x.md", error).has_value());
+    CHECK(!note_path(vault, "Projects/", error).has_value());
+    CHECK(!note_path(vault, "", error).has_value());
+
+    Connectors connectors(data);
+    Hub hub(connectors);
+    hub.set_notes_backup(data / "notes-backup");
+    int asked = 0;
+    bool answer = true;
+    std::string last_tool;
+    hub.set_asker([&](const Ask& ask, bool&) {
+        ++asked;
+        last_tool = ask.tool;
+        return answer;
+    });
+    bool refused = false;
+    try {
+        connectors.add(obj({{"name", "Coreshell notes"}, {"type", "coreshell"}}));
+    } catch (const std::invalid_argument&) {
+        refused = true;
+    }
+    CHECK(refused);  // a notes connector needs its folder
+    Json item = connectors.add(obj({{"name", "Coreshell notes"}, {"type", "coreshell"}, {"vault", vault.u8string()}}));
+    CHECK(item.get_str("type") == "coreshell" && item.get_str("vault") == vault.u8string() && item.get_str("command").empty());
+    connectors.set_enabled(item.get_str("id"), true);
+    hub.refresh();
+    hub.wait_idle(5000);
+    Json status = hub.status();
+    CHECK(status.at("connectors").items()[0].get_str("state") == "ready");
+    CHECK(status.at("connectors").items()[0].at("tools").size() == 6);
+
+    std::string search, read, list, create, edit, append;
+    for (const ToolSpec& t : hub.list()) {
+        if (has(t.name, "__search_notes")) search = t.name;
+        if (has(t.name, "__read_note")) read = t.name;
+        if (has(t.name, "__list_notes")) list = t.name;
+        if (has(t.name, "__create_note")) create = t.name;
+        if (has(t.name, "__edit_note")) edit = t.name;
+        if (has(t.name, "__append_to_note")) append = t.name;
+    }
+    CHECK(!search.empty() && !read.empty() && !list.empty() && !create.empty() && !edit.empty() && !append.empty());
+    CHECK(has(search, "coreshellnotes"));
+
+    // reading and searching never ask
+    ToolResult r = hub.call(search, obj({{"query", "aether"}}));
+    CHECK(r.ok && has(r.text, "3 of 3 notes match") && has(r.text, "Projects/Aether.md") && has(r.text, "Home.md"));
+    CHECK(r.text.find("Projects/Aether.md") < r.text.find("Projects/Farside.md"));  // the title match comes first
+    CHECK(has(r.text, "   Welcome. See [[Aether]]."));  // the line that matched
+    r = hub.call(search, obj({{"query", "secret git"}}));
+    CHECK(r.ok && has(r.text, "No notes match"));  // .git is never searched
+    r = hub.call(search, obj({{"query", "hidden settings"}}));
+    CHECK(r.ok && has(r.text, "No notes match"));
+    r = hub.call(search, obj({{"query", "zoom storm"}}));
+    CHECK(r.ok && has(r.text, "1 of 1 notes match") && has(r.text, "Projects/Aether.md"));  // every word must be there
+    r = hub.call(search, obj({{"query", "   "}}));
+    CHECK(!r.ok);
+    r = hub.call(read, obj({{"path", "Projects/Aether"}}));
+    CHECK(r.ok && has(r.text, "# Projects/Aether.md") && has(r.text, "Chat app for Storm."));
+    r = hub.call(read, obj({{"path", "Ideas/Dev Days"}}));
+    CHECK(r.ok && has(r.text, "A 2D game developer sim."));  // a name with a space
+    r = hub.call(read, obj({{"path", "../outside.md"}}));
+    CHECK(!r.ok && !has(r.text, "outside the vault"));
+    r = hub.call(read, obj({{"path", ".git/config.md"}}));
+    CHECK(!r.ok && !has(r.text, "secret"));
+    r = hub.call(read, obj({{"path", "Nope"}}));
+    CHECK(!r.ok && has(r.text, "There is no note"));
+    r = hub.call(list, obj({}));
+    CHECK(r.ok && has(r.text, "Projects/") && has(r.text, "Ideas/") && has(r.text, "Home.md") && !has(r.text, ".git") && !has(r.text, ".obsidian"));
+    r = hub.call(list, obj({{"folder", "Projects"}}));
+    CHECK(r.ok && has(r.text, "Aether.md") && has(r.text, "Farside.md") && !has(r.text, "notes.txt"));
+    r = hub.call(list, obj({{"folder", ".git"}}));
+    CHECK(!r.ok);
+    r = hub.call(list, obj({{"folder", "../"}}));
+    CHECK(!r.ok);
+    CHECK(asked == 0);
+
+    // changes ask first; a "no" changes nothing
+    answer = false;
+    r = hub.call(create, obj({{"path", "Ideas/New"}, {"content", "x"}}));
+    CHECK(!r.ok && asked == 1 && last_tool == "create_note" && !fs::exists(vault / "Ideas" / "New.md"));
+    r = hub.call(edit, obj({{"path", "Home"}, {"find", "Welcome"}, {"replace", "Hi"}}));
+    CHECK(!r.ok && asked == 2 && slurp(vault / "Home.md") == "Welcome. See [[Aether]].\n");
+    answer = true;
+
+    r = hub.call(create, obj({{"path", "Ideas/New idea"}, {"content", "Line one\nLine two\n"}}));
+    CHECK(r.ok && asked == 3 && slurp(vault / "Ideas" / "New idea.md") == "Line one\nLine two\n");
+    r = hub.call(create, obj({{"path", "Ideas/New idea"}, {"content", "again"}}));
+    CHECK(!r.ok && has(r.text, "already exists") && slurp(vault / "Ideas" / "New idea.md") == "Line one\nLine two\n");
+    r = hub.call(create, obj({{"path", "Deep/er/Folder/Note"}, {"content", "deep"}}));
+    CHECK(r.ok && slurp(vault / "Deep" / "er" / "Folder" / "Note.md") == "deep");
+    r = hub.call(create, obj({{"path", "../escape"}, {"content", "x"}}));
+    CHECK(!r.ok && !fs::exists(root / "escape.md"));
+    r = hub.call(create, obj({{"path", ".obsidian/evil"}, {"content", "x"}}));
+    CHECK(!r.ok && !fs::exists(vault / ".obsidian" / "evil.md"));
+    r = hub.call(create, obj({{"path", "run.bat"}, {"content", "x"}}));
+    CHECK(!r.ok);
+    r = hub.call(create, obj({{"path", "Big"}, {"content", std::string(500 * 1024, 'a')}}));
+    CHECK(!r.ok && !fs::exists(vault / "Big.md"));
+
+    // edit: exactly once, line endings kept, a copy kept
+    CHECK(count_files(data / "notes-backup") == 0);
+    r = hub.call(edit, obj({{"path", "Projects/Aether"}, {"find", "Zoom is planned.\nDone"}, {"replace", "x"}}));
+    CHECK(!r.ok && has(r.text, "not in the note"));
+    r = hub.call(edit, obj({{"path", "Projects/Aether"}, {"find", "a"}, {"replace", "b"}}));
+    CHECK(!r.ok && has(r.text, "more than once"));
+    CHECK(slurp(vault / "Projects" / "Aether.md") == "# Aether\r\nChat app for Storm.\r\nZoom is planned.\r\n" && count_files(data / "notes-backup") == 0);
+    r = hub.call(edit, obj({{"path", "Projects/Aether"}, {"find", "Chat app for Storm.\nZoom is planned."}, {"replace", "Chat app for Storm.\nZoom works now.\nSo do notes."}}));
+    CHECK(r.ok && slurp(vault / "Projects" / "Aether.md") == "# Aether\r\nChat app for Storm.\r\nZoom works now.\r\nSo do notes.\r\n");
+    CHECK(count_files(data / "notes-backup") == 1);
+    {
+        std::string old;
+        for (auto& e : fs::directory_iterator(data / "notes-backup")) old = slurp(e.path());
+        CHECK(old == "# Aether\r\nChat app for Storm.\r\nZoom is planned.\r\n");
+    }
+    r = hub.call(edit, obj({{"path", "Home"}, {"find", ""}, {"replace", "x"}}));
+    CHECK(!r.ok);
+
+    // append: a new line first when the note does not end in one
+    put(vault / "NoEnd.md", "last line");
+    r = hub.call(append, obj({{"path", "NoEnd"}, {"text", "added"}}));
+    CHECK(r.ok && slurp(vault / "NoEnd.md") == "last line\nadded\n");
+    r = hub.call(append, obj({{"path", "Home"}, {"text", "  "}}));
+    CHECK(!r.ok);
+    r = hub.call(append, obj({{"path", "Missing"}, {"text", "x"}}));
+    CHECK(!r.ok && !fs::exists(vault / "Missing.md"));
+    CHECK(count_files(data / "notes-backup") == 2);
+
+    // a change in the middle of the vault never touches the hidden folders or the file outside
+    CHECK(slurp(vault / ".git" / "config.md") == "secret git thing\n" && slurp(root / "outside.md") == "outside the vault\n");
+
+    // a vault that is not there is a start error in words
+    Connectors c2(root / "data2");
+    Hub hub2(c2);
+    Json missing = c2.add(obj({{"name", "Gone"}, {"type", "coreshell"}, {"vault", (root / "no-such-folder").u8string()}}));
+    c2.set_enabled(missing.get_str("id"), true);
+    hub2.refresh();
+    hub2.wait_idle(5000);
+    Json st = hub2.status();
+    CHECK(st.at("connectors").items()[0].get_str("state") == "error" && has(st.at("connectors").items()[0].get_str("error"), "not found"));
+}
+
 int main(int argc, char** argv) {
     if (argc >= 3 && std::string(argv[1]) == "--http") return run_http(argv[2]);
     fs::path exe_dir = fs::absolute(fs::path(argv[0])).parent_path();
@@ -471,6 +650,7 @@ int main(int argc, char** argv) {
     test_hub_failure(root / "fail");
     test_connector_list(root / "list");
     test_stdio(exe_dir, root / "stdio");
+    test_notes(root / "notes");
     std::error_code ec;
     fs::remove_all(root, ec);
     std::printf("%d checks, %d failed\n", g_checks, g_failed);

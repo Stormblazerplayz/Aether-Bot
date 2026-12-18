@@ -12,6 +12,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -131,6 +132,8 @@ public:
 
     void set_token_source(TokenFn fn) { token_ = std::move(fn); }
     void set_asker(AskFn fn) { ask_ = std::move(fn); }
+    // Where the built-in notes connector keeps a copy of a note before it changes it.
+    void set_notes_backup(std::filesystem::path dir) { notes_backup_ = std::move(dir); }
 
     // Brings the running servers in line with the saved list: starts the ones switched on, stops the rest.
     // Starting happens on background threads; this returns at once.
@@ -165,6 +168,7 @@ private:
     TransportFn make_;
     TokenFn token_;
     AskFn ask_;
+    std::filesystem::path notes_backup_;
     std::mutex lock_;
     std::condition_variable idle_;
     std::map<std::string, std::shared_ptr<Running>> running_;

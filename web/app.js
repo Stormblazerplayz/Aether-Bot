@@ -1070,6 +1070,7 @@
   };
 
   function connDetail(c) {
+    if (c.type === 'coreshell') return 'Notes in ' + (c.vault || '');
     return c.type === 'http' ? c.url : [c.command, c.args].filter(Boolean).join(' ');
   }
 
@@ -1122,7 +1123,7 @@
     });
     const text = el('div', 'connector-text');
     const title = el('strong', '', c.name);
-    title.appendChild(el('span', 'tool-tag', c.type === 'http' ? 'Web address' : 'Program'));
+    title.appendChild(el('span', 'tool-tag', c.type === 'coreshell' ? 'Built in' : c.type === 'http' ? 'Web address' : 'Program'));
     text.append(title, el('span', 'muted small', connDetail(c)));
     const remove = el('button', 'btn ghost danger small-btn', 'Remove');
     remove.type = 'button';

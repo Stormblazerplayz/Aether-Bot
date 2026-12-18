@@ -79,8 +79,17 @@ Json Connectors::add(const Json& fields) {
     if (name.empty() || name.size() > kMaxName || has_control_chars(name)) {
         throw std::invalid_argument("Give the server a name of up to 40 letters or numbers.");
     }
-    if (type != "stdio" && type != "http") throw std::invalid_argument("A server is either a program or a web address.");
-    if (type == "stdio") {
+    if (type != "stdio" && type != "http" && type != "coreshell") throw std::invalid_argument("A server is either a program or a web address.");
+    std::string vault = trim_copy(fields.get_str("vault"));
+    if (type == "coreshell") {
+        // Coreshell notes, built in: no program or address, only the notes folder
+        if (vault.empty() || vault.size() > kMaxCommand || has_control_chars(vault)) {
+            throw std::invalid_argument("Give the folder your Coreshell notes are in, up to 260 characters.");
+        }
+        command.clear();
+        args.clear();
+        url.clear();
+    } else if (type == "stdio") {
         if (command.empty() || command.size() > kMaxCommand || has_control_chars(command)) {
             throw std::invalid_argument("Give the command that starts the server, up to 260 characters.");
         }
@@ -117,6 +126,7 @@ Json Connectors::add(const Json& fields) {
     item.set("command", command);
     item.set("args", args);
     item.set("url", url);
+    if (type == "coreshell") item.set("vault", vault);
     item.set("hasToken", Json(type == "http" && fields.at("hasToken").boolean(false)));
     item.set("enabled", false);  // off until the user turns it on
     item.set("toolModes", Json::object());

@@ -58,6 +58,7 @@ public:
     const std::filesystem::path& data_dir() const { return store_.root(); }
 
 private:
+    void seed_coreshell(const std::filesystem::path& data_dir);
     void handle(const HttpRequest& req, HttpResponse& res);
     bool allowed(const HttpRequest& req, HttpResponse& res, bool api) const;
     void api_get(const HttpRequest& req, HttpResponse& res);
