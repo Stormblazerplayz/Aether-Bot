@@ -708,7 +708,7 @@
   XMLHttpRequest.prototype.send = function () {
     if (this.__pv) {
       Object.defineProperty(this, 'status', { value: 200 });
-      Object.defineProperty(this, 'responseText', { value: '{}' });
+      Object.defineProperty(this, 'responseText', { value: JSON.stringify(window.__mockPrefs || {}) });
       return;
     }
     return realSend.apply(this, arguments);

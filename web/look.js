@@ -19,6 +19,22 @@
     ['crayon', 'Crayon'], ['chalk', 'Chalk'], ['blueprint', 'Blueprint'], ['neon', 'Neon'],
   ];
   const KEY = 'aether.look';
+  // This file runs before app.js, which is what restores the saved prefs (the port, and so localStorage, is new after an
+  // update). So the look is restored here, from the app's prefs.json, before anything is painted: the default theme never
+  // flashes and the choice survives an update.
+  (function restoreLook() {
+    try {
+      const meta = document.querySelector('meta[name="aether-token"]');
+      if (!meta || !window.localStorage) return;
+      const xhr = new XMLHttpRequest();
+      xhr.open('GET', '/api/prefs', false);
+      xhr.setRequestHeader('X-Aether-Token', meta.content);
+      xhr.send();
+      if (xhr.status !== 200) return;
+      const saved = JSON.parse(xhr.responseText);
+      if (typeof saved[KEY] === 'string') window.localStorage.setItem(KEY, saved[KEY]);
+    } catch (e) { /* no answer: the look falls back to what this address kept */ }
+  })();
   const DEFAULTS = { theme: 'aurora', orb: 'auto', hd: null, shiver: true, wob: 3 };
 
   let look = Object.assign({}, DEFAULTS);
