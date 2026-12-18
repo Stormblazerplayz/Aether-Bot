@@ -54,6 +54,9 @@
     }
   }
 
+  const AUDIO_EXT = ['mp3', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'aac', 'flac'];
+  const VIDEO_EXT = ['mp4', 'm4v', 'webm', 'ogv', 'mov'];
+
   function inline(raw) {
     const holders = [];
     const hold = (html) => {
@@ -64,6 +67,19 @@
 
     // Code spans first: nothing inside them is formatted.
     text = text.replace(/`([^`\n]+)`/g, (_, code) => hold('<code>' + escapeHtml(code) + '</code>'));
+
+    // A file Aether sent itself: ![name](/api/uploads/<id>) is a picture, ![name](/api/media/<id>.<ext>) a sound, a video
+    // or a file to download. Pictures and files from anywhere else are never loaded; they stay text.
+    text = text.replace(/!\[([^\]\n]*)\]\(\/api\/(uploads|media)\/([0-9a-f]{32})(?:\.([A-Za-z0-9]{1,8}))?\)/g, (_, alt, folder, id, ext) => {
+      const name = escapeHtml(alt);
+      if (folder === 'uploads' && !ext) return hold('<img class="reply-img" data-upload="' + id + '" alt="' + name + '">');
+      if (folder !== 'media' || !ext) return hold(name);
+      const e = ext.toLowerCase();
+      const file = id + '.' + e;
+      if (AUDIO_EXT.indexOf(e) !== -1) return hold('<audio class="reply-audio" data-media="' + file + '" controls preload="metadata"></audio>');
+      if (VIDEO_EXT.indexOf(e) !== -1) return hold('<video class="reply-video" data-media="' + file + '" controls preload="metadata"></video>');
+      return hold('<a class="file-card" href="#" data-media="' + file + '" data-name="' + name + '"><span class="file-ext">' + escapeHtml(e) + '</span><span class="file-name">' + name + '</span><span class="file-go">Download</span></a>');
+    });
 
     // [label](url), where the url may hold one level of brackets, as Wikipedia's do.
     text = text.replace(/\[([^\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g, (_, label, url) => {

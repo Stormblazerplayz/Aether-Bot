@@ -84,6 +84,11 @@ public:
     using AgentFn = std::function<ToolResult(const Json& arguments)>;
     // Opens an address in another program (the zoom_join tool). Injected so tests open nothing.
     using OpenFn = std::function<bool(const std::string& url, std::string& error)>;
+    // Stores a file so the chat can show it. picture: a PNG/JPEG/GIF/WEBP (kept as an upload the person can pin
+    // comments on); otherwise a sound, video or document. Returns the address the page fetches it from, such as
+    // /api/uploads/<id> or /api/media/<id>.<ext> (or nothing, with error set).
+    using SendFileFn = std::function<std::optional<std::string>(const std::string& bytes, const std::string& ext, bool picture, std::string& error)>;
+    void set_send_file(SendFileFn fn) { send_file_ = std::move(fn); }
     void set_open(OpenFn fn) { open_ = std::move(fn); }
     void set_agent(AgentFn fn) { agent_ = std::move(fn); }
     void set_extra(std::shared_ptr<ExtraTools> extra) { extra_ = std::move(extra); }
@@ -112,6 +117,8 @@ private:
     CommandFn command_;
     AgentFn agent_;
     OpenFn open_;
+    SendFileFn send_file_;
+    ToolResult run_send_file(const Json& args);
     std::shared_ptr<ExtraTools> extra_;
     std::function<std::pair<long long, int>()> clock_;
 };
@@ -147,6 +154,14 @@ std::string tide_tool_json(const ToolSpec& tool);            // one tool, as Tid
 // join that meeting: zoommtg://<host>/join?action=join&confno=<id>&pwd=<pwd>. Nothing (and error set) for any
 // other address, so only Zoom meetings can be opened this way.
 std::optional<std::string> zoom_join_url(const std::string& link, std::string& error);
+
+// What a file extension is for the chat: how it is shown and what type it is served as.
+struct MediaInfo {
+    std::string kind;  // "picture", "audio", "video" or "file"
+    std::string type;  // the content type
+};
+// Nothing for an extension that must never be sent (programs and scripts that Windows would run).
+std::optional<MediaInfo> media_info(const std::string& extension);
 
 // Opens an address with the program Windows has for it (the zoommtg:// scheme: the Zoom app). Windows only.
 bool open_external_url(const std::string& url, std::string& error);

@@ -7,6 +7,8 @@
 #include <ctime>
 #include <stdexcept>
 
+#include "config.h"
+#include "messages.h"
 #include "search.h"
 #include "util.h"
 
@@ -118,6 +120,13 @@ std::vector<ToolSpec> make_tools() {
                              {"timeout_s", prop("integer", "Seconds before it is stopped")}},
                             {"command"}),
                  true});
+    t.push_back({"send_file", "Send files and media", "Show pictures, GIFs, sounds, videos and files from the work folder in the chat.",
+                 "Send a file from the work folder into the chat: a picture or GIF (up to 5 MB), a sound, a video, or any "
+                 "other file such as a PDF or text file (up to 25 MB). The result gives one line of the form "
+                 "![name](/api/...): put that line, exactly as given, in your reply where the file should appear. "
+                 "Pictures can be clicked to pin comments on exact spots; sounds and videos play in the chat; other "
+                 "files show as a download card. Never put any other address in that form.",
+                 obj_schema({{"path", prop("string", "The file, relative to the work folder")}}, {"path"}), false});
     t.push_back({"zoom_join", "Join Zoom meetings", "Open a Zoom invitation link in the Zoom app on this PC, as the person who is signed in there.",
                  "Join a Zoom meeting from its invitation link by opening it in the Zoom app on this PC. It joins as the "
                  "person signed in to Zoom, not as a separate bot. Only use it when the user asks you to join a meeting "
@@ -867,6 +876,7 @@ std::string ToolBox::note(const std::string& name, const Json& a) {
     if (name == "write_file") return (a.at("append").boolean(false) ? "Added to " : "Wrote ") + q(a.get_str("path"));
     if (name == "run_command") return "Ran " + q(a.get_str("command"));
     if (name == "zoom_join") return "Opened a Zoom meeting";
+    if (name == "send_file") return "Sent " + q(a.get_str("path"));
     if (name.rfind("mcp__", 0) == 0) {
         // mcp__<connector>__<tool>
         size_t cut = name.find("__", 5);
@@ -922,6 +932,8 @@ ToolResult ToolBox::run(const std::string& name, const Json& args) {
             r = run_read_file(args);
         } else if (name == "write_file") {
             r = run_write_file(args);
+        } else if (name == "send_file") {
+            r = run_send_file(args);
         } else if (name == "zoom_join") {
             auto url = zoom_join_url(args.get_str("link"), error);
             if (!url) return {false, error};
@@ -1111,6 +1123,62 @@ ToolResult ToolBox::run_list_files(const Json& args) {
     for (size_t i = 0; i < entries.size() && i < 400; ++i) out += entries[i].second + "\n";
     if (entries.size() > 400) out += "[more entries were left out]\n";
     return {true, rtrim(out)};
+}
+
+std::optional<MediaInfo> media_info(const std::string& raw_ext) {
+    std::string ext;
+    for (unsigned char c : raw_ext) ext += static_cast<char>(std::tolower(c));
+    static const std::pair<const char*, const char*> pictures[] = {
+        {"png", "image/png"}, {"jpg", "image/jpeg"}, {"jpeg", "image/jpeg"}, {"gif", "image/gif"}, {"webp", "image/webp"}};
+    static const std::pair<const char*, const char*> audio[] = {
+        {"mp3", "audio/mpeg"}, {"wav", "audio/wav"}, {"ogg", "audio/ogg"}, {"oga", "audio/ogg"}, {"opus", "audio/ogg"},
+        {"m4a", "audio/mp4"}, {"aac", "audio/aac"}, {"flac", "audio/flac"}};
+    static const std::pair<const char*, const char*> video[] = {
+        {"mp4", "video/mp4"}, {"m4v", "video/mp4"}, {"webm", "video/webm"}, {"ogv", "video/ogg"}, {"mov", "video/quicktime"}};
+    // Programs and scripts Windows would run, and pages a browser would run: never sent.
+    static const char* const never[] = {"exe", "bat", "cmd", "com", "scr", "msi", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf",
+                                        "hta", "lnk", "dll", "jar", "reg", "html", "htm", "svg", "xhtml", "url", "cpl", "inf", "pif"};
+    if (ext.empty() || ext.size() > 8) return std::nullopt;
+    for (unsigned char c : ext)
+        if (!std::isalnum(c)) return std::nullopt;
+    for (const char* n : never)
+        if (ext == n) return std::nullopt;
+    for (const auto& e : pictures) if (ext == e.first) return MediaInfo{"picture", e.second};
+    for (const auto& e : audio) if (ext == e.first) return MediaInfo{"audio", e.second};
+    for (const auto& e : video) if (ext == e.first) return MediaInfo{"video", e.second};
+    return MediaInfo{"file", "application/octet-stream"};
+}
+
+ToolResult ToolBox::run_send_file(const Json& args) {
+    std::string error;
+    auto p = path_inside(work_folder(), args.get_str("path"), error);
+    if (!p) return {false, error};
+    std::error_code ec;
+    if (!fs::is_regular_file(*p, ec)) return {false, "There is no file \"" + args.get_str("path") + "\" in the work folder."};
+    std::string ext = p->extension().string();
+    if (!ext.empty()) ext.erase(0, 1);
+    auto info = media_info(ext);
+    if (!info) return {false, "Files of that kind (programs, scripts, web pages) cannot be sent."};
+    const bool picture = info->kind == "picture";
+    const size_t limit = picture ? config::kMaxImageBytes : 25u * 1024 * 1024;
+    if (fs::file_size(*p, ec) > limit) return {false, picture ? "Pictures must be 5 MB or smaller." : "Files must be 25 MB or smaller."};
+    std::string bytes;
+    if (!read_file(*p, bytes)) return {false, "That file could not be read."};
+    if (picture) {
+        const char* kind = sniff_image(bytes);
+        if (!kind) return {false, "That is not really a PNG, JPEG, GIF or WEBP picture."};
+        ext = kind;  // what is inside, not what the name says
+    }
+    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (!send_file_) return {false, "Sending files is not available here."};
+    auto address = send_file_(bytes, ext, picture, error);
+    if (!address) return {false, "The file could not be saved: " + error};
+    std::string name = args.get_str("path");
+    size_t cut = name.find_last_of("/\\");
+    if (cut != std::string::npos) name = name.substr(cut + 1);
+    std::string clean;
+    for (char c : name) clean += (c == '[' || c == ']' || c == '(' || c == ')' || c == '\n' || c == '\r') ? ' ' : c;
+    return {true, "The " + info->kind + " is ready. Put this line in your reply, exactly as it is, where it should appear:\n![" + clean + "](" + *address + ")"};
 }
 
 ToolResult ToolBox::run_read_file(const Json& args) {

@@ -122,7 +122,15 @@ App::App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream
     hub_->set_asker([this](const mcp::Ask& ask, bool& always) { return ask_person(ask, always); });
     tools_->set_extra(hub_);
     tools_->set_open(open_external_url);
-    hub_->refresh();  // the connectors that were left on start again, in the background
+    tools_->set_send_file([this](const std::string& bytes, const std::string& ext, bool picture, std::string& error) -> std::optional<std::string> {
+        try {
+            if (picture) return "/api/uploads/" + store_.save_upload(bytes, ext);
+            return "/api/media/" + store_.save_media(bytes, ext) + "." + ext;
+        } catch (const std::exception&) {
+            error = "it could not be stored";
+            return std::nullopt;
+        }
+    });
     tools_->set_agent([this](const Json& args) { return agent_tool(args); });
     upstream_.set_local_route([this](const Json& body, const std::function<bool(const std::string&)>& on_text,
                                      const std::function<bool()>& cancelled, Usage& usage) {
@@ -1403,6 +1411,20 @@ void App::api_get(const HttpRequest& req, HttpResponse& res) {
     }
     std::string id, action;
     if (parse_chat_route(path, id, action) && action.empty()) return send_json(res, 200, store_.get_chat(id));
+    if (path.rfind("/api/media/", 0) == 0) {
+        // A file Aether sent: /api/media/<id>.<ext>. Pictures, sounds and videos play inline; anything else only downloads.
+        const std::string rest = path.substr(11);
+        const size_t dot = rest.find('.');
+        if (dot == std::string::npos) return not_found(res);
+        const std::string ext = rest.substr(dot + 1);
+        auto info = media_info(ext);
+        auto found = info ? store_.media_file(rest.substr(0, dot), ext) : std::nullopt;
+        std::string bytes;
+        if (!found || !read_file(*found, bytes)) return send_error(res, 404, "That file is gone.", "not_found");
+        std::vector<std::pair<std::string, std::string>> extra = {{"X-Content-Type-Options", "nosniff"}};
+        if (info->kind == "file") extra.push_back({"Content-Disposition", "attachment"});
+        return res.send(200, info->type, bytes, extra);
+    }
     if (path.rfind("/api/uploads/", 0) == 0) {
         auto found = store_.upload_file(path.substr(13));
         std::string bytes;

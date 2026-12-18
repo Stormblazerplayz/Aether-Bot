@@ -258,6 +258,7 @@
   function keepScrolled(force) {
     const thread = $('#thread');
     if (force || nearBottom()) thread.scrollTop = thread.scrollHeight;
+    if (force === true) threadStuck = true;  // asked to go to the bottom: stay there while pictures load
   }
 
   function copyText(text, button) {
@@ -294,6 +295,67 @@
       cancel.onclick = () => finish(false);
       modal.onclick = (event) => { if (event.target === modal) finish(false); };
     });
+  }
+
+  // Sounds, videos and files Aether sent: fetched with the page's token, then played or saved from memory.
+  const mediaUrls = new Map();
+  function mediaUrl(file) {
+    if (!mediaUrls.has(file)) {
+      mediaUrls.set(file, fetch('/api/media/' + file, { headers: { 'X-Aether-Token': TOKEN } })
+        .then((res) => (res.ok ? res.blob() : Promise.reject(new Error('gone'))))
+        .then((blob) => URL.createObjectURL(blob))
+        .catch(() => { mediaUrls.delete(file); return null; }));
+    }
+    return mediaUrls.get(file);
+  }
+
+  function hydrateMedia(root) {
+    for (const node of root.querySelectorAll('[data-media]')) {
+      const file = node.dataset.media;
+      node.removeAttribute('data-media');
+      if (node.tagName === 'A') {
+        node.addEventListener('click', async (event) => {
+          event.preventDefault();
+          const url = await mediaUrl(file);
+          if (!url) { toast('That file is no longer available.'); return; }
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = node.dataset.name || file;
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+        });
+      } else {
+        node.addEventListener('loadeddata', () => keepScrolled(threadStuck));
+        mediaUrl(file).then((url) => {
+          if (url) node.src = url;
+          else node.replaceWith(el('span', 'muted small', '(that file is no longer available)'));
+        });
+      }
+    }
+  }
+
+  // Pictures Aether put in a reply: loaded with the page's token, clickable for pins, with the pins already made on them.
+  function hydrateImages(root) {
+    hydrateMedia(root);
+    for (const img of root.querySelectorAll('img[data-upload]')) {
+      const id = img.dataset.upload;
+      img.removeAttribute('data-upload');
+      img.classList.add('zoomable');
+      img.title = 'Click to comment on a spot';
+      loadThumb(id, img, img.alt);
+      const att = { id, name: img.alt || 'picture', mediaType: '' };
+      img.addEventListener('click', () => openPinView(att));
+      const frame = el('span', 'att-wrap reply-pic');
+      img.replaceWith(frame);
+      frame.appendChild(img);
+      // the last time the person pinned this picture
+      let pins = [];
+      for (const m of (state.chat && state.chat.messages) || []) {
+        for (const a of m.attachments || []) if (a.id === id && a.pins && a.pins.length) pins = a.pins;
+      }
+      pins.forEach((pin, i) => frame.appendChild(pinDot(pin, i + 1, 'small')));
+    }
   }
 
   // ---- pinned comments: click an image in the chat, drop pins on the spots you mean, send them with the picture
@@ -598,6 +660,7 @@
     if (message.text) {
       const md = el('div', 'md');
       md.innerHTML = L.renderMarkdown(message.text);
+      hydrateImages(md);
       body.appendChild(md);
     }
     if (message.error) body.appendChild(errorNode(message.errorKind, message.error));
@@ -745,6 +808,7 @@
     }
     const follow = nearBottom();
     turn.md.innerHTML = L.renderMarkdown(turn.text);
+    hydrateImages(turn.md);
     if (follow) keepScrolled(true);
   }
 
@@ -1621,12 +1685,17 @@
         setNote('#conn-msg', err.message, 'err');
       }
     });
-    // Only the reader scrolling up un-sticks the thread; the thread growing under them (a picture loading) does not.
+    // Only the reader scrolling up un-sticks the thread. Redrawing the thread or a picture loading also moves it, so a
+    // scroll counts only just after the reader used the wheel, touch, keys or the scrollbar.
     let lastTop = 0;
+    let lastInput = 0;
+    for (const type of ['wheel', 'touchstart', 'touchmove', 'keydown', 'mousedown']) {
+      $('#thread').addEventListener(type, () => { lastInput = performance.now(); }, { passive: true });
+    }
     $('#thread').addEventListener('scroll', () => {
       const top = $('#thread').scrollTop;
-      if (top < lastTop) threadStuck = nearBottom();
-      else if (nearBottom()) threadStuck = true;
+      if (nearBottom()) threadStuck = true;
+      else if (top < lastTop && performance.now() - lastInput < 800) threadStuck = false;
       lastTop = top;
     }, { passive: true });
     $('#pin-close').addEventListener('click', closePinView);

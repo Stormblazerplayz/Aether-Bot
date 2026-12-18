@@ -26,6 +26,18 @@ function check(name, ok, detail) {
   console.log((ok ? 'PASS ' : 'FAIL ') + name + (ok || detail === undefined ? '' : '  -> ' + JSON.stringify(detail)));
 }
 
+// A short tone as a WAV file: 0.4 s, 8 kHz, 16-bit mono.
+function makeWav() {
+  const rate = 8000, n = Math.round(rate * 0.4);
+  const data = Buffer.alloc(n * 2);
+  for (let i = 0; i < n; i++) data.writeInt16LE(Math.round(8000 * Math.sin((2 * Math.PI * 440 * i) / rate)), i * 2);
+  const head = Buffer.alloc(44);
+  head.write('RIFF', 0); head.writeUInt32LE(36 + data.length, 4); head.write('WAVEfmt ', 8); head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22); head.writeUInt32LE(rate, 24); head.writeUInt32LE(rate * 2, 28);
+  head.writeUInt16LE(2, 32); head.writeUInt16LE(16, 34); head.write('data', 36); head.writeUInt32LE(data.length, 40);
+  return Buffer.concat([head, data]);
+}
+
 // A 600 x 400 picture: a blue sky, a green hill, an orange sun and a red door, so a pin has something to point at.
 function makePng() {
   const w = 600, h = 400;
@@ -54,13 +66,17 @@ function makePng() {
 
 function startApi(port) {
   const png = makePng();
-  const log = { messages: [], uploads: [] };
+  const wav = makeWav();
+  const MEDIA = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+  const log = { messages: [], uploads: [], media: [] };
   const chat = {
     id: MAIN, botId: LIGHTNING, model: CLAUDE, title: 'Aether', helloed: true,
     messages: [
       { id: 'h1', role: 'assistant', text: 'Hi Storm, I am Aether.' },
       { id: 'u1', role: 'user', text: 'Is this the right house?', attachments: [{ id: 'img1', name: 'house.png', mediaType: 'image/png' }] },
       { id: 'a1', role: 'assistant', text: 'Yes, that looks like it.' },
+      { id: 'a4', role: 'assistant', text: 'A tone, a clip, a gif and a report:\n\n![tone.wav](/api/media/' + 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' + '.wav)\n\n![clip.mp4](/api/media/' + 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' + '.mp4)\n\n![dance.gif](/api/uploads/cccccccccccccccccccccccccccccccc)\n\n![report.pdf](/api/media/' + 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' + '.pdf)' },
+      { id: 'a3', role: 'assistant', text: 'Here is the screenshot I took:\n\n![screen.png](/api/uploads/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)\n\nAnd one from the web: ![tracker](https://evil.example/t.png)' },
     ],
   };
   const server = http.createServer((req, res) => {
@@ -88,7 +104,15 @@ function startApi(port) {
           models: [{ id: CLAUDE, label: 'Sonnet 5.5', note: 'Your Claude plan' }],
           bots: [{ id: LIGHTNING, name: 'Aether', color: 'aqua', model: 'claude-haiku-5-5', builtin: 'lightning', instructions: '' }] });
       }
-      if (p === '/api/uploads/img1' || p.startsWith('/api/uploads/crop')) { res.writeHead(200, { 'content-type': 'image/png' }); return res.end(png); }
+      if (p === '/api/uploads/img1' || p.startsWith('/api/uploads/crop') || /^\/api\/uploads\/[0-9a-f]{32}$/.test(p)) { res.writeHead(200, { 'content-type': 'image/png' }); return res.end(png); }
+      if (p.startsWith('/api/media/')) {
+        log.media.push(p);
+        const ext = p.split('.').pop();
+        if (ext === 'wav') { res.writeHead(200, { 'content-type': 'audio/wav' }); return res.end(wav); }
+        if (ext === 'pdf') { res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment' }); return res.end('%PDF-1.4 test report'); }
+        res.writeHead(200, { 'content-type': 'video/mp4' });
+        return res.end(Buffer.alloc(64));
+      }
       if (p === '/api/uploads' && req.method === 'POST') {
         const data = JSON.parse(body);
         log.uploads.push(data);
@@ -185,14 +209,48 @@ function startApi(port) {
     const d0 = await mine.locator('.att-wrap').first().locator('.pin-dot').first().boundingBox();
     check('on the chat picture, pin 1 is at 32% / 62% of it', Math.abs((d0.x + d0.width / 2 - wrap.x) / wrap.width - 0.32) < 0.03 && Math.abs((d0.y + d0.height / 2 - wrap.y) / wrap.height - 0.62) < 0.03);
     await page.waitForTimeout(400);
+    await page.waitForTimeout(600);
     const gap = await page.evaluate(() => { const t = document.querySelector('#thread'); return t.scrollHeight - t.scrollTop - t.clientHeight; });
     check('the thread is scrolled to the bottom after the pictures load', gap < 8, gap);
     await page.screenshot({ path: path.join(SHOTS, 'pin-chat.png') });
+    // a picture Aether put in its own reply
+    const reply = page.locator('.reply-pic img[alt="screen.png"]');
+    await reply.scrollIntoViewIfNeeded();
+    await page.waitForFunction(() => { const i = document.querySelector('.reply-pic img[alt="screen.png"]'); return i && i.naturalWidth > 0; });
+    check('a picture in a reply is shown, and one from the web is not loaded', (await page.locator('.reply-pic img').count()) === 2 && (await page.locator('.msg.assistant img[src*="evil"]').count()) === 0 && (await page.locator('.reply-body').allInnerTexts()).join().includes('tracker'));
+    await reply.click();
+    await page.waitForFunction(() => document.querySelector('#pin-img').naturalWidth > 0);
+    check('clicking it opens the pin view', await page.locator('#pin-view').isVisible() && (await page.locator('#pin-title').innerText()).length > 0);
+    const rb = await page.locator('#pin-img').boundingBox();
+    await page.mouse.click(rb.x + rb.width * 0.8, rb.y + rb.height * 0.22);
+    await page.fill('#pin-note', 'Brighter please');
+    await page.press('#pin-note', 'Enter');
+    await page.click('#pin-send');
+    await page.waitForSelector('#pin-view', { state: 'hidden' });
+    await page.waitForFunction(() => document.querySelectorAll('.msg.user').length === 3);
+    const second = log.messages[1];
+    check('the reply\'s picture goes back with its pin and the words', second.attachments[0].id === 'a'.repeat(32) && second.attachments[0].pins.length === 1 && second.attachments[0].pins[0].note === 'Brighter please' && second.text.includes('screen.png'));
+    await page.waitForFunction(() => document.querySelector('.reply-pic .pin-dot'));
+    check('the pin now shows on the picture Aether sent', (await page.locator('.reply-pic .pin-dot').allInnerTexts()).join() === '1' && (await page.locator('.reply-pic img[alt="screen.png"]').locator('xpath=..').locator('.pin-dot').count()) === 1);
+    await page.locator('.reply-pic').first().scrollIntoViewIfNeeded();
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: path.join(SHOTS, 'pin-aether-image.png') });
+    // sounds, videos, GIFs and files Aether sent
+    await page.waitForFunction(() => { const a = document.querySelector('audio.reply-audio'); return a && a.src.startsWith('blob:') && a.readyState >= 1; });
+    check('a sound shows a player, loaded with the page token, and it has a length', await page.locator('audio.reply-audio').evaluate((a) => a.controls && a.duration > 0.3 && a.duration < 0.5));
+    check('a video shows a player with its file attached', await page.locator('video.reply-video').evaluate((v) => v.controls && v.src.startsWith('blob:')));
+    check('a GIF shows as a picture that can be pinned', (await page.locator('.reply-pic img[alt="dance.gif"]').count()) === 1 && await page.locator('.reply-pic img[alt="dance.gif"]').evaluate((i) => i.classList.contains('zoomable')));
+    check('a file shows as a download card with its name and type', (await page.locator('.file-card').innerText()).replace(/\s+/g, ' ').includes('PDF report.pdf Download'));
+    const [download] = await Promise.all([page.waitForEvent('download'), page.locator('.file-card').click()]);
+    check('the card downloads the file under its own name', download.suggestedFilename() === 'report.pdf' && fs.readFileSync(await download.path(), 'utf8') === '%PDF-1.4 test report');
+    check('the files were fetched from Aether, not from anywhere else', log.media.length >= 3 && log.media.every((m) => /^\/api\/media\/b{32}\.(wav|mp4|pdf)$/.test(m)));
+    await page.locator('audio.reply-audio').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: path.join(SHOTS, 'aether-sends-media.png') });
     // an old message's picture can be pinned again, with the earlier pins not carried over
     await page.locator('.att-row img').first().click();
     check('opening it again starts with a clean slate', (await page.locator('#pin-list li').count()) === 0);
     await page.click('#pin-close');
-    check('Close closes it and sends nothing', await page.locator('#pin-view').isHidden() && log.messages.length === 1);
+    check('Close closes it and sends nothing', await page.locator('#pin-view').isHidden() && log.messages.length === 2);
   } catch (err) {
     check('the run finished', false, String(err && err.stack || err));
   }
