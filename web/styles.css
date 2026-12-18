@@ -862,3 +862,13 @@ body.in-call .topbar .pulse { display: none; }
 .cs-confirm { flex: 1 1 auto; justify-content: flex-start; min-width: 0; }
 .cs-confirm-text { margin-right: auto; }
 .cs-confirm-text { overflow: hidden; text-overflow: ellipsis; }
+
+/* The model picker: two tabs (Claude / On this PC) and the list of that kind. */
+.model-pick { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.model-tabs { display: inline-flex; padding: 3px; border-radius: 999px; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.08); flex: none; }
+.model-tabs button { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12.5px; padding: 5px 11px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
+.model-tabs button:hover { color: var(--ink); }
+.model-tabs button.on { background: rgba(57, 229, 196, 0.18); color: var(--ink); box-shadow: inset 0 0 0 1px rgba(93, 240, 209, 0.4); }
+.model-pick select:disabled { opacity: 0.6; cursor: default; }
+@media (max-width: 900px) { .model-tabs button { padding: 5px 8px; font-size: 12px; } }
+body.in-call .model-tabs { display: none; }  /* the call bar needs the room */

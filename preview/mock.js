@@ -36,7 +36,7 @@
   window.AetherPreview = { sim };
 
   const modelList = () => {
-    const out = ['haiku', 'sonnet', 'opus', 'fable'].map((k) => ({ id: PLAN + 'claude-' + k + '-' + (k === 'fable' ? '5-2' : '5-5'), label: LABELS[k], note: 'Your Claude plan, through Claude Code on this PC' }));
+    const out = [{ id: 'local:gguf:Qwen3-8B-Q4_K_M.gguf', label: 'Qwen3-8B-Q4_K_M.gguf', note: 'On this PC', supported: true }, { id: 'local:ollama:llama3.2:3b', label: 'llama3.2:3b', note: 'On this PC (Ollama)', supported: true }].concat(['haiku', 'sonnet', 'opus', 'fable'].map((k) => ({ id: PLAN + 'claude-' + k + '-' + (k === 'fable' ? '5-2' : '5-5'), label: LABELS[k], note: 'Your Claude plan, through Claude Code on this PC' })));
     if (sim.hasKey) for (const k of ['haiku', 'sonnet', 'opus', 'fable']) out.push({ id: 'claude-' + k + '-' + (k === 'fable' ? '5-2' : '5-5'), label: LABELS[k], note: k === 'haiku' ? 'fastest' : k === 'sonnet' ? 'balanced' : k === 'opus' ? 'most capable' : 'latest' });
     return out;
   };

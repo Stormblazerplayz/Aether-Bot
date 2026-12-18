@@ -164,12 +164,35 @@
     }
   }
 
+  // The model picker has two tabs: Claude (your plan or key) and On this PC (local models). Each lists only its own.
+  function modelGroup(id) { return usesThisPc(id) ? 'local' : 'claude'; }
+
+  function fillModelPicker(current) {
+    const select = $('#model-select');
+    const tab = state.modelTab || modelGroup(current);
+    state.modelTab = tab;
+    state.lastModel = state.lastModel || {};
+    if (current) state.lastModel[modelGroup(current)] = current;  // each tab remembers the model last used in it
+    const own = state.models.filter((m) => modelGroup(m.id) === tab);
+    const pairs = own.map((m) => [m.id, modelText(m)]);
+    if (!pairs.length) pairs.push(['', state.models.length && tab === 'claude' ? 'No Claude model yet' : 'No model on this PC yet']);
+    fillSelect(select, pairs);
+    markUnsupported(select);
+    select.disabled = !own.length;
+    const back = state.lastModel[tab];
+    select.value = own.some((m) => m.id === current) ? current : own.some((m) => m.id === back) ? back : (own[0] ? own[0].id : '');
+    for (const button of document.querySelectorAll('#model-tabs button')) {
+      const on = button.dataset.tab === tab;
+      button.setAttribute('aria-selected', String(on));
+      button.classList.toggle('on', on);
+    }
+  }
+
   function fillModels() {
     const models = state.models.map((m) => [m.id, modelText(m)]);
     if (!models.length) models.push(['', 'No model on this PC yet']);
-    fillSelect($('#model-select'), models);
+    fillModelPicker(state.chat ? state.chat.model : state.draftModel || currentBot().model);
     fillSelect($('#bot-model'), models);
-    markUnsupported($('#model-select'));
     markUnsupported($('#bot-model'));
   }
 
@@ -324,7 +347,8 @@
     $('#head-sub').textContent = sub;
     $('#head-sub').hidden = sub === $('#chat-title').textContent;  // "Aether / Aether" says the same twice
     $('#head-bot').replaceChildren(avatar(bot));
-    $('#model-select').value = chat ? chat.model : state.draftModel || bot.model;
+    state.modelTab = '';  // follow the model in use
+    fillModelPicker(chat ? chat.model : state.draftModel || bot.model);
     $('#input').placeholder = 'Message ' + bot.name;
     $('#hero-avatar').replaceChildren(avatar(bot, 'big'));
     let title = 'What should ' + bot.name + ' help with?';
@@ -1318,6 +1342,16 @@
     });
     $('#chat-title').addEventListener('dblclick', renameTitle);
     $('#model-select').addEventListener('change', (event) => setModel(event.target.value));
+    $('#model-tabs').addEventListener('click', (event) => {
+      const button = event.target.closest('button[data-tab]');
+      if (!button) return;
+      state.modelTab = button.dataset.tab;
+      const current = state.chat ? state.chat.model : state.draftModel || currentBot().model;
+      fillModelPicker(current);
+      const select = $('#model-select');
+      // Opening the other tab picks its first model (when it has one) so the tab and the model never disagree.
+      if (!select.disabled && select.value && select.value !== current) setModel(select.value);
+    });
 
     const input = $('#input');
     input.addEventListener('input', autosize);
@@ -1665,7 +1699,7 @@
     // The welcome's pick is also the model for the next chat, so it is saved even though the one chat already exists.
     state.draftModel = value;
     saveDraftModel(value);
-    if (!state.chat) $('#model-select').value = value;
+    if (!state.chat) fillModelPicker(value);
     updateKeyStatus();
   }
 

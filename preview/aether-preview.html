@@ -872,6 +872,15 @@ body.in-call .topbar .pulse { display: none; }
 .cs-confirm-text { margin-right: auto; }
 .cs-confirm-text { overflow: hidden; text-overflow: ellipsis; }
 
+/* The model picker: two tabs (Claude / On this PC) and the list of that kind. */
+.model-pick { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.model-tabs { display: inline-flex; padding: 3px; border-radius: 999px; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.08); flex: none; }
+.model-tabs button { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12.5px; padding: 5px 11px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
+.model-tabs button:hover { color: var(--ink); }
+.model-tabs button.on { background: rgba(57, 229, 196, 0.18); color: var(--ink); box-shadow: inset 0 0 0 1px rgba(93, 240, 209, 0.4); }
+.model-pick select:disabled { opacity: 0.6; cursor: default; }
+@media (max-width: 900px) { .model-tabs button { padding: 5px 8px; font-size: 12px; } }
+
 </style>
 </head>
 <body>
@@ -939,7 +948,7 @@ body.in-call .topbar .pulse { display: none; }
       <div class="top-controls">
         <button id="wake-pill" class="wake-pill" type="button" title="Waiting for &quot;Hey Aether&quot;. Click to turn it off." hidden><span class="wake-dot" aria-hidden="true"></span>Hey Aether</button>
         <button id="listen-pill" class="listen-pill" type="button" title="Aether is listening. Click to stop." hidden><span class="rec-dot" aria-hidden="true"></span>Listening</button>
-        <label class="pick-wrap"><span class="sr">Model</span><select id="model-select" class="pick"></select></label>
+        <div class="model-pick"><div id="model-tabs" class="model-tabs" role="tablist" aria-label="Kind of model"><button type="button" role="tab" data-tab="claude" aria-selected="true">Claude</button><button type="button" role="tab" data-tab="local" aria-selected="false">On this PC</button></div><label class="pick-wrap"><span class="sr">Model</span><select id="model-select" class="pick"></select></label></div>
       </div>
     </header>
 
@@ -1374,7 +1383,7 @@ body.in-call .topbar .pulse { display: none; }
   window.AetherPreview = { sim };
 
   const modelList = () => {
-    const out = ['haiku', 'sonnet', 'opus', 'fable'].map((k) => ({ id: PLAN + 'claude-' + k + '-' + (k === 'fable' ? '5-2' : '5-5'), label: LABELS[k], note: 'Your Claude plan, through Claude Code on this PC' }));
+    const out = [{ id: 'local:gguf:Qwen3-8B-Q4_K_M.gguf', label: 'Qwen3-8B-Q4_K_M.gguf', note: 'On this PC', supported: true }, { id: 'local:ollama:llama3.2:3b', label: 'llama3.2:3b', note: 'On this PC (Ollama)', supported: true }].concat(['haiku', 'sonnet', 'opus', 'fable'].map((k) => ({ id: PLAN + 'claude-' + k + '-' + (k === 'fable' ? '5-2' : '5-5'), label: LABELS[k], note: 'Your Claude plan, through Claude Code on this PC' })));
     if (sim.hasKey) for (const k of ['haiku', 'sonnet', 'opus', 'fable']) out.push({ id: 'claude-' + k + '-' + (k === 'fable' ? '5-2' : '5-5'), label: LABELS[k], note: k === 'haiku' ? 'fastest' : k === 'sonnet' ? 'balanced' : k === 'opus' ? 'most capable' : 'latest' });
     return out;
   };
@@ -2570,12 +2579,35 @@ body.in-call .topbar .pulse { display: none; }
     }
   }
 
+  // The model picker has two tabs: Claude (your plan or key) and On this PC (local models). Each lists only its own.
+  function modelGroup(id) { return usesThisPc(id) ? 'local' : 'claude'; }
+
+  function fillModelPicker(current) {
+    const select = $('#model-select');
+    const tab = state.modelTab || modelGroup(current);
+    state.modelTab = tab;
+    state.lastModel = state.lastModel || {};
+    if (current) state.lastModel[modelGroup(current)] = current;  // each tab remembers the model last used in it
+    const own = state.models.filter((m) => modelGroup(m.id) === tab);
+    const pairs = own.map((m) => [m.id, modelText(m)]);
+    if (!pairs.length) pairs.push(['', tab === 'local' ? 'No model on this PC yet' : 'No Claude model yet']);
+    fillSelect(select, pairs);
+    markUnsupported(select);
+    select.disabled = !own.length;
+    const back = state.lastModel[tab];
+    select.value = own.some((m) => m.id === current) ? current : own.some((m) => m.id === back) ? back : (own[0] ? own[0].id : '');
+    for (const button of document.querySelectorAll('#model-tabs button')) {
+      const on = button.dataset.tab === tab;
+      button.setAttribute('aria-selected', String(on));
+      button.classList.toggle('on', on);
+    }
+  }
+
   function fillModels() {
     const models = state.models.map((m) => [m.id, modelText(m)]);
     if (!models.length) models.push(['', 'No model on this PC yet']);
-    fillSelect($('#model-select'), models);
+    fillModelPicker(state.chat ? state.chat.model : state.draftModel || currentBot().model);
     fillSelect($('#bot-model'), models);
-    markUnsupported($('#model-select'));
     markUnsupported($('#bot-model'));
   }
 
@@ -2730,7 +2762,8 @@ body.in-call .topbar .pulse { display: none; }
     $('#head-sub').textContent = sub;
     $('#head-sub').hidden = sub === $('#chat-title').textContent;  // "Aether / Aether" says the same twice
     $('#head-bot').replaceChildren(avatar(bot));
-    $('#model-select').value = chat ? chat.model : state.draftModel || bot.model;
+    state.modelTab = '';  // follow the model in use
+    fillModelPicker(chat ? chat.model : state.draftModel || bot.model);
     $('#input').placeholder = 'Message ' + bot.name;
     $('#hero-avatar').replaceChildren(avatar(bot, 'big'));
     let title = 'What should ' + bot.name + ' help with?';
@@ -3724,6 +3757,16 @@ body.in-call .topbar .pulse { display: none; }
     });
     $('#chat-title').addEventListener('dblclick', renameTitle);
     $('#model-select').addEventListener('change', (event) => setModel(event.target.value));
+    $('#model-tabs').addEventListener('click', (event) => {
+      const button = event.target.closest('button[data-tab]');
+      if (!button) return;
+      state.modelTab = button.dataset.tab;
+      const current = state.chat ? state.chat.model : state.draftModel || currentBot().model;
+      fillModelPicker(current);
+      const select = $('#model-select');
+      // Opening the other tab picks its first model (when it has one) so the tab and the model never disagree.
+      if (!select.disabled && select.value && select.value !== current) setModel(select.value);
+    });
 
     const input = $('#input');
     input.addEventListener('input', autosize);
@@ -4071,7 +4114,7 @@ body.in-call .topbar .pulse { display: none; }
     // The welcome's pick is also the model for the next chat, so it is saved even though the one chat already exists.
     state.draftModel = value;
     saveDraftModel(value);
-    if (!state.chat) $('#model-select').value = value;
+    if (!state.chat) fillModelPicker(value);
     updateKeyStatus();
   }
 

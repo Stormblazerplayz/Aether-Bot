@@ -217,9 +217,14 @@ async function runScenario(name, scenario, port, run) {
 
   // C. A saved key: Claude is listed too, but the default is still the local model.
   await runScenario('C key saved', { hasKey: true, models: [...LOCAL_MODELS, ...CLAUDE_MODELS] }, 18767, async (page) => {
+    const localOptions = await page.$$eval('#model-select option', (os) => os.map((o) => o.value));
+    check('C: the On this PC tab lists only local models', localOptions.length > 0 && localOptions.every((o) => o.startsWith('local:')), localOptions);
+    await page.evaluate(() => document.querySelector('#model-tabs [data-tab=claude]').click());
     const options = await page.$$eval('#model-select option', (os) => os.map((o) => o.value));
-    check('C: Claude is listed once a key is saved', options.includes(CLAUDE), options);
+    check('C: Claude is listed once a key is saved (its own tab)', options.includes(CLAUDE) && options.every((o) => !o.startsWith('local:')), options);
+    await page.evaluate(() => document.querySelector('#model-tabs [data-tab=local]').click());
     check('C: the default is still the local model', (await page.inputValue('#model-select')) === GGUF);
+    await page.evaluate(() => document.querySelector('#model-tabs [data-tab=claude]').click());
     await page.selectOption('#model-select', CLAUDE);
     await page.waitForTimeout(150);
     const status = await page.textContent('#key-status .txt');
@@ -237,6 +242,7 @@ async function runScenario(name, scenario, port, run) {
     check('D: after saving the key the picker lists Claude', saved.includes(CLAUDE) && saved.includes('claude-sonnet-5-5'), saved);
     check('D: and shows the bot\'s model', (await page.inputValue('#model-select')) === CLAUDE);
     check('D: the status shows the saved key', (await page.textContent('#key-status .txt')) === 'Key saved on this PC');
+    await page.evaluate(() => document.querySelector('#model-tabs [data-tab=claude]').click());
     await page.selectOption('#model-select', 'claude-sonnet-5-5');
     await page.waitForFunction(() => document.querySelector('#toast').textContent.includes('Sonnet'));
     check('D: a Claude model can be picked', (await page.inputValue('#model-select')) === 'claude-sonnet-5-5');
