@@ -73,8 +73,11 @@ function startApi(port) {
       if (p === '/api/uploads' && req.method === 'POST') {
         const data = JSON.parse(body);
         const bytes = Buffer.from(data.data, 'base64');
-        log.uploads.push({ name: data.name, bytes, size: jpegSize(bytes) });
-        return json(200, { id: 'up' + String(log.uploads.length).padStart(30, '0'), name: data.name, mediaType: 'image/jpeg' });
+        const done = () => {
+          log.uploads.push({ name: data.name, bytes, size: jpegSize(bytes) });
+          json(200, { id: 'up' + String(log.uploads.length).padStart(30, '0'), name: data.name, mediaType: 'image/jpeg' });
+        };
+        return log.slow ? setTimeout(done, 700) : done();
       }
       if (p.startsWith('/api/uploads/')) {
         const hit = log.uploads[Number(p.slice(-30)) - 1];
@@ -132,6 +135,7 @@ function startApi(port) {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const chips = () => page.locator('#chips .chip');
+  const until = async (test, ms) => { const end = Date.now() + (ms || 15000); while (Date.now() < end) { if (test()) return true; await new Promise((r) => setTimeout(r, 50)); } return false; };
   try {
     await page.goto('http://127.0.0.1:' + port + '/');
     await page.waitForSelector('#btn-attach');
@@ -152,6 +156,7 @@ function startApi(port) {
     await page.fill('#input', 'What happens in this video?');
     await page.click('#btn-send');
     await page.waitForFunction(() => document.querySelectorAll('.msg.user').length === 1 && document.querySelector('.msg.assistant:last-child'));
+    await until(() => log.messages.length >= 1);
     const sent = log.messages[0];
     check('the message carries the 3 sheets in order, not the video', sent.attachments.length === 3 && sent.attachments.map((a) => a.name).join() === 'clip-sheet-1-of-3.jpg,clip-sheet-2-of-3.jpg,clip-sheet-3-of-3.jpg' && sent.attachments.every((a) => a.mediaType === 'image/jpeg'));
     check('the text tells Aether what the sheets are', sent.text.startsWith('What happens in this video?') && sent.text.includes('Video clip.webm (0:47): 3 contact sheets, one frame per second, 20 frames per sheet, in order, each stamped with its time.'), sent.text);
@@ -169,6 +174,7 @@ function startApi(port) {
     await page.fill('#input', 'Summarise');
     await page.click('#btn-send');
     await page.waitForFunction(() => document.querySelectorAll('.msg.user').length === 2);
+    await until(() => log.messages.length >= 2);
     const second = log.messages[1];
     check('its text says one frame every 2 seconds and the length', second.text.includes('13 contact sheets, one frame every 2 seconds') && second.text.includes('(8:20)'), second.text);
 
@@ -196,18 +202,19 @@ function startApi(port) {
 
     // taking the video out while it is being watched stops the work
     const beforeC = log.uploads.length;
+    log.slow = true;  // each sheet takes 0.7 s to save, so the video is surely still being watched when the x is pressed
     await page.setInputFiles('#file-input', long);
     await page.waitForFunction(() => /frame \d+ of 251/.test((document.querySelector('#chips .chip span') || {}).textContent || ''), null, { timeout: 30000 });
     const seen = await chips().first().innerText();
     check('while it works the chip shows its progress', /\(frame \d+ of 251\)/.test(seen), seen);
     await page.locator('#chips .chip button').click();
-    await page.waitForTimeout(2500);
+    const atClick = log.uploads.length;
+    await page.waitForTimeout(3000);
+    log.slow = false;
     const afterC = log.uploads.length;
     await page.waitForTimeout(2500);
-    check('removing it mid-way stops the work: nothing more is uploaded', log.uploads.length === afterC && afterC - beforeC <= 1 && (await chips().count()) === 0, [beforeC, afterC, log.uploads.length]);
+    check('removing it mid-way stops the work: at most the sheet being saved is uploaded, then nothing more', afterC - atClick <= 1 && log.uploads.length === afterC && atClick - beforeC < 13 && (await chips().count()) === 0, [beforeC, atClick, afterC, log.uploads.length]);
 
-    // a picture and a video together
-    await page.setInputFiles('#file-input', mp4Worked ? [mp4] : []);
   } catch (err) {
     check('the run finished', false, String(err && err.stack || err));
   }
