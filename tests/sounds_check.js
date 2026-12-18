@@ -146,20 +146,20 @@ function startApi(port) {
     const total = model.sounds.length;
     const brawl = model.sounds.filter((s) => s.source === 'Brawl Bots').length;
     const aether = model.sounds.filter((s) => s.source === 'Aether').length;
-    check('the real starting sets are 100 sounds: 84 Brawl Bots + 16 Aether', total === 100 && brawl === 84 && aether === 16, { total, brawl, aether });
-    check('the stats line counts them by source', (await stats()).startsWith('100 sounds') && (await stats()).includes('Brawl Bots 84') && (await stats()).includes('Aether 16'), await stats());
+    check('the real starting sets are 103 sounds: 84 Brawl Bots + 19 Aether', total === 103 && brawl === 84 && aether === 19, { total, brawl, aether });
+    check('the stats line counts them by source', (await stats()).startsWith('103 sounds') && (await stats()).includes('Brawl Bots 84') && (await stats()).includes('Aether 19'), await stats());
     check('the first page shows 40 and a Show more button', (await rows()) === 40 && await page.locator('#sound-more').isVisible());
     await page.click('#sound-more');
     await page.waitForFunction(() => document.querySelectorAll('#sound-list .sound-item').length === 80);
     await page.click('#sound-more');
-    await page.waitForFunction(() => document.querySelectorAll('#sound-list .sound-item').length === 100);
-    check('Show more pages through all 100 and then hides itself', (await rows()) === 100 && !(await page.locator('#sound-more').isVisible()));
+    await page.waitForFunction(() => document.querySelectorAll('#sound-list .sound-item').length === 103);
+    check('Show more pages through all 103 and then hides itself', (await rows()) === 103 && !(await page.locator('#sound-more').isVisible()));
 
     // search: every word must match
     await page.fill('#sound-q', 'explosion');
     await settle();
     const exp = await rows();
-    check('searching shows only matching sounds', exp > 0 && exp < 100, exp);
+    check('searching shows only matching sounds', exp > 0 && exp < 103, exp);
     await page.fill('#sound-q', 'typing aether');
     await settle();
     check('every word must match (typing + aether = 4 interface sounds)', (await rows()) === 4, await rows());
@@ -173,9 +173,9 @@ function startApi(port) {
     // source filter
     await page.selectOption('#sound-source', 'Aether');
     await settle();
-    check('the source list filters to that source', (await rows()) === 16 && !(await page.locator('#sound-more').isVisible()));
+    check('the source list filters to that source', (await rows()) === 19 && !(await page.locator('#sound-more').isVisible()));
     const opts = await page.locator('#sound-source option').allInnerTexts();
-    check('the source list shows counts', opts.includes('Aether (16)') && opts.includes('Brawl Bots (84)'), opts);
+    check('the source list shows counts', opts.includes('Aether (19)') && opts.includes('Brawl Bots (84)'), opts);
     await page.locator('#sounds-sec h3').evaluate((n) => n.scrollIntoView({ block: 'start' }));
     await page.screenshot({ path: path.join(SHOTS, 'sound-library.png') });
 
@@ -218,7 +218,7 @@ function startApi(port) {
     await page.waitForSelector('#confirm:not([hidden])');
     await page.click('#confirm-ok');
     await page.waitForFunction(() => document.querySelectorAll('#sound-list .sound-item').length === 3);
-    check('confirming removes it from the server and the list', model.removed.length === 1 && model.sounds.length === 99);
+    check('confirming removes it from the server and the list', model.removed.length === 1 && model.sounds.length === 102);
 
     // add a folder
     await page.fill('#sound-q', '');

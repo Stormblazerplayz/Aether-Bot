@@ -110,5 +110,26 @@
   "tags": "aether interface ui typing key tap",
   "description": "A soft key tap while Aether types.",
   "source": "Aether"
+ },
+ {
+  "file": "aether-scroll-1.wav",
+  "name": "Aether: Scroll tick",
+  "tags": "aether interface ui scroll scrolling tick quiet subtle",
+  "description": "A small round tick played every so often while you scroll.",
+  "source": "Aether"
+ },
+ {
+  "file": "aether-scroll-2.wav",
+  "name": "Aether: Scroll soft click",
+  "tags": "aether interface ui scroll scrolling tick quiet subtle",
+  "description": "A dry, paper-like click played while you scroll.",
+  "source": "Aether"
+ },
+ {
+  "file": "aether-scroll-3.wav",
+  "name": "Aether: Scroll tock",
+  "tags": "aether interface ui scroll scrolling tick quiet subtle",
+  "description": "A low, woody tock played while you scroll.",
+  "source": "Aether"
  }
 ]

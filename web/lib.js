@@ -398,6 +398,10 @@
     typing1: { peak: 0.14, notes: [[0, [190, 105], 0.07, 1, 0.08, 5.5]] },   // soft muted thock
     typing2: { peak: 0.1, notes: [[0, [2100, 1700], 0.03, 1, 0, 7]] },       // light tap
     typing3: { peak: 0.12, notes: [[0, [520, 430], 0.05, 1, 0.05, 6.5]] },   // gentle low tick
+    // Scrolling: one tiny tick every so many pixels, even quieter than hover (peak 0.05). The person picks one of three.
+    scroll1: { peak: 0.05, notes: [[0, [980, 840], 0.04, 1, 0.04, 6.5]] },    // Tick: a small round tick
+    scroll2: { peak: 0.05, clicks: [[0, 1, 0]] },                              // Soft click: a dry paper-like click
+    scroll3: { peak: 0.05, notes: [[0, [400, 310], 0.05, 1, 0.05, 7]] },      // Tock: a low, woody tock
   };
   const SFX_NAMES = Object.keys(SFX);
   const SFX_PEAK = 0.22;

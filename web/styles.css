@@ -950,3 +950,6 @@ body.in-call .topbar .pulse { display: none; }
 .sound-del { flex: none; width: 28px; height: 28px; padding: 0; border-radius: 9px; border: 1px solid transparent; background: transparent; color: var(--muted); font: inherit; font-size: 16px; cursor: pointer; }
 .sound-del:hover { color: var(--danger); border-color: rgba(255, 122, 138, 0.4); }
 .sound-empty { padding: 14px; text-align: center; }
+
+.field-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 8px 0; font-size: 14px; color: var(--ink2); }
+.field-inline select { padding: 7px 10px; border-radius: 12px; background: #0e1f29; border: 1px solid var(--line); color: var(--ink); font: inherit; }
