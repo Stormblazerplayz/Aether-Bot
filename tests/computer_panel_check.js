@@ -106,7 +106,7 @@ function startApi(port) {
       (await page.locator('#tool-list li').filter({ has: page.locator('input[data-tool="computer"]') }).innerText()).includes('Changes things'));
     check('the when-to-ask choices show, with "ask before every action" picked', await page.locator('#cu-sec').isVisible() &&
       await page.locator('input[name="cu-mode"][value="each"]').isChecked());
-    check('the choices look dimmed while the tool is off', await page.locator('#cu-sec.off').count() === 1);
+    check('the choices stay clear (not dimmed) and a hint says the tool is off', await page.locator('#cu-sec.off').count() === 1 && await page.locator('.cu-off').isVisible() && await page.locator('.cu-opt').first().evaluate((e) => getComputedStyle(e).opacity) === '1');
     check('the welcome list does not offer computer use', await page.locator('#welcome-tools input[data-tool="computer"]').count() === 0);
 
     // switching on asks first; "Cancel" leaves it off
@@ -129,6 +129,7 @@ function startApi(port) {
     else if (!HAS_KEY) check('with no key and no plan model it says what to pick', hint.includes('Claude plan model'), hint);
     else check('a Claude model with a key gets no warning', hint === '', hint);
 
+    check('the off hint is gone once it is on', !(await page.locator('.cu-off').isVisible()));
     await page.click('input[name="cu-mode"][value="always"]');
     await page.waitForTimeout(200);
     check('choosing "always allow" saves the mode', log.posts.some((p) => p.what === 'mode' && p.data.mode === 'always') && cu.mode === 'always');
