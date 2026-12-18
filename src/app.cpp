@@ -1055,6 +1055,124 @@ bool App::allowed(const HttpRequest& req, HttpResponse& res, bool api) const {
     return true;
 }
 
+// ---- the Preview Lab: files of a folder, read fresh on every request so a saved edit shows at once ----
+namespace {
+
+constexpr const char* kLabCsp =
+    "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' blob: data:; media-src 'self' blob: data:; font-src 'self' data:; connect-src 'self'; "
+    "object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'none'";
+
+const char* lab_mime(const std::string& ext) {
+    if (ext == ".html") return "text/html; charset=utf-8";
+    if (ext == ".js" || ext == ".mjs") return "application/javascript; charset=utf-8";
+    if (ext == ".css") return "text/css; charset=utf-8";
+    if (ext == ".json") return "application/json; charset=utf-8";
+    if (ext == ".svg") return "image/svg+xml";
+    if (ext == ".png") return "image/png";
+    if (ext == ".jpg" || ext == ".jpeg") return "image/jpeg";
+    if (ext == ".obj" || ext == ".md" || ext == ".txt") return "text/plain; charset=utf-8";
+    return nullptr;  // anything else is not served
+}
+
+// Only plain names joined by "/": no "..", no backslash, no drive letter, no hidden or empty parts.
+bool lab_path_ok(const std::string& rel) {
+    if (rel.empty() || rel.size() > 200) return false;
+    size_t start = 0;
+    while (start <= rel.size()) {
+        size_t end = rel.find('/', start);
+        if (end == std::string::npos) end = rel.size();
+        const std::string part = rel.substr(start, end - start);
+        if (part.empty() || part[0] == '.') return false;
+        for (unsigned char c : part) {
+            if (c < 0x20 || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') return false;
+        }
+        start = end + 1;
+    }
+    return true;
+}
+
+}  // namespace
+
+bool App::lab_ready() const {
+    std::error_code ec;
+    return !lab_dir_.empty() && std::filesystem::is_regular_file(lab_dir_ / "lab.html", ec);
+}
+
+void App::serve_lab(const HttpRequest& req, HttpResponse& res) {
+    namespace fs = std::filesystem;
+    if (!lab_ready()) return send_error(res, 404, "The Preview Lab folder was not found.", "not_found");
+    std::string rel = req.path.substr(5);  // after "/lab/"
+    const std::vector<std::pair<std::string, std::string>> headers = {
+        {"Content-Security-Policy", kLabCsp}};  // the server already sends no-store
+    if (rel == "_stamp") {
+        // A cheap "did anything change" answer for hot reload: newest save time and how many files.
+        long long newest = 0, count = 0, size_sum = 0;
+        std::error_code ec;
+        for (fs::recursive_directory_iterator it(lab_dir_, fs::directory_options::skip_permission_denied, ec), end;
+             !ec && it != end; it.increment(ec)) {
+            if (it->is_directory(ec)) {
+                const std::string dir = it->path().filename().string();
+                if (dir == "vendor" || dir == "node_modules") it.disable_recursion_pending();
+                continue;
+            }
+            if (!it->is_regular_file(ec)) continue;
+            auto t = fs::last_write_time(it->path(), ec);
+            if (ec) continue;
+            newest = std::max<long long>(newest, static_cast<long long>(t.time_since_epoch().count() / 10000));
+            size_sum += static_cast<long long>(it->file_size(ec));  // a save that keeps the same second still changes the stamp
+            ++count;
+            if (count > 5000) break;
+        }
+        Json out = Json::object();
+        out.set("stamp", newest);
+        out.set("files", count);
+        out.set("bytes", size_sum);
+        return res.send(200, kJson, out.dump(), headers);
+    }
+    if (rel == "_list") {
+        // Preview folders: lab/previews/<name>/preview.json  {"title":..,"about":..}
+        Json list = Json::array();
+        std::error_code ec;
+        std::vector<std::string> names;
+        for (fs::directory_iterator it(lab_dir_ / "previews", ec), end; !ec && it != end; it.increment(ec)) {
+            if (it->is_directory(ec) && it->path().filename().string()[0] != '.') names.push_back(it->path().filename().string());
+        }
+        std::sort(names.begin(), names.end());
+        for (const std::string& name : names) {
+            std::string meta_text;
+            Json item = Json::object();
+            item.set("id", name);
+            item.set("title", name);
+            item.set("about", "");
+            Json meta;
+            if (read_file(lab_dir_ / "previews" / name / "preview.json", meta_text) && Json::parse(meta_text, meta) && meta.is_object()) {
+                if (const Json* t = meta.find("title")) item.set("title", t->str());
+                if (const Json* a = meta.find("about")) item.set("about", a->str());
+            }
+            list.push(item);
+        }
+        Json out = Json::object();
+        out.set("previews", list);
+        return res.send(200, kJson, out.dump(), headers);
+    }
+    if (!lab_path_ok(rel)) return not_found(res);
+    fs::path file = lab_dir_;
+    for (size_t start = 0; start <= rel.size();) {
+        size_t end = rel.find('/', start);
+        if (end == std::string::npos) end = rel.size();
+        file /= rel.substr(start, end - start);
+        start = end + 1;
+    }
+    const char* mime = lab_mime(file.extension().string());
+    std::string body;
+    std::error_code ec;
+    if (!mime || !fs::is_regular_file(file, ec) || fs::file_size(file, ec) > 16u * 1024 * 1024 || !read_file(file, body)) {
+        return not_found(res);
+    }
+    res.send(200, mime, body, headers);
+}
+
 void App::handle(const HttpRequest& req, HttpResponse& res) {
     try {
         const std::string& path = req.path;
@@ -1065,6 +1183,9 @@ void App::handle(const HttpRequest& req, HttpResponse& res) {
                 size_t at = page.find("__TOKEN__");
                 if (at != std::string::npos) page.replace(at, 9, token_);
                 res.send(200, "text/html; charset=utf-8", page, {{"Content-Security-Policy", kCsp}});
+            } else if (path.rfind("/lab/", 0) == 0) {
+                if (!allowed(req, res, false)) return;
+                serve_lab(req, res);
             } else if (path.rfind("/static/", 0) == 0) {
                 if (!allowed(req, res, false)) return;
                 std::string name = path.substr(8);
@@ -1151,6 +1272,7 @@ Json App::state() {
     for (const char* c : config::kBotColors) colors.push(c);
     Json body = Json::object();
     body.set("version", config::kVersion);
+    body.set("lab", lab_ready());
     body.set("hasKey", has_key);
     body.set("keyError", std::move(key_error));
     body.set("models", std::move(models));

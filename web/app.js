@@ -2597,6 +2597,7 @@
       state.models = info.models;
       state.colors = info.colors;
       state.bots = info.bots;
+      bindLab(!!info.lab);
       $('#about').textContent = 'Aether ' + info.version;
       restoreDraftModel();
       fillModels();
@@ -2799,6 +2800,32 @@
     agent.open = false;
     $('#agent-modal').hidden = true;
     $('#input').focus();
+  }
+
+  // ---- Preview Lab: a page of the Lab folder shown over the app, so a new feature can be tried before it goes in ----
+  function setLab(open) {
+    const box = $('#lab-modal');
+    if (!box || (open && $('#btn-lab').hidden)) return;
+    const frame = $('#lab-frame');
+    if (open && !frame.getAttribute('src')) frame.src = '/lab/lab.html';
+    box.hidden = !open;
+    if (open) frame.focus(); else $('#input').focus();
+  }
+
+  function bindLab(available) {
+    $('#btn-lab').hidden = !available;
+    if (!available || bindLab.done) return;
+    bindLab.done = true;
+    $('#btn-lab').addEventListener('click', () => setLab($('#lab-modal').hidden));
+    document.addEventListener('keydown', (event) => {
+      if (event.ctrlKey && event.shiftKey && (event.key === 'L' || event.key === 'l')) {
+        event.preventDefault();
+        setLab($('#lab-modal').hidden);
+      }
+    });
+    window.addEventListener('message', (event) => {
+      if (event.origin === location.origin && event.data && event.data.aetherLab === 'close') setLab(false);
+    });
   }
 
   function bindAgent() {

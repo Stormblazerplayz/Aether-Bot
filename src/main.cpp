@@ -5,6 +5,7 @@
 //   Aether.exe --offscreen         a window that is never visible (tests)
 //   --data <folder>                where chats, bots and the key live (default: %LOCALAPPDATA%\Aether,
 //                                  or the AETHER_HOME environment variable)
+//   AETHER_LAB=<folder>            the Preview Lab folder (default: a "lab" folder beside the exe)
 //   --size WxH                     window client size in 96-dpi units
 //   --stream                       with --model: read the weights from disk as they are needed
 //                                  (for a model larger than RAM; a small model runs the same way)
@@ -135,6 +136,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             upstream.use_local(engine);
         }
         App* app = new App(options.data, std::move(assets), upstream);
+        {
+            // The Preview Lab: AETHER_LAB, else a "lab" folder beside the exe, else one in the data folder.
+            std::string lab = env_var(L"AETHER_LAB");
+            std::error_code ec;
+            fs::path dir = !lab.empty() ? fs::path(widen(lab)) : exe_dir() / "lab";
+            if (lab.empty() && !fs::is_directory(dir, ec)) dir = options.data / "lab";
+            app->set_lab_dir(dir);
+        }
         std::string error;
         if (!app->start(error)) throw std::runtime_error(error);
 

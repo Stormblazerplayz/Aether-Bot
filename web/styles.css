@@ -862,3 +862,8 @@ body.in-call .topbar .pulse { display: none; }
 .cs-confirm { flex: 1 1 auto; justify-content: flex-start; min-width: 0; }
 .cs-confirm-text { margin-right: auto; }
 .cs-confirm-text { overflow: hidden; text-overflow: ellipsis; }
+
+/* ---- Preview Lab: the lab page fills the window; it has its own Close button ---- */
+.lab-modal { position: fixed; inset: 0; z-index: 70; background: #060d16; }
+.lab-modal[hidden] { display: none; }
+.lab-modal iframe { width: 100%; height: 100%; border: 0; display: block; background: #060d16; }

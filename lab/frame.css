@@ -1,0 +1,16 @@
+/* The page every preview runs in: Aether's colours, a stage to draw on, and a few ready-made parts. */
+:root { --bg: #050b16; --ink: #e9f7f4; --ink2: #b4cdc9; --muted: #7f9c99; --line: rgba(170, 255, 240, 0.14); --aqua: #39e5c4; --blue: #4d8dff; --green: #7cf5a0; --amber: #ffcf70; --danger: #ff7a8a; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; min-height: 100%; background: #060d16; color: var(--ink); font: 14px/1.5 "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; }
+body { background: radial-gradient(60% 40% at 50% 0%, rgba(77, 141, 255, 0.08), transparent 70%), #060d16; }
+.stage { padding: 22px 26px 40px; max-width: 1100px; margin: 0 auto; }
+h2 { margin: 0 0 4px; font-size: 20px; letter-spacing: -0.01em; }
+.note { color: var(--muted); margin: 0 0 18px; max-width: 70ch; }
+.row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+button.pill, .pill-btn { height: 34px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.05); color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; transition: background 0.15s, border-color 0.15s; }
+button.pill:hover { background: rgba(57, 229, 196, 0.12); border-color: rgba(94, 234, 212, 0.5); }
+button.pill.on { background: linear-gradient(120deg, rgba(57, 229, 196, 0.22), rgba(77, 141, 255, 0.22)); border-color: rgba(94, 234, 212, 0.55); }
+button.pill:focus-visible, textarea:focus-visible { outline: 2px solid var(--aqua); outline-offset: 2px; }
+.card { border: 1px solid var(--line); border-radius: 18px; background: rgba(13, 29, 40, 0.62); padding: 16px; }
+.err { color: var(--danger); white-space: pre-wrap; padding: 16px; }
