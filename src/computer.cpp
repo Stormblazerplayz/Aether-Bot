@@ -3,6 +3,7 @@
 #include "computer.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <set>
@@ -302,15 +303,24 @@ ComputerUse::ComputerUse(fs::path data_dir, std::unique_ptr<CuBackend> backend)
     : dir_(std::move(data_dir)), backend_(std::move(backend)) {
     std::string text;
     Json j;
+    std::string want_target;
     if (read_file(dir_ / "computer.json", text) && Json::parse(text, j) && j.is_object()) {
         CuMode m;
-        if (cu_mode_from(j.get_str("mode"), m)) mode_ = m;
+        if (cu_mode_from(j.get_str("mode"), m)) modes_[0] = m;
+        if (cu_mode_from(j.get_str("pc_mode"), m)) modes_[1] = m;
+        want_target = j.get_str("target");
     }
     if (backend_) {
         backend_->stopped = [this] { return stopped_.load(); };
         backend_->on_answer = [this](const std::string& id, CuAnswer a) { answer(id, a); };
         backend_->on_stop = [this] { stop(); };
+        // Aether's own PC is the home for computer use when it can run; the real screen only when the person picks it.
+        if (want_target.empty()) want_target = backend_->info().at("installed").boolean() ? "aether" : "desktop";
+        std::string ignored;
+        if (!backend_->set_target(want_target, ignored)) backend_->set_target("desktop", ignored);
     }
+    mode_ = modes_[target_index()];
+    cu_set_own_pc(backend_ && backend_->target() == "aether");
 }
 
 ComputerUse::~ComputerUse() {
@@ -326,7 +336,9 @@ ComputerUse::~ComputerUse() {
 
 void ComputerUse::save() const {
     Json j = Json::object();
-    j.set("mode", cu_mode_name(mode_));
+    j.set("mode", cu_mode_name(modes_[0]));
+    j.set("pc_mode", cu_mode_name(modes_[1]));
+    if (backend_) j.set("target", backend_->target());
     write_file_atomic(dir_ / "computer.json", j.dump());
 }
 
@@ -336,8 +348,13 @@ CuMode ComputerUse::mode() const {
 }
 
 Json ComputerUse::state() const {
+    // The machine's facts are asked before the lock: they may talk to the machine (a short wait).
+    Json pc = backend_ ? backend_->info() : Json::object();
+    const std::string target = backend_ ? backend_->target() : "desktop";
     std::lock_guard<std::mutex> g(lock_);
     Json j = Json::object();
+    j.set("target", target);
+    j.set("pc", std::move(pc));
     j.set("mode", cu_mode_name(mode_));
     j.set("available", backend_ != nullptr);
     j.set("active", active_);
@@ -359,6 +376,18 @@ Json ComputerUse::state() const {
 }
 
 Json ComputerUse::update(const Json& patch) {
+    if (const Json* t = patch.find("target")) {
+        std::string error = "Pick Aether's own PC or your real screen.";
+        std::lock_guard<std::mutex> one(run_lock_);  // never in the middle of an action
+        if (!t->is_string() || !backend_ || !backend_->set_target(t->str(), error)) throw std::invalid_argument(error);
+        {
+            std::lock_guard<std::mutex> g(lock_);
+            mode_ = modes_[target_index()];
+            task_allowed_ = false;
+            save();
+        }
+        cu_set_own_pc(backend_->target() == "aether");
+    }
     if (const Json* m = patch.find("mode")) {
         CuMode mode;
         if (!m->is_string() || !cu_mode_from(m->str(), mode)) {
@@ -366,6 +395,7 @@ Json ComputerUse::update(const Json& patch) {
         }
         std::lock_guard<std::mutex> g(lock_);
         mode_ = mode;
+        modes_[target_index()] = mode;
         task_allowed_ = false;
         save();
     }
@@ -436,7 +466,10 @@ ToolResult ComputerUse::shot_result(const std::string& text, bool with_image, in
     ToolResult r{true, text, "", ""};
     if (!with_image) return r;
     int sw = 0, sh = 0;
-    if (!backend_->screen_size(sw, sh)) return fail("The screen could not be read.");
+    if (!backend_->screen_size(sw, sh)) {
+        const std::string why = backend_->last_error();
+        return fail(why.empty() ? "The screen could not be read." : why);
+    }
     const CuScale sc = cu_scale(sw, sh);
     int ow = sc.shot_w, oh = sc.shot_h;
     if (x1 > x0 && y1 > y0 && !(x0 == 0 && y0 == 0 && x1 == sw && y1 == sh)) {
@@ -554,7 +587,19 @@ std::string parse_call(const std::string& a, const Json& in, const CuScale& sc, 
 
 }  // namespace
 
+static std::atomic<bool> g_own_pc{false};
+void cu_set_own_pc(bool own) { g_own_pc = own; }
+
 const char* cu_system_note() {
+    if (g_own_pc.load()) {
+        return "You have a small computer of your own: a Linux desktop (Starx) with Firefox, a terminal and a file manager, "
+               "1280 by 800, that only you use. The computer tool shows its screen and uses its mouse and keyboard. "
+               "Nothing you do there changes the person's PC, files or accounts. Say in one short line what you are about "
+               "to do before you do it, take a screenshot to check the result of a step, and stop and ask when something "
+               "is unclear or asks for a password, payment or personal details. Firefox may start on its own Terms of Use "
+               "page: the person must accept that, never you. The person can press Stop at any time; if they do, stop at "
+               "once and say what is left. At most 40 actions fit in one reply.";
+    }
     return "You can use the computer tool to look at the person's screen and use their mouse and keyboard. Say in one "
            "short line what you are about to do before you do it. Work in the app they asked about, take a screenshot "
            "to check the result of a step, and stop and ask when something is unclear, looks risky, or asks for a "
@@ -583,7 +628,10 @@ ToolResult ComputerUse::run(const std::string& action, const Json& input) {
     if (!backend_) return fail("Computer use is not available on this PC.");
     if (stopped_.load()) return fail(kStoppedText);
     int sw = 0, sh = 0;
-    if (!backend_->screen_size(sw, sh) || sw <= 0 || sh <= 0) return fail("The screen could not be read.");
+    if (!backend_->screen_size(sw, sh) || sw <= 0 || sh <= 0) {
+        const std::string why = backend_->last_error();
+        return fail(why.empty() ? "The screen could not be read." : why);
+    }
     const CuScale sc = cu_scale(sw, sh);
     if (!input.is_object()) return fail("The arguments must be a JSON object.");
 
@@ -615,7 +663,8 @@ ToolResult ComputerUse::run(const std::string& action, const Json& input) {
     }
 
     // Ask when the person's mode or the risk says so.
-    const std::string risk = cu_risk(action, input);
+    // On Aether's own PC nothing real can break, so no key is risky there.
+    const std::string risk = backend_->sandboxed() ? std::string() : cu_risk(action, input);
     const std::string describe = cu_describe(action, input);
     CuMode mode_now;
     bool allowed_now;
@@ -657,9 +706,13 @@ ToolResult ComputerUse::run(const std::string& action, const Json& input) {
         active_ = true;
         ++actions_;
     }
-    backend_->show(true, "Aether is using your computer");
+    backend_->show(true, backend_->sandboxed() ? "Aether is using its own PC" : "Aether is using your computer");
     ToolResult r = perform(action, p, sc);
     if (stopped_.load()) return fail(kStoppedText);
+    if (!r.ok) {
+        const std::string why = backend_->last_error();
+        if (!why.empty()) r.text += " " + why;
+    }
     return r;
 }
 
@@ -674,7 +727,7 @@ ToolResult ComputerUse::perform(const std::string& a, const CuParsed& p, const C
         return shot_result(text + " Here is the screen now.", true, 0, 0, 0, 0);
     };
     if (a == "screenshot") {
-        return shot_result("Screenshot of the main screen, " + std::to_string(sc.shot_w) + " by " + std::to_string(sc.shot_h) + ".", true, 0, 0, 0, 0);
+        return shot_result(std::string(backend_->sandboxed() ? "Screenshot of Aether's PC, " : "Screenshot of the main screen, ") + std::to_string(sc.shot_w) + " by " + std::to_string(sc.shot_h) + ".", true, 0, 0, 0, 0);
     }
     if (a == "zoom") return shot_result("Zoomed in. Coordinates stay in the full screenshot's space.", true, p.rect[0], p.rect[1], p.rect[2], p.rect[3]);
     if (a == "cursor_position") {

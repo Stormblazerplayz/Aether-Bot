@@ -1,6 +1,18 @@
 # Computer use
 
-Aether can look at your screen and use your mouse and keyboard, through Claude's computer-use tool.
+Aether can use a computer through Claude's computer-use tool: by default **its own small PC** (a hidden virtual machine running Starx, only Aether uses it), or your real screen if you pick that.
+
+## Aether's own PC
+- A virtual computer made by Storm's Orbit PC project: `orbitvm` runs Starx Lite (Firefox, a terminal, a file manager) at 1280 x 800. It has its own name (`aether`), its own data disk (`OrbitPC\machine\aether-data.img`, 40 GB, sparse) and its own Firefox profile. Orbit's and Squall's machines are never touched. Nothing on it can reach your files, your mouse or your windows.
+- **Where it lives:** `OrbitPC\aetherpc.json` is written once, on first use (never over an existing file). Aether finds the OrbitPC folder at `Documents\Projects\OrbitPC`; a different place goes in `<Aether data>\aether-pc.json` as `{"root": "...", "idle_stop_s": 600}`.
+- **Starts by itself, hidden**, on the first action of a computer-use request (a few seconds), and Aether stops it gracefully after 10 minutes without an action and when Aether closes. A machine that was already running is used and left running. It **never starts while one of Storm's games runs** (the same list orbitvm uses: Euro Truck Simulator 2, Roblox, Minecraft, ...); the model is told why.
+- **Settings, Tools, Computer use:** pick Aether's own PC or My real screen; the status line shows whether the PC is off or on; **Watch it** opens the Starx window (`OrbitPC\starxwin\StarxView.exe aether`) so you can see or take over; **Turn it off** shuts it down. Each place keeps its own "when to ask" choice. On Aether's PC the default is "Always allow" and no key is risky, because nothing real can break there. Questions show in the Aether window (no bar on your real screen).
+- **Firefox's Terms of Use** page appears on the first Firefox start of a new machine. You accept it once (Watch it, click Continue); Aether never does.
+- **What it cannot do yet:** hold a key while clicking, dragging or scrolling; hold a key for more than a second; keys outside letters, digits, F1 to F12, arrows and the usual punctuation. Text with characters the keyboard lacks (accents, emoji) goes in through the clipboard.
+- **How it works:** `src/orbit_pc.*` (pure helpers, the routing backend) and `src/orbit_pc_win.cpp` (the link): a JSON line on the pipe `\\.\pipe\orbitpc-aether` per request, the picture read straight from orbitvm's shared screen (`Local\orbitpc-aether-screen`, BGRX), `screen.wait` before each picture so it is never half drawn, `input.*` for the mouse and keys, `clipboard.set` for odd text, `power.stop` to shut down.
+- **Tests:** `aether_computer_tests` (the helpers, the routing and the gate with a stand-in PC), `tests/wine/orbit_pc_test.cpp` (cloud: the real backend against a pretend orbitvm: start, pictures with known colours, every input as orbitvm is told it, stop, idle stop, a game running, a machine that dies or never comes up), and `tests/computer_panel_check.js` (the Settings page).
+
+## Real screen (the other choice)
 
 **Off until you switch it on:** Settings, Tools, "Computer use". It asks for a yes when you switch it on, and it is not offered on the welcome screen.
 

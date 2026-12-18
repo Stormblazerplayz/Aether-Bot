@@ -1709,8 +1709,8 @@
   // ---- tools: the switches Settings and the welcome share
   const TOOLS_RISKY_TEXT = {
     write_file: 'Let Aether write and change files in its work folder? It cannot reach anything outside that folder.',
-    computer: 'Let Aether look at your screen and use your mouse and keyboard? It asks before each action unless you choose otherwise, '
-      + 'a glowing frame shows while it is in control, and Stop (or Ctrl+Alt+Space) ends it at once. It needs the Claude API key.',
+    computer: 'Let Aether use a computer? By default it works on its own small PC inside this one (hidden, with Firefox and a terminal), so your mouse and keyboard stay yours. '
+      + 'You can pick your real screen instead in the choices below. Stop ends it at once. It needs your Claude plan or API key.',
     run_command: 'Let Aether run commands on this PC? They run hidden, in its work folder, and are stopped after a time limit. '
       + 'A command can change anything your Windows account can, so only switch this on when you trust the model.',
   };
@@ -1779,6 +1779,7 @@
     sec.classList.toggle('off', !computerOn());
     const mode = cu.state ? cu.state.mode : 'each';
     for (const r of sec.querySelectorAll('input[name="cu-mode"]')) r.checked = r.value === mode;
+    renderComputerTarget();
     const model = activeModel();
     let route = '';
     if (computerOn() && usesThisPc(model)) {
@@ -1794,6 +1795,36 @@
     }
   }
 
+  // Where Aether works (its own PC or the real screen), the PC's status line and what the three "ask" choices mean there.
+  function renderComputerTarget() {
+    const s = cu.state;
+    const own = !!(s && s.target === 'aether');
+    const pc = (s && s.pc) || {};
+    for (const r of document.querySelectorAll('input[name="cu-target"]')) {
+      r.checked = r.value === (s ? s.target : 'desktop');
+      if (r.value === 'aether') r.disabled = !pc.installed;
+    }
+    const box = $('#cu-pc');
+    box.hidden = !s || (!pc.installed && !own && !pc.why);
+    box.dataset.state = pc.state || 'off';
+    let text = '';
+    if (!pc.installed) text = pc.why || "Aether's own PC is not set up on this PC.";
+    else if (pc.state === 'running') text = "Aether's PC is on" + (pc.guest ? '.' : ', still starting up.');
+    else if (pc.state === 'booting') text = "Aether's PC is starting up.";
+    else if (pc.state === 'stopping') text = "Aether's PC is shutting down.";
+    else text = pc.why || "Aether's PC is off. It starts by itself, hidden, when Aether needs it.";
+    $('#cu-pc-text').textContent = text;
+    const up = pc.state === 'running' || pc.state === 'booting';
+    $('#cu-pc-view').disabled = !pc.installed || !!(pc.why && !up);
+    $('#cu-pc-stop').disabled = !up;
+    $('#cu-each-rec').hidden = own;
+    $('#cu-always-rec').hidden = !own;
+    $('#cu-always-note').textContent = own
+      ? 'No questions, up to 40 actions per request. Nothing on Aether\'s PC can harm your own things.'
+      : 'No questions, up to 40 actions per request. Closing windows, deleting and the Windows key still ask.';
+    $('#cu-task-note').textContent = own ? 'You approve the whole job once.' : 'You approve the whole job once. Risky steps still ask.';
+  }
+
   function renderComputerBar() {
     const bar = $('#cu-bar');
     const s = cu.state;
@@ -1803,7 +1834,7 @@
     if (!show) return;
     bar.classList.toggle('risky', !!(pending && pending.risky));
     $('#cu-line').textContent = pending ? 'Aether wants to: ' + pending.summary
-      : 'Aether is using your computer (' + s.actions + ' of ' + s.max + ' actions)';
+      : (s.target === 'aether' ? 'Aether is using its own PC (' : 'Aether is using your computer (') + s.actions + ' of ' + s.max + ' actions)';
     $('#cu-why').textContent = pending ? pending.why || '' : '';
     cu.askId = pending ? pending.id : '';
     for (const id of ['#cu-allow', '#cu-task', '#cu-skip']) $(id).hidden = !pending;
@@ -1849,6 +1880,33 @@
     renderComputerMode();
   }
 
+  async function setComputerTarget(target) {
+    try {
+      cu.state = await api('/api/computer/target', 'POST', { target });
+      setNote('#cu-msg', 'Saved.', 'ok');
+    } catch (err) {
+      setNote('#cu-msg', err.message, 'err');
+    }
+    renderComputerMode();
+  }
+
+  async function computerPc(action) {
+    const btn = $(action === 'view' ? '#cu-pc-view' : '#cu-pc-stop');
+    btn.disabled = true;
+    try {
+      cu.state = await api('/api/computer/pc', 'POST', { action });
+      setNote('#cu-msg', action === 'view' ? "Opened Aether's PC in its own window." : "Aether's PC is shutting down.", 'ok');
+    } catch (err) {
+      setNote('#cu-msg', err.message, 'err');
+    }
+    renderComputerMode();
+  }
+
+  $('#cu-pc-view').addEventListener('click', () => computerPc('view'));
+  $('#cu-pc-stop').addEventListener('click', () => computerPc('stop'));
+  for (const r of document.querySelectorAll('input[name="cu-target"]')) {
+    r.addEventListener('change', () => { if (r.checked) setComputerTarget(r.value); });
+  }
   $('#cu-allow').addEventListener('click', () => computerAnswer('allow'));
   $('#cu-task').addEventListener('click', () => computerAnswer('task'));
   $('#cu-skip').addEventListener('click', () => computerAnswer('skip'));

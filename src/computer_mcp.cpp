@@ -55,7 +55,7 @@ Json computer_mcp_tool() {
     Json tool = Json::object();
     tool.set("name", "computer");
     tool.set("description",
-             "Look at the person's screen and use their mouse and keyboard. Every action returns a fresh screenshot. "
+             "Look at the computer screen you work on (your own small PC, or the person's screen when they chose that) and use its mouse and keyboard. Every action returns a fresh screenshot. "
              "Coordinates are pixels of the latest screenshot, counted from its top left. Start with action "
              "screenshot. The person is asked before actions, and can press Stop at any time; if a result says "
              "stopped or not allowed, stop and say what is left. At most 40 actions fit in one reply.");

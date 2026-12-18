@@ -10,6 +10,7 @@
 #include "computer.h"
 #include "computer_mcp.h"
 #include "json.h"
+#include "orbit_pc.h"
 #include "tools.h"
 #include "util.h"
 
@@ -492,6 +493,230 @@ static void test_mcp() {
     CHECK(blocks.at("system").size() == 2);
 }
 
+
+// ---- Aether's own PC
+
+// A stand-in for the machine's backend: says it is installed, and can be told to fail with a reason.
+class FakePc : public FakeScreen {
+public:
+    std::string err;
+    bool fail_clicks = false;
+    bool screen_off = false;
+    Json info() override {
+        Json j = Json::object();
+        j.set("installed", true);
+        j.set("state", "running");
+        return j;
+    }
+    std::string last_error() override {
+        std::string e = std::move(err);
+        err.clear();
+        return e;
+    }
+    bool screen_size(int& ow, int& oh) override {
+        if (screen_off) {
+            err = "Aether's PC is off because one of Storm's games is running (eurotrucks2.exe).";
+            return false;
+        }
+        ow = 1280;
+        oh = 800;
+        return true;
+    }
+    bool click(int x, int y, char b, int n, const std::vector<unsigned short>& m) override {
+        if (fail_clicks) {
+            err = "Holding a key while clicking is not supported on Aether's PC yet.";
+            return false;
+        }
+        return FakeScreen::click(x, y, b, n, m);
+    }
+};
+
+static void test_orbit_pure() {
+    CHECK(orbit_key_name(0x11) == "ctrl" && orbit_key_name(0x10) == "shift" && orbit_key_name(0x12) == "alt" && orbit_key_name(0x5B) == "super");
+    CHECK(orbit_key_name('T') == "t" && orbit_key_name('7') == "7" && orbit_key_name(0x0D) == "Return" && orbit_key_name(0x1B) == "Escape");
+    CHECK(orbit_key_name(0x70) == "F1" && orbit_key_name(0x7B) == "F12" && orbit_key_name(0x7C).empty());
+    CHECK(orbit_key_name(0xBD) == "minus" && orbit_key_name(0xC0) == "grave" && orbit_key_name(0x21) == "Prior" && orbit_key_name(0x22) == "Next");
+    CHECK(orbit_key_name(0x01).empty());  // the mouse button is not a key
+    std::string combo, error;
+    CHECK(orbit_combo({0x11, 0x10, 'T'}, combo, error) && combo == "ctrl+shift+t");
+    CHECK(orbit_combo({0x12, 0x73}, combo, error) && combo == "alt+F4");
+    CHECK(!orbit_combo({}, combo, error) && !error.empty());
+    CHECK(!orbit_combo({0x11, 0x7C}, combo, error) && has(error, "no key for that one"));
+
+    CHECK(orbit_typable("hello, world 123 ~!\n\t"));
+    CHECK(!orbit_typable("h\xC3\xA9llo"));              // an accented letter
+    CHECK(!orbit_typable("smile \xF0\x9F\x98\x80"));     // an emoji
+    CHECK(!orbit_typable(std::string("bell\x07")));      // a control character
+    CHECK(orbit_typable(""));
+
+    // 4 x 2 picture, BGRX: row 0 = (10,20,30) (30,40,50) (100,100,100) (200,200,200); row 1 = (50,60,70) (70,80,90) (0,0,0) (100,100,100)
+    auto put = [](std::vector<unsigned char>& v, int stride, int x, int y, int b, int g, int r) {
+        unsigned char* p = v.data() + static_cast<size_t>(y) * stride + static_cast<size_t>(x) * 4;
+        p[0] = static_cast<unsigned char>(b);
+        p[1] = static_cast<unsigned char>(g);
+        p[2] = static_cast<unsigned char>(r);
+        p[3] = 0;
+    };
+    const int stride = 20;  // rows longer than the picture
+    std::vector<unsigned char> src(static_cast<size_t>(stride) * 2, 77);
+    put(src, stride, 0, 0, 10, 20, 30);
+    put(src, stride, 1, 0, 30, 40, 50);
+    put(src, stride, 2, 0, 100, 100, 100);
+    put(src, stride, 3, 0, 200, 200, 200);
+    put(src, stride, 0, 1, 50, 60, 70);
+    put(src, stride, 1, 1, 70, 80, 90);
+    put(src, stride, 2, 1, 0, 0, 0);
+    put(src, stride, 3, 1, 100, 100, 100);
+    std::vector<unsigned char> out;
+    CHECK(orbit_scale_bgrx(src.data(), 4, 2, stride, 0, 0, 4, 2, 2, 1, out));
+    CHECK(out.size() == 8);  // 2 pixels x 3 bytes, padded to 8
+    CHECK(out[0] == 40 && out[1] == 50 && out[2] == 60 && out[3] == 100 && out[4] == 100 && out[5] == 100 && out[6] == 0 && out[7] == 0);
+    CHECK(orbit_scale_bgrx(src.data(), 4, 2, stride, 1, 0, 3, 1, 2, 1, out));  // a crop at 1:1
+    CHECK(out[0] == 30 && out[1] == 40 && out[2] == 50 && out[3] == 100 && out[4] == 100 && out[5] == 100);
+    CHECK(orbit_scale_bgrx(src.data(), 4, 2, stride, 3, 0, 4, 1, 2, 2, out));  // one pixel enlarged to 2 x 2
+    CHECK(out.size() == 16 && out[0] == 200 && out[3] == 200 && out[8] == 200 && out[11] == 200);
+    CHECK(!orbit_scale_bgrx(src.data(), 4, 2, stride, 0, 0, 5, 2, 2, 1, out));  // outside the picture
+    CHECK(!orbit_scale_bgrx(src.data(), 4, 2, stride, 2, 0, 2, 1, 2, 1, out));  // empty region
+    CHECK(!orbit_scale_bgrx(src.data(), 4, 2, stride, 0, 0, 4, 2, 0, 1, out));  // no output
+    CHECK(!orbit_scale_bgrx(src.data(), 4, 2, 8, 0, 0, 4, 2, 2, 1, out));       // stride shorter than a row
+
+    CHECK(orbit_running_game({"explorer.exe", "EuroTrucks2.exe"}) == "EuroTrucks2.exe");
+    CHECK(orbit_running_game({"RobloxPlayerBeta.exe"}) == "RobloxPlayerBeta.exe");
+    CHECK(orbit_running_game({"javaw"}) == "javaw");
+    CHECK(orbit_running_game({"chrome.exe", "Code.exe", "RobloxStudioBeta.exe", "eurotrucks2.exe.bak"}).empty());  // Studio is not a game
+    CHECK(orbit_running_game({}).empty());
+
+    const Json cfg = orbit_pc_config("aether");
+    CHECK(cfg.get_str("name") == "aether" && cfg.at("ram_mb").integer() == 1536 && cfg.at("cpus").integer() == 2);
+    CHECK(cfg.at("data_disk").get_str("path") == "machine/aether-data.img" && cfg.at("data_disk").at("size_gb").integer() == 40);
+    CHECK(cfg.at("desktops").size() == 1 && cfg.at("desktops").items()[0].get_str("bot") == "Aether");
+    CHECK(cfg.at("screen").at("w").integer() == 1280 && cfg.at("screen").at("h").integer() == 800);
+    CHECK(!has(cfg.dump(), "orbit-data") && !has(cfg.dump(), "squall"));  // never another machine's disk
+    CHECK(has(cfg.get_str("cmdline_extra"), "starx.anim=0"));
+    CHECK(orbit_pc_config("x").at("data_disk").get_str("path") == "machine/x-data.img");
+}
+
+static void test_routed() {
+    auto desk = std::make_unique<FakeScreen>();
+    auto pc = std::make_unique<FakePc>();
+    FakeScreen* d = desk.get();
+    FakePc* p = pc.get();
+    std::unique_ptr<CuBackend> r = make_routed_backend(std::move(desk), std::move(pc), "desktop");
+    CHECK(r->target() == "desktop" && !r->sandboxed());
+    r->move(1, 2);
+    CHECK(d->count("move 1,2") == 1 && p->count("move") == 0);
+    std::string error;
+    CHECK(!r->set_target("nowhere", error) && !error.empty());
+    CHECK(r->target() == "desktop");
+    CHECK(r->set_target("aether", error));
+    CHECK(r->target() == "aether" && r->sandboxed());
+    CHECK(d->count("release_all") == 1 && p->count("release_all") == 1);  // switching lets go of everything
+    r->move(3, 4);
+    r->type_text("hi");
+    CHECK(p->count("move 3,4") == 1 && p->count("type hi") == 1 && d->count("move 3,4") == 0);
+    int w = 0, h = 0;
+    CHECK(r->screen_size(w, h) && w == 1280 && h == 800);  // the PC's size, not the real screen's 1920 x 1080
+    r->show(true, "x");
+    CHECK(!d->shown && !p->shown);  // no frame on the real screen for Aether's own PC
+    const CuAsk q;
+    r->ask(&q);
+    CHECK(d->asks_shown == 0);  // the question shows in Aether's window instead
+    CHECK(r->set_target("desktop", error) && r->target() == "desktop" && !r->sandboxed());
+    r->show(true, "x");
+    CHECK(d->shown);
+    r->ask(&q);
+    CHECK(d->asks_shown == 1);
+    CHECK(r->info().at("installed").boolean() && r->info().get_str("state") == "running");
+
+    // No machine at all: only the real screen.
+    auto only = make_routed_backend(std::make_unique<FakeScreen>(), nullptr, "aether");
+    CHECK(only->target() == "desktop" && !only->set_target("aether", error) && has(error, "not available"));
+    CHECK(!only->info().at("installed").boolean() && only->info().get_str("state") == "missing");
+    CHECK(has(only->pc_action("stop"), "no PC"));
+    CHECK(make_routed_backend(nullptr, nullptr, "desktop") == nullptr);
+}
+
+static void test_gate_target() {
+    const fs::path dir = fs::temp_directory_path() / ("aether_cu_target_" + new_id().substr(0, 6));
+    fs::create_directories(dir);
+    std::vector<CuAsk> asked;
+    FakeScreen* desk = nullptr;
+    FakePc* pc = nullptr;
+    auto build = [&](ComputerUse*& out) {
+        auto d = std::make_unique<FakeScreen>();
+        auto m = std::make_unique<FakePc>();
+        desk = d.get();
+        pc = m.get();
+        out = new ComputerUse(dir, make_routed_backend(std::move(d), std::move(m), "desktop"));
+        out->set_pause_ms(0);
+        out->set_asker([&asked](const CuAsk& q) { asked.push_back(q); return CuAnswer::Allow; });
+        out->begin_task();
+    };
+    ComputerUse* cu = nullptr;
+    build(cu);
+    // Aether's own PC is the home when it can run, and its mode starts at "always allow" (nothing real can break there).
+    CHECK(cu->state().get_str("target") == "aether" && cu->state().get_str("mode") == "always");
+    CHECK(cu->state().at("pc").at("installed").boolean());
+    CHECK(has(cu_system_note(), "small computer of your own") && has(cu_system_note(), "Nothing you do there changes the person's PC"));
+    ToolResult r = cu->run("key", parse("{\"text\":\"alt+F4\"}"));
+    CHECK(r.ok && asked.empty());                      // Alt+F4 is not risky on its own PC
+    CHECK(pc->count("key") == 1 && desk->count("key") == 0);
+    CHECK(has(cu->run("screenshot", parse("{}")).text, "Aether's PC"));
+    r = cu->run("left_click", parse("{\"coordinate\":[640,400]}"));
+    CHECK(r.ok && pc->count("click 640,400") == 1);  // the 1280 x 800 screen is not scaled
+    pc->fail_clicks = true;
+    r = cu->run("left_click", parse("{\"coordinate\":[10,10]}"));
+    CHECK(!r.ok && has(r.text, "could not be sent") && has(r.text, "not supported on Aether's PC"));
+    pc->fail_clicks = false;
+    pc->screen_off = true;
+    r = cu->run("screenshot", parse("{}"));
+    CHECK(!r.ok && has(r.text, "one of Storm's games is running"));
+    pc->screen_off = false;
+
+    // Modes are kept per place.
+    CHECK(cu->update(parse("{\"mode\":\"each\"}")).get_str("mode") == "each");
+    CHECK(cu->update(parse("{\"target\":\"desktop\"}")).get_str("mode") == "each");  // the real screen's own mode (default each)
+    CHECK(cu->state().get_str("target") == "desktop" && !has(cu_system_note(), "small computer of your own"));
+    CHECK(cu->update(parse("{\"mode\":\"task\"}")).get_str("mode") == "task");
+    CHECK(cu->update(parse("{\"target\":\"aether\"}")).get_str("mode") == "each");   // back to the PC's mode
+    CHECK(cu->update(parse("{\"target\":\"desktop\"}")).get_str("mode") == "task");
+    bool threw = false;
+    try {
+        cu->update(parse("{\"target\":\"mars\"}"));
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    CHECK(threw && cu->state().get_str("target") == "desktop");
+    threw = false;
+    try {
+        cu->update(parse("{\"target\":5}"));
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    CHECK(threw);
+
+    // On the real screen the risky key still asks.
+    asked.clear();
+    cu->begin_task();
+    r = cu->run("key", parse("{\"text\":\"alt+F4\"}"));
+    CHECK(r.ok && asked.size() == 1 && asked[0].risky && desk->count("key") == 1);
+
+    // Everything is remembered: the place and both modes.
+    CHECK(cu->update(parse("{\"target\":\"aether\"}")).get_str("target") == "aether");
+    delete cu;
+    build(cu);
+    CHECK(cu->state().get_str("target") == "aether" && cu->state().get_str("mode") == "each");
+    CHECK(cu->update(parse("{\"target\":\"desktop\"}")).get_str("mode") == "task");
+    delete cu;
+    build(cu);
+    CHECK(cu->state().get_str("target") == "desktop");  // the person's choice wins over the default
+    CHECK(cu->pc_action("stop").empty() == false);       // the stand-in has no PC buttons: it says so in words
+    delete cu;
+    cu_set_own_pc(false);
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
 int main() {
     test_scale();
     test_keys();
@@ -503,6 +728,9 @@ int main() {
     test_refusals();
     test_actions();
     test_mcp();
+    test_orbit_pure();
+    test_routed();
+    test_gate_target();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

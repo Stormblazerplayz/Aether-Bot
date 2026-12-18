@@ -30,7 +30,7 @@ function check(name, ok, detail) {
 function startApi(port) {
   const log = { posts: [] };
   const tools = ['web_search', 'calculator', 'computer'].map((name) => ({ name, label: name === 'computer' ? 'Computer use' : name, about: 'about ' + name, risky: name === 'computer', on: name !== 'computer' }));
-  const cu = { mode: 'each', available: true, active: false, stopped: false, actions: 0, max: 40, pending: null, hotkey: 'Ctrl+Alt+Space' };
+  const cu = { target: 'aether', pc: { installed: true, state: 'off', why: '', guest: false }, mode: 'each', available: true, active: false, stopped: false, actions: 0, max: 40, pending: null, hotkey: 'Ctrl+Alt+Space' };
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => (body += c));
@@ -74,6 +74,8 @@ function startApi(port) {
         const what = p.slice('/api/computer/'.length);
         log.posts.push({ what, data });
         if (what === 'mode') cu.mode = data.mode;
+        if (what === 'target') cu.target = data.target;
+        if (what === 'pc') cu.pc.state = data.action === 'view' ? 'running' : 'off';
         if (what === 'stop') { cu.stopped = true; cu.active = false; cu.pending = null; }
         if (what === 'answer') { cu.pending = null; cu.actions += 1; }
         return json(200, cu);
@@ -130,6 +132,34 @@ function startApi(port) {
     else check('a Claude model with a key gets no warning', hint === '', hint);
 
     check('the off hint is gone once it is on', !(await page.locator('.cu-off').isVisible()));
+
+    // where Aether works: its own PC (the default) or the real screen
+    check('the PC is the default place, with the real screen as the other choice', await page.locator('input[name="cu-target"][value="aether"]').isChecked() &&
+      !(await page.locator('input[name="cu-target"][value="desktop"]').isChecked()) && await page.locator('input[name="cu-target"]').count() === 2);
+    check('the PC line says it is off and starts by itself', (await page.locator('#cu-pc-text').innerText()).includes('starts by itself') && await page.locator('#cu-pc').isVisible());
+    check('Watch is on and Turn it off is not while the PC is off', await page.locator('#cu-pc-view').isEnabled() && await page.locator('#cu-pc-stop').isDisabled());
+    check('for the PC, "always allow" is the recommended one and says nothing real is at risk', await page.locator('#cu-always-rec').isVisible() && await page.locator('#cu-each-rec').isHidden() &&
+      (await page.locator('#cu-always-note').innerText()).includes("Nothing on Aether's PC can harm"));
+    await page.screenshot({ path: path.join(SHOTS, 'cu_settings_pc.png') });
+    await page.click('#cu-pc-view');
+    await page.waitForFunction(() => document.querySelector('#cu-pc-text').textContent.includes('is on'), null, { timeout: 4000 });
+    check('Watch it asks the server to open its window, and the line says the PC is on', log.posts.some((p) => p.what === 'pc' && p.data.action === 'view') && await page.locator('#cu-pc-stop').isEnabled());
+    await page.click('#cu-pc-stop');
+    await page.waitForFunction(() => document.querySelector('#cu-pc-text').textContent.includes('is off'), null, { timeout: 4000 });
+    check('Turn it off asks the server to stop it', log.posts.some((p) => p.what === 'pc' && p.data.action === 'stop') && await page.locator('#cu-pc-stop').isDisabled());
+    await page.click('input[name="cu-target"][value="desktop"]');
+    await page.waitForTimeout(250);
+    check('picking the real screen saves it and brings back the risky-key warning', log.posts.some((p) => p.what === 'target' && p.data.target === 'desktop') && cu.target === 'desktop' &&
+      (await page.locator('#cu-always-note').innerText()).includes('Windows key still ask') && await page.locator('#cu-each-rec').isVisible());
+    await page.click('input[name="cu-target"][value="aether"]');
+    await page.waitForTimeout(250);
+    check('and back to the PC', cu.target === 'aether');
+    cu.pc = { installed: false, state: 'missing', why: 'The Starx Lite image (OrbitPC\\guest\\lite-0.2) is missing.', guest: false };
+    await page.waitForFunction(() => document.querySelector('#cu-pc-text').textContent.includes('image'), null, { timeout: 4000 });
+    check('a PC that cannot start says why and cannot be picked or watched', (await page.locator('input[name="cu-target"][value="aether"]').isDisabled()) && await page.locator('#cu-pc-view').isDisabled());
+    await page.screenshot({ path: path.join(SHOTS, 'cu_settings_pc_missing.png') });
+    cu.pc = { installed: true, state: 'off', why: '', guest: false };
+    await page.waitForFunction(() => !document.querySelector('input[name="cu-target"][value="aether"]').disabled, null, { timeout: 4000 });
     await page.click('input[name="cu-mode"][value="always"]');
     await page.waitForTimeout(200);
     check('choosing "always allow" saves the mode', log.posts.some((p) => p.what === 'mode' && p.data.mode === 'always') && cu.mode === 'always');
@@ -144,7 +174,7 @@ function startApi(port) {
     check('no bar while idle', await page.locator('#cu-bar').isHidden());
     cu.active = true; cu.actions = 3;
     await page.waitForSelector('#cu-bar:not([hidden])', { timeout: 4000 });
-    check('the bar shows while Aether is in control, with the count', (await page.locator('#cu-line').innerText()).includes('3 of 40') &&
+    check('the bar shows while Aether is in control, with the count, naming its own PC', (await page.locator('#cu-line').innerText()).includes('its own PC (3 of 40') &&
       await page.locator('#cu-stop').isVisible() && await page.locator('#cu-allow').isHidden());
     cu.pending = { id: 'a1', summary: 'Click at (412, 230)', why: '', risky: false };
     await page.waitForFunction(() => document.querySelector('#cu-line').textContent.includes('Click at'), null, { timeout: 4000 });

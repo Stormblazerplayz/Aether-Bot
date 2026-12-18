@@ -219,12 +219,21 @@
       <p class="muted">What Aether may use while it answers. Each one works with every model. Everything is on except Computer use, which stays off until you switch it on. The three marked "Changes things" can write files, run commands and use your mouse and keyboard on this PC, so switch them off if you would rather not allow that.</p>
       <ul id="tool-list" class="tool-list" aria-live="polite"></ul>
       <div id="cu-sec" class="cu-sec" hidden>
-        <h4>Computer use: when should Aether ask?</h4>
-        <p class="muted small">Choose how often Aether checks with you. It works with your Claude plan or your Claude API key. While Aether is in control a glowing frame and a small bar show on your screen. <strong>Stop</strong> works any time: the Stop button, or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> from any app. Aether never uses its own windows.</p>
+        <h4>Computer use: where should Aether work?</h4>
+        <p class="muted small">It works with your Claude plan or your Claude API key. <strong>Stop</strong> works any time: the Stop button in the bar, or the chat's Stop. Aether never uses its own windows.</p>
         <p class="cu-off">Computer use is off right now. Switch it on in the list above to use it.</p>
-        <label class="cu-opt"><input type="radio" name="cu-mode" value="each"><span><strong>Ask before every action</strong> <em>(recommended)</em><span>Every click, key and look at the screen waits for your Allow.</span></span></label>
-        <label class="cu-opt"><input type="radio" name="cu-mode" value="task"><span><strong>Ask once per request</strong><span>You approve the whole job once. Risky steps still ask.</span></span></label>
-        <label class="cu-opt"><input type="radio" name="cu-mode" value="always"><span><strong>Always allow</strong><span>No questions, up to 40 actions per request. Closing windows, deleting and the Windows key still ask.</span></span></label>
+        <label class="cu-opt"><input type="radio" name="cu-target" value="aether"><span><strong>Aether's own PC</strong> <em>(recommended)</em><span>A small computer inside this PC that only Aether uses (Starx, with Firefox and a terminal). Your mouse, keyboard and windows are never touched, so you can keep playing or working. It starts by itself, hidden, and stops when it is idle.</span></span></label>
+        <label class="cu-opt"><input type="radio" name="cu-target" value="desktop"><span><strong>My real screen</strong><span>Aether uses your real mouse and keyboard. A glowing frame and a small bar show on your screen, and <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> stops it from any app.</span></span></label>
+        <div id="cu-pc" class="cu-pc" hidden>
+          <span id="cu-pc-dot" class="cu-pc-dot" aria-hidden="true"></span>
+          <span id="cu-pc-text" class="cu-pc-text"></span>
+          <button id="cu-pc-view" class="btn slim ghost" type="button">Watch it</button>
+          <button id="cu-pc-stop" class="btn slim ghost" type="button">Turn it off</button>
+        </div>
+        <h4 class="cu-h2">When should Aether ask?</h4>
+        <label class="cu-opt"><input type="radio" name="cu-mode" value="each"><span><strong>Ask before every action</strong> <em id="cu-each-rec">(recommended)</em><span>Every click, key and look at the screen waits for your Allow.</span></span></label>
+        <label class="cu-opt"><input type="radio" name="cu-mode" value="task"><span><strong>Ask once per request</strong><span id="cu-task-note">You approve the whole job once. Risky steps still ask.</span></span></label>
+        <label class="cu-opt"><input type="radio" name="cu-mode" value="always"><span><strong>Always allow</strong> <em id="cu-always-rec" hidden>(recommended for Aether's PC)</em><span id="cu-always-note">No questions, up to 40 actions per request. Closing windows, deleting and the Windows key still ask.</span></span></label>
         <p id="cu-route" class="note err" role="status"></p>
         <p id="cu-msg" class="note" role="status"></p>
       </div>

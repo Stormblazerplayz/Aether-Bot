@@ -28,3 +28,12 @@ sleep 1
 (cd "$OUT2" && env -u TMPDIR -u TEMP -u TMP WINEPREFIX="$OUT/prefix" WINEDEBUG=-all timeout 120 /usr/lib/wine/wine64 upstream_computer_test.exe 18999)
 touch "$OUT2/stop"
 python3 "$SRC/tests/wine/check_upstream_requests.py" "$OUT2"
+
+# Aether's own PC: the backend against a pretend orbitvm (a named pipe, a shared screen and a log of the input it was told to send).
+OUT3="$OUT/orbit"
+mkdir -p "$OUT3"
+x86_64-w64-mingw32-g++-posix -std=c++17 -O1 -DUNICODE -D_UNICODE -DNOMINMAX -DWIN32_LEAN_AND_MEAN -I"$SRC/src" \
+  -o "$OUT3/orbit_pc_test.exe" "$SRC/tests/wine/orbit_pc_test.cpp" "$SRC/src/orbit_pc.cpp" "$SRC/src/orbit_pc_win.cpp" "$SRC/src/pc.cpp" \
+  "$SRC/src/json.cpp" "$SRC/src/util.cpp" -static -lole32 -loleaut32 -lwindowscodecs -luuid -lshell32 -ladvapi32 -lgdi32 -luser32 \
+  -lbcrypt -lcrypt32 -lws2_32 -lshlwapi -lpsapi -ldwmapi
+(cd "$OUT3" && env -u TMPDIR -u TEMP -u TMP WINEPREFIX="$OUT/prefix" WINEDEBUG=-all timeout 200 /usr/lib/wine/wine64 orbit_pc_test.exe)

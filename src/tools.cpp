@@ -118,7 +118,7 @@ std::vector<ToolSpec> make_tools() {
                              {"timeout_s", prop("integer", "Seconds before it is stopped")}},
                             {"command"}),
                  true});
-    t.push_back({"computer", "Computer use", "Let Aether look at your screen and use the mouse and keyboard. Off until you switch it on.",
+    t.push_back({"computer", "Computer use", "Let Aether use a computer: its own small PC by default, or your real screen if you pick that. Off until you switch it on.",
                  "Claude's computer-use toolset: look at the screen and use the mouse and keyboard.", obj_schema({}, {}), true});
     return t;
 }

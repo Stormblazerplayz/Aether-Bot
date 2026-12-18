@@ -101,12 +101,31 @@ public:
     virtual void show(bool on, const std::string& line) = 0;
     virtual void ask(const CuAsk* question) = 0;
     virtual void release_all() = 0;
+
+    // ---- where it works (the routing backend has two places: the person's real screen and Aether's own PC)
+    // "desktop" (the person's screen) or "aether" (a small virtual PC only Aether uses).
+    virtual std::string target() const { return "desktop"; }
+    virtual bool set_target(const std::string& t, std::string& error) {
+        if (t == "desktop") return true;
+        error = "This build has no PC of its own for Aether.";
+        return false;
+    }
+    // True when nothing here can hurt the person's own things (Aether's own PC): risky keys do not force a question.
+    virtual bool sandboxed() const { return false; }
+    // Facts for the page about Aether's PC: {"installed", "state", "why", ...}. An empty object when there is none.
+    virtual Json info() { return Json::object(); }
+    // Why the last call failed, in words for the model and the person; empty when there is nothing to add.
+    virtual std::string last_error() { return ""; }
+    // A button on the page: "view" (open its window) or "stop" (shut it down). Empty on success, else words.
+    virtual std::string pc_action(const std::string&) { return "Aether has no PC of its own here."; }
 };
 
 // What the model is told on a reply that may use the computer, and the call that adds it to a Messages API body's
 // "system" (a string, a list of blocks, or missing).
 const char* cu_system_note();
 void cu_add_system_note(Json& body);
+// Whether the computer tool is aimed at Aether's own PC (the note then says so). Set by ComputerUse.
+void cu_set_own_pc(bool own);
 
 // The real Windows backend (Windows only; elsewhere it returns nullptr).
 std::unique_ptr<CuBackend> make_windows_backend();
@@ -123,10 +142,10 @@ public:
     ~ComputerUse();
 
     // {"mode":"each","active":bool,"stopped":bool,"actions":n,"max":40,"pending":null|{id,summary,why,risky},
-    //  "available":bool,"hotkey":"Ctrl+Alt+Space"}
+    //  "available":bool,"hotkey":"Ctrl+Alt+Space","target":"aether"|"desktop","pc":{installed,state,why,...}}
     Json state() const;
     bool available() const { return backend_ != nullptr; }
-    // Applies {"mode": "each"|"task"|"always"}. Throws std::invalid_argument with words the person can read.
+    // Applies {"mode": "each"|"task"|"always"} (for the current target) and/or {"target": "aether"|"desktop"}. Throws std::invalid_argument with words the person can read.
     Json update(const Json& patch);
     CuMode mode() const;
 
@@ -134,6 +153,9 @@ public:
     void begin_task();
     // The reply is over: the frame goes, held keys are let go.
     void end_task();
+
+    // The page's buttons for Aether's own PC ("view", "stop"). Empty on success, else words.
+    std::string pc_action(const std::string& action) { return backend_ ? backend_->pc_action(action) : "Computer use is not available."; }
 
     // The person's answer to the pending ask (from the page or the bar). False if that ask is gone.
     bool answer(const std::string& id, CuAnswer a);
@@ -160,7 +182,9 @@ private:
     std::unique_ptr<CuBackend> backend_;
     mutable std::mutex lock_;
     std::condition_variable cv_;
-    CuMode mode_ = CuMode::Each;
+    CuMode mode_ = CuMode::Each;        // the current target's mode
+    CuMode modes_[2] = {CuMode::Each, CuMode::Always};  // [0] the real screen, [1] Aether's own PC (nothing real can break there)
+    int target_index() const { return backend_ && backend_->target() == "aether" ? 1 : 0; }
     std::atomic<bool> stopped_{false};
     bool active_ = false;
     bool task_allowed_ = false;

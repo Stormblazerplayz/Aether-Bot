@@ -10,6 +10,7 @@
 #include "claude_plan.h"
 #include "computer.h"
 #include "computer_mcp.h"
+#include "orbit_pc.h"
 #include "config.h"
 #include "local_engine.h"
 #include <chrono>
@@ -121,7 +122,8 @@ App::App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream
       token_(new_token()) {
     upstream_.set_tools(tools_);
     tools_->set_agent([this](const Json& args) { return agent_tool(args); });
-    computer_ = std::make_shared<ComputerUse>(data_dir, make_windows_backend());
+    computer_ = std::make_shared<ComputerUse>(
+        data_dir, make_routed_backend(make_windows_backend(), make_orbit_backend(orbit_pc_find(data_dir)), ""));
     {
         std::shared_ptr<ComputerUse> cu = computer_;
         tools_->set_computer([cu](const std::string& action, const Json& input) { return cu->run(action, input); },
@@ -1815,12 +1817,19 @@ void App::computer_post(HttpResponse& res, const std::string& path, const Json& 
         computer_->stop();
         return send_json(res, 200, computer_->state());
     }
-    if (what == "mode") {
+    if (what == "mode" || what == "target") {  // "target": Aether's own PC or the real screen
         try {
             return send_json(res, 200, computer_->update(body));
         } catch (const std::invalid_argument& e) {
             return send_error(res, 400, e.what(), "bad_request");
         }
+    }
+    if (what == "pc") {  // the buttons for Aether's own PC: view (open its window) and stop (shut it down)
+        const std::string action = body.get_str("action");
+        if (action != "view" && action != "stop") return send_error(res, 400, "The action must be view or stop.", "bad_request");
+        const std::string error = computer_->pc_action(action);
+        if (!error.empty()) return send_error(res, 409, error, "pc_failed");
+        return send_json(res, 200, computer_->state());
     }
     if (what == "answer") {
         const std::string a = body.get_str("answer");
