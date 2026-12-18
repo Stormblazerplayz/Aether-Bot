@@ -376,6 +376,8 @@
     callStart: { notes: [[0, 523, 0.12, 0.8, 0.25], [0.1, 659, 0.12, 0.8, 0.25], [0.2, 880, 0.3, 0.9, 0.3]] },
     callEnd: { notes: [[0, 784, 0.12, 0.8, 0.25], [0.1, 587, 0.12, 0.8, 0.25], [0.2, 392, 0.3, 0.8, 0.25]] },
     toggle: { notes: [[0, 740, 0.07, 0.7, 0.1]] },
+    // The mouse moving over a button: one very short, soft, round tick, much quieter than the others (peak 0.07).
+    hover: { peak: 0.07, notes: [[0, [1250, 1050], 0.05, 1, 0.05, 6]] },
     // Soft keyboard clicks while a reply is being written: [start seconds, level, pitch 0.8..1.2]. One plain click per key (a single short puff
     // of soft noise, nothing layered). Peak 0.2.
     typing: { peak: 0.2, clicks: [[0, 0.8, 1.05], [0.075, 0.6, 0.9], [0.15, 0.9, 1.15], [0.205, 0.55, 0.85], [0.31, 0.85, 1], [0.375, 0.6, 1.2]] },
@@ -385,7 +387,10 @@
 
   // The samples of one sound (floats -1..1). Every note has a soft 6 ms rise and an exponential fade, so nothing clicks.
   function sfxSamples(name, rate) {
-    const def = SFX[name];
+    return renderSfx(SFX[name], rate);
+  }
+
+  function renderSfx(def, rate) {
     if (!def) return new Float32Array(0);
     const sr = rate || SFX_RATE;
     let end = 0;
@@ -544,5 +549,5 @@
     };
   }
 
-  return { parsePcDirective, stripReplyDirectives, createBargeGate, parseVoiceReply, voiceEmojis: VOICE_EMOJIS, escapeHtml, safeHref, renderMarkdown, createLineParser, cleanModelName, sfxSamples, wavBytes, sfxNames: SFX_NAMES, speechChunks };
+  return { parsePcDirective, stripReplyDirectives, createBargeGate, parseVoiceReply, voiceEmojis: VOICE_EMOJIS, escapeHtml, safeHref, renderMarkdown, createLineParser, cleanModelName, sfxSamples, renderSfx, wavBytes, sfxNames: SFX_NAMES, speechChunks };
 });

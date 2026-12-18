@@ -615,12 +615,23 @@
     keepScrolled(false);
   }
 
-  // Soft keyboard clicks while a reply is being written: one short burst at most every half second.
-  function typingTick() {
+  // Key presses while a reply is being written. Slow text gets one press now and then; when words arrive fast, a few
+  // presses play quickly in a row, each a little different in pitch and loudness, like real fast typing.
+  function typingTick(chars) {
     const now = Date.now();
-    if (!sound.on || now - (sound.lastTyping || 0) < 500) return;
+    if (!sound.on) return;
+    const gap = now - (sound.lastTyping || 0);
+    if (gap < 60) return;
     sound.lastTyping = now;
-    playSound('typing');
+    const fast = gap < 250 && (chars || 0) >= 8;
+    const presses = fast ? Math.min(4, 2 + Math.floor((chars || 0) / 30)) : 1;
+    for (let k = 0; k < presses; k++) {
+      const delay = k * (38 + Math.random() * 22);
+      const rate = 0.9 + Math.random() * 0.22;
+      const gain = 0.65 + Math.random() * 0.35;
+      if (delay === 0) playSound('typing', { rate, gain });
+      else setTimeout(() => playSound('typing', { rate, gain }), delay);
+    }
   }
 
   function onEvent(turn, event) {
@@ -630,7 +641,7 @@
     } else if (event.t === 'delta') {
       turn.raw = (turn.raw || '') + event.text;
       turn.text = L.stripReplyDirectives(turn.raw);
-      if (turn.text) typingTick();
+      if (turn.text) typingTick((event.text || '').length);
       if (window.AetherOrb) window.AetherOrb.pulse();
       scheduleRender(turn);
     } else if (event.t === 'done' || event.t === 'stopped') {
@@ -2575,6 +2586,7 @@
 
   async function init() {
     bindEvents();
+    bindHoverSound();
     bindVibe();
     bindAgent();
     try {
@@ -2999,7 +3011,7 @@
   try { sound.on = localStorage.getItem(SOUND_KEY) !== '0'; } catch (err) { /* storage is off */ }
   window.AetherSfxLog = sound.log;  // what was asked to play, newest last (the page tests read it; nothing else does)
 
-  function playSound(name) {
+  function playSound(name, vary) {
     if (!sound.on) return;
     sound.log.push(name);
     if (sound.log.length > 200) sound.log.shift();
@@ -3016,11 +3028,40 @@
       }
       const src = sound.ctx.createBufferSource();
       src.buffer = sound.buffers[name];
-      src.connect(sound.ctx.destination);
+      if (vary && vary.rate && src.playbackRate) src.playbackRate.value = vary.rate;
+      if (vary && vary.gain && sound.ctx.createGain) {
+        const gain = sound.ctx.createGain();
+        gain.gain.value = vary.gain;
+        src.connect(gain);
+        gain.connect(sound.ctx.destination);
+      } else {
+        src.connect(sound.ctx.destination);
+      }
       src.start();
     } catch (err) {
       // No audio on this PC: the app works the same without it.
     }
+  }
+
+  // A soft tick when the mouse moves onto a button. Only a real mouse (not touch), never twice within 70 ms (a quick
+  // sweep across several buttons stays gentle), never twice on the same button in a row, and it follows the sound switch.
+  const HOVER_SELECTOR = 'button, [role="button"], a[href], summary, select, label.switch, .chip, .pill';
+  function bindHoverSound() {
+    let lastEl = null;
+    let lastAt = 0;
+    document.addEventListener('pointerover', (event) => {
+      if (event.pointerType && event.pointerType !== 'mouse') return;
+      const target = event.target && event.target.closest ? event.target.closest(HOVER_SELECTOR) : null;
+      if (!target || target === lastEl || target.disabled || target.getAttribute('aria-disabled') === 'true') return;
+      lastEl = target;
+      const now = Date.now();
+      if (now - lastAt < 70) return;
+      lastAt = now;
+      playSound('hover');
+    }, true);
+    document.addEventListener('pointerout', (event) => {
+      if (!event.relatedTarget || !event.relatedTarget.closest || !event.relatedTarget.closest(HOVER_SELECTOR)) lastEl = null;
+    }, true);
   }
 
   // ---- voice call: always-listening plus reading each reply aloud with a voice already installed in Windows

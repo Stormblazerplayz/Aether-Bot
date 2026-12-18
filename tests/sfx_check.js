@@ -170,7 +170,8 @@ const STUBS = () => {
     this.state = 'running'; this.sampleRate = 44100; this.destination = {};
     this.resume = () => {};
     this.createBuffer = () => ({ copyToChannel() {} });
-    this.createBufferSource = () => ({ connect() {}, start() { window.__started += 1; } });
+    this.createGain = () => ({ gain: {}, connect() {} });
+    this.createBufferSource = () => ({ playbackRate: {}, connect() {}, start() { window.__started += 1; } });
   };
 };
 
@@ -180,7 +181,7 @@ const STUBS = () => {
 
   // ---- the sounds themselves
   const names = L.sfxNames;
-  check('nine sounds are defined', names.length === 9, names);
+  check('ten sounds are defined', names.length === 10, names);
   for (const name of names) {
     const rate = 44100;
     const s = L.sfxSamples(name, rate);
@@ -188,8 +189,8 @@ const STUBS = () => {
     let energy = 0;
     for (const v of s) { peak = Math.max(peak, Math.abs(v)); energy += v * v; }
     const secs = s.length / rate;
-    check(name + ': short (' + secs.toFixed(2) + ' s) and quiet (peak ' + peak.toFixed(3) + ')', secs > 0.08 && secs < (name === 'error' ? 1.1 : 0.8) && name === 'typing' ? (peak > 0.19 && peak <= 0.2001) : (peak > 0.2 && peak <= 0.2201));
-    check(name + ': not silent, starts and ends at zero', energy > 1 && s[0] === 0 && Math.abs(s[s.length - 1]) < 0.001);
+    check(name + ': short (' + secs.toFixed(2) + ' s) and quiet (peak ' + peak.toFixed(3) + ')', secs > (name === 'hover' ? 0.04 : 0.08) && secs < (name === 'error' ? 1.1 : 0.8) && (name === 'typing' ? (peak > 0.19 && peak <= 0.2001) : name === 'hover' ? (peak > 0.069 && peak <= 0.0701) : (peak > 0.2 && peak <= 0.2201)));
+    check(name + ': not silent, starts and ends at zero', energy > (name === 'hover' ? 0.1 : 1) && s[0] === 0 && Math.abs(s[s.length - 1]) < 0.001);
     let jump = 0;
     for (let i = 1; i < s.length; i++) jump = Math.max(jump, Math.abs(s[i] - s[i - 1]));
     check(name + ': no click (biggest step ' + jump.toFixed(3) + ')', jump < 0.12);
@@ -259,6 +260,22 @@ const STUBS = () => {
     check('send then receive sounds', sounds.indexOf('send') >= 0 && sounds.indexOf('receive') > sounds.indexOf('send'), sounds);
     check('the page really asked the audio to play them', (await page.evaluate(() => window.__started)) >= 2);
     check('no reading aloud outside a call', (await page.evaluate(() => window.__spoken.length)) === 0);
+    // hovering a button makes one soft tick; a fast sweep over several buttons makes only one; touch makes none
+    const hovers = async () => (await sfxLog()).filter((n) => n === 'hover').length;
+    const h0 = await hovers();
+    await page.hover('#btn-hear');
+    check('moving the mouse onto a button plays the hover tick', (await hovers()) === h0 + 1, await sfxLog());
+    await page.mouse.move(5, 5);
+    await page.waitForTimeout(120);
+    const h1 = await hovers();
+    await page.evaluate(() => {
+      for (const sel of ['#btn-hear', '#btn-call', '#btn-attach']) document.querySelector(sel).dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+    });
+    check('a fast sweep over three buttons makes one tick, not three', (await hovers()) === h1 + 1, await hovers() - h1);
+    await page.waitForTimeout(120);
+    await page.evaluate(() => document.querySelector('#btn-call').dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'touch' })));
+    check('touch makes no hover tick', (await hovers()) === h1 + 1);
+    await page.mouse.move(5, 5);
 
     // a call: the voice session answers quickly, passes the person's own words to the main chat when it must, and reads out loud
     log.messages.length = 0;
