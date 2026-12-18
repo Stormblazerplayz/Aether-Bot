@@ -1189,3 +1189,12 @@ body.in-call .auto-row { display: none; }
 .avatar.big .aether-dot { box-shadow: 0 0 40px rgba(57, 229, 196, 0.4); }
 .field-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 8px 0; font-size: 14px; color: var(--ink2); }
 .field-inline select { padding: 7px 10px; border-radius: 12px; background: #0e1f29; border: 1px solid var(--line); color: var(--ink); font: inherit; }
+
+/* The top bezel: a glowing edge that pulses when an answer came while the window was not in front, until it is. */
+.bezel-pulse { position: fixed; left: 0; right: 0; top: 0; height: 4px; z-index: 2147483000; pointer-events: none;
+  background: linear-gradient(90deg, #39e5c4, #4d8dff, #7cf5a0, #39e5c4); background-size: 200% 100%;
+  box-shadow: 0 0 18px 3px rgba(57, 229, 196, 0.55); animation: bezel-glow 1.3s ease-in-out infinite, bezel-slide 4s linear infinite; }
+.bezel-pulse[hidden] { display: none; }
+@keyframes bezel-glow { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
+@keyframes bezel-slide { to { background-position: 200% 0; } }
+@media (prefers-reduced-motion: reduce) { .bezel-pulse { animation: none; opacity: 0.9; } }

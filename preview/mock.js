@@ -551,6 +551,8 @@
     }
     if (path.startsWith('/api/uploads/')) return new Response(screenSvg(), { headers: { 'content-type': 'image/svg+xml' } });
     if (path === '/api/uploads') { const id = nid('up'); sim.uploads[id] = true; return json({ id, name: data.name, mediaType: 'image/png' }); }
+    if (path === '/api/window/flash') return json({ ok: true });
+    if (path === '/api/window/front') { try { showWinToast('', 'Aether came to the front (it was minimized).'); } catch (e) { /* ignore */ } return json({ ok: true }); }
     if (path === '/api/hear/start') {
       const h = sim.hear;
       h.id += 1; h.state = 'recording'; h.startedAt = Date.now(); h.auto = !!data.auto; h.monitor = !!data.monitor; h.text = ''; h.source = data.source || 'mic';

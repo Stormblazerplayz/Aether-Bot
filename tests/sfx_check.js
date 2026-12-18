@@ -30,7 +30,7 @@ function check(name, ok, detail) {
 }
 
 function startApi(port) {
-  const log = { messages: [], voiceMessages: [], voiceCalls: 0, hearStarts: 0, hearCancels: 0, monitorStarts: 0, monitorStops: 0, monitorTranscribed: 0, level: 0 };
+  const log = { messages: [], voiceMessages: [], voiceCalls: 0, hearStarts: 0, front: 0, hearCancels: 0, monitorStarts: 0, monitorStops: 0, monitorTranscribed: 0, level: 0 };
   let monitorId = 0;
   log.notes = [];
   log.pc = [];
@@ -124,6 +124,7 @@ function startApi(port) {
         for (const e of [{ t: 'start', assistantId: 'a1' }, { t: 'delta', text: answer.slice(0, 12) }, { t: 'delta', text: answer.slice(12) }, { t: 'done' }]) res.write(JSON.stringify(e) + '\n');
         return res.end();
       }
+      if (p === '/api/window/front') { log.front += 1; return json(200, { ok: true }); }
       if (p === '/api/hear/start') {
         if (data.monitor) { log.monitorStarts += 1; monitorId = 9000 + log.monitorStarts; return json(200, { id: monitorId, state: 'recording', seconds: 0, level: 0, monitor: true }); }
         monitorId = 0; log.hearStarts += 1; clip += 1; cancelledClips.delete(clip); return json(200, { id: clip, state: 'recording', seconds: 0, level: 0 });
@@ -446,6 +447,7 @@ const STUBS = () => {
     log.queue.push('Hey Aether, what is two plus two');
     await page.waitForSelector('#call-pill:not([hidden])', { timeout: 20000 });
     check('saying Hey Aether starts a call', await page.locator('#call-strip').isVisible() && await page.locator('#wake-pill').isHidden());
+    check('and brings the window up (the minimized switch is on by default)', log.front === 1, log.front);
     for (let i = 0; i < 40 && !log.voiceMessages.some((m) => m === 'what is two plus two'); i++) await page.waitForTimeout(250);
     check('what came after the phrase is the first thing said on the call', log.voiceMessages.some((m) => m === 'what is two plus two'), log.voiceMessages);
     await page.click('#call-pill');

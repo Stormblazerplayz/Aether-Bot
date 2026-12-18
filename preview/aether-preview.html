@@ -1199,6 +1199,15 @@ body.in-call .auto-row { display: none; }
 .field-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 8px 0; font-size: 14px; color: var(--ink2); }
 .field-inline select { padding: 7px 10px; border-radius: 12px; background: #0e1f29; border: 1px solid var(--line); color: var(--ink); font: inherit; }
 
+/* The top bezel: a glowing edge that pulses when an answer came while the window was not in front, until it is. */
+.bezel-pulse { position: fixed; left: 0; right: 0; top: 0; height: 4px; z-index: 2147483000; pointer-events: none;
+  background: linear-gradient(90deg, #39e5c4, #4d8dff, #7cf5a0, #39e5c4); background-size: 200% 100%;
+  box-shadow: 0 0 18px 3px rgba(57, 229, 196, 0.55); animation: bezel-glow 1.3s ease-in-out infinite, bezel-slide 4s linear infinite; }
+.bezel-pulse[hidden] { display: none; }
+@keyframes bezel-glow { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
+@keyframes bezel-slide { to { background-position: 200% 0; } }
+@media (prefers-reduced-motion: reduce) { .bezel-pulse { animation: none; opacity: 0.9; } }
+
 </style>
 </head>
 <body>
@@ -1542,6 +1551,7 @@ body.in-call .auto-row { display: none; }
       <label class="welcome-check"><input id="water-on" type="checkbox"> Soft water sounds under Aether's voice in a call</label>
       <label class="field-inline" for="scroll-sound">Scrolling sound <select id="scroll-sound"><option value="scroll1">Tick</option><option value="scroll2">Soft click</option><option value="scroll3">Tock</option><option value="off">Off</option></select></label>
       <label class="welcome-check"><input id="wake-on" type="checkbox"> Start a call when I say "Hey Aether"</label>
+      <label class="welcome-check"><input id="wake-min" type="checkbox" checked> Bring Aether up when I say it, even if the window is minimized</label>
       <p class="note muted">Off until you switch it on. It listens through the microphone with the same hearing model as the mic button, on this PC only: the sound is never saved or sent anywhere, and anything that is not the wake phrase is thrown away. Nothing new is downloaded.</p>
       <label class="welcome-check"><input id="pc-on" type="checkbox"> Let Aether open, close, resize and minimize apps, and look at my screen, during a voice call</label>
       <p class="note muted">It only does this when you ask on a call. Closing always asks you first, and the app can still ask you to save. When Aether looks at the screen the strip says so. Pictures of the screen go to the model like an attached image and are not kept.</p>
@@ -1827,6 +1837,9 @@ body.in-call .auto-row { display: none; }
 </div>
 
 <div id="toast" class="toast" role="status" hidden></div>
+
+<!-- The top edge pulses when an answer arrives while this window is not in front. -->
+<div id="bezel-pulse" class="bezel-pulse" aria-hidden="true" hidden></div>
 
 <!-- The update screen: shown over everything while Aether swaps itself for the new version. The window never closes. -->
 <div id="update-screen" class="update-screen" role="dialog" aria-modal="true" aria-labelledby="up-title" hidden>
@@ -2404,6 +2417,8 @@ body.in-call .auto-row { display: none; }
     }
     if (path.startsWith('/api/uploads/')) return new Response(screenSvg(), { headers: { 'content-type': 'image/svg+xml' } });
     if (path === '/api/uploads') { const id = nid('up'); sim.uploads[id] = true; return json({ id, name: data.name, mediaType: 'image/png' }); }
+    if (path === '/api/window/flash') return json({ ok: true });
+    if (path === '/api/window/front') { try { showWinToast('', 'Aether came to the front (it was minimized).'); } catch (e) { /* ignore */ } return json({ ok: true }); }
     if (path === '/api/hear/start') {
       const h = sim.hear;
       h.id += 1; h.state = 'recording'; h.startedAt = Date.now(); h.auto = !!data.auto; h.monitor = !!data.monitor; h.text = ''; h.source = data.source || 'mic';
@@ -4502,7 +4517,7 @@ body.in-call .auto-row { display: none; }
       state.controller = null;
       setBusy(false);
       if (turn.errored) playSound('error');
-      else if (turn.text) { playSound('receive'); speakReply(turn.text); }
+      else if (turn.text) { playSound('receive'); speakReply(turn.text); needAttention(); }
       else if (turn.reaction) playSound('toggle');
       setTimeout(() => refreshLimits(false), 1500);  // the reply brought fresh usage numbers: show them
       await refreshChat(turn.chatId);
@@ -6599,6 +6614,8 @@ body.in-call .auto-row { display: none; }
   const WAKE_KEY = 'aether.wake';
   const WAKE_RE = /\b(?:hey|hi|okay|ok)\s*,?\s+(?:aether|ether|ethel|either)\b[\s,.!?]*(.*)$/i;
   const wake = { on: false, timer: 0, fails: 0 };
+  const WAKE_MIN_KEY = 'aether.wakeMin';
+  const wakeMin = { on: true };
 
   function renderWake() {
     $('#wake-pill').hidden = !(wake.on && !call.on);
@@ -6643,6 +6660,8 @@ body.in-call .auto-row { display: none; }
     wake.fails = 0;
     const m = WAKE_RE.exec((data.text || '').trim());
     if (!m) { wakeLoop(300); return; }
+    // Asked by name: the window comes up (even from the taskbar) so the person can see the call.
+    if (wakeMin.on) api('/api/window/front', 'POST', {}).catch(() => { /* the call still starts */ });
     startCall().then(() => {
       const rest = (m[1] || '').trim();
       if (rest.split(/\s+/).filter(Boolean).length >= 2 && call.on) callUtterance(rest);
@@ -6651,6 +6670,12 @@ body.in-call .auto-row { display: none; }
 
   function bindWake() {
     $('#wake-on').addEventListener('change', (event) => setWake(event.target.checked));
+    try { wakeMin.on = localStorage.getItem(WAKE_MIN_KEY) !== '0'; } catch (err) { wakeMin.on = true; }
+    $('#wake-min').checked = wakeMin.on;
+    $('#wake-min').addEventListener('change', (event) => {
+      wakeMin.on = event.target.checked;
+      try { localStorage.setItem(WAKE_MIN_KEY, wakeMin.on ? '1' : '0'); } catch (err) { /* storage is off */ }
+    });
     $('#wake-pill').addEventListener('click', () => setWake(false));
     let saved = false;
     try { saved = localStorage.getItem(WAKE_KEY) === '1'; } catch (err) { saved = false; }
@@ -8474,6 +8499,26 @@ body.in-call .auto-row { display: none; }
     clearTimeout(hear.waitTimer);
     hear.waitTimer = setTimeout(() => { if (call.on && !call.thinking) startHearing(true); }, 120);
   }
+
+  // ---- the top bezel pulses when an answer arrives while this window is not in front (until it is)
+  const attention = { on: false, title: '' };
+  function needAttention() {
+    if (document.hasFocus() || attention.on) return;
+    attention.on = true;
+    attention.title = document.title;
+    document.title = '\u25CF ' + attention.title.replace(/^\u25CF /, '');
+    $('#bezel-pulse').hidden = false;
+    api('/api/window/flash', 'POST', {}).catch(() => { /* the page pulse still shows */ });
+  }
+  function clearAttention() {
+    if (!attention.on) return;
+    attention.on = false;
+    $('#bezel-pulse').hidden = true;
+    document.title = attention.title || document.title;
+  }
+  window.addEventListener('focus', clearAttention);
+  window.addEventListener('pointerdown', clearAttention, true);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && document.hasFocus()) clearAttention(); });
 
   async function startCall() {
     if (call.on) return;

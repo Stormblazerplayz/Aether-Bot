@@ -1638,6 +1638,8 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
     if (path == "/api/work/stop") return work_stop(res);
     if (path == "/api/work/say") return work_say(res, body);
     if (path == "/api/work/extend") return work_extend(res, body);
+    if (path == "/api/window/flash") return send_json(res, 200, [&] { Json r = Json::object(); r.set("ok", Json(flash_own_window())); return r; }());
+    if (path == "/api/window/front") return send_json(res, 200, [&] { Json r = Json::object(); r.set("ok", Json(raise_own_window())); return r; }());
     if (path == "/api/hear/start") return hear_start(res, body);
     if (path == "/api/hear/stop") return hear_stop(res, true);
     if (path == "/api/hear/cancel") return hear_stop(res, false);

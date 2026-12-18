@@ -392,4 +392,60 @@ std::string env_var(const wchar_t* name) {
 #endif
 }
 
+bool raise_own_window() {
+#ifndef _WIN32
+    return false;
+#else
+    struct Found { HWND hwnd = nullptr; } found;
+    EnumWindows(
+        [](HWND h, LPARAM lp) -> BOOL {
+            DWORD pid = 0;
+            GetWindowThreadProcessId(h, &pid);
+            wchar_t cls[64] = {};
+            GetClassNameW(h, cls, 63);
+            if (pid == GetCurrentProcessId() && std::wstring(cls) == L"AetherWindow" && IsWindowVisible(h)) {
+                reinterpret_cast<Found*>(lp)->hwnd = h;
+                return FALSE;
+            }
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&found));
+    if (!found.hwnd) return false;
+    if (IsIconic(found.hwnd)) ShowWindow(found.hwnd, SW_RESTORE);
+    // Windows only lets the front app take the front: a brief topmost flip gets the window up without stealing focus rules.
+    SetWindowPos(found.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+    SetWindowPos(found.hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+    SetForegroundWindow(found.hwnd);
+    return true;
+#endif
+}
+
+bool flash_own_window() {
+#ifndef _WIN32
+    return false;
+#else
+    struct Found { HWND hwnd = nullptr; } found;
+    EnumWindows(
+        [](HWND h, LPARAM lp) -> BOOL {
+            DWORD pid = 0;
+            GetWindowThreadProcessId(h, &pid);
+            wchar_t cls[64] = {};
+            GetClassNameW(h, cls, 63);
+            if (pid == GetCurrentProcessId() && std::wstring(cls) == L"AetherWindow" && IsWindowVisible(h)) {
+                reinterpret_cast<Found*>(lp)->hwnd = h;
+                return FALSE;
+            }
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&found));
+    if (!found.hwnd) return false;
+    FLASHWINFO fi{};
+    fi.cbSize = sizeof fi;
+    fi.hwnd = found.hwnd;
+    fi.dwFlags = FLASHW_ALL | FLASHW_TIMERNOFG;  // title bar and taskbar button flash until the window is in front
+    fi.uCount = 0;
+    return FlashWindowEx(&fi) || true;
+#endif
+}
+
 }  // namespace aether

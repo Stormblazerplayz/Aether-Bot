@@ -1075,7 +1075,7 @@
       state.controller = null;
       setBusy(false);
       if (turn.errored) playSound('error');
-      else if (turn.text) { playSound('receive'); speakReply(turn.text); }
+      else if (turn.text) { playSound('receive'); speakReply(turn.text); needAttention(); }
       else if (turn.reaction) playSound('toggle');
       setTimeout(() => refreshLimits(false), 1500);  // the reply brought fresh usage numbers: show them
       await refreshChat(turn.chatId);
@@ -3172,6 +3172,8 @@
   const WAKE_KEY = 'aether.wake';
   const WAKE_RE = /\b(?:hey|hi|okay|ok)\s*,?\s+(?:aether|ether|ethel|either)\b[\s,.!?]*(.*)$/i;
   const wake = { on: false, timer: 0, fails: 0 };
+  const WAKE_MIN_KEY = 'aether.wakeMin';
+  const wakeMin = { on: true };
 
   function renderWake() {
     $('#wake-pill').hidden = !(wake.on && !call.on);
@@ -3216,6 +3218,8 @@
     wake.fails = 0;
     const m = WAKE_RE.exec((data.text || '').trim());
     if (!m) { wakeLoop(300); return; }
+    // Asked by name: the window comes up (even from the taskbar) so the person can see the call.
+    if (wakeMin.on) api('/api/window/front', 'POST', {}).catch(() => { /* the call still starts */ });
     startCall().then(() => {
       const rest = (m[1] || '').trim();
       if (rest.split(/\s+/).filter(Boolean).length >= 2 && call.on) callUtterance(rest);
@@ -3224,6 +3228,12 @@
 
   function bindWake() {
     $('#wake-on').addEventListener('change', (event) => setWake(event.target.checked));
+    try { wakeMin.on = localStorage.getItem(WAKE_MIN_KEY) !== '0'; } catch (err) { wakeMin.on = true; }
+    $('#wake-min').checked = wakeMin.on;
+    $('#wake-min').addEventListener('change', (event) => {
+      wakeMin.on = event.target.checked;
+      try { localStorage.setItem(WAKE_MIN_KEY, wakeMin.on ? '1' : '0'); } catch (err) { /* storage is off */ }
+    });
     $('#wake-pill').addEventListener('click', () => setWake(false));
     let saved = false;
     try { saved = localStorage.getItem(WAKE_KEY) === '1'; } catch (err) { saved = false; }
@@ -5047,6 +5057,26 @@
     clearTimeout(hear.waitTimer);
     hear.waitTimer = setTimeout(() => { if (call.on && !call.thinking) startHearing(true); }, 120);
   }
+
+  // ---- the top bezel pulses when an answer arrives while this window is not in front (until it is)
+  const attention = { on: false, title: '' };
+  function needAttention() {
+    if (document.hasFocus() || attention.on) return;
+    attention.on = true;
+    attention.title = document.title;
+    document.title = '\u25CF ' + attention.title.replace(/^\u25CF /, '');
+    $('#bezel-pulse').hidden = false;
+    api('/api/window/flash', 'POST', {}).catch(() => { /* the page pulse still shows */ });
+  }
+  function clearAttention() {
+    if (!attention.on) return;
+    attention.on = false;
+    $('#bezel-pulse').hidden = true;
+    document.title = attention.title || document.title;
+  }
+  window.addEventListener('focus', clearAttention);
+  window.addEventListener('pointerdown', clearAttention, true);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && document.hasFocus()) clearAttention(); });
 
   async function startCall() {
     if (call.on) return;
