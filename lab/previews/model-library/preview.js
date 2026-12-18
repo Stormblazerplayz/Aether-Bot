@@ -28,6 +28,7 @@ const forgeBtn = el('button', 'pill', 'New in Forge 3D'); forgeBtn.type = 'butto
 const expBtn = el('button', 'pill', 'Back up'); expBtn.type = 'button'; expBtn.title = 'Save the whole library as one file';
 const impBtn = el('button', 'pill', 'Restore'); impBtn.type = 'button'; impBtn.title = 'Add models from a backup file';
 const impFile = el('input'); impFile.type = 'file'; impFile.accept = '.json,application/json'; impFile.hidden = true;
+if (Lab.noDownload) { expBtn.hidden = true; forgeBtn.hidden = true; }
 bar.append(search, sortSel, favBtn, forgeBtn, expBtn, impBtn, impFile);
 root.append(bar);
 
@@ -201,7 +202,11 @@ function renderSide() {
   const mk = (text, cls, fn) => { const b = el('button', 'pill ' + (cls || ''), text); b.type = 'button'; b.addEventListener('click', fn); acts.append(b); return b; };
   mk('Open in Forge 3D', 'on', () => openInForge(c.id));
   mk(c.fav ? '★ Favourite' : '☆ Favourite', '', async () => { try { Object.assign(c, await Lib.update(c.id, { fav: !c.fav })); renderGrid(); renderSide(); select2(); } catch (e) { say(e.message, true); } });
-  mk('Download OBJ', '', async () => { try { download(safeFile(c.name) + '.obj', Lib.toOBJ(await Lib.get(c.id), c.name), 'text/plain'); say('OBJ saved to your downloads.'); } catch (e) { say(e.message, true); } });
+  if (Lab.noDownload) {
+    mk('Copy OBJ', '', async () => { try { await navigator.clipboard.writeText(Lib.toOBJ(await Lib.get(c.id), c.name)); say('OBJ text copied.'); } catch (e) { say('Copy was refused here. In Aether, Download OBJ works.', true); } });
+  } else {
+    mk('Download OBJ', '', async () => { try { download(safeFile(c.name) + '.obj', Lib.toOBJ(await Lib.get(c.id), c.name), 'text/plain'); say('OBJ saved to your downloads.'); } catch (e) { say(e.message, true); } });
+  }
   mk('Copy id', '', async () => { try { await navigator.clipboard.writeText(c.id); say('Copied ' + c.id); } catch { say('Id: ' + c.id); } });
   if (S.confirm === c.id) {
     mk('Yes, delete it', 'danger', async () => { try { await Lib.remove(c.id); S.cards = S.cards.filter((x) => x.id !== c.id); S.sel = ''; S.confirm = ''; renderAll(); } catch (e) { say(e.message, true); } });

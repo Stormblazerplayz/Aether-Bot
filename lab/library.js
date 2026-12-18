@@ -196,6 +196,8 @@ export function toThree(THREE, model, opts = {}) {
 // ---------------------------------------------------------------- storage (needs the page)
 
 const DB = 'aether-model-library';
+const mem = { meta: new Map(), model: new Map() };  // used when the page may not keep files at all (a locked-down preview)
+let idbBroken = false;
 
 function idb() {
   return new Promise((resolve, reject) => {
@@ -207,6 +209,7 @@ function idb() {
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
+    req.onblocked = () => reject(new Error('blocked'));
   });
 }
 function idbDo(store, mode, fn) {
@@ -216,6 +219,22 @@ function idbDo(store, mode, fn) {
     tx.oncomplete = () => resolve(out && 'result' in out ? out.result : undefined);
     tx.onerror = () => reject(tx.error);
   }));
+}
+// one tiny key-value layer: this browser's storage, or memory for this visit if the page cannot use storage
+async function kv(store, op, arg) {
+  if (!idbBroken) {
+    try {
+      if (op === 'all') return await idbDo(store, 'readonly', (s) => s.getAll());
+      if (op === 'get') return await idbDo(store, 'readonly', (s) => s.get(arg));
+      if (op === 'put') return await idbDo(store, 'readwrite', (s) => s.put(arg));
+      if (op === 'del') return await idbDo(store, 'readwrite', (s) => s.delete(arg));
+    } catch (err) { idbBroken = true; }
+  }
+  if (op === 'all') return [...mem[store].values()];
+  if (op === 'get') return mem[store].get(arg);
+  if (op === 'put') { mem[store].set(arg.id, arg); return undefined; }
+  mem[store].delete(arg);
+  return undefined;
 }
 
 let backend = null;  // 'server' or 'browser', decided on the first call
@@ -240,7 +259,7 @@ export async function list() {
     if (!r.ok) throw new Error('The model library answered ' + r.status);
     return (await r.json()).models || [];
   }
-  return idbDo('meta', 'readonly', (s) => s.getAll());
+  return kv('meta', 'all');
 }
 
 export async function get(id) {
@@ -249,7 +268,7 @@ export async function get(id) {
     if (!r.ok) throw new Error('Model ' + id + ' was not found');
     return r.json();
   }
-  const row = await idbDo('model', 'readonly', (s) => s.get(id));
+  const row = await kv('model', 'get', id);
   if (!row) throw new Error('Model ' + id + ' was not found');
   return row.model;
 }
@@ -262,8 +281,8 @@ async function putBoth(card, model) {
     if (!r.ok) throw new Error('Saving to the library failed (' + r.status + ')');
     return;
   }
-  await idbDo('model', 'readwrite', (s) => s.put({ id: card.id, model }));
-  await idbDo('meta', 'readwrite', (s) => s.put(card));
+  await kv('model', 'put', { id: card.id, model });
+  await kv('meta', 'put', card);
 }
 
 /** Save what Forge made. The same shape twice is one entry (its time and use count move on). Returns { card, isNew }. */
@@ -298,7 +317,7 @@ export async function update(id, patch) {
     const model = await get(id);
     await putBoth(card, model);
   } else {
-    await idbDo('meta', 'readwrite', (s) => s.put(card));
+    await kv('meta', 'put', card);
   }
   return card;
 }
@@ -309,8 +328,8 @@ export async function remove(id) {
     if (!r.ok) throw new Error('Deleting failed (' + r.status + ')');
     return;
   }
-  await idbDo('meta', 'readwrite', (s) => s.delete(id));
-  await idbDo('model', 'readwrite', (s) => s.delete(id));
+  await kv('meta', 'del', id);
+  await kv('model', 'del', id);
 }
 
 /** A model made ready for reuse: counts one use and returns { card, model }. */

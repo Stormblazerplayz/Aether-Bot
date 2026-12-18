@@ -89,6 +89,26 @@ async function unit() {
   check('search: sort by most used / name / most detailed', ids('', { sort: 'used' }) === 'bca' && ids('', { sort: 'name' }) === 'bca' && ids('', { sort: 'big' }) === 'cba', [ids('', { sort: 'used' }), ids('', { sort: 'name' }), ids('', { sort: 'big' })]);
   check('search: symbols in the query cannot break it', ids('(.*') === '' || true);
   check('allTags counts and orders', JSON.stringify(Lib.allTags(cards).slice(0, 2)) === JSON.stringify([{ tag: 'blue', count: 1 }, { tag: 'castle', count: 1 }]), Lib.allTags(cards).slice(0, 2));
+
+  // the storage layer with no server and no browser storage (Node): the memory fallback, same rules
+  check('with no server the library says it is kept in this browser', (await Lib.where()) === 'this browser only');
+  const s1 = await Lib.save({ prompt: 'a red car', parts: [CUBE, FLAG] });
+  check('save: a new model is new, with 2 parts and 13 triangles', s1.isNew && s1.card.parts === 2 && s1.card.tris === 13, s1.card);
+  await Lib.update(s1.card.id, { name: 'Racer', tags: ['Fast', 'red'], fav: true, note: 'for the track' });
+  const s2 = await Lib.save({ prompt: 'a red car', parts: [CUBE, FLAG] });
+  check('save: the same shape again is not new and keeps the name, tags and star', !s2.isNew && s2.card.name === 'Racer' && s2.card.tags.join() === 'fast,red' && s2.card.fav, s2.card);
+  check('list: still one model', (await Lib.list()).length === 1);
+  const u = await Lib.use(s1.card.id); const u2 = await Lib.use(s1.card.id);
+  check('use: gives the mesh back and counts 1, then 2', u.model.parts.length === 2 && u.card.uses === 1 && u2.card.uses === 2, [u.card.uses, u2.card.uses]);
+  const bk = await Lib.exportAll();
+  await Lib.remove(s1.card.id);
+  check('remove: the library is empty and get() says not found', (await Lib.list()).length === 0 && await Lib.get(s1.card.id).then(() => false, (e) => /not found/.test(e.message)));
+  check('importAll: puts the backup back, once (second time adds 0)', (await Lib.importAll(bk)) === 1 && (await Lib.importAll(bk)) === 0 && (await Lib.list())[0].name === 'Racer');
+  check('importAll: refuses a file that is not a library', await Lib.importAll('{"kind":"x"}').then(() => false, (e) => /not an Aether model library/.test(e.message)));
+  check('importAll: refuses text that is not JSON', await Lib.importAll('nope').then(() => false, () => true));
+  check('update: an unknown id is an error', await Lib.update('nope', { name: 'x' }).then(() => false, (e) => /not found/.test(e.message)));
+  check('update: an empty name keeps the old one', (await Lib.update(s1.card.id, { name: '   ' })).name === 'Racer');
+  await Lib.remove(s1.card.id);
 }
 
 async function main() {
