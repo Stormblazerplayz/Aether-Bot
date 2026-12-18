@@ -69,12 +69,31 @@ int main() {
         CHECK(p.system.empty());
     }
     {
-        // An image in the newest message cannot be sent, so the request fails with a reason.
-        Json request = parse("{\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"image\",\"source\":{}}]}]}");
+        // A picture in the newest message is carried as a file: the transcript gets a marker, then the path.
+        Json request = parse(
+            "{\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"Look at this\"},"
+            "{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\"aGk=\"}},"
+            "{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/jpeg\",\"data\":\"aGk=\"}}]}]}");
         claude_plan::Prompt p;
         std::string error;
-        CHECK(!claude_plan::build_prompt(request, p, error));
-        CHECK(error.find("Images cannot be sent") == 0);
+        CHECK(claude_plan::build_prompt(request, p, error));
+        CHECK(p.images.size() == 2 && p.images[0].media_type == "image/png" && p.images[1].data == "aGk=");
+        CHECK(p.transcript.find("{{image:0}}") != std::string::npos && p.transcript.find("{{image:1}}") != std::string::npos);
+        claude_plan::attach_images(p, {"C:\\x\\a.png", "C:\\x\\b.jpg"});
+        CHECK(p.transcript.find("{{") == std::string::npos);
+        CHECK(p.transcript.find("[picture attached: C:\\x\\a.png (open it with the Read tool to look at it)]") != std::string::npos);
+        CHECK(p.transcript.find("C:\\x\\b.jpg") != std::string::npos);
+        // A picture that could not be saved is dropped, not left as a marker.
+        claude_plan::Prompt q;
+        CHECK(claude_plan::build_prompt(request, q, error));
+        claude_plan::attach_images(q, {"", "C:\\x\\b.jpg"});
+        CHECK(q.transcript.find("{{") == std::string::npos && q.transcript.find("b.jpg") != std::string::npos);
+        // An image with no data (or an odd type) is only named; the request still goes.
+        Json bare = parse("{\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"image\",\"source\":{}}]}]}");
+        claude_plan::Prompt r;
+        CHECK(claude_plan::build_prompt(bare, r, error) && r.images.empty() && r.transcript.find("[an image was attached here]") != std::string::npos);
+        CHECK(claude_plan::image_extension("image/webp") == "webp" && claude_plan::image_extension("image/jpeg") == "jpg" &&
+              claude_plan::image_extension("text/plain").empty());
     }
     {
         Json empty = parse("{\"messages\":[]}");

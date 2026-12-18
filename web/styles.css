@@ -1255,3 +1255,10 @@ body.in-call .auto-row { display: none; }
 .md details.toolgroup > summary:focus-visible { outline: 2px solid #4d8dff; outline-offset: 2px; }
 .md details.toolgroup > ul { list-style: none; margin: 4px 0 2px 10px; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .md details.toolgroup > ul > li { margin: 0; font-style: normal; color: #8592a0; }
+
+/* Messages sent while Aether is still replying: they show at once and wait their turn. */
+.msg.user.queued .bubble { opacity: 0.72; border: 1px dashed rgba(170, 255, 240, 0.35); }
+.msg.user.queued .att-row { opacity: 0.72; font-size: 13px; color: var(--muted, #8fb1b6); margin-bottom: 4px; }
+.queued-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 4px; font-size: 12px; color: var(--muted, #8fb1b6); }
+.queued-x { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line, rgba(170, 255, 240, 0.2)); background: rgba(255, 255, 255, 0.04); color: inherit; font-size: 15px; line-height: 1; cursor: pointer; }
+.queued-x:hover { background: rgba(255, 120, 120, 0.18); }

@@ -18,13 +18,26 @@
 namespace aether::claude_plan {
 
 // The conversation of a Messages API body as one text: the system text, and the turns as a
-// transcript the claude program reads on stdin. Images cannot go this way, so a body that has
-// one fails with error set.
+// transcript the claude program reads on stdin. A picture is carried as a file (see PromptImage).
+struct PromptImage {
+    std::string media_type;  // image/png, image/jpeg, image/gif or image/webp
+    std::string data;        // base64, as the Messages API carries it
+};
 struct Prompt {
     std::string system;
     std::string transcript;
+    // The pictures of the newest message. The claude program takes text, so each is saved as a file by the caller
+    // and the transcript names its place with a marker, {{image:N}}; attach_images turns the markers into paths
+    // that Claude Code opens with its Read tool.
+    std::vector<PromptImage> images;
 };
 bool build_prompt(const Json& request, Prompt& out, std::string& error);
+
+// The file extension for a picture's media type ("png", "jpg", "gif", "webp"), or "" for any other type.
+std::string image_extension(const std::string& media_type);
+// Replaces every {{image:N}} in the transcript with the path of picture N (paths[N]). A marker without a path is
+// dropped.
+void attach_images(Prompt& prompt, const std::vector<std::string>& paths);
 
 // The arguments for the claude program, without the program itself, in order. No user text is in
 // them: the system text is read from system_file and the conversation from stdin. model_id is

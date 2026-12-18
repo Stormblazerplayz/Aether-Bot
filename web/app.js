@@ -910,6 +910,7 @@
     });
     if (work.data && work.data.inStep) inner.appendChild(workLiveNode(bot));
     thread.appendChild(inner);
+    renderQueued();
     if (keepPosition && !wasNear) thread.scrollTop = top;
     else keepScrolled(true);
   }
@@ -995,6 +996,7 @@
     if (justSent && last && last.classList.contains('user')) last.classList.add('fresh');
     const node = pendingNode(currentBot());
     inner.appendChild(node.wrap);
+    renderQueued();
     $('#thread').hidden = false;
     $('#empty').hidden = true;
     keepScrolled(true);
@@ -1121,11 +1123,8 @@
   function setBusy(busy, botId) {
     state.busy = busy;
     state.busyBotId = busy ? botId : null;
-    const button = $('#btn-send');
-    button.classList.toggle('stop', busy);
-    button.setAttribute('aria-label', busy ? 'Stop' : 'Send message');
-    button.title = busy ? 'Stop' : 'Send';
-    $('#btn-attach').disabled = busy;
+    syncSendButton();
+    $('#btn-attach').disabled = false;
     document.body.classList.toggle('thinking', busy);
     const pulse = $('#pulse');
     if (pulse) {
@@ -1188,11 +1187,88 @@
       else if (turn.reaction) playSound('toggle');
       setTimeout(() => refreshLimits(false), 1500);  // the reply brought fresh usage numbers: show them
       await refreshChat(turn.chatId);
+      setTimeout(() => { drainQueue(); }, 0);
     }
   }
 
+  // Messages written while Aether is still replying wait here and go out, in order, the moment the reply ends.
+  // They show at once as "Queued" bubbles under the reply, and can be taken back with the x.
+  const queue = [];
+  function renderQueued() {
+    const inner = document.querySelector('#thread .thread-inner');
+    for (const old of document.querySelectorAll('#thread .msg.queued')) old.remove();
+    if (!inner || !queue.length) return;
+    for (const item of queue) {
+      const wrap = el('div', 'msg user queued');
+      if (item.attachments.length) wrap.appendChild(el('div', 'att-row', item.attachments.length + (item.attachments.length === 1 ? ' picture' : ' pictures')));
+      if (item.text) wrap.appendChild(el('div', 'bubble', item.text));
+      const foot = el('div', 'queued-foot');
+      foot.appendChild(el('span', 'tag', 'Queued: sends when Aether is done'));
+      const undo = el('button', 'queued-x', '\u00D7');
+      undo.type = 'button';
+      undo.title = 'Take this message back';
+      undo.setAttribute('aria-label', 'Take this message back');
+      undo.addEventListener('click', () => {
+        const at = queue.indexOf(item);
+        if (at >= 0) queue.splice(at, 1);
+        const input = $('#input');
+        if (!input.value.trim()) { input.value = item.text; autosize(); }
+        state.pending = item.pending.concat(state.pending);
+        renderChips();
+        renderQueued();
+        syncSendButton();
+      });
+      foot.appendChild(undo);
+      wrap.appendChild(foot);
+      inner.appendChild(wrap);
+    }
+    keepScrolled(true);
+  }
+  // While Aether replies the button is Stop; once there is something typed it becomes Send (the message is queued).
+  function syncSendButton() {
+    const button = $('#btn-send');
+    const typed = !!$('#input').value.trim() || state.pending.length > 0;
+    const stop = state.busy && !typed;
+    button.classList.toggle('stop', stop);
+    button.setAttribute('aria-label', stop ? 'Stop' : state.busy ? 'Send after this reply' : 'Send message');
+    button.title = stop ? 'Stop' : state.busy ? 'Send after this reply' : 'Send';
+  }
+  function queueMessage() {
+    const input = $('#input');
+    const text = input.value.trim();
+    if (state.pending.some((p) => p.uploading)) { toast('Wait for the image to finish uploading.'); return; }
+    const attachments = pendingAttachments();
+    if (!text && !attachments.length) return;
+    if (queue.length >= 5) { toast('Five messages are already waiting. Let Aether catch up first.'); return; }
+    queue.push({ text, attachments: attachments.map((a) => ({ id: a.id, name: a.name, mediaType: a.mediaType })), pending: state.pending.slice(), video: videoNote(state.pending), at: Date.now() });
+    input.value = '';
+    autosize();
+    clearPending();
+    playSound('send');
+    renderQueued();
+    syncSendButton();
+  }
+  async function drainQueue() {
+    if (state.busy || workActive() || !queue.length) return;
+    const item = queue.shift();
+    const input = $('#input');
+    const typed = input.value;
+    const typedPending = state.pending;
+    input.value = item.text;
+    state.pending = item.pending;
+    renderChips();
+    const running = send();  // takes the message and clears the box at once (before its first wait)
+    input.value = typed;
+    state.pending = typedPending;
+    autosize();
+    renderChips();
+    renderQueued();
+    syncSendButton();
+    await running;
+  }
+
   async function send() {
-    if (state.busy) return;
+    if (state.busy) { queueMessage(); return; }
     if (workActive()) {
       await sayToWork();
       return;
@@ -1211,29 +1287,31 @@
       return;
     }
     const snapshot = state.pending.slice();
-    try {
-      if (!state.chat) await loadMainChat();
-    } catch (err) {
-      toast(err.message);
-      return;
-    }
-    if (!state.chat) return;
-    await autoPickFor(text, attachments);
     const sentText = input.value;
+    // The message leaves the box at once, so nothing typed afterwards can be mixed into it.
     input.value = '';
     autosize();
     clearPending();
-    const sentAtts = attachments.map((a) => ({ id: a.id, name: a.name, mediaType: a.mediaType }));
-    const sentBody = videoLine ? (text ? text + '\n\n' + videoLine : videoLine) : text;
-    state.chat.messages.push({ id: 'local', role: 'user', text: sentBody, attachments: sentAtts });
-    playSound('send');
-    const turn = startTurnUI(true);
     const restore = () => {
       input.value = sentText;
       autosize();
       state.pending = snapshot;
       renderChips();
     };
+    try {
+      if (!state.chat) await loadMainChat();
+    } catch (err) {
+      toast(err.message);
+      restore();
+      return;
+    }
+    if (!state.chat) { restore(); return; }
+    await autoPickFor(text, attachments);
+    const sentAtts = attachments.map((a) => ({ id: a.id, name: a.name, mediaType: a.mediaType }));
+    const sentBody = videoLine ? (text ? text + '\n\n' + videoLine : videoLine) : text;
+    state.chat.messages.push({ id: 'local', role: 'user', text: sentBody, attachments: sentAtts });
+    playSound('send');
+    const turn = startTurnUI(true);
     await runTurn(turn, { body: { text: sentBody, attachments: sentAtts }, restore });
   }
 
@@ -2344,11 +2422,11 @@
     });
 
     const input = $('#input');
-    input.addEventListener('input', autosize);
+    input.addEventListener('input', () => { autosize(); syncSendButton(); });
     input.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
-        if (!state.busy) send();
+        send();
       }
     });
     input.addEventListener('paste', (event) => {
@@ -2360,7 +2438,7 @@
     });
 
     $('#btn-send').addEventListener('click', () => {
-      if (state.busy) {
+      if (state.busy && !($('#input').value.trim() || state.pending.length)) {
         stopReply();
       } else {
         send();

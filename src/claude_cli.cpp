@@ -3,6 +3,8 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <chrono>
+#include <filesystem>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -139,6 +141,35 @@ std::optional<UpstreamError> claude_plan_stream(const std::string& model_id, con
         fs::create_directories(tool_dir, ec);
     }
     const fs::path run_dir = in_folder ? tool_dir : work_dir;
+    // Pictures: Claude Code reads files, so each is saved under the folder it runs in and the transcript names it.
+    std::vector<std::string> use_tools = tools;
+    if (!prompt.images.empty()) {
+        std::vector<std::string> paths;
+        try {
+            const fs::path dir = run_dir / "aether-images";
+            std::error_code ec;
+            fs::create_directories(dir, ec);
+            // Pictures from earlier messages are cleared after an hour; nothing here is kept for long.
+            for (const auto& entry : fs::directory_iterator(dir, ec)) {
+                std::error_code ec2;
+                if (entry.is_regular_file(ec2) &&
+                    fs::file_time_type::clock::now() - entry.last_write_time(ec2) > std::chrono::hours(1)) {
+                    fs::remove(entry.path(), ec2);
+                }
+            }
+            for (const claude_plan::PromptImage& img : prompt.images) {
+                std::string bytes;
+                if (!base64_decode(img.data, bytes) || bytes.empty()) { paths.push_back(std::string()); continue; }
+                const fs::path file = dir / ("picture-" + new_id() + "." + claude_plan::image_extension(img.media_type));
+                write_file_atomic(file, bytes);
+                paths.push_back(narrow(file.wstring()));
+            }
+        } catch (const std::exception&) {
+            return UpstreamError{"local", "Aether could not save the picture for Claude Code."};
+        }
+        claude_plan::attach_images(prompt, paths);
+        if (std::find(use_tools.begin(), use_tools.end(), "Read") == use_tools.end()) use_tools.push_back("Read");
+    }
     // Aether's own tools (threads, notify, notes, ...): a small config file names its local MCP server.
     std::string mcp_file;
     std::vector<std::string> mcp_names;
@@ -152,7 +183,7 @@ std::optional<UpstreamError> claude_plan_stream(const std::string& model_id, con
             mcp_file.clear();  // the reply still works, without Aether's own tools
         }
     }
-    for (const std::string& arg : claude_plan::arguments(model, narrow(system_file.wstring()), tools,
+    for (const std::string& arg : claude_plan::arguments(model, narrow(system_file.wstring()), use_tools,
                                                          in_folder ? narrow(tool_dir.wstring()) : std::string(),
                                                          mcp_file, mcp_names)) {
         args.push_back(widen(arg));

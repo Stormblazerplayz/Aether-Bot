@@ -2,11 +2,39 @@
 
 namespace aether::claude_plan {
 
+std::string image_extension(const std::string& t) {
+    if (t == "image/png") return "png";
+    if (t == "image/jpeg" || t == "image/jpg") return "jpg";
+    if (t == "image/gif") return "gif";
+    if (t == "image/webp") return "webp";
+    return std::string();
+}
+
+void attach_images(Prompt& prompt, const std::vector<std::string>& paths) {
+    std::string out;
+    const std::string& t = prompt.transcript;
+    size_t at = 0;
+    while (at < t.size()) {
+        const size_t open = t.find("{{image:", at);
+        if (open == std::string::npos) { out += t.substr(at); break; }
+        const size_t close = t.find("}}", open);
+        if (close == std::string::npos) { out += t.substr(at); break; }
+        out += t.substr(at, open - at);
+        const std::string num = t.substr(open + 8, close - open - 8);
+        size_t n = 0;
+        bool digits = !num.empty() && num.size() < 6;
+        for (char c : num) { if (c < '0' || c > '9') digits = false; else n = n * 10 + static_cast<size_t>(c - '0'); }
+        if (digits && n < paths.size()) out += "[picture attached: " + paths[n] + " (open it with the Read tool to look at it)]";
+        at = close + 2;
+    }
+    prompt.transcript = out;
+}
+
 namespace {
 
 // The text of one message's content: a string, or the text blocks joined by new lines. An image
 // block is named, since the claude program takes text only.
-std::string content_text(const Json& content, bool& has_image) {
+std::string content_text(const Json& content, bool& has_image, std::vector<PromptImage>* images = nullptr) {
     if (content.is_string()) return content.str();
     std::string out;
     if (!content.is_array()) return out;
@@ -17,7 +45,13 @@ std::string content_text(const Json& content, bool& has_image) {
             piece = block.get_str("text");
         } else if (type == "image") {
             has_image = true;
-            piece = "[an image was attached here]";
+            const Json& source = block.at("source");
+            if (images && !source.get_str("data").empty() && !image_extension(source.get_str("media_type")).empty()) {
+                images->push_back({source.get_str("media_type"), source.get_str("data")});
+                piece = "{{image:" + std::to_string(images->size() - 1) + "}}";
+            } else {
+                piece = "[an image was attached here]";
+            }
         }
         if (piece.empty()) continue;
         if (!out.empty()) out += "\n";
@@ -65,12 +99,8 @@ bool build_prompt(const Json& request, Prompt& out, std::string& error) {
     for (size_t i = 0; i < messages.size(); ++i) {
         const Json& m = messages[i];
         bool has_image = false;
-        std::string text = content_text(m.at("content"), has_image);
-        // An older image is named in the text; only the newest message may not carry one.
-        if (has_image && i + 1 == messages.size()) {
-            error = "Images cannot be sent through your Claude plan yet. Pick a Claude API model for images.";
-            return false;
-        }
+        // Only the newest message carries real pictures; an older one is already named in its text.
+        std::string text = content_text(m.at("content"), has_image, i + 1 == messages.size() ? &out.images : nullptr);
         if (text.empty()) continue;
         out.transcript += (m.get_str("role") == "assistant" ? "Assistant: " : "User: ") + text + "\n\n";
     }
