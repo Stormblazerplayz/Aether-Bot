@@ -114,7 +114,16 @@ const fitScript = () => Array.from(document.querySelectorAll('.ink-svg')).filter
 
   // 9 every theme: a picture, and light themes keep dark text on light paper
   if (shotsAt) fs.mkdirSync(shotsAt, { recursive: true });
-  const contrast = {};
+  const contrast = {}, welcome = {};
+  for (const t of ['inkwell', 'notebook', 'chalk', 'crayon', 'blueprint']) {   // the first-run welcome page is still up here
+    await page.evaluate((x) => AetherLook.set({ theme: x, hd: null }), t); await page.waitForTimeout(250);
+    welcome[t] = await page.evaluate(() => { const e = document.querySelector('.welcome-title'); if (!e || !e.offsetWidth) return 99;
+      const c = (x) => x.match(/[\d.]+/g).map(Number); const lum = (r) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(r[0]) + 0.7152 * f(r[1]) + 0.0722 * f(r[2]); };
+      const cs = getComputedStyle(e), fill = cs.webkitTextFillColor || cs.color; const l1 = lum(c(fill)), l2 = lum(c(getComputedStyle(document.body).backgroundColor)); return Math.round(((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)) * 10) / 10; });
+  }
+  check('the welcome title is readable on every theme (' + JSON.stringify(welcome) + ')', Object.values(welcome).every((v) => v >= 7), welcome);
+  for (let i = 0; i < 6; i++) { const sk = await page.$('#welcome-skip:visible'); if (!sk) break; await sk.click(); await page.waitForTimeout(350); }
+  await page.fill('#input', 'Can you tidy my Documents folder? Put the reports and the photos in their own folders.'); await page.keyboard.press('Enter'); await page.waitForTimeout(3500);
   for (const t of ['inkwell', 'notebook', 'chalk', 'crayon', 'blueprint']) {
     await page.evaluate((x) => AetherLook.set({ theme: x, orb: 'auto', hd: null, shiver: false }), t); await page.waitForTimeout(500);
     contrast[t] = await page.evaluate(() => { const c = (s) => s.match(/[\d.]+/g).map(Number); const lum = (rgb) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(rgb[0]) + 0.7152 * f(rgb[1]) + 0.0722 * f(rgb[2]); };

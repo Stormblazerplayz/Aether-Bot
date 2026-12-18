@@ -1391,3 +1391,14 @@ body[data-theme] .pulse-base { fill: var(--paper-solid); stroke: var(--stroke-so
 body[data-theme] .chat-title[contenteditable="true"] { outline-color: var(--aqua); }
 body[data-theme] ::placeholder { color: var(--muted); }
 body[data-theme] ::selection { background: color-mix(in srgb, var(--aqua) 35%, transparent); }
+
+/* the welcome pages and the planets take the theme too */
+body[data-theme] .welcome-screen { background: var(--pattern, none), var(--bg); background-size: var(--pattern-size, auto), auto; }
+body[data-theme] .welcome-title { background: none; -webkit-text-fill-color: currentColor; color: var(--ink); }
+body[data-theme] .welcome-field input { background: var(--paper2); color: var(--ink); border-color: var(--stroke-soft); }
+body[data-theme] .welcome-field input:focus { border-color: var(--aqua); box-shadow: 0 0 0 3px color-mix(in srgb, var(--aqua) 20%, transparent); }
+body[data-theme] .welcome-style input { accent-color: var(--aqua); }
+body[data-theme] .welcome-dot { background: var(--stroke-soft); }
+body[data-theme] .welcome-dot.on { background: var(--aqua); }
+body[data-theme] .planet-name, body[data-theme] .planet:not(.on) .planet-name, body[data-theme] .planet.on .planet-name { color: var(--ink2); text-shadow: none; }
+body[data-theme] .planet.on .planet-name { color: var(--ink); }
