@@ -10,6 +10,7 @@ inline constexpr const char* kBuild = "2026-12-18";
 
 inline constexpr const char* kChanges =
     "BUILD 2026-12-18\n"
+    "- Updates stay in the same window: Aether is now a small window program plus a swappable core. A new core is swapped in while the window stays open, and the page keeps its place. A reply in progress is finished first. If a new core cannot start, the old one keeps running.\n"
     "- Plan limits window: a bar at the top predicts when you run out, for 5 hours and for 7 days, from the pace so far. Blue means you will not run out before the reset, yellow means close, red means you run out first.\n"
     "- Look: the orb is drawn by hand in pencil, like the reaction emojis, and the update screen uses the Sketch look.\n"
     "- Orb animations: it has its own motion when you are typing (three ticks on the right), when Aether is working "

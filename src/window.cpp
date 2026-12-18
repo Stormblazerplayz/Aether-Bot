@@ -58,7 +58,8 @@ ComPtr<Interface> callback(Fn fn) {
 
 class Window {
 public:
-    Window(HINSTANCE instance, const WindowOptions& options) : instance_(instance), options_(options) {}
+    Window(HINSTANCE instance, const WindowOptions& options)
+        : instance_(instance), options_(options), url_(options.url) {}
 
     int run();
 
@@ -75,6 +76,7 @@ private:
 
     HINSTANCE instance_;
     const WindowOptions& options_;
+    std::wstring url_;  // the page's address; the navigation guard lets this one through
     HWND hwnd_ = nullptr;
     bool failed_ = false;
     int render_failures_ = 0;
@@ -117,6 +119,12 @@ LRESULT Window::handle(UINT msg, WPARAM w, LPARAM l) {
         case WM_SETFOCUS:
             if (controller_) controller_->MoveFocus(0);
             return 0;
+        case WM_TIMER:
+            if (w == 1 && options_.on_tick) options_.on_tick();
+            return 0;
+        case kWindowPoke:
+            if (options_.on_poke) options_.on_poke();
+            return 0;
         case WM_GETMINMAXINFO: {
             UINT dpi = GetDpiForWindow(hwnd_);
             auto* info = reinterpret_cast<MINMAXINFO*>(l);
@@ -134,6 +142,8 @@ LRESULT Window::handle(UINT msg, WPARAM w, LPARAM l) {
             DestroyWindow(hwnd_);
             return 0;
         case WM_DESTROY:
+            KillTimer(hwnd_, 1);
+            if (options_.control) *options_.control = WindowControl{};
             if (controller_) controller_->Close();
             web_.Reset();
             controller_.Reset();
@@ -206,6 +216,19 @@ bool Window::create() {
         }
     }
     ShowWindow(hwnd_, show);
+    if (options_.control) {
+        options_.control->hwnd = hwnd_;
+        options_.control->reload = [this] {
+            if (web_) web_->Reload();
+        };
+        options_.control->set_url = [this](const std::wstring& url) {
+            const bool moved = url != url_;
+            url_ = url;
+            if (moved && web_) web_->Navigate(url_.c_str());
+        };
+    }
+    SetTimer(hwnd_, 1, 1000, nullptr);
+    if (options_.on_created) options_.on_created();
     return true;
 }
 
@@ -314,7 +337,7 @@ void Window::on_controller(HRESULT hr, ICoreWebView2Controller* controller) {
             if (FAILED(args->get_Uri(&uri)) || !uri) return S_OK;
             std::wstring target = uri;
             CoTaskMemFree(uri);
-            if (target.rfind(options_.url, 0) != 0) {
+            if (target.rfind(url_, 0) != 0) {
                 args->put_Cancel(TRUE);
                 BOOL user = FALSE;
                 args->get_IsUserInitiated(&user);
@@ -338,13 +361,13 @@ void Window::on_controller(HRESULT hr, ICoreWebView2Controller* controller) {
     web_->add_ProcessFailed(failed.Get(), &token);
 
     fit();
-    web_->Navigate(options_.url.c_str());
+    web_->Navigate(url_.c_str());
     if (!options_.offscreen) controller_->MoveFocus(0);
 }
 
 int Window::run() {
     if (!create()) return 1;
-    create_webview();
+    if (!options_.no_webview) create_webview();
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         TranslateMessage(&msg);

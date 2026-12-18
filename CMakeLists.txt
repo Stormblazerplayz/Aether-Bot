@@ -21,7 +21,9 @@ add_library(aether_core STATIC
 target_include_directories(aether_core PUBLIC src)
 target_link_libraries(aether_core PUBLIC tide_engine ws2_32 winhttp bcrypt crypt32 ole32 oleaut32 windowscodecs uuid user32 gdi32 dwmapi shell32 advapi32)
 
-set(AETHER_EMBEDDED
+# Aether is two halves (see src/core_api.h): Aether.core.dll (everything: server, tools, models, the page) and
+# Aether.exe, a small host that owns the window and the browser view. An update swaps the core while the window stays.
+set(AETHER_CORE_EMBEDDED
   ${CMAKE_CURRENT_SOURCE_DIR}/web/index.html
   ${CMAKE_CURRENT_SOURCE_DIR}/web/styles.css
   ${CMAKE_CURRENT_SOURCE_DIR}/web/app.js
@@ -29,17 +31,39 @@ set(AETHER_EMBEDDED
   ${CMAKE_CURRENT_SOURCE_DIR}/web/orb.js
   ${CMAKE_CURRENT_SOURCE_DIR}/web/look.js
   ${CMAKE_CURRENT_SOURCE_DIR}/presets/lightning.txt
-  ${CMAKE_CURRENT_SOURCE_DIR}/presets/sound-pack.bin
-  ${CMAKE_CURRENT_SOURCE_DIR}/third_party/WebView2Loader.dll
-  ${CMAKE_CURRENT_SOURCE_DIR}/res/aether.ico)
+  ${CMAKE_CURRENT_SOURCE_DIR}/presets/sound-pack.bin)
 # Rebuild the resources whenever an embedded file changes.
-set_source_files_properties(res/aether.rc PROPERTIES OBJECT_DEPENDS "${AETHER_EMBEDDED}")
+set_source_files_properties(res/core.rc PROPERTIES OBJECT_DEPENDS "${AETHER_CORE_EMBEDDED}")
+set_source_files_properties(res/aether.rc PROPERTIES OBJECT_DEPENDS
+  "${CMAKE_CURRENT_SOURCE_DIR}/third_party/WebView2Loader.dll;${CMAKE_CURRENT_SOURCE_DIR}/res/aether.ico")
+
+add_library(AetherCore SHARED src/core_api.cpp res/core.rc)
+set_target_properties(AetherCore PROPERTIES OUTPUT_NAME "Aether.core" PREFIX "")
+target_include_directories(AetherCore PRIVATE res)
+target_link_libraries(AetherCore PRIVATE aether_core)
+# A name for this build of the core (tests build two cores with different ids). Default: the build date in whats_new.h.
+set(AETHER_CORE_ID "" CACHE STRING "Build id the core reports (default: kBuild from src/whats_new.h)")
+if(AETHER_CORE_ID)
+  target_compile_definitions(AetherCore PRIVATE AETHER_CORE_ID="${AETHER_CORE_ID}")
+endif()
+option(AETHER_TEST_FAIL_START "Build a core that refuses to start (to test that the host rolls back)" OFF)
+if(AETHER_TEST_FAIL_START)
+  target_compile_definitions(AetherCore PRIVATE AETHER_TEST_FAIL_START=1)
+endif()
+if(MINGW)
+  target_link_options(AetherCore PRIVATE -static -static-libgcc -static-libstdc++)
+endif()
+
+# The host needs only the small helpers, not the core.
+add_library(aether_host_util STATIC src/json.cpp src/util.cpp)
+target_include_directories(aether_host_util PUBLIC src)
 
 add_executable(Aether WIN32 src/main.cpp src/window.cpp res/aether.rc res/app.manifest)
 target_include_directories(Aether PRIVATE res)
-target_link_libraries(Aether PRIVATE aether_core ole32 shell32 dwmapi)
+target_link_libraries(Aether PRIVATE aether_host_util ole32 shell32 dwmapi user32 gdi32 advapi32 bcrypt)
+add_dependencies(Aether AetherCore)
 if(MINGW)
-  target_link_options(Aether PRIVATE -municode)  # wWinMain
+  target_link_options(Aether PRIVATE -municode -static -static-libgcc -static-libstdc++)  # wWinMain
 endif()
 
 add_executable(aether_tests tests/cpp/test_main.cpp)
@@ -105,3 +129,10 @@ target_link_libraries(aether_sound_tests PRIVATE aether_core)
 add_executable(aether_mcp_tests tests/cpp/test_mcp.cpp)
 target_link_libraries(aether_mcp_tests PRIVATE aether_core)
 add_dependencies(aether_mcp_tests aether_fake_mcp)
+
+# Reads the window's handle from outside the process (tests/core_swap_check.py).
+add_executable(aether_hwnd_probe tests/cpp/hwnd_probe.cpp)
+target_link_libraries(aether_hwnd_probe PRIVATE user32)
+if(MINGW)
+  target_link_options(aether_hwnd_probe PRIVATE -static -static-libgcc -static-libstdc++)
+endif()
