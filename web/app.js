@@ -1234,6 +1234,15 @@
     }
   }
 
+  // The closed side pill is a small lump on the edge: pressing it opens the pill again.
+  function bindLump() {
+    $('#sidebar').addEventListener('click', () => {
+      const app = $('#app');
+      const closed = wide.matches ? app.classList.contains('side-closed') : !app.classList.contains('side-open');
+      if (closed) toggleSidebar();
+    });
+  }
+
   function closeSidebarOnNarrow() {
     if (!wide.matches) $('#app').classList.remove('side-open');
   }
@@ -2852,6 +2861,7 @@
 
   function bindAgent() {
     bindTasks();
+    bindLump();
     bindCall();
     $('#btn-threads').addEventListener('click', openAgent);
     $('#agent-modal').addEventListener('click', (event) => {

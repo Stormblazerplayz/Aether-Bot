@@ -928,6 +928,53 @@ body.in-call .model-tabs { display: none; }  /* the call bar needs the room */
 .link-btn.danger:hover { color: #ff8a93; }
 .planet.on .planet-name { opacity: var(--lab, 1); }
 
+/* ---- the side pill slides over instead of vanishing: closed, it stays as a small rounded lump on the edge ---- */
+.app { transition: grid-template-columns 0.55s cubic-bezier(0.22, 1, 0.36, 1); }
+.main { transition: margin-left 0.55s cubic-bezier(0.22, 1, 0.36, 1); }
+.sidebar { width: 60px; justify-self: start; z-index: 40; transform-origin: right center;
+  transition: transform 0.65s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.3s; }
+.app.side-closed .sidebar { display: flex; transform: translateX(-58px); cursor: pointer; box-shadow: 0 6px 22px rgba(0, 0, 0, 0.4), inset 0 0 0 1px rgba(93, 240, 209, 0.35); }
+.app.side-closed .sidebar > * { pointer-events: none; opacity: 0.55; }
+.app.side-closed .sidebar:hover { transform: translateX(-52px) scale(1.1, 0.97); }
+.app.side-closed .sidebar:active { transform: translateX(-56px) scale(0.92, 1.03); transition-duration: 0.12s; }
+@media (min-width: 821px) {
+  .app { grid-template-columns: 60px minmax(0, 1fr); }
+  .app.side-closed { grid-template-columns: 0px minmax(0, 1fr); }
+  .app.side-closed .main { margin-left: -12px; }
+}
+@media (min-width: 1000px) {
+  .app.tasks-open, .app.tasks-open:not(.side-closed) { grid-template-columns: 60px minmax(0, 1fr) 318px; }
+  .app.tasks-open.side-closed { grid-template-columns: 0px minmax(0, 1fr) 318px; }
+}
+@media (max-width: 820px) {
+  .app { grid-template-columns: minmax(0, 1fr); }
+  .sidebar { position: fixed; left: 12px; top: 12px; bottom: auto; height: auto; transform: translateX(-58px); cursor: pointer;
+    box-shadow: 0 6px 22px rgba(0, 0, 0, 0.4), inset 0 0 0 1px rgba(93, 240, 209, 0.35); }
+  .sidebar > * { pointer-events: none; opacity: 0.55; }
+  .sidebar:hover { transform: translateX(-52px) scale(1.1, 0.97); }
+  .app.side-open .sidebar { transform: none; cursor: default; box-shadow: none; }
+  .app.side-open .sidebar > * { pointer-events: auto; opacity: 1; }
+  .app.side-open .sidebar:hover { transform: none; }
+}
+@media (prefers-reduced-motion: reduce) { .app, .main, .sidebar { transition: none; } }
+
+/* ---- narrow and odd-sized windows: nothing is cut off; the less important header parts give way first ---- */
+html, body { overflow-x: hidden; }
+.main, .thread, .composer, .topbar { min-width: 0; max-width: 100%; }
+.msg, .bubble, .reply { max-width: 100%; }
+@media (max-width: 760px) { .topbar .pulse { display: none; } .topbar { grid-template-columns: auto minmax(0, 1fr); } .top-controls { justify-self: end; } }
+@media (max-width: 560px) {
+  .head-text { display: none; }
+  .model-tabs button { padding: 5px 8px; }
+  .top-controls .pick-wrap { max-width: 150px; }
+}
+@media (max-width: 440px) {
+  .composer #hint-text { display: none; }
+  .hint { justify-content: flex-end; }
+  .model-tabs { display: none; }  /* tabs return above this width; the list still shows every model of the current kind */
+  .top-controls .pick-wrap { max-width: 190px; }
+}
+
 </style>
 </head>
 <body>
@@ -3716,6 +3763,15 @@ body.in-call .model-tabs { display: none; }  /* the call bar needs the room */
     }
   }
 
+  // The closed side pill is a small lump on the edge: pressing it opens the pill again.
+  function bindLump() {
+    $('#sidebar').addEventListener('click', () => {
+      const app = $('#app');
+      const closed = wide.matches ? app.classList.contains('side-closed') : !app.classList.contains('side-open');
+      if (closed) toggleSidebar();
+    });
+  }
+
   function closeSidebarOnNarrow() {
     if (!wide.matches) $('#app').classList.remove('side-open');
   }
@@ -5334,6 +5390,7 @@ body.in-call .model-tabs { display: none; }  /* the call bar needs the room */
 
   function bindAgent() {
     bindTasks();
+    bindLump();
     bindCall();
     $('#btn-threads').addEventListener('click', openAgent);
     $('#agent-modal').addEventListener('click', (event) => {
