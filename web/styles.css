@@ -1255,3 +1255,139 @@ body.in-call .auto-row { display: none; }
 .md details.toolgroup > summary:focus-visible { outline: 2px solid #4d8dff; outline-offset: 2px; }
 .md details.toolgroup > ul { list-style: none; margin: 4px 0 2px 10px; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .md details.toolgroup > ul > li { margin: 0; font-style: normal; color: #8592a0; }
+
+/* ================= Look of Aether: themes, orb styles and pen-drawn lines (web/look.js) =================
+   Aurora (no data-theme) is the glass look above. Every other theme only swaps colours and, with "Hand-drawn lines" on,
+   draws one pen outline per box. Nothing below applies to Aurora unless the person turns the pen lines on. */
+body[data-theme] {
+  --bg2: var(--bg); --line: var(--stroke-soft); --grad: linear-gradient(120deg, var(--aqua), var(--blue));
+  --card: var(--paper); --card-line: var(--stroke-soft); --glow: 0 0 0 2px var(--aqua);
+  color: var(--ink); background: var(--pattern, none), var(--bg);
+  background-size: var(--pattern-size, auto), auto; color-scheme: var(--scheme, dark);
+}
+body[data-theme]::before, body[data-theme] .bg { display: none; }
+body[data-theme] .glass, body[data-theme] .sidebar, body[data-theme] .reply-body, body[data-theme] .composer, body[data-theme] .tasks, body[data-theme] .notes {
+  background: var(--paper); border-color: var(--stroke-soft); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
+body[data-theme] .modal-card { background: var(--paper-solid); border-color: var(--stroke-soft); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35); }
+body[data-theme] .bubble { background: var(--bubble); border-color: var(--stroke-soft); box-shadow: none; color: var(--ink); }
+body[data-theme] .reply-body::before { background: var(--aqua); opacity: 1; }
+body[data-theme] .pick, body[data-theme] .modal-sec select.pick, body[data-theme] .field-inline select { background-color: var(--paper-solid); color: var(--ink); border-color: var(--stroke-soft); }
+body[data-theme] .pick option { background: var(--paper-solid); color: var(--ink); }
+body[data-theme] .btn { background: var(--aqua); color: var(--onaccent); box-shadow: none; }
+body[data-theme] .btn.ghost, body[data-theme] .chip, body[data-theme] .seg { background: var(--paper2); color: var(--ink); border-color: var(--stroke-soft); }
+body[data-theme] .btn.danger { background: transparent; color: var(--danger); border-color: var(--danger); }
+body[data-theme] .send { background: var(--aqua); box-shadow: none; color: var(--onaccent); }
+body[data-theme] .send svg { stroke: var(--onaccent); }
+body[data-theme] .send.stop { background: var(--paper2); }
+body[data-theme] .chat-item:hover, body[data-theme] .bot-item:hover, body[data-theme] .task-row:hover, body[data-theme] .icon-btn:hover, body[data-theme] .tasks-tab:hover { background: var(--paper2); }
+body[data-theme] .chat-item.active, body[data-theme] .bot-item.active, body[data-theme] .tasks-tab.on, body[data-theme] .seg-btn.on {
+  background: color-mix(in srgb, var(--aqua) 22%, transparent); border-color: var(--aqua); color: var(--ink); box-shadow: none; }
+body[data-theme] .seg-btn.on, body[data-theme] .icon-btn.on { color: var(--ink); }
+body[data-theme] .muted, body[data-theme] .head-sub, body[data-theme] .hint, body[data-theme] .task-age, body[data-theme] .task-sub { color: var(--muted); }
+body[data-theme] .md code, body[data-theme] .md pre { background: var(--code); color: var(--ink); border-color: var(--stroke-soft); }
+body[data-theme] .md a { color: var(--blue); }
+body[data-theme] textarea, body[data-theme] input[type="text"], body[data-theme] input[type="password"], body[data-theme] input:not([type]) { color: var(--ink); }
+body[data-theme] .modal-sec { border-top-color: var(--stroke-soft); }
+
+body[data-theme="inkwell"] {
+  --bg: #04141a; --ink: #eafbf6; --ink2: #bfe3dc; --muted: #86aeaa; --stroke: #c4f6ea; --stroke-soft: rgba(196, 246, 234, 0.26);
+  --aqua: #3cf0c8; --blue: #62adff; --green: #9af7b8; --onaccent: #03211c; --danger: #ff8f9c;
+  --paper: rgba(14, 44, 54, 0.72); --paper2: rgba(60, 240, 200, 0.09); --paper-solid: #0a2530; --bubble: rgba(24, 78, 80, 0.62); --code: rgba(5, 22, 30, 0.8);
+  --hatch: rgba(196, 246, 234, 0.55);
+  --pattern: repeating-linear-gradient(0deg, transparent 0 31px, rgba(196, 246, 234, 0.05) 31px 32px); }
+body[data-theme="notebook"] {
+  --bg: #f6f0e1; --ink: #2b2a33; --ink2: #47454f; --muted: #75707a; --stroke: #2b2a33; --stroke-soft: rgba(43, 42, 51, 0.28);
+  --aqua: #3d6bd9; --blue: #e0554f; --green: #2f9e6b; --onaccent: #ffffff; --danger: #c93a3a; --scheme: light;
+  --paper: rgba(255, 252, 240, 0.92); --paper2: rgba(61, 107, 217, 0.08); --paper-solid: #fffdf3; --bubble: #fff1b8; --code: rgba(61, 107, 217, 0.1);
+  --hatch: rgba(43, 42, 51, 0.5);
+  --pattern: repeating-linear-gradient(0deg, transparent 0 29px, rgba(61, 107, 217, 0.16) 29px 30px); }
+body[data-theme="chalk"] {
+  --bg: #24382f; --ink: #f2f1e4; --ink2: #d6d8c6; --muted: #a2b3a5; --stroke: #f2f1e4; --stroke-soft: rgba(242, 241, 228, 0.3);
+  --aqua: #ffe27a; --blue: #9fd6ff; --green: #b6f0b0; --onaccent: #2b2a14; --danger: #ffa3a3;
+  --paper: rgba(255, 255, 255, 0.045); --paper2: rgba(255, 255, 255, 0.08); --paper-solid: #2c443a; --bubble: rgba(255, 226, 122, 0.12); --code: rgba(0, 0, 0, 0.22);
+  --hatch: rgba(242, 241, 228, 0.5);
+  --pattern: radial-gradient(60% 50% at 30% 20%, rgba(255, 255, 255, 0.07), transparent 70%); }
+body[data-theme="crayon"] {
+  --bg: #fff4d6; --ink: #3a2a1f; --ink2: #5a4637; --muted: #8b7664; --stroke: #3a2a1f; --stroke-soft: rgba(58, 42, 31, 0.3);
+  --aqua: #ff5d8f; --blue: #2d9cf0; --green: #3bb273; --onaccent: #ffffff; --danger: #d6334a; --scheme: light;
+  --paper: rgba(255, 255, 255, 0.78); --paper2: rgba(255, 93, 143, 0.1); --paper-solid: #fffaf0; --bubble: #ffd9e6; --code: rgba(255, 200, 61, 0.28);
+  --hatch: rgba(58, 42, 31, 0.5);
+  --pattern: radial-gradient(circle at 12% 14%, rgba(255, 200, 61, 0.3) 0 90px, transparent 91px), radial-gradient(circle at 92% 84%, rgba(45, 156, 240, 0.18) 0 120px, transparent 121px); }
+body[data-theme="blueprint"] {
+  --bg: #0e3a7a; --ink: #e8f2ff; --ink2: #c6dcf7; --muted: #92b2dd; --stroke: #d6e9ff; --stroke-soft: rgba(214, 233, 255, 0.34);
+  --aqua: #7fd0ff; --blue: #ffffff; --green: #a8f0c8; --onaccent: #06264f; --danger: #ffb3b3;
+  --paper: rgba(8, 40, 92, 0.55); --paper2: rgba(127, 208, 255, 0.1); --paper-solid: #0c3270; --bubble: rgba(127, 208, 255, 0.16); --code: rgba(4, 24, 60, 0.55);
+  --hatch: rgba(214, 233, 255, 0.5);
+  --pattern: linear-gradient(rgba(214, 233, 255, 0.09) 1px, transparent 1px), linear-gradient(90deg, rgba(214, 233, 255, 0.09) 1px, transparent 1px); --pattern-size: 28px 28px, 28px 28px; }
+
+/* the pen lines */
+.ink-svg { display: none; }
+body.hd { --hand: "Ink Free", "Segoe Print", "Bradley Hand", "Comic Sans MS", "Comic Neue", cursive; font-family: var(--hand); font-size: 16px; }
+body.hd .md pre, body.hd .md code, body.hd code, body.hd pre, body.hd textarea#input { font-family: "Cascadia Mono", Consolas, "SFMono-Regular", monospace; }
+body.hd .chat-title, body.hd .hero h2, body.hd .modal-head h2, body.hd .modal-sec h3, body.hd .tasks-head h2 { font-family: var(--hand); font-weight: 700; letter-spacing: 0; }
+body.hd .ink-svg { display: block; position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 3; fill: none; stroke: none !important; }
+body.hd .ink-line { fill: var(--stroke, currentColor); stroke: none !important; }
+body.hd .ink-hatch { fill: none; stroke: var(--hatch, currentColor) !important; stroke-width: 1.1; stroke-linecap: round; }
+body.hd .ink-host { border-color: transparent !important; box-shadow: none !important; }
+body.hd .ink-host.glass { -webkit-backdrop-filter: none; backdrop-filter: none; }
+body.hd .modal-sec.ink-host { border-top-color: transparent !important; }
+body.hd .ink-svg .f2, body.hd .ink-svg .f3 { visibility: hidden; }
+body.hd:not(.still) .ink-svg .f1 { animation: ink-f1 1.98s step-end infinite; }
+body.hd:not(.still) .ink-svg .f2 { animation: ink-f2 1.98s step-end infinite; }
+body.hd:not(.still) .ink-svg .f3 { animation: ink-f3 1.98s step-end infinite; }
+@keyframes ink-f1 { 0% { visibility: visible; } 33.33% { visibility: hidden; } }
+@keyframes ink-f2 { 33.33% { visibility: visible; } 66.66% { visibility: hidden; } }
+@keyframes ink-f3 { 66.66% { visibility: visible; } 100% { visibility: hidden; } }
+@media (prefers-reduced-motion: reduce) { body.hd .ink-svg .f1, body.hd .ink-svg .f2, body.hd .ink-svg .f3 { animation: none !important; } body.hd .ink-svg .f2, body.hd .ink-svg .f3 { visibility: hidden; } body.hd .ink-svg .f1 { visibility: visible; } }
+body.hd .send.ink-host, body.hd .btn.ink-host { border-color: transparent !important; }
+body.hd .topbar .pick-wrap { position: relative; }
+body.hd .topbar .pick-wrap .pick { border-color: transparent; background-color: transparent; }
+body.hd .model-tabs { border-color: transparent; }
+body.hd .modal-sec.ink-host { padding-top: 16px; }
+
+/* drawn orbs: three frames shown in turn */
+.orb-fr { visibility: hidden; }
+.orb-f1 { animation: ink-f1 1.98s step-end infinite; }
+.orb-f2 { animation: ink-f2 1.98s step-end infinite; }
+.orb-f3 { animation: ink-f3 1.98s step-end infinite; }
+body.still .orb-f1, body.orb-still .orb-f1 { animation: none; visibility: visible; }
+body.still .orb-f2, body.still .orb-f3 { display: none; }
+@media (prefers-reduced-motion: reduce) { .orb-f1 { animation: none; visibility: visible; } .orb-f2, .orb-f3 { display: none; } }
+body.orb-alt #orb-waves, body.orb-alt .pulse-base, body.orb-alt .pulse-shine, body.orb-alt .orb-ripple, body.orb-alt .orb-splash, body.orb-alt .orb-fx { display: none; }
+body.orb-alt .pulse-dot, body.orb-alt .pulse-dot::after { box-shadow: none; }
+.avatar .aether-dot.alt { background: none; box-shadow: none; animation: none; border-radius: 0; }
+body[data-theme] .avatar .aether-dot:not(.alt) { background: conic-gradient(from 200deg, var(--aqua), var(--blue), var(--green), var(--aqua)); box-shadow: none; }
+
+/* Settings > Look of Aether */
+.look-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.look-label { margin: 10px 0 0; font-size: 12.5px; color: var(--muted); }
+.look-chip { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.04); color: var(--ink2); font: inherit; font-size: 13px; }
+.look-chip:hover { color: var(--ink); background: rgba(255, 255, 255, 0.09); }
+.look-chip.on { color: var(--ink); border-color: var(--aqua); background: color-mix(in srgb, var(--aqua) 20%, transparent); font-weight: 600; }
+.look-dot { width: 11px; height: 11px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35); }
+.look-switch { display: flex; align-items: center; gap: 10px; margin: 8px 0 0; font-size: 14px; color: var(--ink2); }
+.look-switch input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--aqua); }
+.look-switch input[type="range"] { flex: 0 1 160px; accent-color: var(--aqua); }
+.look-switch input:disabled { opacity: 0.45; }
+body.hd .reply-body::before { left: 8px; top: 18px; bottom: 18px; }
+body.hd .reply-body.ink-host { padding-left: 24px; }
+
+/* themed surfaces that the glass look painted in fixed dark colours */
+body[data-theme] .composer::before { background: var(--paper-solid); -webkit-backdrop-filter: none; backdrop-filter: none; }
+body[data-theme] .composer .icon-btn, body[data-theme] .icon-btn { background: var(--paper2); color: var(--ink2); }
+body[data-theme] .note-card, body[data-theme] .tasks-search, body[data-theme] .tasks-add, body[data-theme] .key-line input, body[data-theme] .field select, body[data-theme] .field-row select,
+body[data-theme] .modal-sec textarea, body[data-theme] .modal-sec input[type="text"], body[data-theme] .modal-sec input[type="password"], body[data-theme] .modal-sec input[type="number"] {
+  background: var(--paper2); color: var(--ink); border-color: var(--stroke-soft); }
+body[data-theme] .tasks-add input, body[data-theme] .tasks-search input { color: var(--ink); }
+body[data-theme] .model-tabs { background: var(--paper2); border-color: var(--stroke-soft); }
+body[data-theme] .model-tabs button.on { background: color-mix(in srgb, var(--aqua) 24%, transparent); color: var(--ink); box-shadow: none; }
+body[data-theme] .tasks-go { background: var(--aqua); color: var(--onaccent); }
+body[data-theme] .tasks-go svg { stroke: var(--onaccent); }
+body[data-theme] .note-card:hover { border-color: var(--aqua); }
+body[data-theme] .md details.toolgroup, body[data-theme] .md details.toolgroup > summary { color: var(--muted); }
+body[data-theme] .whatsnew-pill, body[data-theme] .toast { background: var(--paper-solid); color: var(--ink); border-color: var(--stroke-soft); }
+body[data-theme] .auto-sw { background: var(--paper2); }
+body[data-theme] .pulse-base { fill: var(--paper-solid); stroke: var(--stroke-soft); }
+body[data-theme] .chat-title[contenteditable="true"] { outline-color: var(--aqua); }
+body[data-theme] ::placeholder { color: var(--muted); }
+body[data-theme] ::selection { background: color-mix(in srgb, var(--aqua) 35%, transparent); }

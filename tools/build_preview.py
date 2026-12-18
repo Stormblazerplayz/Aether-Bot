@@ -28,7 +28,7 @@ _text = ''.join(bytes(m, 'utf-8').decode('unicode_escape') for m in re.findall(r
 _mock = (prev / 'mock.js').read_text(encoding='utf-8').replace('__WHATS_NEW_BUILD__', _json.dumps(_build)).replace('__WHATS_NEW_TEXT__', _json.dumps(_text))
 (prev / '_mock_built.js').write_text(_mock, encoding='utf-8')
 
-for name, src in (('lib.js', web / 'lib.js'), ('orb.js', web / 'orb.js'), ('app.js', web / 'app.js')):
+for name, src in (('lib.js', web / 'lib.js'), ('orb.js', web / 'orb.js'), ('look.js', web / 'look.js'), ('app.js', web / 'app.js')):
     tag = '<script src="/static/%s"></script>' % name
     if tag not in html:
         sys.exit('missing script tag for ' + name)

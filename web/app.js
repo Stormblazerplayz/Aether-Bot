@@ -269,7 +269,9 @@
     node.setAttribute('aria-hidden', 'true');
     if (bot.builtin === 'lightning') {
       node.classList.add('dot');   // Aether's own dot, the same orb the app used at the top of the rail
-      node.appendChild(el('i', 'aether-dot'));
+      const dot = el('i', 'aether-dot');
+      node.appendChild(dot);
+      if (window.AetherOrb && window.AetherOrb.paintDot) window.AetherOrb.paintDot(dot);
     } else {
       const first = Array.from((bot.name || '').trim())[0] || '?';
       node.textContent = first.toUpperCase();
