@@ -96,9 +96,17 @@ const lastReply = (p) => p.evaluate(() => { const m = [...document.querySelector
       const a = await T('search_sounds').execute({ query: 'brawl', limit: 40 }), b = await T('search_sounds').execute({ query: 'brawl', limit: 40, offset: 40 });
       const w = await T('write_file').execute({ path: 'C:\\Aether\\work\\hi.txt', text: 'hello' });
       const calc = await T('calculator').execute({ expression: '(2+3)*4' });
-      return { work: !!sim.fs['c:\\aether\\work'], wk: sim.workFolder, total: a.total_matches, n1: a.results.length, n2: b.results.length, more: a.more, off: b.offset, w: w.ok, calc: calc.result };
+      const rd = await T('read_file').execute({ path: 'C:\\Aether\\work\\hi.txt' }), rel = await T('read_file').execute({ path: 'hi.txt' });
+      const ws = await T('web_search').execute({ query: 'weather' });
+      const pc = []; for (const [a, n, g] of [['open', 'notepad'], ['resize', 'notepad', 'left'], ['minimize', 'notepad'], ['close', 'notepad'], ['list']]) pc.push(JSON.stringify(await T('pc_action').execute({ action: a, name: n, arg: g })));
+      const th = await T('threads').execute({ goal: 'Check the news every morning' });
+      return { rd: rd.text, rel: rel.text, ws: ws.error || ws.summary, pc, th: th.ok === true && sim.board.threads.some((t) => /news every morning/.test(t.title)), work: !!sim.fs['c:\\aether\\work'], wk: sim.workFolder, total: a.total_matches, n1: a.results.length, n2: b.results.length, more: a.more, off: b.offset, w: w.ok, calc: calc.result };
     });
     check('sounds: search gives the total and pages through it', extra.total > 40 && extra.n1 === 40 && extra.n2 > 0 && extra.more === true && extra.off === 40, extra);
+    check('read_file reads back what write_file wrote (full and short path)', extra.rd === 'hello' && extra.rel === 'hello', extra);
+    check('web_search says plainly when search is not offered, never fake results', /not available/.test(extra.ws), extra.ws);
+    check('pc_action: open, move left, minimize, close and list all work', extra.pc.length === 5 && extra.pc.slice(0, 4).every((x) => /"ok":true/.test(x)) && /Notepad/.test(extra.pc[0]) && /left/.test(extra.pc[1]) && /Minimized/.test(extra.pc[2]) && /Closed/.test(extra.pc[3]), extra.pc);
+    check('threads: a background thread is started', extra.th === true, extra);
     check('write_file and calculator work', extra.w === true && extra.calc === 20, extra);
     check('work folder: C:\\Aether\\work exists in the pretend PC', extra.work && extra.wk === 'C:\\Aether\\work', extra);
   });
