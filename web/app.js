@@ -2315,6 +2315,10 @@
         $('#confirm-cancel').click();
       } else if (!$('#welcome').hidden) {
         return; // the welcome is a full-screen step: only Next, Back or Skip move it
+      } else if (!$('#limit-modal').hidden) {
+        $('#limit-close').click();
+      } else if (!$('#dash-modal').hidden) {
+        $('#dash-close').click();
       } else if (!$('#agent-modal').hidden) {
         closeAgent();
       } else if (!$('#work-modal').hidden) {
@@ -3551,8 +3555,34 @@
     if (week.known) lines.push('7 days: ' + week.percent + '% used, ' + resetText(week.resets_at));
     if (!lines.length) lines.push('Claude plan limit: not read yet. Click to check.');
     else lines.push('Click to check again.');
+    renderLimitModal();
     btn.title = lines.join('\n');
     btn.setAttribute('aria-label', lines.join('. '));
+  }
+
+  // The enlarged view: both rings big, how much is used, and when each one resets.
+  function clockText(sec) {
+    const d = new Date(sec * 1000);
+    const now = new Date();
+    const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    return d.toDateString() === now.toDateString() ? 'today at ' + time : d.toLocaleDateString([], { weekday: 'long' }) + ' at ' + time;
+  }
+  function renderLimitModal() {
+    if ($('#limit-modal').hidden) return;
+    const data = limits.data || {};
+    for (const [key, w] of [['five', data.five_hour || {}], ['week', data.seven_day || {}]]) {
+      const arc = $('#lm-' + key);
+      arc.style.strokeDasharray = (w.known ? w.percent : 0) + ' 100';
+      arc.dataset.level = w.known ? levelOf(w.percent) : '';
+      $('#lm-' + key + '-num').innerHTML = w.known ? w.percent + '<small>%</small>' : '--';
+      $('#lm-' + key + '-text').textContent = w.known ? w.percent + '% used. ' + resetText(w.resets_at).replace(/^resets/, 'Resets') + ' (' + clockText(w.resets_at) + ').' : 'Not read yet.';
+    }
+    $('#limit-note').textContent = data.probing ? 'Checking now...' : data.known ? 'These numbers come from Claude Code on this PC and update with every message.' : 'Not read yet. Press Check again.';
+  }
+  function openLimitModal() {
+    $('#limit-modal').hidden = false;
+    renderLimitModal();
+    refreshLimits(true);
   }
 
   async function refreshLimits(probe) {
@@ -3568,7 +3598,10 @@
   }
 
   function startLimits() {
-    $('#limit-ring').addEventListener('click', () => refreshLimits(true));
+    $('#limit-ring').addEventListener('click', openLimitModal);
+    $('#limit-check').addEventListener('click', () => refreshLimits(true));
+    $('#limit-close').addEventListener('click', () => { $('#limit-modal').hidden = true; });
+    $('#limit-modal').addEventListener('click', (event) => { if (event.target === $('#limit-modal')) $('#limit-modal').hidden = true; });
     refreshLimits(false).then(() => {
       if (limits.data && limits.data.cli && !limits.data.known) refreshLimits(true);
     });

@@ -1147,3 +1147,17 @@ body.in-call .auto-row { display: none; }
 .sound-del { flex: none; width: 28px; height: 28px; padding: 0; border-radius: 9px; border: 1px solid transparent; background: transparent; color: var(--muted); font: inherit; font-size: 16px; cursor: pointer; }
 .sound-del:hover { color: var(--danger); border-color: rgba(255, 122, 138, 0.4); }
 .sound-empty { padding: 14px; text-align: center; }
+
+/* The enlarged Claude usage view. */
+.limit-modal .limit-card { width: min(520px, 94vw); padding: 0 0 16px; overflow: hidden; }
+.limit-body { display: flex; justify-content: center; gap: 28px; padding: 26px 22px 8px; flex-wrap: wrap; }
+.limit-one { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; width: 190px; text-align: center; }
+.limit-big { width: 150px; height: 150px; }
+.limit-big .lr-track { fill: none; stroke: rgba(255, 255, 255, 0.1); stroke-width: 3.4; }
+.limit-big .lr-arc { fill: none; stroke: var(--aqua); stroke-width: 3.4; stroke-linecap: round; stroke-dasharray: 0 100; transition: stroke-dasharray 0.7s ease, stroke 0.3s; }
+.limit-big .lr-arc[data-level="warm"] { stroke: var(--amber); }
+.limit-big .lr-arc[data-level="hot"] { stroke: #ff7a8a; }
+.limit-num { position: absolute; top: 56px; left: 0; right: 0; font-size: 30px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.limit-num small { font-size: 14px; font-weight: 500; color: var(--muted); }
+.limit-card .note, .limit-card .field-row { padding: 0 22px; text-align: center; justify-content: center; }
+.limit-ring { cursor: pointer; }
