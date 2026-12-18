@@ -88,7 +88,9 @@ std::optional<UpstreamError> claude_plan_stream(const std::string& model_id, con
                                                 const fs::path& work_dir,
                                                 const std::function<bool(const std::string&)>& on_text,
                                                 const std::function<bool()>& cancelled, Usage& usage,
-                                                const std::vector<std::string>& tools, const fs::path& tool_dir) {
+                                                const std::vector<std::string>& tools, const fs::path& tool_dir,
+                                                const std::string& mcp_config,
+                                                const std::vector<std::string>& mcp_tools) {
     const std::string model(std::string_view(model_id).substr(std::string_view(config::kPlanPrefix).size()));
 
     std::optional<ClaudeCli> cli = find_claude_cli();
@@ -110,6 +112,27 @@ std::optional<UpstreamError> claude_plan_stream(const std::string& model_id, con
         write_file_atomic(system_file, prompt.system.empty() ? std::string("You are a helpful assistant.") : prompt.system);
     } catch (const std::exception&) {
         return UpstreamError{"local", "Aether could not write its folder on this PC."};
+    }
+
+    // The MCP config holds a secret address that works for this run only; the file goes when the run ends.
+    const fs::path mcp_file = work_dir / "mcp-config.json";
+    struct FileGone {
+        fs::path p;
+        bool on = false;
+        ~FileGone() {
+            if (on) {
+                std::error_code ec;
+                fs::remove(p, ec);
+            }
+        }
+    } mcp_gone{mcp_file, false};
+    if (!mcp_config.empty() && !mcp_tools.empty()) {
+        try {
+            write_file_atomic(mcp_file, mcp_config);
+            mcp_gone.on = true;
+        } catch (const std::exception&) {
+            return UpstreamError{"local", "Aether could not write its folder on this PC."};
+        }
     }
 
     // Pipes: stdin for the conversation, stdout for the stream. stderr goes to NUL so a program
@@ -139,7 +162,9 @@ std::optional<UpstreamError> claude_plan_stream(const std::string& model_id, con
     }
     const fs::path run_dir = in_folder ? tool_dir : work_dir;
     for (const std::string& arg : claude_plan::arguments(model, narrow(system_file.wstring()), tools,
-                                                         in_folder ? narrow(tool_dir.wstring()) : std::string())) {
+                                                         in_folder ? narrow(tool_dir.wstring()) : std::string(),
+                                                         mcp_gone.on ? narrow(mcp_file.wstring()) : std::string(),
+                                                         mcp_tools)) {
         args.push_back(widen(arg));
     }
     std::wstring line = claude_plan::command_line(cli->path.wstring(), args, cli->is_cmd);

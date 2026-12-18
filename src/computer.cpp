@@ -554,6 +554,30 @@ std::string parse_call(const std::string& a, const Json& in, const CuScale& sc, 
 
 }  // namespace
 
+const char* cu_system_note() {
+    return "You can use the computer tool to look at the person's screen and use their mouse and keyboard. Say in one "
+           "short line what you are about to do before you do it. Work in the app they asked about, take a screenshot "
+           "to check the result of a step, and stop and ask when something is unclear, looks risky, or asks for a "
+           "password, payment or personal details. A small Aether bar sits at the top centre of the screen: never click "
+           "it, and Aether's own windows cannot be used. The person can press Stop (or Ctrl+Alt+Space) at any time; if "
+           "they do, stop at once and say what is left. At most 40 actions fit in one reply.";
+}
+
+void cu_add_system_note(Json& body) {
+    const std::string note = cu_system_note();
+    const Json* sys = body.find("system");
+    if (sys && sys->is_string()) {
+        body.set("system", sys->str().empty() ? note : sys->str() + "\n\n" + note);
+    } else if (sys && sys->is_array()) {
+        Json block = Json::object();
+        block.set("type", "text");
+        block.set("text", note);
+        body.find("system")->push(std::move(block));
+    } else {
+        body.set("system", note);
+    }
+}
+
 ToolResult ComputerUse::run(const std::string& action, const Json& input) {
     std::lock_guard<std::mutex> one(run_lock_);
     if (!backend_) return fail("Computer use is not available on this PC.");

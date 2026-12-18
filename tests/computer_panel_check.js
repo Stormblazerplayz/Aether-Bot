@@ -16,6 +16,8 @@ const WEB = path.join(ROOT, 'web');
 const at = process.argv.indexOf('--shots');
 const SHOTS = path.resolve(at > 0 ? process.argv[at + 1] : path.join(ROOT, 'screenshots'));
 const TOKEN = 'test-token';
+const MODEL = process.env.CU_MODEL || 'claude-sonnet-5-5';  // CU_MODEL=claude-plan:claude-sonnet-5-5 or local:x to check the route hint
+const HAS_KEY = process.env.CU_NOKEY ? false : true;
 const LIGHTNING = '00000000000000000000000000000001';
 const MAIN = '00000000000000000000000000000003';
 
@@ -51,11 +53,11 @@ function startApi(port) {
       const data = body ? JSON.parse(body) : {};
       const p = url.pathname;
       if (p === '/api/state') {
-        return json(200, { version: '1.0.0', hasKey: true, keyError: null, colors: ['aqua'],
-          models: [['sonnet', 'Sonnet 5.5']].map(([k, label]) => ({ id: 'claude-' + k + '-5-5', label, note: 'Your key' })),
-          bots: [{ id: LIGHTNING, name: 'Aether', color: 'aqua', model: 'claude-sonnet-5-5', builtin: 'lightning', instructions: '' }] });
+        return json(200, { version: '1.0.0', hasKey: HAS_KEY, keyError: null, colors: ['aqua'],
+          models: [{ id: MODEL, label: 'Sonnet 5.5', note: 'Your key' }],
+          bots: [{ id: LIGHTNING, name: 'Aether', color: 'aqua', model: MODEL, builtin: 'lightning', instructions: '' }] });
       }
-      const mainChat = () => ({ id: MAIN, botId: LIGHTNING, model: 'claude-sonnet-5-5', title: 'Aether', messages: [{ id: 'h1', role: 'assistant', text: 'Hi Storm, I am Aether.' }], helloed: true });
+      const mainChat = () => ({ id: MAIN, botId: LIGHTNING, model: MODEL, title: 'Aether', messages: [{ id: 'h1', role: 'assistant', text: 'Hi Storm, I am Aether.' }], helloed: true });
       if (p === '/api/chat' || p === '/api/chats/' + MAIN || p === '/api/chats/' + MAIN + '/update') return json(200, mainChat());
       if (p === '/api/connectors') return json(200, { connectors: [] });
       if (p === '/api/tools' && req.method === 'GET') return json(200, { tools, workFolder: '', defaultWorkFolder: 'C:\\Aether\\work' });
@@ -119,6 +121,13 @@ function startApi(port) {
     await page.click('#confirm-ok');
     await page.waitForFunction(() => document.querySelector('#cu-sec:not(.off)'));
     check('Switch on turns it on', await box.isChecked() && log.posts.some((p) => p.what === 'tools' && p.data.on.computer === true));
+
+    // the hint about the route: none for a Claude plan model or a saved key; words for a model on this PC, or no way in
+    const hint = (await page.locator('#cu-route').innerText()).trim();
+    if (MODEL.startsWith('local:')) check('a model on this PC is told it cannot use the computer', hint.includes('runs on this PC'), hint);
+    else if (MODEL.startsWith('claude-plan:')) check('a Claude plan model gets no warning', hint === '', hint);
+    else if (!HAS_KEY) check('with no key and no plan model it says what to pick', hint.includes('Claude plan model'), hint);
+    else check('a Claude model with a key gets no warning', hint === '', hint);
 
     await page.click('input[name="cu-mode"][value="always"]');
     await page.waitForTimeout(200);

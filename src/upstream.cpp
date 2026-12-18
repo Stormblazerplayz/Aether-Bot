@@ -246,24 +246,7 @@ std::optional<UpstreamError> Upstream::stream(const std::string& api_key, Json b
     } scope{computer_on ? tools_.get() : nullptr};
     if (computer_on) {
         tools_->begin_reply();
-        static const char* kNote =
-            "You can use the computer tool to look at the person's screen and use their mouse and keyboard. Say in one "
-            "short line what you are about to do before you do it. Work in the app they asked about, take a screenshot "
-            "to check the result of a step, and stop and ask when something is unclear, looks risky, or asks for a "
-            "password, payment or personal details. A small Aether bar sits at the top centre of the screen: never click "
-            "it, and Aether's own windows cannot be used. The person can press Stop (or Ctrl+Alt+Space) at any time; if "
-            "they do, stop at once and say what is left. At most 40 actions fit in one reply.";
-        const Json* sys = body.find("system");
-        if (sys && sys->is_string()) {
-            body.set("system", sys->str().empty() ? std::string(kNote) : sys->str() + "\n\n" + kNote);
-        } else if (sys && sys->is_array()) {
-            Json block = Json::object();
-            block.set("type", "text");
-            block.set("text", kNote);
-            body.find("system")->push(std::move(block));
-        } else {
-            body.set("system", std::string(kNote));
-        }
+        cu_add_system_note(body);
     }
     int calls = 0;
     int computer_calls = 0;

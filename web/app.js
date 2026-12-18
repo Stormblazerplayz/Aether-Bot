@@ -1781,9 +1781,10 @@
     for (const r of sec.querySelectorAll('input[name="cu-mode"]')) r.checked = r.value === mode;
     const model = activeModel();
     let route = '';
-    if (computerOn() && (!state.hasKey || needsNoKey(model))) {
-      route = needsNoKey(model) ? 'This chat uses a model that cannot see pictures from tools. Pick a Claude model that uses your API key, or Aether will not use the computer.'
-        : 'Add your Claude API key first: computer use only works with it.';
+    if (computerOn() && usesThisPc(model)) {
+      route = 'This chat uses a model that runs on this PC, which cannot see pictures from tools. Pick a Claude model (your Claude plan or your API key), or Aether will not use the computer.';
+    } else if (computerOn() && !usesClaudePlan(model) && !state.hasKey) {
+      route = 'Pick a Claude plan model, or add your Claude API key: computer use needs one of them.';
     }
     $('#cu-route').textContent = route;
     if (computerOn() && !cu.timer) cu.timer = setInterval(refreshComputer, 700);

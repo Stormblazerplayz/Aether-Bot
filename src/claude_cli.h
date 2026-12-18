@@ -24,6 +24,7 @@ std::optional<ClaudeCli> find_claude_cli();
 
 // Streams a reply from Claude Code for a Messages API body. model_id is "claude-plan:<model>".
 // work_dir is a folder of Aether's that the program runs in and that holds the system prompt.
+// mcp_config (the JSON text of an --mcp-config file) and mcp_tools add MCP tools, such as the computer.
 // Same contract as Upstream::stream: on_text gets each piece and returns false to stop, and
 // cancelled() is checked between reads.
 std::optional<UpstreamError> claude_plan_stream(const std::string& model_id, const Json& request,
@@ -31,6 +32,8 @@ std::optional<UpstreamError> claude_plan_stream(const std::string& model_id, con
                                                 const std::function<bool(const std::string&)>& on_text,
                                                 const std::function<bool()>& cancelled, Usage& usage,
                                                 const std::vector<std::string>& tools = {},
-                                                const std::filesystem::path& tool_dir = {});
+                                                const std::filesystem::path& tool_dir = {},
+                                                const std::string& mcp_config = {},
+                                                const std::vector<std::string>& mcp_tools = {});
 
 }  // namespace aether

@@ -103,6 +103,11 @@ public:
     virtual void release_all() = 0;
 };
 
+// What the model is told on a reply that may use the computer, and the call that adds it to a Messages API body's
+// "system" (a string, a list of blocks, or missing).
+const char* cu_system_note();
+void cu_add_system_note(Json& body);
+
 // The real Windows backend (Windows only; elsewhere it returns nullptr).
 std::unique_ptr<CuBackend> make_windows_backend();
 
@@ -120,6 +125,7 @@ public:
     // {"mode":"each","active":bool,"stopped":bool,"actions":n,"max":40,"pending":null|{id,summary,why,risky},
     //  "available":bool,"hotkey":"Ctrl+Alt+Space"}
     Json state() const;
+    bool available() const { return backend_ != nullptr; }
     // Applies {"mode": "each"|"task"|"always"}. Throws std::invalid_argument with words the person can read.
     Json update(const Json& patch);
     CuMode mode() const;

@@ -36,6 +36,12 @@ std::vector<std::string> arguments(const std::string& model_id, const std::strin
 std::vector<std::string> arguments(const std::string& model_id, const std::string& system_file,
                                    const std::vector<std::string>& tools, const std::string& extra_dir);
 
+// The same, plus an MCP config file (--mcp-config) whose tools are named in mcp_tools (such as
+// mcp__aether__computer) and run without asking. Only that file's servers load.
+std::vector<std::string> arguments(const std::string& model_id, const std::string& system_file,
+                                   const std::vector<std::string>& tools, const std::string& extra_dir,
+                                   const std::string& mcp_config_file, const std::vector<std::string>& mcp_tools);
+
 // Claude Code's own tools that match Aether's tools that are on (web_search -> WebSearch, and so on).
 // Aether's notes, to-do, calculator and time tools have no match and are left out.
 std::vector<std::string> plan_tools(const std::vector<std::string>& aether_tools);

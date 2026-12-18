@@ -5,7 +5,8 @@ Aether can look at your screen and use your mouse and keyboard, through Claude's
 **Off until you switch it on:** Settings, Tools, "Computer use". It asks for a yes when you switch it on, and it is not offered on the welcome screen.
 
 ## What it needs
-- A saved Claude API key, and a Claude model that uses it (the "Claude plan" and on-this-PC models cannot be sent pictures from tools). Settings says so when it would not work.
+- A Claude model: either one on your Claude plan (run by Claude Code on this PC) or one that uses your saved API key. Models that run on this PC cannot see pictures from tools. Settings says so when it would not work.
+- On the plan route Aether gives Claude Code the computer as a small tool server on a secret loopback address that exists only while that reply runs (`src/computer_mcp.*`, `--mcp-config`). Same asks, Stop and 40-action limit as the API route.
 - The main screen only (the one with the taskbar). Other monitors are not seen or used.
 
 ## When it asks (Settings, "when should Aether ask?")

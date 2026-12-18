@@ -1,5 +1,7 @@
 #include "claude_plan.h"
 
+#include <algorithm>
+
 namespace aether::claude_plan {
 
 namespace {
@@ -124,6 +126,31 @@ std::vector<std::string> arguments(const std::string& model_id, const std::strin
     return args;
 }
 
+std::vector<std::string> arguments(const std::string& model_id, const std::string& system_file,
+                                   const std::vector<std::string>& tools, const std::string& extra_dir,
+                                   const std::string& mcp_config_file, const std::vector<std::string>& mcp_tools) {
+    if (mcp_config_file.empty() || mcp_tools.empty()) return arguments(model_id, system_file, tools, extra_dir);
+    std::vector<std::string> args = arguments(model_id, system_file);
+    args.pop_back();  // the empty tool list
+    args.pop_back();  // --tools
+    // --mcp-config takes a list, so --strict-mcp-config (an option) right after it ends the list.
+    const auto strict = std::find(args.begin(), args.end(), std::string("--strict-mcp-config"));
+    args.insert(strict, {"--mcp-config", mcp_config_file});
+    std::string built_in, allowed;
+    for (const std::string& t : tools) built_in += (built_in.empty() ? "" : ",") + t;
+    allowed = built_in;
+    for (const std::string& t : mcp_tools) allowed += (allowed.empty() ? "" : ",") + t;
+    if (!tools.empty() && !extra_dir.empty()) {
+        args.push_back("--add-dir");
+        args.push_back(extra_dir);
+    }
+    args.push_back("--allowedTools");
+    args.push_back(allowed);
+    args.push_back("--tools");
+    args.push_back(built_in);  // empty: no built-in tools, only the MCP ones
+    return args;
+}
+
 std::vector<std::string> plan_tools(const std::vector<std::string>& aether_tools) {
     std::vector<std::string> out;
     const auto add = [&](const char* t) {
@@ -151,6 +178,7 @@ std::string tool_note(const std::string& line) {
     if (block.get_str("type") != "tool_use") return {};
     const std::string name = block.get_str("name");
     if (name.empty() || name.size() > 64) return {};
+    if (name.rfind("mcp__aether__computer", 0) == 0) return "Used the computer";
     return "Used Claude Code's " + name + " tool";
 }
 

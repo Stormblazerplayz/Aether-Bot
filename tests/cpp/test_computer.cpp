@@ -2,11 +2,13 @@
 // words the person is asked, the picture pruning, the tool definition, and the gate (asks per mode, Skip, Stop, the
 // 40-action limit, Aether's own windows, bad arguments) against a stand-in screen that records what it was told to do.
 #include <cstdio>
+#include <stdexcept>
 #include <filesystem>
 #include <string>
 #include <vector>
 
 #include "computer.h"
+#include "computer_mcp.h"
 #include "json.h"
 #include "tools.h"
 #include "util.h"
@@ -426,6 +428,70 @@ static void test_actions() {
     CHECK(r.run("left_click", "{\"coordinate\":[1279,719]}").ok && s.count("click 1279,719") == 1);
 }
 
+// The computer tool as an MCP server for a plan run (Claude Code): the messages it answers, the tool it lists, and how a
+// call reaches the gate and comes back with a picture.
+static void test_mcp() {
+    std::vector<std::string> calls;
+    const ComputerMcpRun run = [&](const std::string& action, const Json& input) {
+        calls.push_back(action + " " + input.dump());
+        if (action == "left_click") return ToolResult{true, "Clicked.", "QUJD", "image/jpeg"};
+        return ToolResult{false, "Not allowed."};
+    };
+    // initialize echoes a version it knows, else the newest it knows
+    auto init = computer_mcp_handle(parse("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\"}}"), run);
+    CHECK(init && init->at("id").integer() == 1 && init->at("result").get_str("protocolVersion") == "2025-03-26");
+    CHECK(init && init->at("result").at("capabilities").find("tools") != nullptr);
+    auto init2 = computer_mcp_handle(parse("{\"id\":\"a\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"1999-01-01\"}}"), run);
+    CHECK(init2 && init2->at("id").str() == "a" && init2->at("result").get_str("protocolVersion") == "2025-06-18");
+    // a notification gets no answer
+    CHECK(!computer_mcp_handle(parse("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"), run));
+    // ping, list, unknown
+    auto ping = computer_mcp_handle(parse("{\"id\":2,\"method\":\"ping\"}"), run);
+    CHECK(ping && ping->find("result") != nullptr);
+    auto list = computer_mcp_handle(parse("{\"id\":3,\"method\":\"tools/list\"}"), run);
+    CHECK(list && list->at("result").at("tools").size() == 1);
+    CHECK(list && list->at("result").at("tools").items()[0].get_str("name") == "computer");
+    CHECK(list && list->at("result").at("tools").items()[0].at("inputSchema").at("required").items()[0].str() == "action");
+    CHECK(list && list->at("result").at("tools").items()[0].at("inputSchema").at("properties").at("action").at("enum").size() == 17);
+    auto unknown = computer_mcp_handle(parse("{\"id\":4,\"method\":\"resources/list\"}"), run);
+    CHECK(unknown && unknown->at("error").at("code").integer() == -32601);
+    // a call reaches the gate with the action taken out of the input, and the picture comes back as an image block
+    auto call = computer_mcp_handle(parse("{\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"computer\",\"arguments\":{\"action\":\"left_click\",\"coordinate\":[5,6]}}}"), run);
+    CHECK(call && calls.size() == 1 && calls[0] == "left_click {\"coordinate\":[5,6]}");
+    CHECK(call && !call->at("result").at("isError").boolean(true));
+    CHECK(call && call->at("result").at("content").size() == 2);
+    CHECK(call && call->at("result").at("content").items()[0].get_str("text") == "Clicked.");
+    CHECK(call && call->at("result").at("content").items()[1].get_str("type") == "image");
+    CHECK(call && call->at("result").at("content").items()[1].get_str("data") == "QUJD");
+    CHECK(call && call->at("result").at("content").items()[1].get_str("mimeType") == "image/jpeg");
+    // a refused action is an error result with words (no picture)
+    auto refused = computer_mcp_handle(parse("{\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"computer\",\"arguments\":{\"action\":\"key\",\"text\":\"Return\"}}}"), run);
+    CHECK(refused && refused->at("result").at("isError").boolean(false) && refused->at("result").at("content").size() == 1);
+    // no action, a wrong tool name, a run that throws
+    auto none = computer_mcp_handle(parse("{\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"computer\",\"arguments\":{}}}"), run);
+    CHECK(none && none->at("result").at("isError").boolean(false) && calls.size() == 2);
+    auto wrong = computer_mcp_handle(parse("{\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"bash\",\"arguments\":{}}}"), run);
+    CHECK(wrong && wrong->find("error") != nullptr);
+    const ComputerMcpRun boom = [](const std::string&, const Json&) -> ToolResult { throw std::runtime_error("x"); };
+    auto thrown = computer_mcp_handle(parse("{\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"computer\",\"arguments\":{\"action\":\"screenshot\"}}}"), boom);
+    CHECK(thrown && thrown->at("result").at("isError").boolean(false));
+    CHECK(computer_mcp_handle(parse("[1]"), run)->find("error") != nullptr);
+    // the config for Claude Code, and the system note
+    Json cfg = parse(computer_mcp_config("http://127.0.0.1:5/mcp/computer/T").c_str());
+    CHECK(cfg.at("mcpServers").at("aether").get_str("type") == "http" &&
+          cfg.at("mcpServers").at("aether").get_str("url") == "http://127.0.0.1:5/mcp/computer/T");
+    CHECK(std::string(kComputerMcpTool) == "mcp__aether__computer");
+    Json body = parse("{\"system\":\"Hi\"}");
+    cu_add_system_note(body);
+    CHECK(has(body.get_str("system"), "Hi\n\n") && has(body.get_str("system"), "At most 40 actions"));
+    Json none_sys = parse("{}");
+    cu_add_system_note(none_sys);
+    CHECK(has(none_sys.get_str("system"), "computer tool"));
+    Json blocks = parse("{\"system\":[{\"type\":\"text\",\"text\":\"Hi\"}]}");
+    cu_add_system_note(blocks);
+    CHECK(blocks.at("system").size() == 2);
+}
+
 int main() {
     test_scale();
     test_keys();
@@ -436,6 +502,7 @@ int main() {
     test_stop_and_limits();
     test_refusals();
     test_actions();
+    test_mcp();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

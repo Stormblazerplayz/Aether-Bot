@@ -9,6 +9,7 @@
 #include "claude_cli.h"
 #include "claude_plan.h"
 #include "computer.h"
+#include "computer_mcp.h"
 #include "config.h"
 #include "local_engine.h"
 #include <chrono>
@@ -181,8 +182,40 @@ std::optional<UpstreamError> App::route_local(const Json& body, const std::funct
             files = files || t.name == "list_files" || t.name == "read_file" || t.name == "write_file" ||
                     t.name == "run_command";
         }
-        return claude_plan_stream(id, body, store_.root() / "claude-plan", on_text, cancelled, usage,
-                                  claude_plan::plan_tools(on), files ? tools_->work_folder() : std::filesystem::path());
+        // Computer use through the plan: Claude Code gets the computer as a tool of a tiny MCP server on a secret
+        // loopback path, so the same gate (asks, Stop, 40 actions) applies. Only to a reply the person asked for.
+        const bool wants_computer = allowed("computer") && !body.find("aetherNoComputer") && tools_->enabled("computer") &&
+                                    computer_->available();
+        std::string token;
+        if (wants_computer) {
+            std::lock_guard<std::mutex> g(mcp_lock_);
+            if (mcp_token_.empty()) mcp_token_ = token = new_token();  // one plan run at a time may use the computer
+        }
+        struct Scope {
+            App* app;
+            bool on;
+            ~Scope() {
+                if (!on) return;
+                {
+                    std::lock_guard<std::mutex> g(app->mcp_lock_);
+                    app->mcp_token_.clear();
+                }
+                app->tools_->end_reply();
+            }
+        } scope{this, !token.empty()};
+        Json request = body;
+        std::string mcp_config;
+        std::vector<std::string> mcp_tools;
+        if (!token.empty()) {
+            tools_->begin_reply();
+            cu_add_system_note(request);
+            mcp_config = computer_mcp_config(url() + "mcp/computer/" + token);
+            mcp_tools.push_back(kComputerMcpTool);
+        }
+        request.erase("aetherNoComputer");
+        return claude_plan_stream(id, request, store_.root() / "claude-plan", on_text, cancelled, usage,
+                                  claude_plan::plan_tools(on), files ? tools_->work_folder() : std::filesystem::path(),
+                                  mcp_config, mcp_tools);
     }
     std::optional<LocalModel> found;
     for (const LocalModel& m : local_models()) {
@@ -1087,6 +1120,7 @@ void App::handle(const HttpRequest& req, HttpResponse& res) {
                 not_found(res);
             }
         } else if (req.method == "POST") {
+            if (path.rfind("/mcp/computer/", 0) == 0) return computer_mcp(req, res);
             if (path.rfind("/api/", 0) != 0) return not_found(res);
             if (!allowed(req, res, true)) return;
             Json body;
@@ -1744,6 +1778,34 @@ void App::chat_action(HttpResponse& res, const std::string& chat_id, const std::
     }
     computer_->stop();  // the person's Stop also lets go of the mouse and keyboard
     send_json(res, 200, ok_json(active_.cancel(chat_id)));  // stop
+}
+
+// POST /mcp/computer/<secret>: the computer tool for a plan run (Claude Code), as MCP over HTTP.
+void App::computer_mcp(const HttpRequest& req, HttpResponse& res) {
+    if (!allowed(req, res, false)) return;
+    const std::string given = req.path.substr(std::string("/mcp/computer/").size());
+    bool ok;
+    {
+        std::lock_guard<std::mutex> g(mcp_lock_);
+        ok = !mcp_token_.empty() && constant_time_equals(given, mcp_token_);
+    }
+    if (!ok) return not_found(res);
+    Json message;
+    if (!Json::parse(req.body, message)) return send_error(res, 400, "The request is not valid JSON.", "bad_request");
+    const ComputerMcpRun run = [this](const std::string& action, const Json& input) {
+        return tools_->run_computer(action, input);
+    };
+    if (message.is_array()) {
+        Json out = Json::array();
+        for (const Json& m : message.items()) {
+            if (std::optional<Json> r = computer_mcp_handle(m, run)) out.push(std::move(*r));
+        }
+        if (out.size() == 0) return res.send(202, "text/plain", "");
+        return send_json(res, 200, out);
+    }
+    std::optional<Json> reply = computer_mcp_handle(message, run);
+    if (!reply) return res.send(202, "text/plain", "");
+    send_json(res, 200, *reply);
 }
 
 // POST /api/computer/<what>: mode (pick when to ask), answer (the page's Allow / Skip / Stop on an ask), stop.

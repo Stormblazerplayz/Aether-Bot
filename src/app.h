@@ -125,6 +125,7 @@ private:
     void agent_run_step(const std::string& id);  // one model step of one thread, in its own saved chat
     void agent_post(HttpResponse& res, const std::string& path, const Json& body);
     void computer_post(HttpResponse& res, const std::string& path, const Json& body);
+    void computer_mcp(const HttpRequest& req, HttpResponse& res);
     bool brief_quit_ = false;             // Aether is closing
     std::string brief_day_;               // the day a brief was last written this run ("YYYY-MM-DD")
     int memory_budget_mb();               // RAM cap for a model on this PC, from settings.json
@@ -140,6 +141,8 @@ private:
     Upstream upstream_;
     Assets assets_;
     std::string token_;
+    std::mutex mcp_lock_;
+    std::string mcp_token_;  // the secret path of the computer MCP server while one plan run may use it; else empty
     std::set<std::string> hosts_;
     std::set<std::string> origins_;
     ActiveStreams active_;
