@@ -238,7 +238,7 @@ body.thinking .pulse-dot::after { animation-duration: 1.6s; }
 .md blockquote { margin: 0.5em 0; padding: 4px 14px; color: var(--ink2); border-left: 3px solid rgba(57, 229, 196, 0.55); background: rgba(255, 255, 255, 0.03); border-radius: 0 10px 10px 0; }
 .md hr { border: 0; border-top: 1px solid var(--line); margin: 1em 0; }
 .md del { color: var(--muted); }
-.md.streaming > :last-child::after { content: "\2589"; margin-left: 2px; color: var(--aqua); animation: blink 1s steps(2, start) infinite; }
+.md.streaming > :last-child::after { content: ""; display: inline-block; width: 2px; height: 1.05em; margin-left: 3px; vertical-align: text-bottom; border-radius: 1px; background: var(--aqua); animation: blink 1s steps(2, start) infinite; }
 .codeblock { margin: 0.6em 0; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: rgba(3, 10, 16, 0.72); }
 .codehead { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px 6px 12px; font-size: 12px; color: var(--ink2); background: rgba(255, 255, 255, 0.04); border-bottom: 1px solid var(--line); }
 .codehead .lang { font-family: Consolas, "Cascadia Mono", monospace; }
