@@ -968,6 +968,7 @@ void App::work_say(HttpResponse& res, const Json& body) {
     std::string text = trim(body.get_str("text"));
     if (text.empty()) return send_error(res, 400, "Type a message first.", "bad_request");
     if (utf8_count(text) > config::kMaxTextChars) return send_error(res, 413, "That message is too long.", "too_large");
+    bool in_step = false;
     {
         std::lock_guard<std::mutex> guard(work_lock_);
         if (!work_.active) return send_error(res, 409, "Aether is not working right now. Send it as a normal message.", "not_working");
@@ -976,7 +977,11 @@ void App::work_say(HttpResponse& res, const Json& body) {
         }
         work_.queued.push_back(text);
         work_save_locked();
+        in_step = work_in_step_;
     }
+    // A message from the person comes first: the step being written is cut now (what it wrote stays, marked Stopped),
+    // so the next step starts at once with the message in the chat. Waiting for a long step meant no answer for minutes.
+    if (in_step) active_.cancel(config::kMainChatId);
     send_json(res, 200, work_json());
 }
 

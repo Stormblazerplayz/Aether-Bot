@@ -115,6 +115,7 @@ static void test_prompt() {
     CHECK(has(first, "Tools you can use: web_search, notes."));
     CHECK(has(first, "notes tool"));
     CHECK(has(first, "Progress: <what this step finished>"));
+    CHECK(has(first, "a quick question gets an answer of 1 to 3 sentences"));
     CHECK(!has(first, "Progress so far"));
 
     s.steps = 2;

@@ -162,7 +162,9 @@ std::string step_prompt(const State& s, long long now_ms, const std::vector<std:
         p += "Your last step made no clear progress. Try a different way this time.\n";
     }
     p += "Rules: do not ask the user questions; when something is unclear, pick the most sensible choice, say it in "
-         "one line and go on. If the user wrote a new message since your last step, do what it says first. Check "
+         "one line and go on. If the user wrote a new message since your last step, do what it says first: a quick question gets "
+         "an answer of 1 to 3 sentences that matches what was asked (no lists, no extras, no \"I did not change X because\"), "
+         "written before any step work. Check "
          "your work before you call it done. When every milestone is done, keep improving: test, fix, polish.\n";
     if (!tools.empty()) {
         std::string list;
@@ -173,7 +175,7 @@ std::string step_prompt(const State& s, long long now_ms, const std::vector<std:
         }
         p += "\n";
     }
-    p += "End your reply with two lines:\nProgress: <what this step finished>\nNext: <what the next step will do>";
+    p += "End your reply with two short lines (one line each, under 20 words):\nProgress: <what this step finished>\nNext: <what the next step will do>";
     return p;
 }
 

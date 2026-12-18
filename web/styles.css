@@ -1450,3 +1450,20 @@ body[data-theme] .planet.on .planet-name { color: var(--ink); }
 .mdl-field { width: 100%; height: 30px; border-radius: 9px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.04); color: var(--ink); font: inherit; font-size: 13px; padding: 0 10px; }
 .mdl-prompt { color: var(--muted); font-size: 12px; font-style: italic; overflow-wrap: anywhere; }
 .mdl-acts { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* Chat text fades out as it passes behind the bar, so it never fights the placeholder and hints. */
+.thread { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--composer-h, 118px) - 26px), rgba(0,0,0,0.14) calc(100% - var(--composer-h, 118px) + 4px), rgba(0,0,0,0.14) 100%);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--composer-h, 118px) - 26px), rgba(0,0,0,0.14) calc(100% - var(--composer-h, 118px) + 4px), rgba(0,0,0,0.14) 100%); }
+/* The message box has no scroll thumb of its own (it was drawing a stray empty pill beside the bar). */
+#input { scrollbar-width: none; }
+#input::-webkit-scrollbar { display: none; width: 0; height: 0; }
+
+/* Long messages you sent: folded to about 12 lines with a soft fade, "See more" / "See less" under it. */
+.msg.user .bubble.folded { max-height: calc(12 * 1.5em + 22px); overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 3.2em), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 3.2em), transparent 100%); }
+.msg.user .see-more { align-self: flex-end; margin: 4px 10px 0 0; padding: 2px 6px; background: none; border: 0; cursor: pointer;
+  font: inherit; font-size: 13.5px; color: var(--accent, var(--aqua, #5eead4)); text-decoration: underline wavy; text-underline-offset: 4px;
+  text-decoration-thickness: 1.5px; border-radius: 8px; }
+.msg.user .see-more:hover { background: rgba(255, 255, 255, 0.06); }
+.msg.user .see-more:focus-visible { outline: 2px solid #4d8dff; outline-offset: 2px; }

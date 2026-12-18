@@ -816,6 +816,30 @@
     return '';
   }
 
+  // Long messages you sent fold to about 12 lines with a soft fade and a "See more" button (and "See less" to fold back).
+  const expandedMessages = new Set();
+  function addSeeMore(wrap, bubble, message) {
+    const lines = String(message.text).split('\n').reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 55)), 0);
+    if (lines <= 12) return;
+    const key = message.id || message.text.slice(0, 40);
+    const btn = el('button', 'see-more');
+    btn.type = 'button';
+    const apply = () => {
+      const open = expandedMessages.has(key);
+      bubble.classList.toggle('folded', !open);
+      btn.textContent = open ? 'See less' : 'See more';
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    };
+    btn.addEventListener('click', () => { if (expandedMessages.has(key)) expandedMessages.delete(key); else expandedMessages.add(key); apply(); });
+    apply();
+    wrap.appendChild(btn);
+    // The estimate can be wrong (wide window, short lines): once it is on screen, drop the button if nothing is cut.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (!wrap.isConnected || expandedMessages.has(key) || bubble.clientHeight < 40) return;  // not laid out yet: keep it folded
+      if (bubble.scrollHeight <= bubble.clientHeight + 6) { bubble.classList.remove('folded'); btn.remove(); }
+    }));
+  }
+
   function messageNode(message, isLast, bot) {
     if (message.note) {
       // A small system line, like "Voice call started": a divider, not a bubble.
@@ -840,7 +864,11 @@
         }
         wrap.appendChild(row);
       }
-      if (message.text) wrap.appendChild(el('div', 'bubble', message.text));
+      if (message.text) {
+        const bubble = el('div', 'bubble', message.text);
+        wrap.appendChild(bubble);
+        addSeeMore(wrap, bubble, message);
+      }
       if (message.reaction && L.voiceEmojis.includes(message.reaction)) {
         // Aether reacted to this message: a small hand-drawn emoji on its corner.
         wrap.classList.add('reacted');
@@ -2800,12 +2828,12 @@
     if (name) name.focus();
   }
 
-  // Only Done (the last page) saves the "Don't show again" choice; Skip just closes it for now, so it comes back next
-  // launch. A first chat that waited for the welcome greets once it closes.
+  // The welcome only starts on a real first run (see boot). Done saves the box's choice; Skip counts as seen. A first chat that waited for the welcome greets once it closes.
   function closeWelcome(save) {
     if ($('#welcome').hidden) return;
     $('#welcome').hidden = true;
-    if (save) setWelcomeHidden($('#welcome-never').checked);
+    // Skip counts as seen. Done keeps the box's choice (and a saved name means it never comes back anyway).
+    setWelcomeHidden(save ? $('#welcome-never').checked : true);
     if (welcomeGreetAfter) {
       welcomeGreetAfter = false;
       greetNewChat();
@@ -3195,7 +3223,7 @@
       applyWork(await api('/api/work/say', 'POST', { text }));
       input.value = '';
       autosize();
-      toast('Sent. Aether reads it at the start of its next step.');
+      toast('Sent. Aether stops its step and answers you now.');
     } catch (err) {
       toast(err.message);
       if (err.code === 'not_working') {
@@ -4140,6 +4168,17 @@
       autosize();
       await loadMainChat();
       if (updatedInfo) finishUpdateBoot(updatedInfo);
+      // The welcome is only for a real first run: nothing of the person's is saved yet (no name, no message of theirs).
+      // Anything else means they already know Aether, so it never shows (and is remembered as seen).
+      let savedName = '';
+      try {
+        const st = await api('/api/settings');
+        savedName = String((st.profile && st.profile.name) || '').trim();
+      } catch (err) {
+        savedName = '';
+      }
+      const hadChatEarlier = !!(state.chat && state.chat.messages && state.chat.messages.some((m) => m.role === 'user' && !m.hidden && !m.note));
+      if (!welcomeHidden() && (savedName || hadChatEarlier)) setWelcomeHidden(true);
       const firstRun = !welcomeHidden();
       // A first run is the first time Aether is seen: any older messages move to the archive (never deleted), so
       // the chat starts empty and Aether reaches out first once the welcome closes.

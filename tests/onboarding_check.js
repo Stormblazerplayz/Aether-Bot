@@ -50,7 +50,7 @@ function startApi(port, scenario) {
   chats.get(MAIN).model = '';
   if (scenario.seed === 'hello') chats.get(MAIN).messages.push({ id: 'old1', role: 'user', text: 'hello request', hidden: true, attachments: [] }, { id: 'old2', role: 'assistant', text: 'An old fixed hello.', attachments: [] });
   else if (scenario.seed) chats.get(MAIN).messages.push({ id: 'old1', role: 'user', text: 'hi', attachments: [] }, { id: 'old2', role: 'user', text: 'hi', attachments: [] });
-  const settings = { profile: {} };
+  const settings = { profile: scenario.profile || {} };
   log.chatsMade.push(MAIN);
   const server = http.createServer((req, res) => {
     let body = '';
@@ -134,9 +134,9 @@ function startApi(port, scenario) {
 }
 
 // Runs one scenario in a fresh browser profile. withWelcomeSeen: whether the welcome is pre-marked as seen.
-async function scenario(name, port, models, seen, run, width = 1100, seed = false) {
+async function scenario(name, port, models, seen, run, width = 1100, seed = false, profile = null) {
   console.log('-- ' + name);
-  const { server, log, chats } = await startApi(port, { models, seed });
+  const { server, log, chats } = await startApi(port, { models, seed, profile });
   const browser = await chromium.launch();
   const context = await browser.newContext({ viewport: { width, height: 760 }, deviceScaleFactor: 2 });
   if (seen !== null) {
@@ -167,7 +167,7 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
   fs.mkdirSync(SHOTS, { recursive: true });
 
   // 1. First run: a full-screen step. Back and Next move; Escape and a click on the dimmed part do nothing;
-  // Skip closes it for now (nothing saved), so it comes back next launch.
+  // Skip closes it and counts as seen.
   await scenario('1 first run', 18790, LOCAL_MODELS, null, async (page, log) => {
     await page.waitForSelector('#welcome:not([hidden])');
     check('1: the welcome opens on first run', await visible(page, '#welcome'));
@@ -218,7 +218,7 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
     await page.click('#welcome-next');
     await page.click('#welcome-skip');
     check('1: Skip closes the welcome', !(await visible(page, '#welcome')));
-    check('1: Skip saves nothing, so it comes back next launch', (await storedFlag(page)) === null, await storedFlag(page));
+    check('1: Skip counts as seen, so it does not come back', (await storedFlag(page)) === '1', await storedFlag(page));
     await page.waitForFunction((g) => document.body.innerText.includes(g), GREETING);
     check('1: the hello comes once the welcome closes', log.intros.length === 1, log.intros);
     check('1: the hidden request is not shown', !(await bodyText(page)).includes('Say a short, friendly hello'));
@@ -341,11 +341,10 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
 
   // 7. A first run on a chat the person wrote in (a new window profile or address): nothing is cleared, ever.
   await scenario('7 a real chat is never cleared', 18796, LOCAL_MODELS, null, async (page, log) => {
-    await page.waitForSelector('#welcome:not([hidden])');
+    await page.waitForTimeout(1500);
+    check('7: a person with a real chat gets no welcome', !(await visible(page, '#welcome')));
+    check('7: it is remembered as seen', (await storedFlag(page)) === '1', await storedFlag(page));
     check('7: the real chat was NOT cleared', log.clears === 0, log.clears);
-    await page.fill('#welcome-name', 'Storm');
-    await page.click('#welcome-skip');
-    await page.waitForTimeout(800);
     check('7: the earlier messages are still on screen', (await bodyText(page)).includes('hi'));
     check('7: no extra hello on a chat that has messages', log.intros.length === 0, log.intros);
     await page.click('#btn-settings');
@@ -372,6 +371,14 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
     await page.waitForFunction((g) => document.body.innerText.includes(g), GREETING);
     check('8: Aether reaches out first', log.intros.length === 1, log.intros);
   }, 1100, 'hello');
+
+  // 9. Only a real first run shows the welcome: a saved name and no chat of theirs means they already set up.
+  await scenario('9 saved name, no chat', 18798, LOCAL_MODELS, null, async (page, log) => {
+    await page.waitForTimeout(1500);
+    check('9: a saved name means no welcome', !(await visible(page, '#welcome')));
+    check('9: it is remembered as seen', (await storedFlag(page)) === '1', await storedFlag(page));
+    check('9: nothing was cleared', log.clears === 0, log.clears);
+  }, 1100, false, { name: 'Storm' });
 
   const failed = results.filter((r) => !r.ok).length;
   if (failed) {
