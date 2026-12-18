@@ -42,6 +42,8 @@
     ['#sidebar', 'box'], ['#composer', 'box'], ['.msg.user .bubble', 'box'], ['.msg:not(.user) .reply-body', 'box'],
     ['#tasks', 'box'], ['#notes', 'box'], ['.call-strip', 'box'], ['.topbar .pick-wrap', 'box'], ['.model-tabs', 'box'],
     ['.modal-sec', 'rule'], ['.send', 'box'], ['.btn', 'box'],
+    ['.note-card', 'box'], ['.tasks-add', 'box'], ['.tasks-search', 'box'], ['.chip', 'box'], ['.look-chip', 'box'], ['.icon-btn', 'box'], ['.tasks-tab.on', 'box'],
+    ['.model-tabs button.on', 'box'], ['.chat-item.active', 'box'], ['.bot-item.active', 'box'], ['.seg', 'box'], ['.auto-sw', 'box'], ['.pill', 'box'],
   ];
   const SELECTOR = INK.map((p) => p[0]).join(',');
   const NS = 'http://www.w3.org/2000/svg';
@@ -166,16 +168,16 @@
         d = penStroke(pts, Object.assign({ step: w / (n - 1), amp: 0.9 * wob + 0.01, jit: 0.25 + f * 0.05, min: 0.9, max: 2.1, tin: 0.08, tout: 0.14, rand }, base));
       } else {
         const r = radiiOf(el, w, h);
-        const inset = 1.7 + 0.5 * wob;   // keep the wobbling line inside the box, so a clipped box still shows it all
+        const inset = 2 + 0.8 * wob;   // keep the wobbling line inside the box, so a clipped box still shows it all
         const iw = w - inset * 2, ih = h - inset * 2;
         const rr = r.map((v) => Math.max(2, Math.min(v, iw / 2, ih / 2)));
         let pts = boxPoints(iw, ih, rr, small ? 8 : 13);
         const start = Math.floor(rng(info.id * 7 + 5)() * pts.length * 0.25);
         pts = pts.slice(start).concat(pts.slice(0, start));
-        const n = pts.length, span = Math.max(2, Math.round(n * 0.035));   // the pen runs a little past where it started
+        const n = pts.length, span = Math.max(2, Math.round(n * 0.05));   // the pen runs a little past where it started
         const lap = pts.concat(pts.slice(0, span).map((p) => Object.assign({}, p)));
         lap.forEach((p) => { p.x += inset; p.y += inset; p.corner = Math.abs(p.nx) > 0.2 && Math.abs(p.ny) > 0.2; });
-        d = penStroke(lap, Object.assign({ step: small ? 8 : 13, amp: (small ? 0.5 : 0.85) * wob + 0.01, jit: 0.2 + f * 0.06, min: small ? 1.1 : 1.3, max: small ? 2.3 : 3.1, tin: 0.025, tout: 0.04, out: -0.5, rand }, base));
+        d = penStroke(lap, Object.assign({ step: small ? 8 : 13, amp: (small ? 0.75 : 1.35) * wob + 0.01, jit: 0.2 + f * 0.06, min: small ? 1.3 : 1.6, max: small ? 2.7 : 3.8, tin: 0.025, tout: 0.04, out: -1.3, rand }, base));
         if (info.hatch && !small && h > 52) hatch = hatchPath(w, h - inset + 3, rng(info.id * 13 + f), f);
       }
       out += '<g class="f' + f + '"><path class="ink-line" d="' + d + '"/>' + (hatch ? '<path class="ink-hatch" d="' + hatch + '"/>' : '') + '</g>';
@@ -183,24 +185,35 @@
     box.innerHTML = out;
   }
 
-  function adopt(el, mode) {
+  function adopt(el, mode, sel) {
     if (seen.has(el)) return;
-    const info = { id: ++uid, mode, svg: null, hatch: mode === 'box' && /(bubble|reply-body|tasks|notes|composer)/.test(el.className + ' ' + el.id) };
+    const info = { id: ++uid, mode, sel, svg: null, hatch: mode === 'box' && /(bubble|reply-body|tasks|notes|composer)/.test(el.className + ' ' + el.id) };
     seen.set(el, info);
     el.classList.add('ink-host');
     if (getComputedStyle(el).position === 'static') el.style.position = 'relative';
     let queued = false;
     const again = () => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; draw(el, info); }); };
     info.again = again;
-    if (window.ResizeObserver) { info.ro = new ResizeObserver(again); info.ro.observe(el); }
+    if (window.ResizeObserver) { info.ro = new ResizeObserver(again); info.ro.observe(el, { box: 'border-box' }); }
     again();
   }
 
   const tracked = new Set();
+  // A box that stopped matching (a tab that is no longer the open one) lets go of its drawing.
+  function prune() {
+    for (const el of Array.from(tracked)) {
+      const info = seen.get(el);
+      if (el.isConnected && info && el.matches(info.sel)) continue;
+      if (info) { if (info.ro) info.ro.disconnect(); if (info.svg) info.svg.remove(); seen.delete(el); }
+      el.classList.remove('ink-host');
+      tracked.delete(el);
+    }
+  }
   function scan() {
     if (!hdOn()) return;
+    prune();
     for (const [sel, mode] of INK) {
-      document.querySelectorAll(sel).forEach((el) => { if (!seen.has(el)) { adopt(el, mode); tracked.add(el); } });
+      document.querySelectorAll(sel).forEach((el) => { if (!seen.has(el)) { adopt(el, mode, sel); tracked.add(el); } });
     }
   }
   function redrawAll() {
@@ -215,9 +228,9 @@
   function scanSoon() { clearTimeout(scanTimer); scanTimer = setTimeout(scan, 120); }
   new MutationObserver((list) => {
     // our own drawings are not news
-    if (list.every((m) => (m.target.closest && m.target.closest('.ink-svg')) || Array.from(m.addedNodes).every((n) => n.nodeType === 1 && n.classList && n.classList.contains('ink-svg')) && !m.removedNodes.length)) return;
+    if (list.every((m) => m.type === 'childList' && ((m.target.closest && m.target.closest('.ink-svg')) || (!m.removedNodes.length && Array.from(m.addedNodes).every((n) => n.nodeType === 1 && n.classList && n.classList.contains('ink-svg')))))) return;
     scanSoon();
-  }).observe(document.body, { childList: true, subtree: true });
+  }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
 
   /* ---------- applying the look ---------- */
   function apply() {
@@ -283,4 +296,5 @@
   apply();
   // Fonts load late and change box sizes; draw once more when they are in.
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(redrawAll);
+  if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', () => { redrawAll(); setTimeout(redrawAll, 200); });
 })();
