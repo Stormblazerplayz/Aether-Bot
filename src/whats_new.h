@@ -10,6 +10,7 @@ inline constexpr const char* kBuild = "2026-12-18";
 
 inline constexpr const char* kChanges =
     "BUILD 2026-12-18\n"
+    "- Aether can highlight the key part of a reply in yellow, green, red, blue, purple or orange, with a tint and an underline that read in every theme. It uses it sparingly.\n"
     "- Autocorrect in the send bar: common typos are fixed as you type a space or punctuation. Backspace or Ctrl+Z right after a fix takes it back. Code, links, paths and app names are left alone. A Settings switch turns it off.\n"
     "- Long messages you send fold with a See more button and a fade at the bottom.\n"
     "- Onboarding has a Pick my look page (theme and orb), and Aether searches your notes folders for how you like to work (Setting Up Your Aether) before its first hello.\n"

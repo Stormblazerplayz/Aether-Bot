@@ -102,6 +102,10 @@
     text = text.replace(/\*\*(?!\s)([^*\n]+?)(?<!\s)\*\*/g, '<strong>$1</strong>');
     text = text.replace(/__(?!\s)([^_\n]+?)(?<!\s)__/g, '<strong>$1</strong>');
     text = text.replace(/~~(?!\s)([^~\n]+?)(?<!\s)~~/g, '<del>$1</del>');
+    // Highlights: {yellow}text{/} (also green, red, blue, purple, orange) or ==text== for yellow. The text keeps its own
+    // colour and gets a tint behind it plus a coloured underline, so it reads in every theme.
+    text = text.replace(/\{(yellow|green|red|blue|purple|orange)\}(?!\s)([^{}\n]+?)\{\/\}/g, '<mark class="hl hl-$1">$2</mark>');
+    text = text.replace(/==(?![\s=])([^=\n]+?)(?<![\s=])==/g, '<mark class="hl hl-yellow">$1</mark>');
     text = text.replace(/(^|[^*\w])\*(?![\s*])([^*\n]+?)(?<![\s*])\*(?![*\w])/g, '$1<em>$2</em>');
     text = text.replace(/(^|[^\w])_(?![\s_])([^_\n]+?)(?<![\s_])_(?!\w)/g, '$1<em>$2</em>');
     return text.replace(/\u0000(\d+)\u0000/g, (_, index) => holders[Number(index)]);

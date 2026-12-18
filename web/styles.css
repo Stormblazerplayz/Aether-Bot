@@ -1668,3 +1668,12 @@ body.hd .modal-card .modal-head, body[data-theme] .modal-card .modal-head { marg
 body.hd #work-modal.popover .modal-card { padding-top: 12px; }
 body.hd #work-modal.popover .modal-head { margin: 0 -20px; padding: 2px 20px 0; }
 body.hd .modal-card.small .modal-head { padding-top: 0; }
+
+/* Highlights in replies: {yellow}text{/}, ==text== */
+mark.hl { color: inherit; background: var(--hl-bg); border-bottom: 2px solid var(--hl-line); border-radius: 3px; padding: 0 3px; margin: 0 -1px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+mark.hl-yellow { --hl-bg: rgba(255, 214, 64, 0.30); --hl-line: #e0a800; }
+mark.hl-green  { --hl-bg: rgba(64, 200, 120, 0.28); --hl-line: #1f9d57; }
+mark.hl-red    { --hl-bg: rgba(255, 90, 110, 0.28); --hl-line: #e0324b; }
+mark.hl-blue   { --hl-bg: rgba(80, 150, 255, 0.28); --hl-line: #2f6fe0; }
+mark.hl-purple { --hl-bg: rgba(170, 110, 255, 0.28); --hl-line: #8a4fe0; }
+mark.hl-orange { --hl-bg: rgba(255, 150, 60, 0.30); --hl-line: #e07a1a; }
