@@ -1252,6 +1252,19 @@ body.in-call .auto-row { display: none; }
 /* Hidden sidebar: the rail keeps its compact pill size (it was stretching to the full window height). */
 .app.side-closed .sidebar { align-self: start; height: auto; min-height: 0; padding: 12px 6px; gap: 10px; border-radius: 30px; margin-top: 4px; }
 
+/* Tool lines, folded into one quiet row that opens on a click. */
+.md details.toolgroup { margin: 0 0 0.75em; font-size: 0.9em; color: var(--muted, #8fb1b6); }
+.md details.toolgroup > summary { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; padding: 4px 12px 4px 10px;
+  border-radius: 999px; border: 1px solid var(--line, rgba(170, 255, 240, 0.16)); background: rgba(255, 255, 255, 0.03); user-select: none; }
+.md details.toolgroup > summary::-webkit-details-marker { display: none; }
+.md details.toolgroup > summary::before { content: ''; width: 6px; height: 6px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg); transition: transform 0.18s; }
+.md details.toolgroup[open] > summary::before { transform: rotate(45deg); }
+.md details.toolgroup > summary:hover { background: rgba(93, 240, 209, 0.08); }
+.md details.toolgroup > summary:focus-visible { outline: 2px solid #4d8dff; outline-offset: 2px; }
+.md details.toolgroup > ul { list-style: none; margin: 6px 0 0; padding: 4px 0 4px 14px; border-left: 2px solid rgba(93, 240, 209, 0.25); }
+.md details.toolgroup > ul > li { margin: 2px 0; font-style: italic; }
+
 </style>
 </head>
 <body>
@@ -4517,7 +4530,7 @@ body.in-call .auto-row { display: none; }
     const body = el('div', 'reply-body');
     if (message.text) {
       const md = el('div', 'md');
-      md.innerHTML = L.renderMarkdown(message.text);
+      fillMd(md, message.text);
       hydrateImages(md);
       body.appendChild(md);
     }
@@ -4657,6 +4670,42 @@ body.in-call .auto-row { display: none; }
     return { chatId: state.chat.id, botId: currentBot().id, wrap: node.wrap, body: node.body, md: null, text: '', frame: 0, done: false };
   }
 
+  // Tool lines ("Used Claude Code's Bash tool.", "Searched the web for ...") are collapsed into one quiet row, such as
+  // "Used 2 tools", that opens on a click to show each line. A group stays open (or shut) while the reply streams.
+  const TOOL_NOTE = /^(Used|Searched|Read|Worked out|Checked|Sent|Listed|Looked|Opened|Saved|Wrote|Made|Moved|Ran|Played|Started|Changed|Deleted|Added|Asked|Took|Found)\b[^]{0,200}\.$/;
+  function isToolNote(node) {
+    if (!node || node.nodeName !== 'P' || node.childNodes.length !== 1 || node.firstChild.nodeName !== 'EM') return false;
+    return TOOL_NOTE.test(node.textContent.trim());
+  }
+  function fillMd(md, text) {
+    const wasOpen = Array.from(md.querySelectorAll('details.toolgroup')).map((d) => d.open);
+    md.innerHTML = L.renderMarkdown(text);
+    let index = 0;
+    let child = md.firstElementChild;
+    while (child) {
+      if (!isToolNote(child)) { child = child.nextElementSibling; continue; }
+      const notes = [];
+      let last = child;
+      while (last && isToolNote(last)) { notes.push(last); last = last.nextElementSibling; }
+      const group = document.createElement('details');
+      group.className = 'toolgroup';
+      group.open = !!wasOpen[index++];
+      const head = document.createElement('summary');
+      head.textContent = 'Used ' + notes.length + (notes.length === 1 ? ' tool' : ' tools');
+      group.appendChild(head);
+      const list = document.createElement('ul');
+      for (const n of notes) {
+        const li = document.createElement('li');
+        li.textContent = n.textContent.trim();
+        list.appendChild(li);
+      }
+      group.appendChild(list);
+      md.insertBefore(group, notes[0]);
+      for (const n of notes) n.remove();
+      child = last;
+    }
+  }
+
   function renderLive(turn) {
     turn.frame = 0;
     if (!turn.md) {
@@ -4665,7 +4714,7 @@ body.in-call .auto-row { display: none; }
       turn.body.appendChild(turn.md);
     }
     const follow = nearBottom();
-    turn.md.innerHTML = L.renderMarkdown(turn.text);
+    fillMd(turn.md, turn.text);
     hydrateImages(turn.md);
     if (follow) keepScrolled(true);
   }
@@ -6764,7 +6813,7 @@ body.in-call .auto-row { display: none; }
       const dots = node.body.querySelector('.typing');
       if (dots) dots.remove();
       const md = el('div', 'md streaming');
-      md.innerHTML = L.renderMarkdown(text);
+      fillMd(md, text);
       node.body.appendChild(md);
     }
     return node.wrap;
@@ -8857,6 +8906,7 @@ body.in-call .auto-row { display: none; }
     return out;
   }
 
+  window.AetherTest = { fillMd };  // for the page checks
   window.AetherSketch = { drawEmoji, drawOrbSketch };  // the drawings, for the checks and the emoji sheet
 
   function startOrbSketch() {

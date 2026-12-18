@@ -861,7 +861,7 @@
     const body = el('div', 'reply-body');
     if (message.text) {
       const md = el('div', 'md');
-      md.innerHTML = L.renderMarkdown(message.text);
+      fillMd(md, message.text);
       hydrateImages(md);
       body.appendChild(md);
     }
@@ -1001,6 +1001,42 @@
     return { chatId: state.chat.id, botId: currentBot().id, wrap: node.wrap, body: node.body, md: null, text: '', frame: 0, done: false };
   }
 
+  // Tool lines ("Used Claude Code's Bash tool.", "Searched the web for ...") are collapsed into one quiet row, such as
+  // "Used 2 tools", that opens on a click to show each line. A group stays open (or shut) while the reply streams.
+  const TOOL_NOTE = /^(Used|Searched|Read|Worked out|Checked|Sent|Listed|Looked|Opened|Saved|Wrote|Made|Moved|Ran|Played|Started|Changed|Deleted|Added|Asked|Took|Found)\b[^]{0,200}\.$/;
+  function isToolNote(node) {
+    if (!node || node.nodeName !== 'P' || node.childNodes.length !== 1 || node.firstChild.nodeName !== 'EM') return false;
+    return TOOL_NOTE.test(node.textContent.trim());
+  }
+  function fillMd(md, text) {
+    const wasOpen = Array.from(md.querySelectorAll('details.toolgroup')).map((d) => d.open);
+    md.innerHTML = L.renderMarkdown(text);
+    let index = 0;
+    let child = md.firstElementChild;
+    while (child) {
+      if (!isToolNote(child)) { child = child.nextElementSibling; continue; }
+      const notes = [];
+      let last = child;
+      while (last && isToolNote(last)) { notes.push(last); last = last.nextElementSibling; }
+      const group = document.createElement('details');
+      group.className = 'toolgroup';
+      group.open = !!wasOpen[index++];
+      const head = document.createElement('summary');
+      head.textContent = 'Used ' + notes.length + (notes.length === 1 ? ' tool' : ' tools');
+      group.appendChild(head);
+      const list = document.createElement('ul');
+      for (const n of notes) {
+        const li = document.createElement('li');
+        li.textContent = n.textContent.trim();
+        list.appendChild(li);
+      }
+      group.appendChild(list);
+      md.insertBefore(group, notes[0]);
+      for (const n of notes) n.remove();
+      child = last;
+    }
+  }
+
   function renderLive(turn) {
     turn.frame = 0;
     if (!turn.md) {
@@ -1009,7 +1045,7 @@
       turn.body.appendChild(turn.md);
     }
     const follow = nearBottom();
-    turn.md.innerHTML = L.renderMarkdown(turn.text);
+    fillMd(turn.md, turn.text);
     hydrateImages(turn.md);
     if (follow) keepScrolled(true);
   }
@@ -3108,7 +3144,7 @@
       const dots = node.body.querySelector('.typing');
       if (dots) dots.remove();
       const md = el('div', 'md streaming');
-      md.innerHTML = L.renderMarkdown(text);
+      fillMd(md, text);
       node.body.appendChild(md);
     }
     return node.wrap;
@@ -5201,6 +5237,7 @@
     return out;
   }
 
+  window.AetherTest = { fillMd };  // for the page checks
   window.AetherSketch = { drawEmoji, drawOrbSketch };  // the drawings, for the checks and the emoji sheet
 
   function startOrbSketch() {

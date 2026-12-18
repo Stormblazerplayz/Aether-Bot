@@ -1,0 +1,50 @@
+// Checks that tool lines in a reply fold into one collapsed "Used N tools" row that opens on a click.
+//   python3 tools/build_preview.py && NODE_PATH=$(npm root -g) node tests/toolgroup_check.js
+const path = require('path');
+const { chromium } = require('playwright');
+(async () => {
+  const b = await chromium.launch();
+  const c = await b.newContext({ viewport: { width: 1100, height: 760 }, deviceScaleFactor: 2 });
+  await c.addInitScript(() => localStorage.setItem('aether.welcome.hidden', '1'));
+  const p = await c.newPage();
+  const errs = [];
+  p.on('pageerror', (e) => errs.push(String(e)));
+  await p.goto('file://' + path.resolve(__dirname, '..', 'preview', 'aether-preview.html'));
+  await p.waitForTimeout(2500);
+  let ok = true;
+  const check = (name, pass, d) => { console.log((pass ? 'PASS ' : 'FAIL ') + name + (pass || d === undefined ? '' : '  -> ' + JSON.stringify(d))); if (!pass) ok = false; };
+  const text = "I'll look.\n\n_Used Claude Code's Bash tool._\n\n_Used Claude Code's Bash tool._\n\nI found it.\n\n_Searched the web for \"aurora\"._\n\n*I like this sentence in italics, it is not a tool.*\n\nDone.";
+  await p.evaluate((t) => {
+    const md = document.createElement('div');
+    md.className = 'md';
+    md.id = 'tg';
+    md.style.cssText = 'position:fixed;left:200px;top:120px;width:520px;background:#0b1c28;padding:16px;z-index:99999';
+    document.body.appendChild(md);
+    window.AetherTest.fillMd(md, t);
+  }, text);
+  const info = await p.evaluate(() => {
+    const md = document.getElementById('tg');
+    const groups = [...md.querySelectorAll('details.toolgroup')];
+    return { groups: groups.length, heads: groups.map((g) => g.querySelector('summary').textContent), open: groups.map((g) => g.open),
+      items: groups.map((g) => g.querySelectorAll('li').length), italics: md.querySelectorAll(':scope > p > em').length,
+      loose: [...md.querySelectorAll(':scope > p')].map((x) => x.textContent) };
+  });
+  check('two groups: the two Bash lines, then the search line', info.groups === 2, info);
+  check('the first says "Used 2 tools", the second "Used 1 tool"', info.heads[0] === 'Used 2 tools' && info.heads[1] === 'Used 1 tool', info.heads);
+  check('both start collapsed', info.open.every((o) => o === false), info.open);
+  check('each holds its lines', info.items[0] === 2 && info.items[1] === 1, info.items);
+  check('a real italic sentence is left alone', info.italics === 1 && info.loose.some((t) => t.includes('not a tool')), info);
+  check('normal text is kept in order', info.loose[0] === "I'll look." && info.loose.includes('I found it.') && info.loose.at(-1) === 'Done.', info.loose);
+  await p.screenshot({ path: '/tmp/toolgroup-closed.png', clip: { x: 180, y: 100, width: 560, height: 300 } });
+  await p.click('#tg details.toolgroup >> nth=0 >> summary');
+  check('a click opens the group', await p.evaluate(() => document.querySelector('#tg details.toolgroup').open));
+  await p.screenshot({ path: '/tmp/toolgroup-open.png', clip: { x: 180, y: 100, width: 560, height: 300 } });
+  // streaming: the reply is redrawn on every piece; an open group stays open
+  await p.evaluate((t) => window.AetherTest.fillMd(document.getElementById('tg'), t + '\n\nMore words.'), text);
+  const after = await p.evaluate(() => [...document.querySelectorAll('#tg details.toolgroup')].map((g) => g.open));
+  check('an opened group stays open while the reply streams', after[0] === true && after[1] === false, after);
+  check('no page errors', errs.length === 0, errs);
+  await b.close();
+  console.log(ok ? 'TOOL GROUP OK' : 'TOOL GROUP FAILED');
+  process.exit(ok ? 0 : 1);
+})();
