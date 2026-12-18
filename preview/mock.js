@@ -556,6 +556,7 @@
     if (path.startsWith('/api/uploads/')) return new Response(screenSvg(), { headers: { 'content-type': 'image/svg+xml' } });
     if (path === '/api/uploads') { const id = nid('up'); sim.uploads[id] = true; return json({ id, name: data.name, mediaType: 'image/png' }); }
     if (path === '/api/window/flash') return json({ ok: true });
+    if (path === '/api/window/state') return json({ front: typeof window.__nativeFront === 'boolean' ? window.__nativeFront : document.hasFocus() });
     if (path === '/api/window/front') { try { showWinToast('', 'Aether came to the front (it was minimized).'); } catch (e) { /* ignore */ } return json({ ok: true }); }
     if (path === '/api/hear/start') {
       const h = sim.hear;

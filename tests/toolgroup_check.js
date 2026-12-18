@@ -1,4 +1,4 @@
-// Checks that tool lines in a reply fold into one collapsed "Used N tools" row that opens on a click.
+// Checks that tool lines in a reply fold into one collapsed "N steps" row that opens on a click.
 //   python3 tools/build_preview.py && NODE_PATH=$(npm root -g) node tests/toolgroup_check.js
 const path = require('path');
 const { chromium } = require('playwright');
@@ -30,7 +30,7 @@ const { chromium } = require('playwright');
       loose: [...md.querySelectorAll(':scope > p')].map((x) => x.textContent) };
   });
   check('two groups: the two Bash lines, then the search line', info.groups === 2, info);
-  check('the first says "Used 2 tools", the second "Used 1 tool"', info.heads[0] === 'Used 2 tools' && info.heads[1] === 'Used 1 tool', info.heads);
+  check('the first says "2 steps", the second "1 step"', info.heads[0] === '2 steps' && info.heads[1] === '1 step', info.heads);
   check('both start collapsed', info.open.every((o) => o === false), info.open);
   check('each holds its lines', info.items[0] === 2 && info.items[1] === 1, info.items);
   check('a real italic sentence is left alone', info.italics === 1 && info.loose.some((t) => t.includes('not a tool')), info);

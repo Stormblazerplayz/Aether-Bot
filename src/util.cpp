@@ -448,4 +448,29 @@ bool flash_own_window() {
 #endif
 }
 
+bool own_window_in_front() {
+#ifndef _WIN32
+    return false;
+#else
+    struct Found { HWND hwnd = nullptr; } found;
+    EnumWindows(
+        [](HWND h, LPARAM lp) -> BOOL {
+            DWORD pid = 0;
+            GetWindowThreadProcessId(h, &pid);
+            wchar_t cls[64] = {};
+            GetClassNameW(h, cls, 63);
+            if (pid == GetCurrentProcessId() && std::wstring(cls) == L"AetherWindow" && IsWindowVisible(h)) {
+                reinterpret_cast<Found*>(lp)->hwnd = h;
+                return FALSE;
+            }
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&found));
+    if (!found.hwnd || IsIconic(found.hwnd)) return false;
+    HWND front = GetForegroundWindow();
+    // The window itself, or a window it owns (a dialog or the web view's own child), counts as in front.
+    return front && (front == found.hwnd || GetAncestor(front, GA_ROOT) == found.hwnd || GetWindow(front, GW_OWNER) == found.hwnd);
+#endif
+}
+
 }  // namespace aether

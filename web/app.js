@@ -1002,7 +1002,7 @@
   }
 
   // Tool lines ("Used Claude Code's Bash tool.", "Searched the web for ...") are collapsed into one quiet row, such as
-  // "Used 2 tools", that opens on a click to show each line. A group stays open (or shut) while the reply streams.
+  // "2 steps" (as in Squall), that opens on a click to show each line. A group stays open (or shut) while the reply streams.
   const TOOL_NOTE = /^(Used|Searched|Read|Worked out|Checked|Sent|Listed|Looked|Opened|Saved|Wrote|Made|Moved|Ran|Played|Started|Changed|Deleted|Added|Asked|Took|Found)\b[^]{0,200}\.$/;
   function isToolNote(node) {
     if (!node || node.nodeName !== 'P' || node.childNodes.length !== 1 || node.firstChild.nodeName !== 'EM') return false;
@@ -1022,7 +1022,7 @@
       group.className = 'toolgroup';
       group.open = !!wasOpen[index++];
       const head = document.createElement('summary');
-      head.textContent = 'Used ' + notes.length + (notes.length === 1 ? ' tool' : ' tools');
+      head.textContent = notes.length + (notes.length === 1 ? ' step' : ' steps');
       group.appendChild(head);
       const list = document.createElement('ul');
       for (const n of notes) {
@@ -5296,24 +5296,49 @@
   }
 
   // ---- the top bezel pulses when an answer arrives while this window is not in front (until it is)
-  const attention = { on: false, title: '' };
-  function needAttention() {
-    if (document.hasFocus() || attention.on) return;
+  const attention = { on: false, title: '', since: 0, timer: 0 };
+  // Whether this window is really in front. WebView2 can report document.hasFocus() false even while the window is the
+  // front one, so the app is asked directly (the page's own answer is only the fallback).
+  async function windowInFront() {
+    try {
+      const r = await api('/api/window/state', 'POST', {});
+      if (r && typeof r.front === 'boolean') return r.front;
+    } catch (e) { /* not available: use the page's own idea */ }
+    return document.hasFocus();
+  }
+  async function needAttention() {
+    if (attention.on) return;
+    if (document.hasFocus() || await windowInFront()) return;
+    if (attention.on) return;
     attention.on = true;
+    attention.since = Date.now();
     attention.title = document.title;
     document.title = '\u25CF ' + attention.title.replace(/^\u25CF /, '');
     $('#bezel-pulse').hidden = false;
     api('/api/window/flash', 'POST', {}).catch(() => { /* the page pulse still shows */ });
+    // It must never keep pulsing while the person is looking at the window: check now and then.
+    clearInterval(attention.timer);
+    attention.timer = setInterval(async () => {
+      if (!attention.on) { clearInterval(attention.timer); return; }
+      if (document.hasFocus() || await windowInFront()) clearAttention();
+    }, 1500);
   }
   function clearAttention() {
+    clearInterval(attention.timer);
     if (!attention.on) return;
     attention.on = false;
     $('#bezel-pulse').hidden = true;
     document.title = attention.title || document.title;
   }
+  // Any sign the person is here (the window came forward, a click, a key, the mouse moving over it) ends the pulse.
+  const presence = () => { if (attention.on && Date.now() - attention.since > 700) clearAttention(); };
   window.addEventListener('focus', clearAttention);
   window.addEventListener('pointerdown', clearAttention, true);
+  window.addEventListener('keydown', presence, true);
+  window.addEventListener('mousemove', presence, { passive: true });
+  window.addEventListener('wheel', presence, { passive: true });
   document.addEventListener('visibilitychange', () => { if (!document.hidden && document.hasFocus()) clearAttention(); });
+  window.AetherTest = Object.assign(window.AetherTest || {}, { needAttention, clearAttention, attention });
 
   async function startCall() {
     if (call.on) return;

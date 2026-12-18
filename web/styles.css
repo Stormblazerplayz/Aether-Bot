@@ -1243,15 +1243,15 @@ body.in-call .auto-row { display: none; }
 /* Hidden sidebar: the rail keeps its compact pill size (it was stretching to the full window height). */
 .app.side-closed .sidebar { align-self: start; height: auto; min-height: 0; padding: 12px 6px; gap: 10px; border-radius: 30px; margin-top: 4px; }
 
-/* Tool lines, folded into one quiet row that opens on a click. */
-.md details.toolgroup { margin: 0 0 0.75em; font-size: 0.9em; color: var(--muted, #8fb1b6); }
-.md details.toolgroup > summary { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; padding: 4px 12px 4px 10px;
-  border-radius: 999px; border: 1px solid var(--line, rgba(170, 255, 240, 0.16)); background: rgba(255, 255, 255, 0.03); user-select: none; }
+/* Tool lines, folded into one quiet row ("▸ 3 steps") that opens on a click: the same small, faint row as Squall. */
+.md details.toolgroup { margin: 0 0 0.6em; font-size: 11.5px; color: #8592a0; }
+.md details.toolgroup > summary { display: block; width: fit-content; cursor: pointer; list-style: none; padding: 1px 6px; border-radius: 6px;
+  color: #6f7c8a; user-select: none; }
 .md details.toolgroup > summary::-webkit-details-marker { display: none; }
-.md details.toolgroup > summary::before { content: ''; width: 6px; height: 6px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
-  transform: rotate(-45deg); transition: transform 0.18s; }
-.md details.toolgroup[open] > summary::before { transform: rotate(45deg); }
-.md details.toolgroup > summary:hover { background: rgba(93, 240, 209, 0.08); }
+.md details.toolgroup > summary::before { content: '\25B8'; display: inline-block; margin-right: 5px; }
+.md details.toolgroup[open] > summary::before { content: '\25BE'; }
+.md details.toolgroup > summary:hover { color: #8592a0; background: rgba(255, 255, 255, 0.03); }
+.md details.toolgroup[open] > summary { color: #8592a0; }
 .md details.toolgroup > summary:focus-visible { outline: 2px solid #4d8dff; outline-offset: 2px; }
-.md details.toolgroup > ul { list-style: none; margin: 6px 0 0; padding: 4px 0 4px 14px; border-left: 2px solid rgba(93, 240, 209, 0.25); }
-.md details.toolgroup > ul > li { margin: 2px 0; font-style: italic; }
+.md details.toolgroup > ul { list-style: none; margin: 4px 0 2px 10px; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.md details.toolgroup > ul > li { margin: 0; font-style: normal; color: #8592a0; }
