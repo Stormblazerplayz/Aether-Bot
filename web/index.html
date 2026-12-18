@@ -178,7 +178,11 @@
   <div id="split-grip" class="split-grip" role="separator" aria-orientation="horizontal" aria-label="Drag to resize Tasks and Notes" tabindex="0" title="Drag to resize"><span></span></div>
   <aside id="notes" class="notes glass" aria-label="Notes">
     <header class="tasks-head">
-      <h2>Notes</h2>
+      <div class="rtabs" id="rtabs" role="tablist" aria-label="Notes, sounds and dashboards">
+        <button type="button" role="tab" data-rtab="notes" aria-selected="true" class="on">Notes</button>
+        <button type="button" role="tab" data-rtab="sounds" aria-selected="false">Sounds</button>
+        <button type="button" role="tab" data-rtab="dash" aria-selected="false">Dashboards</button>
+      </div>
       <span class="tasks-head-btns">
         <button id="notes-new" class="icon-btn" type="button" aria-label="Write a new note" title="New note">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
@@ -186,8 +190,17 @@
       </span>
     </header>
     <div id="notes-body" class="notes-body"></div>
+    <div id="sounds-body" class="notes-body" hidden></div>
+    <div id="dash-body" class="notes-body" hidden></div>
   </aside>
 </div>
+</div>
+
+<div id="dash-modal" class="modal dash-modal" hidden>
+  <div class="modal-card dash-card">
+    <header class="dash-head"><strong id="dash-title">Dashboard</strong><button id="dash-close" class="icon-btn" type="button" aria-label="Close dashboard"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+    <iframe id="dash-frame" class="dash-frame" title="Dashboard" sandbox="allow-scripts"></iframe>
+  </div>
 </div>
 
 <div id="settings" class="modal" hidden>

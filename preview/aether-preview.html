@@ -1121,6 +1121,27 @@ body.in-call .auto-row { display: none; }
 .cs-unmute[hidden] { display: none; }
 .call-strip.muted .cs-wave { opacity: 0.35; }
 
+/* Right sidebar, lower card: Notes / Sounds / Dashboards tabs. */
+.rtabs { display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.08); min-width: 0; }
+.rtabs button { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12.5px; padding: 4px 10px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
+.rtabs button:hover { color: var(--ink); }
+.rtabs button.on { background: rgba(57, 229, 196, 0.18); color: var(--ink); box-shadow: inset 0 0 0 1px rgba(93, 240, 209, 0.4); }
+.notes-body[hidden] { display: none; }
+.snd-row, .dash-row { display: flex; align-items: center; gap: 10px; padding: 9px 11px; border-radius: 14px; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.07); color: var(--ink); font: inherit; text-align: left; width: 100%; }
+.snd-row strong, .dash-row strong { font-weight: 600; font-size: 13.5px; display: block; }
+.snd-row small, .dash-row small { color: var(--muted); font-size: 11.5px; }
+.snd-text, .dash-text { flex: 1; min-width: 0; }
+.snd-text strong, .dash-text strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.snd-play { flex: none; width: 30px; height: 30px; border-radius: 50%; border: 0; cursor: pointer; background: rgba(57, 229, 196, 0.2); color: var(--ink); box-shadow: inset 0 0 0 1px rgba(93, 240, 209, 0.4); display: grid; place-items: center; }
+.snd-play:hover { background: rgba(57, 229, 196, 0.34); }
+.snd-play svg { width: 13px; height: 13px; fill: currentColor; }
+.dash-row { cursor: pointer; }
+.dash-row:hover { border-color: rgba(93, 240, 209, 0.4); }
+.dash-modal .dash-card { width: min(980px, 94vw); height: min(720px, 90vh); display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.dash-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.dash-frame { flex: 1; border: 0; background: #fff; width: 100%; }
+@media (max-width: 1100px) { .rtabs button { padding: 4px 7px; font-size: 12px; } }
+
 </style>
 </head>
 <body>
@@ -1294,7 +1315,11 @@ body.in-call .auto-row { display: none; }
   <div id="split-grip" class="split-grip" role="separator" aria-orientation="horizontal" aria-label="Drag to resize Tasks and Notes" tabindex="0" title="Drag to resize"><span></span></div>
   <aside id="notes" class="notes glass" aria-label="Notes">
     <header class="tasks-head">
-      <h2>Notes</h2>
+      <div class="rtabs" id="rtabs" role="tablist" aria-label="Notes, sounds and dashboards">
+        <button type="button" role="tab" data-rtab="notes" aria-selected="true" class="on">Notes</button>
+        <button type="button" role="tab" data-rtab="sounds" aria-selected="false">Sounds</button>
+        <button type="button" role="tab" data-rtab="dash" aria-selected="false">Dashboards</button>
+      </div>
       <span class="tasks-head-btns">
         <button id="notes-new" class="icon-btn" type="button" aria-label="Write a new note" title="New note">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
@@ -1302,8 +1327,17 @@ body.in-call .auto-row { display: none; }
       </span>
     </header>
     <div id="notes-body" class="notes-body"></div>
+    <div id="sounds-body" class="notes-body" hidden></div>
+    <div id="dash-body" class="notes-body" hidden></div>
   </aside>
 </div>
+</div>
+
+<div id="dash-modal" class="modal dash-modal" hidden>
+  <div class="modal-card dash-card">
+    <header class="dash-head"><strong id="dash-title">Dashboard</strong><button id="dash-close" class="icon-btn" type="button" aria-label="Close dashboard"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+    <iframe id="dash-frame" class="dash-frame" title="Dashboard" sandbox="allow-scripts"></iframe>
+  </div>
 </div>
 
 <div id="settings" class="modal" hidden>
@@ -1993,6 +2027,260 @@ body.in-call .auto-row { display: none; }
     if (path === '/api/connectors/tool') { const c = sim.connectors.find((x) => x.id === data.id); const t = c && c.tools.find((x) => x.name === data.tool); if (t) t.mode = data.mode; return json({ connectors: sim.connectors }); }
     if (path === '/api/connectors/asks') return json({ asks: [] });
     if (path === '/api/connectors/answer') return json({ ok: true });
+    if (path === '/api/dashboards') return json({ dashboards: [{ name: 'Downloads watch.html', modified: Date.now() - 600000 }, { name: 'Week planner.html', modified: Date.now() - 86400000 }] });
+    if (path.startsWith('/api/dashboards/')) {
+      const n = decodeURIComponent(path.slice(16));
+      const rows = n.indexOf('planner') >= 0 ? ['Mon: homework', 'Tue: soccer', 'Wed: build Aether', 'Thu: friends', 'Fri: movie night'] : ['report.pdf (2 MB)', 'photo.png (4 MB)', 'setup.exe (80 MB)'];
+      return new Response('<!doctype html><meta charset=utf-8><body style="font:16px system-ui;background:#0f1d27;color:#e8f4f2;padding:24px"><h1>' + n.replace(/\.html$/, '') + '</h1><p>A pretend dashboard Aether made.</p><ul>' + rows.map((r) => '<li>' + r + '</li>').join('') + '</ul><style>
+#pvw{ --bg:#050b16; --bg2:#07202a; --ink:#e9f7f4; --ink2:#b4cdc9; --muted:#7f9c99; --line:rgba(170,255,240,.14); --glass:rgba(14,28,38,.6); --aqua:#39e5c4; --blue:#4d8dff; --green:#7cf5a0; --amber:#ffcf70; --danger:#ff7a8a; --grad:linear-gradient(120deg,#39e5c4 0%,#4d8dff 55%,#7cf5a0 100%); }
+#pvw *{ box-sizing:border-box; }
+#pvw,#pvw{ margin:0; min-height:100%; }
+#pvw{ color:var(--ink); font:15px/1.55 "Segoe UI Variable","Segoe UI",system-ui,sans-serif; background:radial-gradient(1100px 760px at 8% -12%,rgba(57,229,196,.07),transparent 60%),radial-gradient(900px 700px at 112% 8%,rgba(77,141,255,.08),transparent 60%),linear-gradient(160deg,var(--bg),var(--bg2)); background-attachment:fixed; }
+#pvw button,#pvw input,#pvw select,#pvw textarea{ font:inherit; color:inherit; }
+#pvw button{ cursor:pointer; }
+#pvw .wrap{ max-width:1060px; margin:0 auto; padding:28px 20px 60px; }
+#pvw h1{ font-size:24px; margin:0 0 4px; letter-spacing:.2px; }
+#pvw .sub{ color:var(--ink2); margin:0 0 16px; }
+#pvw .banner{ display:flex; gap:10px; align-items:center; padding:10px 14px; border:1px solid rgba(255,207,112,.4); background:rgba(255,207,112,.08); color:#ffe2a6; border-radius:14px; margin-bottom:18px; font-size:14px; }
+#pvw .tabs{ display:flex; gap:8px; margin-bottom:16px; flex-wrap:wrap; }
+#pvw .tab{ border:1px solid var(--line); background:var(--glass); padding:8px 16px; border-radius:99px; color:var(--ink2); }
+#pvw .tab[aria-selected="true"]{ color:#04141a; background:var(--grad); border-color:transparent; font-weight:600; }
+#pvw .glass{ background:var(--glass); border:1px solid var(--line); border-radius:20px; padding:18px; backdrop-filter:blur(10px); }
+#pvw .grid{ display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:16px; }
+@media (max-width:820px){#pvw .grid{ grid-template-columns:minmax(0,1fr); }}
+#pvw h2{ font-size:16px; margin:0 0 4px; }
+#pvw .hint{ color:var(--muted); font-size:13px; margin:0 0 10px; }
+#pvw textarea{ width:100%; min-height:150px; resize:vertical; background:rgba(3,12,20,.6); border:1px solid var(--line); border-radius:14px; padding:12px 14px; line-height:1.5; }
+#pvw textarea:focus,#pvw input:focus,#pvw button:focus-visible{ outline:2px solid rgba(57,229,196,.7); outline-offset:1px; }
+#pvw .row{ display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:10px 0; }
+#pvw .chip{ border:1px solid var(--line); background:rgba(57,229,196,.08); color:var(--ink2); padding:5px 12px; border-radius:99px; font-size:13px; }
+#pvw .chip:hover{ border-color:rgba(57,229,196,.5); color:var(--ink); }
+#pvw .count{ margin-left:auto; color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums; }
+#pvw .btn{ border:1px solid var(--line); background:rgba(255,255,255,.04); padding:7px 14px; border-radius:12px; }
+#pvw .btn.go{ background:var(--grad); color:#04141a; border-color:transparent; font-weight:600; }
+#pvw .switch{ display:flex; align-items:center; gap:10px; margin:8px 0; color:var(--ink2); }
+#pvw .switch input{ appearance:none; width:38px; height:22px; border-radius:99px; background:rgba(255,255,255,.12); position:relative; flex:none; cursor:pointer; transition:background .2s; }
+#pvw .switch input::after{ content:""; position:absolute; top:3px; left:3px; width:16px; height:16px; border-radius:50%; background:#fff; transition:transform .2s; }
+#pvw .switch input:checked{ background:#2bbfa4; }
+#pvw .switch input:checked::after{ transform:translateX(16px); }
+#pvw .stack{ display:flex; flex-direction:column; gap:8px; }
+#pvw .layer{ border:1px solid var(--line); border-radius:14px; padding:10px 12px; background:rgba(3,12,20,.45); font-size:13px; color:var(--ink2); }
+#pvw .layer b{ display:block; color:var(--ink); font-size:13px; margin-bottom:2px; }
+#pvw .layer.mine{ border-color:rgba(57,229,196,.6); background:rgba(57,229,196,.08); }
+#pvw .layer.off{ opacity:.45; }
+#pvw .layer .txt{ white-space:pre-wrap; overflow-wrap:anywhere; max-height:5.2em; overflow:hidden; }
+#pvw .tag{ float:right; font-size:11px; color:var(--muted); }
+#pvw .chat{ display:flex; flex-direction:column; gap:8px; margin-top:6px; }
+#pvw .bubble{ max-width:92%; padding:9px 13px; border-radius:16px; font-size:14px; }
+#pvw .bubble.me{ align-self:flex-end; background:rgba(77,141,255,.22); }
+#pvw .bubble.ai{ align-self:flex-start; background:rgba(57,229,196,.1); border:1px solid var(--line); }
+#pvw .ask{ display:flex; gap:8px; margin-top:10px; }
+#pvw .ask input{ flex:1; min-width:0; background:rgba(3,12,20,.6); border:1px solid var(--line); border-radius:12px; padding:8px 12px; }
+#pvw .thread{ display:grid; grid-template-columns:auto 1fr auto; gap:10px; align-items:center; border:1px solid var(--line); border-radius:14px; padding:10px 12px; margin-bottom:8px; background:rgba(3,12,20,.45); }
+#pvw .dot{ width:10px; height:10px; border-radius:50%; background:var(--muted); }
+#pvw .dot.work{ background:var(--blue); box-shadow:0 0 10px var(--blue); }
+#pvw .dot.check{ background:var(--amber); box-shadow:0 0 10px var(--amber); }
+#pvw .dot.ok{ background:var(--green); }
+#pvw .badge{ font-size:12px; padding:3px 9px; border-radius:99px; border:1px solid var(--line); color:var(--ink2); white-space:nowrap; }
+#pvw .badge.ok{ color:#bff7cf; border-color:rgba(124,245,160,.5); }
+#pvw .log{ font-family:Consolas,"Cascadia Mono",monospace; font-size:12.5px; border:1px dashed var(--line); border-radius:14px; padding:10px 12px; min-height:150px; background:rgba(3,12,20,.5); }
+#pvw .log div{ padding:2px 0; color:var(--muted); }
+#pvw .log .silent{ color:#d9c58f; }
+#pvw .log .fix{ color:#9cc4ff; }
+#pvw .log .good{ color:#9ff0b9; }
+#pvw .log .empty{ color:var(--muted); font-style:italic; }
+#pvw label.field{ display:block; color:var(--ink2); font-size:13px; margin:10px 0 4px; }
+#pvw input[type=range]{ width:180px; accent-color:#39e5c4; vertical-align:middle; }
+#pvw .small{ font-size:12.5px; color:var(--muted); }
+#pvw .mainchat{ margin-top:12px; }
+#pvw .badge{display:inline-block;position:static;top:auto;right:auto;left:auto;bottom:auto;min-width:0;height:auto;line-height:1.4;transform:none;background:transparent;box-shadow:none}
+#pvw .badge.ok{background:transparent}
+#pvw .row{display:flex}
+#pvw .bubble{box-shadow:none}
+
+#pvw{min-height:0}
+</style>
+<div id="pv-wake-modal" hidden style="position:fixed;inset:0;z-index:100000;background:rgba(2,8,14,.82);overflow:auto"><div id="pvw" style="max-width:1100px;margin:0 auto;padding:18px 14px 50px;background:none"><button id="pv-close-wake" type="button" class="btn" style="margin-bottom:10px">Close the preview</button><div class="wrap">
+  <h1>Silent checking and wake-ups</h1>
+  <p class="sub">Aether messages its threads quietly and checks their work, again and again, until it meets what you asked for.</p>
+  <div class="banner" role="note"><span aria-hidden="true">&#9888;</span><span><b>Preview only.</b> The thread, the checks and the messages below are acted out. Nothing is sent anywhere, and your real Aether has none of this yet. Say yes and it goes into the app.</span></div>
+
+  <section id="p-check">
+    <div class="grid">
+      <div class="glass">
+        <h2>Threads</h2>
+        <p class="hint">When a thread says it is done, Aether checks the result against what you asked for. If it is not good enough, it messages the thread quietly with what to fix, and checks again.</p>
+        <div id="th-list"></div>
+        <h2 style="margin-top:14px">Checking settings</h2>
+        <label class="switch"><input type="checkbox" id="ck-on" checked><span>Check every thread's result (default: on)</span></label>
+        <label class="switch"><input type="checkbox" id="ck-show"><span>Show the checks in the chat (default: off, so it stays quiet)</span></label>
+        <label class="field" for="ck-rounds">Most rounds of fixing: <b id="ck-rounds-n">3</b></label>
+        <input type="range" id="ck-rounds" min="1" max="5" value="3">
+        <label class="field" for="ck-bar">The bar to meet (taken from what you asked, you can edit it)</label>
+        <textarea id="ck-bar" style="min-height:84px">A working build with screenshots of every changed screen, nothing left unfinished, and a plain summary.</textarea>
+        <div class="row"><button class="btn go" id="ck-run">Run one acted-out example</button><span class="small" id="ck-state" aria-live="polite"></span></div>
+      </div>
+      <div class="glass">
+        <h2>The silent log of "Make the menu"</h2>
+        <p class="hint">Only the thread's own log shows this. Your main chat does not fill up with it.</p>
+        <div class="log" id="ck-log" aria-live="polite"><div class="empty">Press "Run one acted-out example".</div></div>
+        <div class="mainchat">
+          <h2>What you see in the main chat</h2>
+          <div class="chat" id="ck-chat"><div class="bubble ai">Nothing yet.</div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section id="p-wake" style="margin-top:16px">
+    <div class="glass">
+      <h2>Wakes up every 30 minutes and decides</h2>
+      <p class="hint">Aether looks at the clock and its list first, on this PC, for free. It only asks the model when something is due: the morning brief, a thread result to check, or a thread to message. If it needs permission it asks you. That is the only time it reaches out.</p>
+      <div class="row">
+        <label class="field" for="wk-int" style="margin:0">Wake every</label>
+        <select id="wk-int" style="background:rgba(3,12,20,.6);border:1px solid var(--line);border-radius:10px;padding:6px 10px"><option value="15">15 minutes</option><option value="30" selected>30 minutes</option><option value="60">60 minutes</option></select>
+        <label class="switch" style="margin:0"><input type="checkbox" id="wk-quiet" checked><span>Quiet at night (11 pm to 7 am)</span></label>
+        <label class="switch" style="margin:0"><input type="checkbox" id="wk-pick" checked><span>Let it choose what to do</span></label>
+      </div>
+      <div class="row"><span class="badge" id="wk-clock" aria-live="polite">Pretend time: 7:00 am</span><button class="btn go" id="wk-next">Skip to the next wake-up</button><button class="btn" id="wk-reset">Start over</button><span class="small" id="wk-sub"></span></div>
+      <div class="log" id="wk-log" aria-live="polite"><div class="empty">Press "Skip to the next wake-up".</div></div>
+    </div>
+  </section>
+</div></div></div>
+<script>
+
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var KEY = 'aether-preview-v1';
+  var saved = {};
+  try { saved = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { saved = {}; }
+  function persist() { try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) { /* the preview works without it */ } }
+
+  // ---- silent checking
+  var THREADS = [
+    { name: 'Make the menu', st: 'work', note: 'working' },
+    { name: 'Fix the lag', st: 'ok', note: 'checked 1 time' },
+    { name: 'Write the guide', st: 'ok', note: 'checked 2 times' }
+  ];
+  function drawThreads() {
+    var host = $('th-list');
+    host.textContent = '';
+    THREADS.forEach(function (t) {
+      var r = document.createElement('div'); r.className = 'thread';
+      var d = document.createElement('span'); d.className = 'dot ' + t.st;
+      var n = document.createElement('span'); n.textContent = t.name;
+      var b = document.createElement('span'); b.className = 'badge' + (t.st === 'ok' ? ' ok' : ''); b.textContent = t.note;
+      r.appendChild(d); r.appendChild(n); r.appendChild(b); host.appendChild(r);
+    });
+  }
+  drawThreads();
+  $('ck-rounds').addEventListener('input', function () { $('ck-rounds-n').textContent = $('ck-rounds').value; });
+
+  var running = false, timers = [];
+  function logLine(cls, text) {
+    var log = $('ck-log');
+    var empty = log.querySelector('.empty'); if (empty) log.removeChild(empty);
+    var d = document.createElement('div'); d.className = cls; d.textContent = text; log.appendChild(d);
+  }
+  function main(text) {
+    var c = $('ck-chat');
+    if (c.firstChild && c.firstChild.textContent === 'Nothing yet.') c.textContent = '';
+    var b = document.createElement('div'); b.className = 'bubble ai'; b.textContent = text; c.appendChild(b);
+  }
+  $('ck-run').addEventListener('click', function () {
+    if (running) return;
+    var rounds = parseInt($('ck-rounds').value, 10);
+    var on = $('ck-on').checked, show = $('ck-show').checked;
+    running = true; $('ck-run').disabled = true;
+    $('ck-log').textContent = ''; $('ck-chat').textContent = ''; main('Nothing yet.');
+    THREADS[0] = { name: 'Make the menu', st: 'work', note: 'working' }; drawThreads();
+    var bar = $('ck-bar').value.trim() || 'what you asked for';
+    var steps = [];
+    steps.push(['', 'Thread: first result ready (no screenshots yet).', 'work']);
+    if (!on) {
+      steps.push(['good', 'Checking is off, so the result goes straight to you.', 'ok']);
+    } else {
+      steps.push(['silent', 'Aether checks it against: "' + bar.slice(0, 70) + (bar.length > 70 ? '...' : '') + '"', 'check']);
+      steps.push(['silent', 'Does not meet it: no screenshots of the changed screens.', 'check']);
+      if (rounds >= 2) {
+        steps.push(['fix', 'Silent message to the thread: add screenshots of every changed screen, then look at each one closely.', 'work']);
+        steps.push(['', 'Thread: second result ready (3 screenshots, one button looks cut off).', 'work']);
+        steps.push(['silent', 'Check 2: nearly there, one button is clipped.', 'check']);
+      }
+      if (rounds >= 3) {
+        steps.push(['fix', 'Silent message to the thread: fix the clipped button and show the picture again.', 'work']);
+        steps.push(['', 'Thread: third result ready.', 'work']);
+        steps.push(['good', 'Check 3: meets the bar. Delivered to you.', 'ok']);
+      } else {
+        steps.push(['silent', 'Round limit (' + rounds + ') reached. Delivered with a note about what is still weak.', 'ok']);
+      }
+    }
+    var i = 0, checks = 0;
+    function next() {
+      if (i >= steps.length) { finish(); return; }
+      var s = steps[i++];
+      logLine(s[0], s[1]);
+      if (s[2] === 'check') checks++;
+      THREADS[0].st = s[2] === 'ok' ? 'ok' : s[2];
+      THREADS[0].note = s[2] === 'check' ? 'checking' : s[2] === 'ok' ? (checks ? 'checked ' + checks + (checks === 1 ? ' time' : ' times') : 'not checked') : 'working';
+      drawThreads();
+      if (show && (s[0] === 'silent' || s[0] === 'fix')) main('[check] ' + s[1]);
+      $('ck-state').textContent = s[2] === 'check' ? 'Aether is checking quietly...' : s[2] === 'ok' ? '' : 'The thread is working...';
+      timers.push(setTimeout(next, 900));
+    }
+    function finish() {
+      var checkedTotal = checks;
+      $('ck-chat').textContent = '';
+      main(on ? 'The menu is done. I checked it ' + (rounds >= 3 ? '3 times' : rounds + ' time' + (rounds > 1 ? 's' : '')) + ' before showing you. Pictures attached.' : 'The menu is done. Pictures attached.');
+      $('ck-state').textContent = 'Done.';
+      running = false; $('ck-run').disabled = false;
+    }
+    next();
+  });
+
+  // ---- wake-ups
+  var WAKES = [
+    ['', 'Looked at the list: nothing is due. No model call. Back to sleep.'],
+    ['good', 'Morning brief is due (once a day). Wrote it into the chat: "Good morning. Two threads are working, one needs you."'],
+    ['silent', 'The "Make the menu" thread reported done. Checking its result quietly against what you asked.'],
+    ['fix', 'Check found a clipped button. Silent message to the thread: fix it and show the picture again. Nothing shown in the chat.'],
+    ['', 'Looked at the list: the thread is still working. Nothing to do.'],
+    ['good', 'Second check: meets the bar. Told you in the chat: "The menu is done, checked 2 times."'],
+    ['silent', 'Chose to do something useful: "Tidy notes" thread would help, but starting threads needs permission, so it asks you once.'],
+    ['', 'Waiting for your answer. Nothing else to do.']
+  ];
+  var wake = { i: 0, minutes: 7 * 60 };
+  function clockText(m) {
+    var h = Math.floor(m / 60) % 24, mm = m % 60, ap = h >= 12 ? 'pm' : 'am', hh = h % 12 || 12;
+    return hh + ':' + (mm < 10 ? '0' : '') + mm + ' ' + ap;
+  }
+  function wakeLog(cls, t) {
+    var log = $('wk-log'); var e = log.querySelector('.empty'); if (e) log.removeChild(e);
+    var d = document.createElement('div'); d.className = cls; d.textContent = t; log.appendChild(d);
+    log.scrollTop = log.scrollHeight;
+  }
+  function isQuiet(m) { var h = Math.floor(m / 60) % 24; return h >= 23 || h < 7; }
+  $('wk-next').addEventListener('click', function () {
+    var step = parseInt($('wk-int').value, 10);
+    wake.minutes += step;
+    var stamp = clockText(wake.minutes) + '  ';
+    $('wk-clock').textContent = 'Pretend time: ' + clockText(wake.minutes);
+    if ($('wk-quiet').checked && isQuiet(wake.minutes)) { wakeLog('', stamp + 'Quiet hours. Slept through. Nothing is written.'); return; }
+    if (!$('wk-pick').checked) { wakeLog('', stamp + 'Choosing is off: only the morning brief and your own threads run. Nothing new started.'); return; }
+    var w = WAKES[wake.i % WAKES.length]; wake.i++;
+    wakeLog(w[0], stamp + w[1]);
+    $('wk-sub').textContent = 'Next wake-up at ' + clockText(wake.minutes + step);
+  });
+  $('wk-reset').addEventListener('click', function () {
+    wake = { i: 0, minutes: 7 * 60 };
+    $('wk-clock').textContent = 'Pretend time: ' + clockText(wake.minutes);
+    $('wk-log').innerHTML = '<div class="empty">Press "Skip to the next wake-up".</div>'; $('wk-sub').textContent = '';
+  });
+})();
+
+document.getElementById("pv-open-wake").addEventListener("click",function(){document.getElementById("pv-wake-modal").hidden=false;});document.getElementById("pv-close-wake").addEventListener("click",function(){document.getElementById("pv-wake-modal").hidden=true;});
+</script>
+</body>', { headers: { 'content-type': 'text/html' } });
+    }
     if (path === '/api/zoom/join') return json({ ok: true, note: 'Pretend: Aether would join the Zoom meeting now.' });
     if (path.startsWith('/api/media/')) {
       const ext = (path.split('.').pop() || '').toLowerCase();
@@ -6979,7 +7267,7 @@ body.in-call .auto-row { display: none; }
     $('#right-col').hidden = !on;
     $('#app').classList.toggle('tasks-open', on);
     try { localStorage.setItem(TASKS_KEY, on ? '1' : '0'); } catch (err) { /* private mode */ }
-    if (on) { renderTasks(); loadNotes(); }
+    if (on) { renderTasks(); setRtab(rtab); }
   }
 
 
@@ -7022,6 +7310,74 @@ body.in-call .auto-row { display: none; }
       if (event.key === 'ArrowUp') { event.preventDefault(); setSplit(now - 4); }
       if (event.key === 'ArrowDown') { event.preventDefault(); setSplit(now + 4); }
     });
+  }
+
+  // ---- lower card tabs: Notes, Sounds (history with replay), Dashboards (html pages Aether made in the work folder)
+  let rtab = 'notes';
+  function setRtab(tab) {
+    rtab = tab;
+    for (const b of document.querySelectorAll('#rtabs button')) { const on = b.dataset.rtab === tab; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); }
+    $('#notes-body').hidden = tab !== 'notes';
+    $('#sounds-body').hidden = tab !== 'sounds';
+    $('#dash-body').hidden = tab !== 'dash';
+    $('#notes-new').hidden = tab !== 'notes';
+    if (tab === 'notes') loadNotes();
+    if (tab === 'sounds') renderSounds();
+    if (tab === 'dash') loadDashboards();
+  }
+  function agoText(ms) {
+    const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+    if (s < 5) return 'just now';
+    if (s < 60) return s + ' s ago';
+    if (s < 3600) return Math.floor(s / 60) + ' min ago';
+    return Math.floor(s / 3600) + ' h ago';
+  }
+  function renderSounds() {
+    const body = $('#sounds-body');
+    body.textContent = '';
+    if (!soundHistory.length) { body.appendChild(el('div', 'tasks-empty', 'No sounds yet. When Aether makes one, it shows up here and you can play it again.')); return; }
+    for (const item of soundHistory) {
+      const row = el('div', 'snd-row');
+      const text = el('div', 'snd-text');
+      text.append(el('strong', '', SOUND_LABELS[item.name] || item.name), el('small', '', agoText(item.at)));
+      const play = el('button', 'snd-play');
+      play.type = 'button';
+      play.setAttribute('aria-label', 'Play ' + (SOUND_LABELS[item.name] || item.name) + ' again');
+      play.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+      play.addEventListener('click', () => playSound(item.name, { replay: true }));
+      row.append(text, play);
+      body.appendChild(row);
+    }
+  }
+  async function loadDashboards() {
+    const body = $('#dash-body');
+    let list = [];
+    try { list = (await api('/api/dashboards')).dashboards || []; } catch (err) { list = []; }
+    body.textContent = '';
+    if (!list.length) { body.appendChild(el('div', 'tasks-empty', 'No dashboards yet. Ask Aether to make one and it saves a page here.')); return; }
+    for (const d of list) {
+      const row = el('button', 'dash-row');
+      row.type = 'button';
+      const text = el('div', 'dash-text');
+      text.append(el('strong', '', d.name.replace(/\.html?$/i, '')), el('small', '', d.modified ? agoText(d.modified) : ''));
+      row.appendChild(text);
+      row.addEventListener('click', () => openDashboard(d));
+      body.appendChild(row);
+    }
+  }
+  async function openDashboard(d) {
+    try {
+      const res = await fetch('/api/dashboards/' + encodeURIComponent(d.name), { headers: { 'X-Aether-Token': TOKEN } });
+      if (!res.ok) throw new Error('That dashboard is gone.');
+      $('#dash-title').textContent = d.name.replace(/\.html?$/i, '');
+      $('#dash-frame').srcdoc = await res.text();   // sandboxed: its scripts run, but it cannot reach Aether or the network of the page
+      $('#dash-modal').hidden = false;
+    } catch (err) { toast(err.message); }
+  }
+  function bindRtabs() {
+    $('#rtabs').addEventListener('click', (event) => { const b = event.target.closest('button[data-rtab]'); if (b) setRtab(b.dataset.rtab); });
+    $('#dash-close').addEventListener('click', () => { $('#dash-modal').hidden = true; $('#dash-frame').srcdoc = ''; });
+    $('#dash-modal').addEventListener('click', (event) => { if (event.target === $('#dash-modal')) $('#dash-close').click(); });
   }
 
   async function loadNotes() {
@@ -7154,8 +7510,16 @@ body.in-call .auto-row { display: none; }
   try { sound.on = localStorage.getItem(SOUND_KEY) !== '0'; } catch (err) { /* storage is off */ }
   window.AetherSfxLog = sound.log;  // what was asked to play, newest last (the page tests read it; nothing else does)
 
+  // The sounds Aether made, for the Sounds tab (quiet ticks like hover, typing and water are left out).
+  const SOUND_LABELS = { send: 'Message sent', receive: 'Aether answered', done: 'Work finished', ask: 'Aether needs you', error: 'Something went wrong', callStart: 'Call started', callEnd: 'Call ended', toggle: 'Switch flipped' };
+  const soundHistory = [];
   function playSound(name, vary) {
     if (!sound.on) return;
+    if (SOUND_LABELS[name] && !(vary && vary.replay)) {
+      soundHistory.unshift({ name, at: Date.now() });
+      if (soundHistory.length > 40) soundHistory.pop();
+      if (rtab === 'sounds') renderSounds();
+    }
     sound.log.push(name);
     if (sound.log.length > 200) sound.log.shift();
     try {
@@ -7760,6 +8124,7 @@ body.in-call .auto-row { display: none; }
     $('#btn-call').addEventListener('click', startCall);
     $('#call-pill').addEventListener('click', endCall);
     $('#cs-unmute').addEventListener('click', () => { muteMic(false); playSound('toggle'); });
+    bindRtabs();
     const autoBox = $('#auto-model');
     autoBox.checked = auto.on;
     autoBox.addEventListener('change', () => {
@@ -7817,254 +8182,6 @@ body.in-call .auto-row { display: none; }
   init();
 })();
 
-</script>
-<style>
-#pvw{ --bg:#050b16; --bg2:#07202a; --ink:#e9f7f4; --ink2:#b4cdc9; --muted:#7f9c99; --line:rgba(170,255,240,.14); --glass:rgba(14,28,38,.6); --aqua:#39e5c4; --blue:#4d8dff; --green:#7cf5a0; --amber:#ffcf70; --danger:#ff7a8a; --grad:linear-gradient(120deg,#39e5c4 0%,#4d8dff 55%,#7cf5a0 100%); }
-#pvw *{ box-sizing:border-box; }
-#pvw,#pvw{ margin:0; min-height:100%; }
-#pvw{ color:var(--ink); font:15px/1.55 "Segoe UI Variable","Segoe UI",system-ui,sans-serif; background:radial-gradient(1100px 760px at 8% -12%,rgba(57,229,196,.07),transparent 60%),radial-gradient(900px 700px at 112% 8%,rgba(77,141,255,.08),transparent 60%),linear-gradient(160deg,var(--bg),var(--bg2)); background-attachment:fixed; }
-#pvw button,#pvw input,#pvw select,#pvw textarea{ font:inherit; color:inherit; }
-#pvw button{ cursor:pointer; }
-#pvw .wrap{ max-width:1060px; margin:0 auto; padding:28px 20px 60px; }
-#pvw h1{ font-size:24px; margin:0 0 4px; letter-spacing:.2px; }
-#pvw .sub{ color:var(--ink2); margin:0 0 16px; }
-#pvw .banner{ display:flex; gap:10px; align-items:center; padding:10px 14px; border:1px solid rgba(255,207,112,.4); background:rgba(255,207,112,.08); color:#ffe2a6; border-radius:14px; margin-bottom:18px; font-size:14px; }
-#pvw .tabs{ display:flex; gap:8px; margin-bottom:16px; flex-wrap:wrap; }
-#pvw .tab{ border:1px solid var(--line); background:var(--glass); padding:8px 16px; border-radius:99px; color:var(--ink2); }
-#pvw .tab[aria-selected="true"]{ color:#04141a; background:var(--grad); border-color:transparent; font-weight:600; }
-#pvw .glass{ background:var(--glass); border:1px solid var(--line); border-radius:20px; padding:18px; backdrop-filter:blur(10px); }
-#pvw .grid{ display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:16px; }
-@media (max-width:820px){#pvw .grid{ grid-template-columns:minmax(0,1fr); }}
-#pvw h2{ font-size:16px; margin:0 0 4px; }
-#pvw .hint{ color:var(--muted); font-size:13px; margin:0 0 10px; }
-#pvw textarea{ width:100%; min-height:150px; resize:vertical; background:rgba(3,12,20,.6); border:1px solid var(--line); border-radius:14px; padding:12px 14px; line-height:1.5; }
-#pvw textarea:focus,#pvw input:focus,#pvw button:focus-visible{ outline:2px solid rgba(57,229,196,.7); outline-offset:1px; }
-#pvw .row{ display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:10px 0; }
-#pvw .chip{ border:1px solid var(--line); background:rgba(57,229,196,.08); color:var(--ink2); padding:5px 12px; border-radius:99px; font-size:13px; }
-#pvw .chip:hover{ border-color:rgba(57,229,196,.5); color:var(--ink); }
-#pvw .count{ margin-left:auto; color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums; }
-#pvw .btn{ border:1px solid var(--line); background:rgba(255,255,255,.04); padding:7px 14px; border-radius:12px; }
-#pvw .btn.go{ background:var(--grad); color:#04141a; border-color:transparent; font-weight:600; }
-#pvw .switch{ display:flex; align-items:center; gap:10px; margin:8px 0; color:var(--ink2); }
-#pvw .switch input{ appearance:none; width:38px; height:22px; border-radius:99px; background:rgba(255,255,255,.12); position:relative; flex:none; cursor:pointer; transition:background .2s; }
-#pvw .switch input::after{ content:""; position:absolute; top:3px; left:3px; width:16px; height:16px; border-radius:50%; background:#fff; transition:transform .2s; }
-#pvw .switch input:checked{ background:#2bbfa4; }
-#pvw .switch input:checked::after{ transform:translateX(16px); }
-#pvw .stack{ display:flex; flex-direction:column; gap:8px; }
-#pvw .layer{ border:1px solid var(--line); border-radius:14px; padding:10px 12px; background:rgba(3,12,20,.45); font-size:13px; color:var(--ink2); }
-#pvw .layer b{ display:block; color:var(--ink); font-size:13px; margin-bottom:2px; }
-#pvw .layer.mine{ border-color:rgba(57,229,196,.6); background:rgba(57,229,196,.08); }
-#pvw .layer.off{ opacity:.45; }
-#pvw .layer .txt{ white-space:pre-wrap; overflow-wrap:anywhere; max-height:5.2em; overflow:hidden; }
-#pvw .tag{ float:right; font-size:11px; color:var(--muted); }
-#pvw .chat{ display:flex; flex-direction:column; gap:8px; margin-top:6px; }
-#pvw .bubble{ max-width:92%; padding:9px 13px; border-radius:16px; font-size:14px; }
-#pvw .bubble.me{ align-self:flex-end; background:rgba(77,141,255,.22); }
-#pvw .bubble.ai{ align-self:flex-start; background:rgba(57,229,196,.1); border:1px solid var(--line); }
-#pvw .ask{ display:flex; gap:8px; margin-top:10px; }
-#pvw .ask input{ flex:1; min-width:0; background:rgba(3,12,20,.6); border:1px solid var(--line); border-radius:12px; padding:8px 12px; }
-#pvw .thread{ display:grid; grid-template-columns:auto 1fr auto; gap:10px; align-items:center; border:1px solid var(--line); border-radius:14px; padding:10px 12px; margin-bottom:8px; background:rgba(3,12,20,.45); }
-#pvw .dot{ width:10px; height:10px; border-radius:50%; background:var(--muted); }
-#pvw .dot.work{ background:var(--blue); box-shadow:0 0 10px var(--blue); }
-#pvw .dot.check{ background:var(--amber); box-shadow:0 0 10px var(--amber); }
-#pvw .dot.ok{ background:var(--green); }
-#pvw .badge{ font-size:12px; padding:3px 9px; border-radius:99px; border:1px solid var(--line); color:var(--ink2); white-space:nowrap; }
-#pvw .badge.ok{ color:#bff7cf; border-color:rgba(124,245,160,.5); }
-#pvw .log{ font-family:Consolas,"Cascadia Mono",monospace; font-size:12.5px; border:1px dashed var(--line); border-radius:14px; padding:10px 12px; min-height:150px; background:rgba(3,12,20,.5); }
-#pvw .log div{ padding:2px 0; color:var(--muted); }
-#pvw .log .silent{ color:#d9c58f; }
-#pvw .log .fix{ color:#9cc4ff; }
-#pvw .log .good{ color:#9ff0b9; }
-#pvw .log .empty{ color:var(--muted); font-style:italic; }
-#pvw label.field{ display:block; color:var(--ink2); font-size:13px; margin:10px 0 4px; }
-#pvw input[type=range]{ width:180px; accent-color:#39e5c4; vertical-align:middle; }
-#pvw .small{ font-size:12.5px; color:var(--muted); }
-#pvw .mainchat{ margin-top:12px; }
-#pvw .badge{display:inline-block;position:static;top:auto;right:auto;left:auto;bottom:auto;min-width:0;height:auto;line-height:1.4;transform:none;background:transparent;box-shadow:none}
-#pvw .badge.ok{background:transparent}
-#pvw .row{display:flex}
-#pvw .bubble{box-shadow:none}
-
-#pvw{min-height:0}
-</style>
-<div id="pv-wake-modal" hidden style="position:fixed;inset:0;z-index:100000;background:rgba(2,8,14,.82);overflow:auto"><div id="pvw" style="max-width:1100px;margin:0 auto;padding:18px 14px 50px;background:none"><button id="pv-close-wake" type="button" class="btn" style="margin-bottom:10px">Close the preview</button><div class="wrap">
-  <h1>Silent checking and wake-ups</h1>
-  <p class="sub">Aether messages its threads quietly and checks their work, again and again, until it meets what you asked for.</p>
-  <div class="banner" role="note"><span aria-hidden="true">&#9888;</span><span><b>Preview only.</b> The thread, the checks and the messages below are acted out. Nothing is sent anywhere, and your real Aether has none of this yet. Say yes and it goes into the app.</span></div>
-
-  <section id="p-check">
-    <div class="grid">
-      <div class="glass">
-        <h2>Threads</h2>
-        <p class="hint">When a thread says it is done, Aether checks the result against what you asked for. If it is not good enough, it messages the thread quietly with what to fix, and checks again.</p>
-        <div id="th-list"></div>
-        <h2 style="margin-top:14px">Checking settings</h2>
-        <label class="switch"><input type="checkbox" id="ck-on" checked><span>Check every thread's result (default: on)</span></label>
-        <label class="switch"><input type="checkbox" id="ck-show"><span>Show the checks in the chat (default: off, so it stays quiet)</span></label>
-        <label class="field" for="ck-rounds">Most rounds of fixing: <b id="ck-rounds-n">3</b></label>
-        <input type="range" id="ck-rounds" min="1" max="5" value="3">
-        <label class="field" for="ck-bar">The bar to meet (taken from what you asked, you can edit it)</label>
-        <textarea id="ck-bar" style="min-height:84px">A working build with screenshots of every changed screen, nothing left unfinished, and a plain summary.</textarea>
-        <div class="row"><button class="btn go" id="ck-run">Run one acted-out example</button><span class="small" id="ck-state" aria-live="polite"></span></div>
-      </div>
-      <div class="glass">
-        <h2>The silent log of "Make the menu"</h2>
-        <p class="hint">Only the thread's own log shows this. Your main chat does not fill up with it.</p>
-        <div class="log" id="ck-log" aria-live="polite"><div class="empty">Press "Run one acted-out example".</div></div>
-        <div class="mainchat">
-          <h2>What you see in the main chat</h2>
-          <div class="chat" id="ck-chat"><div class="bubble ai">Nothing yet.</div></div>
-        </div>
-      </div>
-    </div>
-  </section>
-  <section id="p-wake" style="margin-top:16px">
-    <div class="glass">
-      <h2>Wakes up every 30 minutes and decides</h2>
-      <p class="hint">Aether looks at the clock and its list first, on this PC, for free. It only asks the model when something is due: the morning brief, a thread result to check, or a thread to message. If it needs permission it asks you. That is the only time it reaches out.</p>
-      <div class="row">
-        <label class="field" for="wk-int" style="margin:0">Wake every</label>
-        <select id="wk-int" style="background:rgba(3,12,20,.6);border:1px solid var(--line);border-radius:10px;padding:6px 10px"><option value="15">15 minutes</option><option value="30" selected>30 minutes</option><option value="60">60 minutes</option></select>
-        <label class="switch" style="margin:0"><input type="checkbox" id="wk-quiet" checked><span>Quiet at night (11 pm to 7 am)</span></label>
-        <label class="switch" style="margin:0"><input type="checkbox" id="wk-pick" checked><span>Let it choose what to do</span></label>
-      </div>
-      <div class="row"><span class="badge" id="wk-clock" aria-live="polite">Pretend time: 7:00 am</span><button class="btn go" id="wk-next">Skip to the next wake-up</button><button class="btn" id="wk-reset">Start over</button><span class="small" id="wk-sub"></span></div>
-      <div class="log" id="wk-log" aria-live="polite"><div class="empty">Press "Skip to the next wake-up".</div></div>
-    </div>
-  </section>
-</div></div></div>
-<script>
-
-(function () {
-  var $ = function (id) { return document.getElementById(id); };
-  var KEY = 'aether-preview-v1';
-  var saved = {};
-  try { saved = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { saved = {}; }
-  function persist() { try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) { /* the preview works without it */ } }
-
-  // ---- silent checking
-  var THREADS = [
-    { name: 'Make the menu', st: 'work', note: 'working' },
-    { name: 'Fix the lag', st: 'ok', note: 'checked 1 time' },
-    { name: 'Write the guide', st: 'ok', note: 'checked 2 times' }
-  ];
-  function drawThreads() {
-    var host = $('th-list');
-    host.textContent = '';
-    THREADS.forEach(function (t) {
-      var r = document.createElement('div'); r.className = 'thread';
-      var d = document.createElement('span'); d.className = 'dot ' + t.st;
-      var n = document.createElement('span'); n.textContent = t.name;
-      var b = document.createElement('span'); b.className = 'badge' + (t.st === 'ok' ? ' ok' : ''); b.textContent = t.note;
-      r.appendChild(d); r.appendChild(n); r.appendChild(b); host.appendChild(r);
-    });
-  }
-  drawThreads();
-  $('ck-rounds').addEventListener('input', function () { $('ck-rounds-n').textContent = $('ck-rounds').value; });
-
-  var running = false, timers = [];
-  function logLine(cls, text) {
-    var log = $('ck-log');
-    var empty = log.querySelector('.empty'); if (empty) log.removeChild(empty);
-    var d = document.createElement('div'); d.className = cls; d.textContent = text; log.appendChild(d);
-  }
-  function main(text) {
-    var c = $('ck-chat');
-    if (c.firstChild && c.firstChild.textContent === 'Nothing yet.') c.textContent = '';
-    var b = document.createElement('div'); b.className = 'bubble ai'; b.textContent = text; c.appendChild(b);
-  }
-  $('ck-run').addEventListener('click', function () {
-    if (running) return;
-    var rounds = parseInt($('ck-rounds').value, 10);
-    var on = $('ck-on').checked, show = $('ck-show').checked;
-    running = true; $('ck-run').disabled = true;
-    $('ck-log').textContent = ''; $('ck-chat').textContent = ''; main('Nothing yet.');
-    THREADS[0] = { name: 'Make the menu', st: 'work', note: 'working' }; drawThreads();
-    var bar = $('ck-bar').value.trim() || 'what you asked for';
-    var steps = [];
-    steps.push(['', 'Thread: first result ready (no screenshots yet).', 'work']);
-    if (!on) {
-      steps.push(['good', 'Checking is off, so the result goes straight to you.', 'ok']);
-    } else {
-      steps.push(['silent', 'Aether checks it against: "' + bar.slice(0, 70) + (bar.length > 70 ? '...' : '') + '"', 'check']);
-      steps.push(['silent', 'Does not meet it: no screenshots of the changed screens.', 'check']);
-      if (rounds >= 2) {
-        steps.push(['fix', 'Silent message to the thread: add screenshots of every changed screen, then look at each one closely.', 'work']);
-        steps.push(['', 'Thread: second result ready (3 screenshots, one button looks cut off).', 'work']);
-        steps.push(['silent', 'Check 2: nearly there, one button is clipped.', 'check']);
-      }
-      if (rounds >= 3) {
-        steps.push(['fix', 'Silent message to the thread: fix the clipped button and show the picture again.', 'work']);
-        steps.push(['', 'Thread: third result ready.', 'work']);
-        steps.push(['good', 'Check 3: meets the bar. Delivered to you.', 'ok']);
-      } else {
-        steps.push(['silent', 'Round limit (' + rounds + ') reached. Delivered with a note about what is still weak.', 'ok']);
-      }
-    }
-    var i = 0, checks = 0;
-    function next() {
-      if (i >= steps.length) { finish(); return; }
-      var s = steps[i++];
-      logLine(s[0], s[1]);
-      if (s[2] === 'check') checks++;
-      THREADS[0].st = s[2] === 'ok' ? 'ok' : s[2];
-      THREADS[0].note = s[2] === 'check' ? 'checking' : s[2] === 'ok' ? (checks ? 'checked ' + checks + (checks === 1 ? ' time' : ' times') : 'not checked') : 'working';
-      drawThreads();
-      if (show && (s[0] === 'silent' || s[0] === 'fix')) main('[check] ' + s[1]);
-      $('ck-state').textContent = s[2] === 'check' ? 'Aether is checking quietly...' : s[2] === 'ok' ? '' : 'The thread is working...';
-      timers.push(setTimeout(next, 900));
-    }
-    function finish() {
-      var checkedTotal = checks;
-      $('ck-chat').textContent = '';
-      main(on ? 'The menu is done. I checked it ' + (rounds >= 3 ? '3 times' : rounds + ' time' + (rounds > 1 ? 's' : '')) + ' before showing you. Pictures attached.' : 'The menu is done. Pictures attached.');
-      $('ck-state').textContent = 'Done.';
-      running = false; $('ck-run').disabled = false;
-    }
-    next();
-  });
-
-  // ---- wake-ups
-  var WAKES = [
-    ['', 'Looked at the list: nothing is due. No model call. Back to sleep.'],
-    ['good', 'Morning brief is due (once a day). Wrote it into the chat: "Good morning. Two threads are working, one needs you."'],
-    ['silent', 'The "Make the menu" thread reported done. Checking its result quietly against what you asked.'],
-    ['fix', 'Check found a clipped button. Silent message to the thread: fix it and show the picture again. Nothing shown in the chat.'],
-    ['', 'Looked at the list: the thread is still working. Nothing to do.'],
-    ['good', 'Second check: meets the bar. Told you in the chat: "The menu is done, checked 2 times."'],
-    ['silent', 'Chose to do something useful: "Tidy notes" thread would help, but starting threads needs permission, so it asks you once.'],
-    ['', 'Waiting for your answer. Nothing else to do.']
-  ];
-  var wake = { i: 0, minutes: 7 * 60 };
-  function clockText(m) {
-    var h = Math.floor(m / 60) % 24, mm = m % 60, ap = h >= 12 ? 'pm' : 'am', hh = h % 12 || 12;
-    return hh + ':' + (mm < 10 ? '0' : '') + mm + ' ' + ap;
-  }
-  function wakeLog(cls, t) {
-    var log = $('wk-log'); var e = log.querySelector('.empty'); if (e) log.removeChild(e);
-    var d = document.createElement('div'); d.className = cls; d.textContent = t; log.appendChild(d);
-    log.scrollTop = log.scrollHeight;
-  }
-  function isQuiet(m) { var h = Math.floor(m / 60) % 24; return h >= 23 || h < 7; }
-  $('wk-next').addEventListener('click', function () {
-    var step = parseInt($('wk-int').value, 10);
-    wake.minutes += step;
-    var stamp = clockText(wake.minutes) + '  ';
-    $('wk-clock').textContent = 'Pretend time: ' + clockText(wake.minutes);
-    if ($('wk-quiet').checked && isQuiet(wake.minutes)) { wakeLog('', stamp + 'Quiet hours. Slept through. Nothing is written.'); return; }
-    if (!$('wk-pick').checked) { wakeLog('', stamp + 'Choosing is off: only the morning brief and your own threads run. Nothing new started.'); return; }
-    var w = WAKES[wake.i % WAKES.length]; wake.i++;
-    wakeLog(w[0], stamp + w[1]);
-    $('wk-sub').textContent = 'Next wake-up at ' + clockText(wake.minutes + step);
-  });
-  $('wk-reset').addEventListener('click', function () {
-    wake = { i: 0, minutes: 7 * 60 };
-    $('wk-clock').textContent = 'Pretend time: ' + clockText(wake.minutes);
-    $('wk-log').innerHTML = '<div class="empty">Press "Skip to the next wake-up".</div>'; $('wk-sub').textContent = '';
-  });
-})();
-
-document.getElementById("pv-open-wake").addEventListener("click",function(){document.getElementById("pv-wake-modal").hidden=false;});document.getElementById("pv-close-wake").addEventListener("click",function(){document.getElementById("pv-wake-modal").hidden=true;});
 </script>
 </body>
 </html>

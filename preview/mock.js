@@ -270,6 +270,12 @@
     if (path === '/api/connectors/tool') { const c = sim.connectors.find((x) => x.id === data.id); const t = c && c.tools.find((x) => x.name === data.tool); if (t) t.mode = data.mode; return json({ connectors: sim.connectors }); }
     if (path === '/api/connectors/asks') return json({ asks: [] });
     if (path === '/api/connectors/answer') return json({ ok: true });
+    if (path === '/api/dashboards') return json({ dashboards: [{ name: 'Downloads watch.html', modified: Date.now() - 600000 }, { name: 'Week planner.html', modified: Date.now() - 86400000 }] });
+    if (path.startsWith('/api/dashboards/')) {
+      const n = decodeURIComponent(path.slice(16));
+      const rows = n.indexOf('planner') >= 0 ? ['Mon: homework', 'Tue: soccer', 'Wed: build Aether', 'Thu: friends', 'Fri: movie night'] : ['report.pdf (2 MB)', 'photo.png (4 MB)', 'setup.exe (80 MB)'];
+      return new Response('<!doctype html><meta charset=utf-8><body style="font:16px system-ui;background:#0f1d27;color:#e8f4f2;padding:24px"><h1>' + n.replace(/\.html$/, '') + '</h1><p>A pretend dashboard Aether made.</p><ul>' + rows.map((r) => '<li>' + r + '</li>').join('') + '</ul></body>', { headers: { 'content-type': 'text/html' } });
+    }
     if (path === '/api/zoom/join') return json({ ok: true, note: 'Pretend: Aether would join the Zoom meeting now.' });
     if (path.startsWith('/api/media/')) {
       const ext = (path.split('.').pop() || '').toLowerCase();

@@ -4059,7 +4059,7 @@
     $('#right-col').hidden = !on;
     $('#app').classList.toggle('tasks-open', on);
     try { localStorage.setItem(TASKS_KEY, on ? '1' : '0'); } catch (err) { /* private mode */ }
-    if (on) { renderTasks(); loadNotes(); }
+    if (on) { renderTasks(); setRtab(rtab); }
   }
 
 
@@ -4102,6 +4102,74 @@
       if (event.key === 'ArrowUp') { event.preventDefault(); setSplit(now - 4); }
       if (event.key === 'ArrowDown') { event.preventDefault(); setSplit(now + 4); }
     });
+  }
+
+  // ---- lower card tabs: Notes, Sounds (history with replay), Dashboards (html pages Aether made in the work folder)
+  let rtab = 'notes';
+  function setRtab(tab) {
+    rtab = tab;
+    for (const b of document.querySelectorAll('#rtabs button')) { const on = b.dataset.rtab === tab; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); }
+    $('#notes-body').hidden = tab !== 'notes';
+    $('#sounds-body').hidden = tab !== 'sounds';
+    $('#dash-body').hidden = tab !== 'dash';
+    $('#notes-new').hidden = tab !== 'notes';
+    if (tab === 'notes') loadNotes();
+    if (tab === 'sounds') renderSounds();
+    if (tab === 'dash') loadDashboards();
+  }
+  function agoText(ms) {
+    const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+    if (s < 5) return 'just now';
+    if (s < 60) return s + ' s ago';
+    if (s < 3600) return Math.floor(s / 60) + ' min ago';
+    return Math.floor(s / 3600) + ' h ago';
+  }
+  function renderSounds() {
+    const body = $('#sounds-body');
+    body.textContent = '';
+    if (!soundHistory.length) { body.appendChild(el('div', 'tasks-empty', 'No sounds yet. When Aether makes one, it shows up here and you can play it again.')); return; }
+    for (const item of soundHistory) {
+      const row = el('div', 'snd-row');
+      const text = el('div', 'snd-text');
+      text.append(el('strong', '', SOUND_LABELS[item.name] || item.name), el('small', '', agoText(item.at)));
+      const play = el('button', 'snd-play');
+      play.type = 'button';
+      play.setAttribute('aria-label', 'Play ' + (SOUND_LABELS[item.name] || item.name) + ' again');
+      play.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+      play.addEventListener('click', () => playSound(item.name, { replay: true }));
+      row.append(text, play);
+      body.appendChild(row);
+    }
+  }
+  async function loadDashboards() {
+    const body = $('#dash-body');
+    let list = [];
+    try { list = (await api('/api/dashboards')).dashboards || []; } catch (err) { list = []; }
+    body.textContent = '';
+    if (!list.length) { body.appendChild(el('div', 'tasks-empty', 'No dashboards yet. Ask Aether to make one and it saves a page here.')); return; }
+    for (const d of list) {
+      const row = el('button', 'dash-row');
+      row.type = 'button';
+      const text = el('div', 'dash-text');
+      text.append(el('strong', '', d.name.replace(/\.html?$/i, '')), el('small', '', d.modified ? agoText(d.modified) : ''));
+      row.appendChild(text);
+      row.addEventListener('click', () => openDashboard(d));
+      body.appendChild(row);
+    }
+  }
+  async function openDashboard(d) {
+    try {
+      const res = await fetch('/api/dashboards/' + encodeURIComponent(d.name), { headers: { 'X-Aether-Token': TOKEN } });
+      if (!res.ok) throw new Error('That dashboard is gone.');
+      $('#dash-title').textContent = d.name.replace(/\.html?$/i, '');
+      $('#dash-frame').srcdoc = await res.text();   // sandboxed: its scripts run, but it cannot reach Aether or the network of the page
+      $('#dash-modal').hidden = false;
+    } catch (err) { toast(err.message); }
+  }
+  function bindRtabs() {
+    $('#rtabs').addEventListener('click', (event) => { const b = event.target.closest('button[data-rtab]'); if (b) setRtab(b.dataset.rtab); });
+    $('#dash-close').addEventListener('click', () => { $('#dash-modal').hidden = true; $('#dash-frame').srcdoc = ''; });
+    $('#dash-modal').addEventListener('click', (event) => { if (event.target === $('#dash-modal')) $('#dash-close').click(); });
   }
 
   async function loadNotes() {
@@ -4234,8 +4302,16 @@
   try { sound.on = localStorage.getItem(SOUND_KEY) !== '0'; } catch (err) { /* storage is off */ }
   window.AetherSfxLog = sound.log;  // what was asked to play, newest last (the page tests read it; nothing else does)
 
+  // The sounds Aether made, for the Sounds tab (quiet ticks like hover, typing and water are left out).
+  const SOUND_LABELS = { send: 'Message sent', receive: 'Aether answered', done: 'Work finished', ask: 'Aether needs you', error: 'Something went wrong', callStart: 'Call started', callEnd: 'Call ended', toggle: 'Switch flipped' };
+  const soundHistory = [];
   function playSound(name, vary) {
     if (!sound.on) return;
+    if (SOUND_LABELS[name] && !(vary && vary.replay)) {
+      soundHistory.unshift({ name, at: Date.now() });
+      if (soundHistory.length > 40) soundHistory.pop();
+      if (rtab === 'sounds') renderSounds();
+    }
     sound.log.push(name);
     if (sound.log.length > 200) sound.log.shift();
     try {
@@ -4840,6 +4916,7 @@
     $('#btn-call').addEventListener('click', startCall);
     $('#call-pill').addEventListener('click', endCall);
     $('#cs-unmute').addEventListener('click', () => { muteMic(false); playSound('toggle'); });
+    bindRtabs();
     const autoBox = $('#auto-model');
     autoBox.checked = auto.on;
     autoBox.addEventListener('change', () => {
