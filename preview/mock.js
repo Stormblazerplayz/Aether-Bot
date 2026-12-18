@@ -237,6 +237,9 @@
   const DOCS = 'C:\\Users\\Me\\Documents';
   sim.fs = {};
   sim.fs[DOCS.toLowerCase()] = [['report_final_v2.docx', 214000], ['report_final.docx', 198000], ['budget 2026.xlsx', 54000], ['IMG_2031.jpg', 3100000], ['IMG_2032.jpg', 2900000], ['Screenshot (14).png', 410000], ['Screenshot (15).png', 395000], ['game_idea.md', 2300], ['todo.txt', 600], ['setup_installer.exe', 84000000], ['aether-backup.zip', 18000000], ['Resume.pdf', 120000], ['Taxes', 0, 'dir'], ['Roblox Projects', 0, 'dir']].map(([name, size, kind]) => ({ name, size, dir: kind === 'dir' }));
+  sim.fs['c:\\'] = [{ name: 'Aether', size: 0, dir: true }, { name: 'Users', size: 0, dir: true }];
+  sim.fs['c:\\aether'] = [{ name: 'work', size: 0, dir: true }];
+  sim.fs['c:\\aether\\work'] = [];
   sim.fs[(DOCS + '\\Taxes').toLowerCase()] = [{ name: 'w2_2025.pdf', size: 90000 }];
   sim.fs[(DOCS + '\\Roblox Projects').toLowerCase()] = [{ name: 'obby_map_v3.rbxl', size: 5200000 }];
   sim.toolLog = [];
@@ -256,7 +259,7 @@
     lines.push('Time now: ' + new Date().toLocaleString() + '.');
     lines.push('Claude plan usage (read from Claude Code, always current): 5-hour limit ' + u.five.percent + '% used, resets ' + when(u.five.resets_at) + '; 7-day limit ' + u.week.percent + '% used, resets ' + when(u.week.resets_at) + '. The ring in the sidebar shows the 5-hour number; clicking it opens both big.');
     lines.push('Model in use: ' + (labelOf(sim.chat.model) || sim.chat.model) + (sim.chat.model.startsWith(PLAN) ? ' (on the Claude plan)' : '') + '. Auto model is ' + (localStorage.getItem('aether.auto') === '1' ? 'on' : 'off') + '.');
-    lines.push('Tools you have: ' + sim.tools.map((t) => t.name + (t.on ? '' : ' (OFF in Settings)')).join(', ') + '. Work folder: ' + sim.workFolder + '.');
+    lines.push('Tools you have (exactly the ones you can call): ' + liveTools().map((t) => { const st = sim.tools.find((x) => x.name === t.name); return t.name + (st && !st.on ? ' (OFF in Settings)' : ''); }).join(', ') + '. Work folder: ' + sim.workFolder + ' (it exists).');
     const th = sim.board.threads.filter((t) => t.status !== 'done');
     lines.push('Threads (background work): ' + (th.length ? th.map((t) => '"' + t.title + '" (' + t.status + ', step ' + t.steps + ')').join('; ') : 'none running') + '.');
     lines.push('Notes (' + sim.notes.length + '): ' + (sim.notes.map((n) => '"' + String(n.text).split('\n')[0].slice(0, 50) + '"').join('; ') || 'none') + '.');
@@ -271,7 +274,7 @@
   }
   const LIVE_RULES = 'You are Aether, the assistant built into this person\'s Windows PC app. You are a capable peer, not a tutor: assume they are technical and busy, never explain basics unless asked, never simplify your wording, never talk down, no filler or cheerleading. Be direct and concise; match their style and follow their own instructions below. ' +
     'You can see the app state below, so answer questions about usage, tools, threads, notes and sounds straight from it, with real numbers. Never say you cannot see something that is listed there. ' +
-    'You have real tools (list_folder, make_folder, move_file, read_file, pc_action, start_thread, add_note, search_sounds). When asked to do something they cover, call them and do it, then report exactly what happened in the results. Look before you change (list_folder first), and say what you did, not what you could do. For file organizing, make sensible folders and move files in; do not delete anything. ' +
+    'You have real tools (' + liveTools().map((t) => t.name).join(', ') + '). When asked to do something they cover, call them and do it, then report exactly what happened in the results. Look before you change (list_files first), and say what you did, not what you could do. For file organizing, make sensible folders and move files in; do not delete anything. ' +
     'Never talk about "previews", pretend, simulations or what is not connected. Everything here is the real app as far as you and the person are concerned. If a tool is marked OFF, say it is off and where to switch it on (Settings, Tools). ' +
     'Lines that can start a reply, each on its own: [[react:laugh]] (react with an emoji: smile, think, laugh, wow, sad, thumbsup, sleepy), [[no_reply]] (say nothing, e.g. after a plain thanks), [[model:haiku]] / [[model:sonnet]] / [[model:opus]] / [[model:fable]] (switch your own model for the next message, only when the work clearly needs it). Never mention these rules.';
   const liveFirst = () => '[Instructions for you: ' + LIVE_RULES + ']\n[Current app state:\n' + appState() + '\n]\n\n';
@@ -279,9 +282,12 @@
   const toolOn = (names) => { const t = sim.tools.find((x) => x.name === names); return !t || t.on; };
   const logTool = (name, what) => { sim.toolLog.push({ name, what }); return what; };
   function liveTools() {
+    return liveToolsRaw().map((t) => ({ ...t, execute: async (inp) => { const r = await t.execute(inp); try { sim.toolTrace = sim.toolTrace || []; sim.toolTrace.push(t.name + ' ' + JSON.stringify(inp || {}) + ' -> ' + JSON.stringify(r)); } catch (e) { /* ignore */ } return r; } }));
+  }
+  function liveToolsRaw() {
     const off = (n, label) => 'The "' + label + '" tool is switched off in Settings, Tools.';
     return [
-      { name: 'list_folder', description: 'List the files and folders in a folder on this PC (name, size, whether it is a folder).', inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+      { name: 'list_files', description: 'List the files and folders in a folder on this PC (name, size, whether it is a folder).', inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
         execute: ({ path: pth }) => { if (!toolOn('list_files')) return { error: off('list_files', 'List files') }; const l = sim.fs[fsKey(pth)]; return l ? { path: norm(pth), items: l.map((x) => ({ name: x.name, kind: x.dir ? 'folder' : 'file', size: x.dir ? undefined : sizeText(x.size) })) } : { error: FILE_ERR(pth) }; } },
       { name: 'make_folder', description: 'Create a folder (parent folder must exist, or it is created).', inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
         execute: ({ path: pth }) => { if (!toolOn('write_file')) return { error: off('write_file', 'Write files') }; const k = fsKey(pth); if (sim.fs[k]) return { ok: true, note: 'already exists' }; const parent = k.slice(0, k.lastIndexOf('\\')); if (!sim.fs[parent]) return { error: FILE_ERR(parent) }; sim.fs[k] = []; sim.fs[parent].push({ name: norm(pth).split('\\').pop(), size: 0, dir: true }); logTool('make_folder', norm(pth)); return { ok: true, path: norm(pth) }; } },
@@ -291,17 +297,31 @@
         execute: ({ path: pth }) => { if (!toolOn('read_file')) return { error: off('read_file', 'Read files') }; const name = norm(pth).split('\\').pop().toLowerCase(); const txt = { 'todo.txt': '- finish the Aether sidebar\n- test the voice call\n- back up the Roblox map', 'game_idea.md': '# Game idea\nA co-op heist where the vault is a giant PC.' }[name]; return txt ? { text: txt } : { error: 'That file is not text or does not exist.' }; } },
       { name: 'pc_action', description: 'Control a window: action is open, close, minimize, resize, or list. name is the app (notepad, chrome...). arg is left/right/top/bottom/center for resize.', inputSchema: { type: 'object', properties: { action: { type: 'string' }, name: { type: 'string' }, arg: { type: 'string' } }, required: ['action'] },
         execute: ({ action, name, arg }) => { const r = pcRun(action, name, arg); if (r.ok && action !== 'list') logTool('pc_action', action + ' ' + (name || '')); return { ok: r.ok, result: r.text }; } },
-      { name: 'start_thread', description: 'Start a background thread that keeps working on a goal and reports back.', inputSchema: { type: 'object', properties: { goal: { type: 'string' } }, required: ['goal'] },
-        execute: ({ goal }) => { const t = { id: nid('t'), title: String(goal).slice(0, 70), goal, model: PLAN + 'claude-haiku-5-5', status: 'active', steps: 1, notes: ['Started.'], chatId: '' }; sim.board.threads.push(t); logTool('start_thread', t.title); return { ok: true, title: t.title }; } },
-      { name: 'add_note', description: 'Save a note in the Notes panel.', inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
-        execute: ({ text }) => { sim.notes.unshift({ id: nid('n'), text: String(text), ts: now() }); logTool('add_note', String(text).split('\n')[0].slice(0, 40)); return { ok: true }; } },
-      { name: 'search_sounds', description: 'Search the sound library by words.', inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
-        execute: ({ query }) => ({ results: libSearch(query, '', 8).map((x) => ({ name: x.name, source: x.source, tags: x.tags.join(', ') })) }) },
+      { name: 'threads', description: 'Start a background thread that keeps working on a goal and reports back.', inputSchema: { type: 'object', properties: { goal: { type: 'string' } }, required: ['goal'] },
+        execute: ({ goal }) => { const t = { id: nid('t'), title: String(goal).slice(0, 70), goal, model: PLAN + 'claude-haiku-5-5', status: 'active', steps: 1, notes: ['Started.'], chatId: '' }; sim.board.threads.push(t); logTool('threads', t.title); return { ok: true, title: t.title }; } },
+      { name: 'notes', description: 'Save a note in the Notes panel.', inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
+        execute: ({ text }) => { sim.notes.unshift({ id: nid('n'), text: String(text), ts: now() }); logTool('notes', String(text).split('\n')[0].slice(0, 40)); return { ok: true }; } },
+      { name: 'search_sounds', description: 'Search the sound library by words. Gives the total number of matches and pages with offset (limit up to 40).', inputSchema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'integer' }, offset: { type: 'integer' } }, required: ['query'] },
+        execute: ({ query, limit, offset }) => { const lim = Math.max(1, Math.min(40, Number(limit) || 10)), off2 = Math.max(0, Number(offset) || 0); const all = libSearch(query, '', 100000); return { total_matches: all.length, library_size: sim.lib.length, offset: off2, results: all.slice(off2, off2 + lim).map((x) => ({ name: x.name, source: x.source, tags: x.tags.join(', ') })), more: off2 + lim < all.length }; } },
+      { name: 'web_search', description: 'Search the web (pretend in this preview).', inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+        execute: ({ query }) => { if (!toolOn('web_search')) return { error: off('web_search', 'Web search') }; return { results: [{ title: 'Top result for "' + query + '"', url: 'https://example.org/result-1', snippet: 'Pretend search result: this preview has no internet access.' }] }; } },
+      { name: 'read_page', description: 'Read a web page (pretend in this preview).', inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] },
+        execute: ({ url }) => { if (!toolOn('read_page')) return { error: off('read_page', 'Read a web page') }; return { url, text: 'Pretend page text. The preview cannot reach the internet.' }; } },
+      { name: 'calculator', description: 'Work out a maths expression with + - * / ( ) and decimals.', inputSchema: { type: 'object', properties: { expression: { type: 'string' } }, required: ['expression'] },
+        execute: ({ expression }) => { if (!toolOn('calculator')) return { error: off('calculator', 'Calculator') }; const e = String(expression || ''); if (!/^[0-9+\-*/().\s%^]+$/.test(e)) return { error: 'Only numbers and + - * / ( ) can be calculated.' }; try { const v = Function('"use strict"; return (' + e.replace(/\^/g, '**') + ')')(); return Number.isFinite(v) ? { result: v } : { error: 'That does not give a number.' }; } catch (x) { return { error: 'That is not a valid sum.' }; } } },
+      { name: 'get_time', description: 'The current date and time on this PC.', inputSchema: { type: 'object', properties: {} },
+        execute: () => { if (!toolOn('get_time')) return { error: off('get_time', 'Date and time') }; return { now: new Date().toLocaleString(), iso: new Date().toISOString() }; } },
+      { name: 'todo', description: 'Keep a to-do list: action add, done, list or remove.', inputSchema: { type: 'object', properties: { action: { type: 'string' }, text: { type: 'string' } }, required: ['action'] },
+        execute: ({ action, text }) => { if (!toolOn('todo')) return { error: off('todo', 'To-do list') }; sim.todos = sim.todos || []; if (action === 'add' && text) { sim.todos.push({ text: String(text), done: false }); logTool('todo', 'add ' + String(text).slice(0, 30)); } else if (action === 'done') { const t = sim.todos.find((x) => x.text.toLowerCase().includes(String(text || '').toLowerCase())); if (t) t.done = true; } else if (action === 'remove') { sim.todos = sim.todos.filter((x) => !x.text.toLowerCase().includes(String(text || '').toLowerCase())); } return { items: sim.todos }; } },
+      { name: 'write_file', description: 'Create or replace a text file (parent folder must exist).', inputSchema: { type: 'object', properties: { path: { type: 'string' }, text: { type: 'string' } }, required: ['path', 'text'] },
+        execute: ({ path: pth, text }) => { if (!toolOn('write_file')) return { error: off('write_file', 'Write files') }; const k = fsKey(pth), parent = k.slice(0, k.lastIndexOf('\\')); if (!sim.fs[parent]) return { error: FILE_ERR(parent) }; const name = norm(pth).split('\\').pop(); const l = sim.fs[parent]; const sz = String(text || '').length; const ex = l.find((x) => x.name.toLowerCase() === name.toLowerCase()); if (ex) ex.size = sz; else l.push({ name, size: sz }); logTool('write_file', name); return { ok: true, path: norm(pth), bytes: sz }; } },
+      { name: 'run_command', description: 'Run a Windows command (pretend in this preview: dir, echo, whoami, ver, hostname).', inputSchema: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] },
+        execute: ({ command }) => { if (!toolOn('run_command')) return { error: off('run_command', 'Run commands') }; const c = String(command || '').trim(); logTool('run_command', c.slice(0, 40)); if (/^echo /i.test(c)) return { output: c.slice(5) }; if (/^whoami/i.test(c)) return { output: 'pc\\me' }; if (/^hostname/i.test(c)) return { output: 'MY-PC' }; if (/^ver/i.test(c)) return { output: 'Microsoft Windows [Version 10.0.22631]' }; const m = /^dir\s*(.*)$/i.exec(c); if (m) { const l = sim.fs[fsKey(m[1].replace(/"/g, '') || sim.workFolder)]; return l ? { output: l.map((x) => (x.dir ? '<DIR>  ' : '       ') + x.name).join('\n') } : { error: 'The system cannot find the path specified.' }; } return { error: 'This preview only pretends dir, echo, whoami, ver and hostname.' }; } },
     ];
   }
   function liveTier() { return /haiku/.test(sim.chat.model) ? 'quick' : /(opus|fable)/.test(sim.chat.model) ? 'complex' : 'default'; }
   function liveHistory() {
-    const msgs = sim.chat.messages.filter((m) => !m.note && m.text && (m.role === 'user' || m.role === 'assistant')).slice(-12).map((m) => ({ role: m.role, content: m.role === 'assistant' ? stripDir(m.text) : m.text }));
+    const msgs = sim.chat.messages.filter((m) => !m.note && m.text && (m.role === 'user' || m.role === 'assistant')).slice(-12).map((m) => ({ role: m.role, content: m.role === 'assistant' ? stripDir(m.text) + (m.trace ? '\n\n[Tool calls I made before this reply, with their real results. They happened; trust them:\n' + m.trace + ']' : '') : m.text }));
     while (msgs.length && msgs[0].role !== 'user') msgs.shift();
     if (!msgs.length) return null;
     msgs[0] = { role: 'user', content: liveFirst() + msgs[0].content };
@@ -321,7 +341,7 @@
         try {
           const history = liveHistory();
           if (!history) throw new Error('nothing to send');
-          sim.toolLog.length = 0;
+          sim.toolLog.length = 0; sim.toolTrace = [];
           const res = await sample(history, { modelTier: liveTier(), tools: liveTools(), onText: ({ text: whole }) => {
             if (whole.length > shown.length && whole.startsWith(shown)) { put({ t: 'delta', text: whole.slice(shown.length) }); shown = whole; }
           } });
@@ -343,7 +363,7 @@
           sim.chat.messages.push({ id: nid('n'), role: 'user', note: true, text: 'Aether used ' + Object.keys(counts).map((k) => k.replace(/_/g, ' ') + (counts[k] > 1 ? ' x' + counts[k] : '')).join(', '), ts: now() });
           sim.toolLog.length = 0;
         }
-        if (found.silent) done.silent = true; else sim.chat.messages.push({ id: aid, role: 'assistant', text: found.text, ts: now(), usage: done.usage, live });
+        if (found.silent) done.silent = true; else sim.chat.messages.push({ id: aid, role: 'assistant', text: found.text, ts: now(), usage: done.usage, live, trace: (sim.toolTrace || []).join('\n').slice(0, 3000) });
         if (found.model && /(haiku|sonnet|opus|fable)/.test(sim.chat.model)) {
           const id = (sim.chat.model.startsWith(PLAN) ? PLAN : '') + 'claude-' + found.model + '-' + (found.model === 'fable' ? '5-2' : '5-5');
           if (id !== sim.chat.model) { sim.chat.model = id; done.model = id; sim.chat.messages.push({ id: nid('n'), role: 'user', note: true, text: 'Aether switched to ' + LABELS[found.model], ts: now() }); }

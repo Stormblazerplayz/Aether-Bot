@@ -140,7 +140,8 @@ std::vector<ToolSpec> make_tools() {
                  "sound_send to play it in the chat. An empty query lists the newest sounds. Words must all match.",
                  obj_schema({{"query", prop("string", "Words to look for, such as \"explosion\" or \"laser\"")},
                              {"source", prop("string", "Only this source, such as \"Brawl Bots\" or \"Farside\"")},
-                             {"limit", prop("integer", "How many hits (default 10, at most 40)")}},
+                             {"limit", prop("integer", "How many hits (default 10, at most 40)")},
+                             {"offset", prop("integer", "Skip this many hits, to page through more (default 0)")}},
                             {}),
                  false});
     t.push_back({"sound_send", "Play a library sound", "Put a sound from the library into the chat.",
@@ -1211,12 +1212,20 @@ static std::string sound_line(const SoundInfo& s) {
 ToolResult ToolBox::run_sound_search(const Json& args) {
     if (!sounds_) return {false, "The sound library is not available here."};
     long long limit = std::clamp<long long>(args.at("limit").integer(10), 1, 40);
-    auto hits = sounds_->search(args.get_str("query"), args.get_str("source"), static_cast<size_t>(limit));
-    if (hits.empty()) return {true, "No sounds match" + std::string(trim(args.get_str("query")).empty() ? "" : " that") +
+    long long offset = std::max<long long>(args.at("offset").integer(0), 0);
+    // Ask for everything that matches so the total is real, then page through it.
+    auto all = sounds_->search(args.get_str("query"), args.get_str("source"), static_cast<size_t>(1000000));
+    if (all.empty()) return {true, "No sounds match" + std::string(trim(args.get_str("query")).empty() ? "" : " that") +
                                        ". The library holds " + std::to_string(sounds_->count()) + " sounds; try fewer or different words."};
-    std::string out = std::to_string(hits.size()) + " sound" + (hits.size() == 1 ? "" : "s") + " (the library holds " +
-                      std::to_string(sounds_->count()) + "). Use sound_send with an id to play one:\n";
-    for (const auto& h : hits) out += sound_line(h) + "\n";
+    if (static_cast<size_t>(offset) >= all.size())
+        return {true, "Only " + std::to_string(all.size()) + " sounds match; offset " + std::to_string(offset) + " is past the end."};
+    const size_t from = static_cast<size_t>(offset);
+    const size_t to = std::min(all.size(), from + static_cast<size_t>(limit));
+    std::string out = std::to_string(all.size()) + " sound" + (all.size() == 1 ? "" : "s") + " match (the library holds " +
+                      std::to_string(sounds_->count()) + "); showing " + std::to_string(from + 1) + " to " + std::to_string(to) +
+                      (to < all.size() ? ". Use offset " + std::to_string(to) + " for the next page" : "") +
+                      ". Use sound_send with an id to play one:\n";
+    for (size_t i = from; i < to; ++i) out += sound_line(all[i]) + "\n";
     return {true, out};
 }
 

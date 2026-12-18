@@ -236,7 +236,11 @@ int main() {
         // Limit is respected.
         for (int i = 0; i < 6; ++i) lib->add(wav(100, 50 + i), "wav", "Fill " + std::to_string(i), {"fill"}, "", "x", err);
         r = call("sound_search", {{"query", Json("fill")}, {"limit", Json(3)}});
-        CHECK(r.ok && has(r.text, "3 sounds"));
+        CHECK(r.ok && has(r.text, "6 sounds match") && has(r.text, "showing 1 to 3") && has(r.text, "offset 3") && has(r.text, "Fill "));
+        r = call("sound_search", {{"query", Json("fill")}, {"limit", Json(3)}, {"offset", Json(3)}});
+        CHECK(r.ok && has(r.text, "showing 4 to 6") && !has(r.text, "for the next page"));
+        r = call("sound_search", {{"query", Json("fill")}, {"offset", Json(50)}});
+        CHECK(r.ok && has(r.text, "past the end"));
         // Switching the tool off refuses it.
         Json off = Json::object();
         off.set("sound_search", false);

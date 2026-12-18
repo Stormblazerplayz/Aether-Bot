@@ -18,15 +18,15 @@ async function run(mode, body) {
       window.__calls.push({ input, tier: opts && opts.modelTier });
       if (m === 'fail') throw { code: 'rate_limited', message: 'slow down' };
       const last = input[input.length - 1].content;
-      window.__lastTools = (opts.tools || []).map((t) => t.name);
+      window.__lastTools = (opts.tools || []).map((t) => t.name); window.__toolObjs = opts.tools;
       if (/organize/.test(last)) {                               // act like a model that uses its tools
         const tool = (n) => opts.tools.find((t) => t.name === n);
         const DOCS = 'C:\\Users\\Me\\Documents';
-        const listing = await tool('list_folder').execute({ path: DOCS });
+        const listing = await tool('list_files').execute({ path: DOCS });
         await tool('make_folder').execute({ path: DOCS + '\\Pictures' });
         let moved = 0;
         for (const it of listing.items) if (/\.(jpg|png)$/i.test(it.name)) { const r = await tool('move_file').execute({ from: DOCS + '\\' + it.name, to: DOCS + '\\Pictures' }); if (r.ok) moved++; }
-        const after = await tool('list_folder').execute({ path: DOCS + '\\Pictures' });
+        const after = await tool('list_files').execute({ path: DOCS + '\\Pictures' });
         const text = 'Moved ' + moved + ' pictures into Documents\\Pictures (' + after.items.length + ' there now).';
         if (opts.onText) opts.onText({ text, delta: text });
         return { text, truncated: false };
@@ -66,9 +66,9 @@ const lastReply = (p) => p.evaluate(() => { const m = [...document.querySelector
     await ask(p, 'What is the usage?');
     const c = await p.evaluate(() => window.__calls[0].input[0].content);
     check('state: usage numbers with reset times are in what the model sees', /5-hour limit 41% used, resets/.test(c) && /7-day limit 63% used, resets/.test(c), c.slice(0, 600));
-    check('state: model, tools, threads, notes, sounds and windows are listed', /Model in use: Sonnet 5.5/.test(c) && /Tools you have: web_search/.test(c) && /Threads \(background work\)/.test(c) && /Notes \(2\)/.test(c) && /Sound library: 100 sounds/.test(c) && /Open windows:/.test(c), c.slice(0, 1200));
+    check('state: model, tools, threads, notes, sounds and windows are listed', /Model in use: Sonnet 5.5/.test(c) && /Tools you have \(exactly the ones you can call\): [a-z_, ]*web_search/.test(c) && /Threads \(background work\)/.test(c) && /Notes \(2\)/.test(c) && /Sound library: 10[0-9] sounds/.test(c) && /Open windows:/.test(c), c.slice(0, 1200));
     check('tone: never talk down, no preview talk', /never talk down/.test(c) && /Never talk about "previews"/.test(c) && !/12 year old/.test(c) && !/simple enough/.test(c));
-    check('tools: the model got the real tool set', JSON.stringify(await p.evaluate(() => window.__lastTools)) === JSON.stringify(['list_folder', 'make_folder', 'move_file', 'read_file', 'pc_action', 'start_thread', 'add_note', 'search_sounds']));
+    check('tools: the model got the real tool set', JSON.stringify(await p.evaluate(() => window.__lastTools)) === JSON.stringify(['list_files', 'make_folder', 'move_file', 'read_file', 'pc_action', 'threads', 'notes', 'search_sounds', 'web_search', 'read_page', 'calculator', 'get_time', 'todo', 'write_file', 'run_command']));
     // the About-you answers and the custom instructions reach the model
     await p.evaluate(async () => { const h = { 'X-Aether-Token': 'preview', 'content-type': 'application/json' }; await fetch('/api/settings', { method: 'POST', headers: h, body: JSON.stringify({ systemPrompt: 'Answer like a senior engineer. No emojis.', profile: { name: 'Storm', use: 'building games and apps', style: 'short' } }) }); });
     await ask(p, 'status?');
@@ -85,6 +85,22 @@ const lastReply = (p) => p.evaluate(() => { const m = [...document.querySelector
     check('organize: the files really moved in the pretend PC', fs.pic.length === 4 && !fs.d.some((n) => /\.(jpg|png)$/i.test(n)) && fs.d.includes('Pictures'), fs);
     const notes = await p.evaluate(() => [...document.querySelectorAll('.msg.note')].map((n) => n.innerText));
     check('organize: the chat shows which tools were used', notes.some((t) => /Aether used make folder, move file x4/.test(t)), notes);
+    // the next turn still carries what the tools returned (so the model trusts its own findings)
+    await ask(p, 'ok ty');
+    const hist = await p.evaluate(() => JSON.stringify(window.__calls[window.__calls.length - 1].input));
+    check('memory: the next turn still holds the tool calls and results', /Tool calls I made before this reply/.test(hist) && /list_files/.test(hist) && /move_file/.test(hist) && /report_final_v2\.docx/.test(hist), hist.slice(0, 400));
+    // pretend PC: work folder exists, sound search gives a total and pages
+    const extra = await p.evaluate(async () => {
+      const sim = window.AetherPreview.sim;
+      const T = (n) => window.__toolObjs.find((t) => t.name === n);
+      const a = await T('search_sounds').execute({ query: 'brawl', limit: 40 }), b = await T('search_sounds').execute({ query: 'brawl', limit: 40, offset: 40 });
+      const w = await T('write_file').execute({ path: 'C:\\Aether\\work\\hi.txt', text: 'hello' });
+      const calc = await T('calculator').execute({ expression: '(2+3)*4' });
+      return { work: !!sim.fs['c:\\aether\\work'], wk: sim.workFolder, total: a.total_matches, n1: a.results.length, n2: b.results.length, more: a.more, off: b.offset, w: w.ok, calc: calc.result };
+    });
+    check('sounds: search gives the total and pages through it', extra.total > 40 && extra.n1 === 40 && extra.n2 > 0 && extra.more === true && extra.off === 40, extra);
+    check('write_file and calculator work', extra.w === true && extra.calc === 20, extra);
+    check('work folder: C:\\Aether\\work exists in the pretend PC', extra.work && extra.wk === 'C:\\Aether\\work', extra);
   });
   await run('live', async (p) => {
     // the hello after onboarding comes from the model too
