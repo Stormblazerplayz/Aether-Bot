@@ -3385,16 +3385,7 @@
     return pts;
   }
 
-  function heartPts(cx, cy, size) {
-    const pts = [];
-    for (let i = 0; i < 14; i++) {
-      const t = (i / 14) * Math.PI * 2;
-      pts.push([cx + (size * 16 * Math.pow(Math.sin(t), 3)) / 16, cy - (size * (13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t))) / 16]);
-    }
-    return pts;
-  }
-
-  const EMOJI_COLORS = { smile: '#ffe08a', think: '#a8d0ff', laugh: '#ffe08a', heart: '#ffa3b6', wow: '#ffc58a', sad: '#9dbcff', thumbsup: '#8cf7ae', sleepy: '#c3b5ff' };
+  const EMOJI_COLORS = { smile: '#ffe08a', think: '#a8d0ff', laugh: '#ffe08a', wow: '#ffc58a', sad: '#9dbcff', thumbsup: '#8cf7ae', sleepy: '#c3b5ff' };
 
   function drawEmoji(name, seed) {
     const rng = sketchRng(seed);
@@ -3425,11 +3416,6 @@
         body += strokes([[[36, 66], [60, 70], [84, 66], [80, 82], [60, 92], [40, 82], [36, 66]]], rng, 1.8, true);
         body += strokes([[[48, 86], [60, 80], [72, 86]]], rng, 1.2, false);
         body += strokes([[[22, 56], [20, 66]], [[98, 56], [100, 66]]], rng, 1.4, false);
-        break;
-      case 'heart':
-        body += '<path class="wash" style="fill:#ff6b8a;opacity:.5" d="' + smooth(heartPts(44, 52, 15), true) + '"/><path class="wash" style="fill:#ff6b8a;opacity:.5" d="' + smooth(heartPts(76, 52, 15), true) + '"/>';
-        body += strokes([heartPts(44, 52, 15), heartPts(76, 52, 15)], rng, 1.4, true);
-        body += strokes([arcPts(60, 64, 22, 0.3 * Math.PI, 0.7 * Math.PI, 6)], rng, 1.6, false);
         break;
       case 'wow':
         body += strokes([ring(44, 50, 6, 7, rng, 0), ring(76, 50, 6, 7, rng, 0)], rng, 1.2, true);

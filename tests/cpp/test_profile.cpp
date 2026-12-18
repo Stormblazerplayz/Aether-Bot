@@ -90,8 +90,8 @@ int main() {
 
     // Reply directives: [[react:NAME]] and [[no_reply]] come out of the text and are acted on.
     {
-        const ReplyDirectives a = parse_reply_directives("[[react:heart]] Congrats on the new time!");
-        CHECK(a.reaction == "heart" && !a.silent && a.text == "Congrats on the new time!");
+        const ReplyDirectives a = parse_reply_directives("[[react:laugh]] Congrats on the new time!");
+        CHECK(a.reaction == "laugh" && !a.silent && a.text == "Congrats on the new time!");
         const ReplyDirectives b = parse_reply_directives("[[react:thumbsup]][[no_reply]]");
         CHECK(b.reaction == "thumbsup" && b.silent && b.text.empty());
         const ReplyDirectives c = parse_reply_directives("  [[ NO_REPLY ]]\n");

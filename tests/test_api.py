@@ -366,11 +366,11 @@ class ChatTests(ServerCase):
         chat_id = app.new_chat()
         events = app.ask(chat_id, "I won! [react]")
         done = [e for e in events if e.get("t") == "done"][0]
-        self.assertEqual(done.get("reaction"), "heart")
+        self.assertEqual(done.get("reaction"), "laugh")
         self.assertFalse(done.get("silent"))
         chat = app.chat(chat_id)
         user, reply = chat["messages"][-2], chat["messages"][-1]
-        self.assertEqual(user.get("reaction"), "heart")
+        self.assertEqual(user.get("reaction"), "laugh")
         self.assertEqual(reply["text"], "Congrats on that!")  # the directive is not part of the text
         # The model also saw that rule in its instructions.
         self.assertIn("[[no_reply]]", fake.calls[-1]["system"])

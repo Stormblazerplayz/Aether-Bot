@@ -110,9 +110,9 @@ function startApi(port) {
         res.writeHead(200, { 'content-type': 'application/x-ndjson' });
         const answer = replyTo(data.text);
         if (/\[react\]/.test(data.text)) {
-          messages[messages.length - 2].reaction = 'heart';
+          messages[messages.length - 2].reaction = 'laugh';
           messages[messages.length - 1].text = 'Congrats on that!';
-          for (const e of [{ t: 'start', assistantId: 'a1' }, { t: 'delta', text: '[[react:he' }, { t: 'delta', text: 'art]] Congrats ' }, { t: 'delta', text: 'on that!' }, { t: 'done', reaction: 'heart' }]) res.write(JSON.stringify(e) + '\n');
+          for (const e of [{ t: 'start', assistantId: 'a1' }, { t: 'delta', text: '[[react:la' }, { t: 'delta', text: 'ugh]] Congrats ' }, { t: 'delta', text: 'on that!' }, { t: 'done', reaction: 'laugh' }]) res.write(JSON.stringify(e) + '\n');
           return res.end();
         }
         if (/\[quiet\]/.test(data.text)) {
@@ -421,7 +421,7 @@ const STUBS = () => {
     await page.click('#btn-send');
     await page.waitForSelector('.msg.user .react');
     const textsAfterReact = await page.locator('.msg.assistant .md').allInnerTexts();
-    check('the model\'s reaction shows as a sketched emoji on the message', (await page.locator('.msg.user .react svg path').count()) >= 6 && (await page.locator('.msg.user .react svg').getAttribute('data-emoji')) === 'heart');
+    check('the model\'s reaction shows as a sketched emoji on the message', (await page.locator('.msg.user .react svg path').count()) >= 6 && (await page.locator('.msg.user .react svg').getAttribute('data-emoji')) === 'laugh');
     check('the directive never shows as text', textsAfterReact.every((x) => !x.includes('[[')) && textsAfterReact[textsAfterReact.length - 1] === 'Congrats on that!', textsAfterReact);
     await page.screenshot({ path: path.join(SHOTS, 'reaction.png') });
     const bubblesBefore = await page.locator('.msg.assistant').count();

@@ -484,7 +484,7 @@
   // What a voice session wrote: directives are stripped from the spoken words. [[main]] asks the app to pass the person's
   // own words on to the main session (the app sends their transcript as it was, never anything the model wrote), and
   // [[emoji:name]] picks a hand-drawn emoji for the call screen.
-  const VOICE_EMOJIS = ['smile', 'think', 'laugh', 'heart', 'wow', 'sad', 'thumbsup', 'sleepy'];
+  const VOICE_EMOJIS = ['smile', 'think', 'laugh', 'wow', 'sad', 'thumbsup', 'sleepy'];
   const PC_ACTIONS = ['open', 'close', 'minimize', 'maximize', 'restore', 'resize', 'list', 'look'];
   // One [[pc:...]] directive, such as "resize notepad left" or "open calculator": {action, name, arg}, or null.
   function parsePcDirective(inner) {

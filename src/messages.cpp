@@ -281,11 +281,11 @@ std::string voice_instructions() {
            "You may hang up whenever you decide to: put [[end_call]] on its own line, with a short goodbye. Use it when "
            "the person says goodbye or is done, or when you judge the call has no more use.\n\n"
            "You may start a reply with [[emoji:NAME]] to show a hand-drawn emoji on the call screen. NAME is one of: "
-           "smile, think, laugh, heart, wow, sad, thumbsup, sleepy. Use one only when it fits.";
+           "smile, think, laugh, wow, sad, thumbsup, sleepy. Use one only when it fits.";
 }
 
 ReplyDirectives parse_reply_directives(const std::string& text) {
-    static const char* const names[] = {"smile", "think", "laugh", "heart", "wow", "sad", "thumbsup", "sleepy"};
+    static const char* const names[] = {"smile", "think", "laugh", "wow", "sad", "thumbsup", "sleepy"};
     ReplyDirectives out;
     size_t i = 0;
     while (i < text.size()) {
@@ -356,7 +356,7 @@ std::string switch_model_id(const std::string& current, const std::string& name)
 std::string reply_directive_instructions(const std::string& current_model_label) {
     std::string text =
         "You may react to the person's latest message, or choose to say nothing. To react, put [[react:NAME]] on its "
-        "own at the start of your reply, where NAME is one of: smile, think, laugh, heart, wow, sad, thumbsup, "
+        "own at the start of your reply, where NAME is one of: smile, think, laugh, wow, sad, thumbsup, "
         "sleepy. It shows as a small hand-drawn emoji on their message. Use it only when it fits, not on every "
         "message. If a reaction is enough, or the message needs no answer (a thanks, an okay, a goodbye), reply with "
         "just [[no_reply]] (you can put a [[react:NAME]] before it) and nothing else: no bubble is shown. "
