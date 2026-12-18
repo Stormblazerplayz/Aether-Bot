@@ -269,6 +269,11 @@
     else if (state.hasKey) text = 'Key saved on this PC';
     box.querySelector('.txt').textContent = text;
     box.title = text;
+    const keyState = $('#key-state');
+    if (keyState) {
+      keyState.textContent = state.keyError ? 'Needs saving again' : state.hasKey ? 'Key saved' : 'No key saved';
+      keyState.classList.toggle('ok', !!state.hasKey && !state.keyError);
+    }
   }
 
   function nearBottom() {
@@ -948,7 +953,7 @@
     } else if (state.keyError) {
       setNote('#key-msg', state.keyError, 'err');
     } else {
-      setNote('#key-msg', state.hasKey ? 'A key is saved. Paste a new one to replace it.' : 'No key saved yet.');
+      setNote('#key-msg', state.hasKey ? 'A key is saved. Paste a new one to replace it.' : '');
     }
     setTimeout(() => $('#key-input').focus(), 30);
   }
@@ -1574,27 +1579,37 @@
     const count = ORBIT.length;
     const planets = $('#welcome-planets').children;
     const big = Math.max(1, Math.min(1.9, k * 0.85));
+    const core = stage.querySelector('.stage-core');
+    // The planet of the current page leaves the ring, moves to the middle of the orbit and grows to the core's size;
+    // the core steps back behind it.
+    const centerScale = core ? Math.max(2.4, (core.clientWidth * 1.05) / 40) : 4;
+    let hold = 0;
     for (let n = 0; n < planets.length; n++) {
       const i = n;   // slot on the ring
       const page = ORBIT[n];
       const pull = planetPull[page] || 0;
-      const free = ((i / count) + stagePhase) * Math.PI * 2 + Math.PI / 2;
-      const ang = free + shortestTurn(Math.PI / 2 - free) * pull;  // the front of the ring is at +90 degrees
+      const ease = pull * pull * (3 - 2 * pull);
+      hold = Math.max(hold, ease);
+      const ang = ((i / count) + stagePhase) * Math.PI * 2 + Math.PI / 2;
       const ex = Math.cos(ang) * 215 * kx;
       const ey = Math.sin(ang) * 82 * ky;
-      const x = ex * Math.cos(tilt) - ey * Math.sin(tilt);
-      const y = ex * Math.sin(tilt) + ey * Math.cos(tilt) + pull * 14 * k;
+      const ringX = ex * Math.cos(tilt) - ey * Math.sin(tilt);
+      const ringY = ex * Math.sin(tilt) + ey * Math.cos(tilt);
+      const x = ringX * (1 - ease);
+      const y = ringY * (1 - ease);
       const depth = (Math.sin(ang) + 1) / 2;                       // 0 at the back, 1 at the front
-      const scale = (0.5 + depth * 0.62 + pull * 0.2) * big;
+      const ringScale = (0.5 + depth * 0.62) * big;
+      const scale = ringScale + (centerScale - ringScale) * ease;
       const node = planets[n];
       node.style.transform = 'translate(calc(-50% + ' + x.toFixed(1) + 'px), calc(-50% + ' + y.toFixed(1) + 'px)) scale(' + scale.toFixed(3) + ')';
-      node.style.zIndex = String(depth > 0.5 ? 10 + Math.round(depth * 10) : Math.round(depth * 10));
-      // A planet drifting past the held one at the front fades out of the way instead of covering it.
-      const gap = page === welcomePage ? 2 : Math.abs(shortestTurn(Math.PI / 2 - ang));
-      const clear = Math.min(1, gap / 0.9);
-      node.style.opacity = String(((0.55 + depth * 0.45) * (0.45 + 0.55 * clear)).toFixed(3));
-      node.style.setProperty('--lab', clear.toFixed(2));
+      node.style.zIndex = ease > 0.02 ? '30' : String(depth > 0.5 ? 10 + Math.round(depth * 10) : Math.round(depth * 10));
+      node.style.opacity = String((((0.55 + depth * 0.45) * (1 - ease)) + ease).toFixed(3));
+      node.style.setProperty('--lab', String((1 - ease).toFixed(2)));   // the name hides while the planet is big in the middle
       node.classList.toggle('on', page === welcomePage);
+    }
+    if (core) {
+      core.style.opacity = String((1 - 0.85 * hold).toFixed(3));
+      core.style.transform = 'translate(-50%, -50%) scale(' + (1 - 0.12 * hold).toFixed(3) + ')';
     }
   }
 
@@ -2926,7 +2941,6 @@
     sub.title = lastNote || sub.textContent;
     row.append(sub);
     row.title = t.title;
-    row.addEventListener('click', openAgent);
     return row;
   }
 
@@ -2943,7 +2957,6 @@
       agentPost('resolve', { id: p.id, approve: true });
     });
     row.append(start);
-    row.addEventListener('click', openAgent);
     return row;
   }
 
@@ -2991,10 +3004,132 @@
 
   function setTasksOpen(on) {
     tasksUi.open = on;
-    $('#tasks').hidden = !on;
+    $('#right-col').hidden = !on;
     $('#app').classList.toggle('tasks-open', on);
     try { localStorage.setItem(TASKS_KEY, on ? '1' : '0'); } catch (err) { /* private mode */ }
-    if (on) renderTasks();
+    if (on) { renderTasks(); loadNotes(); }
+  }
+
+
+  // ---- Notes card under Tasks in the right sidebar, with a draggable divider between the two cards
+  const notesUi = { list: [], editing: '' };
+  const SPLIT_KEY = 'aether.split';
+
+  function setSplit(top) {
+    const t = Math.max(25, Math.min(75, Math.round(top)));
+    const col = $('#right-col');
+    col.style.setProperty('--split-top', String(t));
+    col.style.setProperty('--split-bot', String(100 - t));
+    $('#split-grip').setAttribute('aria-valuenow', String(t));
+    try { localStorage.setItem(SPLIT_KEY, String(t)); } catch (err) { /* private mode */ }
+    return t;
+  }
+
+  function bindSplit() {
+    let saved = 58;
+    try { saved = Number(localStorage.getItem(SPLIT_KEY)) || 58; } catch (err) { /* private mode */ }
+    setSplit(saved);
+    const grip = $('#split-grip');
+    const col = $('#right-col');
+    const fromPointer = (event) => {
+      const box = col.getBoundingClientRect();
+      return ((event.clientY - box.top) / box.height) * 100;
+    };
+    grip.addEventListener('pointerdown', (event) => {
+      grip.setPointerCapture(event.pointerId);
+      grip.classList.add('drag');
+      setSplit(fromPointer(event));
+    });
+    grip.addEventListener('pointermove', (event) => { if (grip.classList.contains('drag')) setSplit(fromPointer(event)); });
+    const end = () => grip.classList.remove('drag');
+    grip.addEventListener('pointerup', end);
+    grip.addEventListener('pointercancel', end);
+    grip.addEventListener('dblclick', () => setSplit(58));
+    grip.addEventListener('keydown', (event) => {
+      const now = Number(grip.getAttribute('aria-valuenow')) || 58;
+      if (event.key === 'ArrowUp') { event.preventDefault(); setSplit(now - 4); }
+      if (event.key === 'ArrowDown') { event.preventDefault(); setSplit(now + 4); }
+    });
+  }
+
+  async function loadNotes() {
+    try {
+      const data = await api('/api/notes');
+      notesUi.list = data.notes || [];
+    } catch (err) {
+      notesUi.list = [];
+    }
+    renderNotes();
+  }
+
+  function noteTitle(text) {
+    const first = String(text || '').split('\n').find((l) => l.trim()) || 'Empty note';
+    return first.length > 60 ? first.slice(0, 57) + '...' : first;
+  }
+
+  function renderNotes() {
+    const body = $('#notes-body');
+    if (!body) return;
+    body.textContent = '';
+    if (!notesUi.list.length) {
+      body.appendChild(el('div', 'tasks-empty', 'No notes yet. Press + to write one. Aether can write notes here too.'));
+      return;
+    }
+    let focusAfter = null;
+    for (const note of notesUi.list) {
+      const card = el('div', 'note-card' + (notesUi.editing === note.id ? ' editing' : ''));
+      if (notesUi.editing === note.id) {
+        const area = el('textarea', 'note-edit');
+        area.value = note.text;
+        area.rows = 4;
+        area.setAttribute('aria-label', 'Note text');
+        let saved = false;
+        const save = async () => {
+          if (saved) return;
+          saved = true;
+          notesUi.editing = '';
+          const text = area.value.trim();
+          try {
+            if (!text) await api('/api/notes/' + note.id + '/delete', 'POST', {});
+            else if (text !== note.text) await api('/api/notes/' + note.id + '/update', 'POST', { text });
+          } catch (err) { toast(err.message); }
+          loadNotes();
+        };
+        area.addEventListener('blur', save);
+        area.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.preventDefault(); area.blur(); } });
+        card.appendChild(area);
+        focusAfter = area;
+      } else {
+        const lines = String(note.text).split('\n');
+        const open = el('button', 'note-open');
+        open.type = 'button';
+        open.append(el('strong', '', noteTitle(note.text)), el('span', '', lines.slice(1).join(' ').trim() || ' '));
+        open.addEventListener('click', () => { notesUi.editing = note.id; renderNotes(); });
+        const del = el('button', 'icon-btn note-del');
+        del.type = 'button';
+        del.setAttribute('aria-label', 'Delete this note');
+        del.title = 'Delete';
+        del.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+        del.addEventListener('click', async () => {
+          try { await api('/api/notes/' + note.id + '/delete', 'POST', {}); } catch (err) { toast(err.message); }
+          loadNotes();
+        });
+        card.append(open, del);
+      }
+      body.appendChild(card);
+    }
+    if (focusAfter) focusAfter.focus();
+  }
+
+  async function newNote() {
+    try {
+      const made = await api('/api/notes', 'POST', { text: '' });
+      notesUi.list.unshift(made);
+      notesUi.editing = made.id;
+      renderNotes();
+    } catch (err) {
+      toast(err.message);
+    }
   }
 
   function bindTasks() {
@@ -3002,7 +3137,8 @@
     try { saved = localStorage.getItem(TASKS_KEY) || '1'; } catch (err) { /* private mode */ }
     setTasksOpen(saved !== '0');
     $('#tasks-close').addEventListener('click', () => setTasksOpen(false));
-    $('#tasks-manage').addEventListener('click', openAgent);
+    $('#notes-new').addEventListener('click', newNote);
+    bindSplit();
     $('#btn-threads').addEventListener('click', (event) => {
       if (window.innerWidth >= 1000) {
         event.stopImmediatePropagation();

@@ -533,7 +533,7 @@ body.vibing .pulse-dot::after { animation-duration: 2.2s; }
 .stage-say { position: absolute; left: 50%; top: 4%; transform: translateX(-50%); max-width: 80%; padding: 7px 14px; border-radius: 16px; z-index: 20;
   font-size: 13.5px; font-weight: 600; color: #06222a; background: linear-gradient(120deg, #aaf7e6, #a6c9ff); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stage-say::after { content: ""; position: absolute; left: 50%; bottom: -6px; width: 12px; height: 12px; margin-left: -6px; transform: rotate(45deg); background: #a9dff0; border-radius: 2px; z-index: -1; }
-.planet { position: absolute; left: 50%; top: 50%; display: grid; justify-items: center; gap: 4px; will-change: transform; }
+.planet { position: absolute; left: 50%; top: 50%; display: grid; justify-items: center; gap: 4px; }
 .planet-ball { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%;
   background: radial-gradient(circle at 34% 28%, rgba(255, 255, 255, 0.85) 0%, rgb(var(--hue)) 32%, rgba(var(--hue), 0.55) 72%, rgba(0, 0, 0, 0.45) 130%);
   box-shadow: inset -4px -5px 9px rgba(0, 0, 0, 0.35), 0 0 14px rgba(var(--hue), 0.28); }
@@ -707,12 +707,13 @@ body::before { content: ""; position: fixed; inset: 0; pointer-events: none; z-i
 .planet:not(.on) .planet-name { opacity: max(var(--lab, 1), 0.7); color: #dbe7ee; }
 
 /* ---- the Tasks panel on the right: the agent board's threads, grouped ---- */
-.tasks { display: none; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; padding: 0; }
+.tasks { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; padding: 0; }
+.right-col { display: none; flex-direction: column; min-height: 0; min-width: 0; }
 @media (min-width: 1000px) {
   .app.tasks-open { grid-template-columns: 178px minmax(0, 1fr) 318px; }
   .app.tasks-open:not(.side-closed) { grid-template-columns: 60px minmax(0, 1fr) 318px; }
   .app.tasks-open.side-closed { grid-template-columns: minmax(0, 1fr) 318px; }
-  .app.tasks-open .tasks { display: flex; }
+  .app.tasks-open .right-col { display: flex; }
 }
 .tasks-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px 12px; border-bottom: 1px solid var(--line); }
 .tasks-head h2 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: 0.2px; }
@@ -880,6 +881,52 @@ body.in-call .topbar .pulse { display: none; }
 .model-tabs button.on { background: rgba(57, 229, 196, 0.18); color: var(--ink); box-shadow: inset 0 0 0 1px rgba(93, 240, 209, 0.4); }
 .model-pick select:disabled { opacity: 0.6; cursor: default; }
 @media (max-width: 900px) { .model-tabs button { padding: 5px 8px; font-size: 12px; } }
+body.in-call .model-tabs { display: none; }  /* the call bar needs the room */
+
+/* The voice buttons sit at the bottom right of the message bar, under the send button. */
+.hint { align-items: center; }
+.hint #hint-text { flex: 1; min-width: 0; }
+.voice-btns { display: inline-flex; gap: 6px; flex: none; margin-top: -2px; }
+.composer .voice-btns .icon-btn { width: 32px; height: 32px; }
+.composer .voice-btns .icon-btn svg { width: 17px; height: 17px; }
+
+/* Tasks on top, Notes below: two separate rounded cards with a small gap, and a grip between them to drag. */
+.right-col > .tasks { flex: var(--split-top, 58) 1 0; border-radius: 22px; }
+.right-col > .notes { flex: var(--split-bot, 42) 1 0; display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; padding: 0; border-radius: 22px; }
+.split-grip { flex: none; height: 14px; display: grid; place-items: center; cursor: row-resize; touch-action: none; outline: none; }
+.split-grip span { width: 44px; height: 5px; border-radius: 99px; background: rgba(170, 255, 240, 0.18); transition: background 0.15s, width 0.15s; }
+.split-grip:hover span, .split-grip:focus-visible span, .split-grip.drag span { background: rgba(93, 240, 209, 0.6); width: 60px; }
+.notes-body { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 10px 14px; display: flex; flex-direction: column; gap: 8px; }
+.note-card { position: relative; border-radius: 14px; border: 1px solid var(--line); background: rgba(5, 14, 22, 0.45); }
+.note-card:hover { border-color: rgba(93, 240, 209, 0.35); }
+.note-open { display: grid; gap: 2px; width: 100%; text-align: left; border: 0; background: transparent; color: var(--ink); font: inherit; padding: 10px 34px 10px 12px; cursor: pointer; border-radius: 14px; }
+.note-open strong { font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-open span { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-del { position: absolute; top: 6px; right: 6px; width: 24px; height: 24px; opacity: 0; transition: opacity 0.15s; }
+.note-card:hover .note-del, .note-del:focus-visible { opacity: 0.9; }
+.note-del svg { width: 12px; height: 12px; }
+.note-edit { width: 100%; resize: vertical; min-height: 84px; border: 0; outline: 0; background: transparent; color: var(--ink); font: inherit; font-size: 13.5px; line-height: 1.45; padding: 10px 12px; border-radius: 14px; }
+.note-card.editing { border-color: rgba(57, 229, 196, 0.55); }
+
+/* The Threads and Settings buttons in the side pill stay out of the way until the pointer is on them. */
+.side-foot .icon-btn { opacity: 0.38; background: transparent; border-color: transparent; box-shadow: none; transition: opacity 0.2s, background 0.2s; }
+.side-foot .icon-btn:hover, .side-foot .icon-btn:focus-visible { opacity: 1; background: rgba(255, 255, 255, 0.07); }
+.side-foot .icon-btn svg { width: 20px; height: 20px; }
+
+/* Settings > Claude: a short line, one field, two quiet links. */
+.key-sec .key-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.key-sec .key-head h3 { margin: 0; }
+.key-state { font-size: 12.5px; color: var(--muted); }
+.key-state.ok { color: var(--green); }
+.key-sec p.muted { margin: 6px 0 12px; font-size: 13px; }
+.key-line { display: flex; gap: 8px; }
+.key-line input { flex: 1; min-width: 0; padding: 9px 12px; border-radius: 12px; border: 1px solid var(--line); background: rgba(5, 14, 22, 0.6); color: var(--ink); font: inherit; font-size: 14px; }
+.key-line input:focus { outline: 0; border-color: rgba(57, 229, 196, 0.55); }
+.key-links { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--muted); font-size: 13px; }
+.link-btn { border: 0; background: transparent; padding: 0; font: inherit; color: var(--ink2); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(170, 255, 240, 0.3); }
+.link-btn:hover { color: var(--ink); }
+.link-btn.danger:hover { color: #ff8a93; }
+.planet.on .planet-name { opacity: var(--lab, 1); }
 
 </style>
 </head>
@@ -988,13 +1035,7 @@ body.in-call .topbar .pulse { display: none; }
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5 12.5 20a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.7 3.7 0 0 1 5.2 5.2L10 17.6a1.8 1.8 0 0 1-2.6-2.6l7.8-7.8"/></svg>
           </button>
           <button id="btn-work" class="icon-btn" type="button" aria-label="Keep working on a goal" title="Keep working on a goal">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v4.5h-4.5"/><path d="M12 8v4l2.5 2"/></svg>
-          </button>
-          <button id="btn-hear" class="icon-btn hear-btn" type="button" aria-label="Hear: speak to Aether" title="Hear: speak to Aether">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg>
-          </button>
-          <button id="btn-call" class="icon-btn call-btn" type="button" aria-label="Start a voice call with Aether" title="Voice call: talk and Aether answers out loud">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h3.5l1.7 4.3-2.1 1.4a11 11 0 0 0 5.2 5.2l1.4-2.1L19 14.5V18a2 2 0 0 1-2 2A13 13 0 0 1 3 6a2 2 0 0 1 2-2z"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13.5" r="7"/><path d="M9.5 3h5M12 3v3.5M12 9.5v4l2.6 1.6M18.6 7l1.4-1.4"/></svg>
           </button>
           <input id="file-input" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
           <textarea id="input" rows="1" placeholder="Message" aria-label="Message" autocomplete="off"></textarea>
@@ -1005,17 +1046,23 @@ body.in-call .topbar .pulse { display: none; }
         </div>
         <div class="hint">
           <span id="hint-text">Enter sends, Shift+Enter starts a new line</span>
+          <span class="voice-btns">
+            <button id="btn-hear" class="icon-btn hear-btn" type="button" aria-label="Hear: speak to Aether" title="Hear: speak to Aether">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg>
+            </button>
+            <button id="btn-call" class="icon-btn call-btn" type="button" aria-label="Start a voice call with Aether" title="Voice call: talk and Aether answers out loud">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h3.5l1.7 4.3-2.1 1.4a11 11 0 0 0 5.2 5.2l1.4-2.1L19 14.5V18a2 2 0 0 1-2 2A13 13 0 0 1 3 6a2 2 0 0 1 2-2z"/></svg>
+            </button>
+          </span>
         </div>
       </div>
     </footer>
   </main>
-  <aside id="tasks" class="tasks glass" aria-label="Tasks" hidden>
+  <div id="right-col" class="right-col" hidden>
+<aside id="tasks" class="tasks glass" aria-label="Tasks">
     <header class="tasks-head">
       <h2>Tasks</h2>
       <span class="tasks-head-btns">
-        <button id="tasks-manage" class="icon-btn" type="button" aria-label="Thread settings and permissions" title="Thread settings and permissions">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>
-        </button>
         <button id="tasks-close" class="icon-btn" type="button" aria-label="Close the tasks panel" title="Close">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
         </button>
@@ -1037,6 +1084,19 @@ body.in-call .topbar .pulse { display: none; }
     </form>
     <div id="tasks-body" class="tasks-body"></div>
   </aside>
+  <div id="split-grip" class="split-grip" role="separator" aria-orientation="horizontal" aria-label="Drag to resize Tasks and Notes" tabindex="0" title="Drag to resize"><span></span></div>
+  <aside id="notes" class="notes glass" aria-label="Notes">
+    <header class="tasks-head">
+      <h2>Notes</h2>
+      <span class="tasks-head-btns">
+        <button id="notes-new" class="icon-btn" type="button" aria-label="Write a new note" title="New note">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+      </span>
+    </header>
+    <div id="notes-body" class="notes-body"></div>
+  </aside>
+</div>
 </div>
 
 <div id="settings" class="modal" hidden>
@@ -1047,17 +1107,20 @@ body.in-call .topbar .pulse { display: none; }
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
       </button>
     </header>
-    <section class="modal-sec">
-      <h3>Anthropic API key</h3>
-      <p class="muted">Stored encrypted for your Windows account on this PC. It is never shown again after you save it.</p>
-      <div class="field-row">
-        <input id="key-input" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-..." aria-label="Anthropic API key">
-        <button id="key-save" class="btn" type="button">Save key</button>
+    <section class="modal-sec key-sec">
+      <div class="key-head">
+        <h3>Claude</h3>
+        <span id="key-state" class="key-state">No key saved</span>
       </div>
-      <div class="field-row">
-        <button id="key-test" class="btn ghost" type="button">Test key</button>
-        <button id="key-forget" class="btn ghost danger" type="button">Forget key</button>
-        <span class="muted small">Test sends one tiny request.</span>
+      <p class="muted">Signed in with Claude Code, Aether uses your plan and needs no key. Add an API key to use Claude directly.</p>
+      <div class="key-line">
+        <input id="key-input" type="password" autocomplete="off" spellcheck="false" placeholder="API key  sk-ant-..." aria-label="Anthropic API key">
+        <button id="key-save" class="btn" type="button">Save</button>
+      </div>
+      <div class="key-links">
+        <button id="key-test" class="link-btn" type="button">Test it</button>
+        <span aria-hidden="true">·</span>
+        <button id="key-forget" class="link-btn danger" type="button">Forget key</button>
       </div>
       <p id="key-msg" class="note" role="status"></p>
     </section>
@@ -1375,6 +1438,7 @@ body.in-call .topbar .pulse { display: none; }
     board: { running: true, permissions: { create: 'allow', model: 'allow', message: 'allow', delete: 'ask' }, threads: [], archived: [], pending: [] },
     windows: [{ name: 'Notes', state: 'normal', where: 'center' }, { name: 'Chrome', state: 'normal', where: 'center' }],
     uploads: {},
+    notes: [{ id: 'n1', text: 'Shopping list\noat milk, batteries, a birthday card', ts: now() }, { id: 'n2', text: 'Ideas\na space-themed typing game, a tiny weather widget', ts: now() }],
     work: { active: false, status: 'idle', steps: 0, notes: [], queued: [], startedAt: 0, minutes: 0 },
     hear: { id: 0, state: 'idle', startedAt: 0, auto: false, monitor: false, text: '', say: null },
     sayQueue: [],
@@ -1390,8 +1454,7 @@ body.in-call .topbar .pulse { display: none; }
   const labelOf = (id) => LABELS[(String(id).match(/(haiku|sonnet|opus|fable)/) || [])[1]] || id;
 
   // ---- what Aether says (a script, not a model)
-  const NOTES = ['Shopping list: oat milk, batteries, a birthday card.', 'Ideas: a space-themed typing game, a tiny weather widget.'];
-  function brain(text) {
+    function brain(text) {
     const t = text.toLowerCase();
     if (/\[react\]|congrat|i (passed|won|got the job)|new (record|best)/.test(t)) return '[[react:laugh]] Congrats, that is great news!';
     if (/^(thanks|thank you|ok|okay|cool|nice|got it)\W*$/.test(t.trim())) return '[[react:thumbsup]][[no_reply]]';
@@ -1403,7 +1466,7 @@ body.in-call .topbar .pulse { display: none; }
       sim.board.threads.push({ id: nid('t'), title: title[0].toUpperCase() + title.slice(1), goal: text, model: PLAN + 'claude-haiku-5-5', status: 'active', steps: 1, notes: ['Started. Looking at what is needed.'], chatId: '' });
       return 'On it. I started a thread for that, and it works in the background. You can watch it in the Tasks panel on the right.\n\nIt should take about 10 minutes (1 of about 4 steps done).';
     }
-    if (/notes/.test(t)) return 'You have two notes:\n\n- ' + NOTES.join('\n- ');
+    if (/notes/.test(t)) return sim.notes.length ? 'You have ' + sim.notes.length + ' notes:\n\n- ' + sim.notes.map((n) => n.text.split('\n')[0]).join('\n- ') : 'You have no notes yet.';
     if (/story/.test(t)) return 'A fox ran across the frozen river at dawn, chasing a white rabbit. The rabbit dodged under a fallen log and vanished into the snow. Then the fox sat down, tired, and watched the sun climb higher.';
     if (/two plus two|2\s*\+\s*2/.test(t)) return 'Two plus two is four.';
     if (/code|script|function/.test(t)) return 'Here is a small example:\n\n```js\nfunction add(a, b) {\n  return a + b;\n}\nconsole.log(add(2, 2)); // 4\n```\n\nWant me to explain it line by line?';
@@ -1552,6 +1615,10 @@ body.in-call .topbar .pulse { display: none; }
       return json({ id: h.id, state: 'idle', seconds: 0 });
     }
     if (path === '/api/audio-level') return json({ active: false, level: 0 });
+    if (path === '/api/notes' && method === 'GET') return json({ notes: sim.notes });
+    if (path === '/api/notes') { const n = { id: nid('n'), text: String(data.text || ''), ts: now() }; sim.notes.unshift(n); return json(n); }
+    if (/^\/api\/notes\/[^/]+\/update$/.test(path)) { const n = sim.notes.find((x) => x.id === path.split('/')[3]); if (n) { n.text = String(data.text || ''); n.ts = now(); } return json(n || {}); }
+    if (/^\/api\/notes\/[^/]+\/delete$/.test(path)) { sim.notes = sim.notes.filter((x) => x.id !== path.split('/')[3]); return json({ ok: true }); }
     if (path === '/api/connectors' && method === 'GET') return json({ connectors: sim.connectors });
     if (path === '/api/connectors' && method === 'POST') { if (!data.name || !data.command) return err('Give the server a name and a command.'); sim.connectors.push({ id: nid('c'), name: data.name, command: data.command, args: data.args || '', on: false }); return json({ connectors: sim.connectors }); }
     if (path === '/api/connectors/remove') { sim.connectors = sim.connectors.filter((c) => c.id !== data.id); return json({ connectors: sim.connectors }); }
@@ -2590,7 +2657,7 @@ body.in-call .topbar .pulse { display: none; }
     if (current) state.lastModel[modelGroup(current)] = current;  // each tab remembers the model last used in it
     const own = state.models.filter((m) => modelGroup(m.id) === tab);
     const pairs = own.map((m) => [m.id, modelText(m)]);
-    if (!pairs.length) pairs.push(['', tab === 'local' ? 'No model on this PC yet' : 'No Claude model yet']);
+    if (!pairs.length) pairs.push(['', state.models.length && tab === 'claude' ? 'No Claude model yet' : 'No model on this PC yet']);
     fillSelect(select, pairs);
     markUnsupported(select);
     select.disabled = !own.length;
@@ -2684,6 +2751,11 @@ body.in-call .topbar .pulse { display: none; }
     else if (state.hasKey) text = 'Key saved on this PC';
     box.querySelector('.txt').textContent = text;
     box.title = text;
+    const keyState = $('#key-state');
+    if (keyState) {
+      keyState.textContent = state.keyError ? 'Needs saving again' : state.hasKey ? 'Key saved' : 'No key saved';
+      keyState.classList.toggle('ok', !!state.hasKey && !state.keyError);
+    }
   }
 
   function nearBottom() {
@@ -3363,7 +3435,7 @@ body.in-call .topbar .pulse { display: none; }
     } else if (state.keyError) {
       setNote('#key-msg', state.keyError, 'err');
     } else {
-      setNote('#key-msg', state.hasKey ? 'A key is saved. Paste a new one to replace it.' : 'No key saved yet.');
+      setNote('#key-msg', state.hasKey ? 'A key is saved. Paste a new one to replace it.' : '');
     }
     setTimeout(() => $('#key-input').focus(), 30);
   }
@@ -3989,27 +4061,37 @@ body.in-call .topbar .pulse { display: none; }
     const count = ORBIT.length;
     const planets = $('#welcome-planets').children;
     const big = Math.max(1, Math.min(1.9, k * 0.85));
+    const core = stage.querySelector('.stage-core');
+    // The planet of the current page leaves the ring, moves to the middle of the orbit and grows to the core's size;
+    // the core steps back behind it.
+    const centerScale = core ? Math.max(2.4, (core.clientWidth * 1.05) / 40) : 4;
+    let hold = 0;
     for (let n = 0; n < planets.length; n++) {
       const i = n;   // slot on the ring
       const page = ORBIT[n];
       const pull = planetPull[page] || 0;
-      const free = ((i / count) + stagePhase) * Math.PI * 2 + Math.PI / 2;
-      const ang = free + shortestTurn(Math.PI / 2 - free) * pull;  // the front of the ring is at +90 degrees
+      const ease = pull * pull * (3 - 2 * pull);
+      hold = Math.max(hold, ease);
+      const ang = ((i / count) + stagePhase) * Math.PI * 2 + Math.PI / 2;
       const ex = Math.cos(ang) * 215 * kx;
       const ey = Math.sin(ang) * 82 * ky;
-      const x = ex * Math.cos(tilt) - ey * Math.sin(tilt);
-      const y = ex * Math.sin(tilt) + ey * Math.cos(tilt) + pull * 14 * k;
+      const ringX = ex * Math.cos(tilt) - ey * Math.sin(tilt);
+      const ringY = ex * Math.sin(tilt) + ey * Math.cos(tilt);
+      const x = ringX * (1 - ease);
+      const y = ringY * (1 - ease);
       const depth = (Math.sin(ang) + 1) / 2;                       // 0 at the back, 1 at the front
-      const scale = (0.5 + depth * 0.62 + pull * 0.2) * big;
+      const ringScale = (0.5 + depth * 0.62) * big;
+      const scale = ringScale + (centerScale - ringScale) * ease;
       const node = planets[n];
       node.style.transform = 'translate(calc(-50% + ' + x.toFixed(1) + 'px), calc(-50% + ' + y.toFixed(1) + 'px)) scale(' + scale.toFixed(3) + ')';
-      node.style.zIndex = String(depth > 0.5 ? 10 + Math.round(depth * 10) : Math.round(depth * 10));
-      // A planet drifting past the held one at the front fades out of the way instead of covering it.
-      const gap = page === welcomePage ? 2 : Math.abs(shortestTurn(Math.PI / 2 - ang));
-      const clear = Math.min(1, gap / 0.9);
-      node.style.opacity = String(((0.55 + depth * 0.45) * (0.45 + 0.55 * clear)).toFixed(3));
-      node.style.setProperty('--lab', clear.toFixed(2));
+      node.style.zIndex = ease > 0.02 ? '30' : String(depth > 0.5 ? 10 + Math.round(depth * 10) : Math.round(depth * 10));
+      node.style.opacity = String((((0.55 + depth * 0.45) * (1 - ease)) + ease).toFixed(3));
+      node.style.setProperty('--lab', String((1 - ease).toFixed(2)));   // the name hides while the planet is big in the middle
       node.classList.toggle('on', page === welcomePage);
+    }
+    if (core) {
+      core.style.opacity = String((1 - 0.85 * hold).toFixed(3));
+      core.style.transform = 'translate(-50%, -50%) scale(' + (1 - 0.12 * hold).toFixed(3) + ')';
     }
   }
 
@@ -5341,7 +5423,6 @@ body.in-call .topbar .pulse { display: none; }
     sub.title = lastNote || sub.textContent;
     row.append(sub);
     row.title = t.title;
-    row.addEventListener('click', openAgent);
     return row;
   }
 
@@ -5358,7 +5439,6 @@ body.in-call .topbar .pulse { display: none; }
       agentPost('resolve', { id: p.id, approve: true });
     });
     row.append(start);
-    row.addEventListener('click', openAgent);
     return row;
   }
 
@@ -5406,10 +5486,132 @@ body.in-call .topbar .pulse { display: none; }
 
   function setTasksOpen(on) {
     tasksUi.open = on;
-    $('#tasks').hidden = !on;
+    $('#right-col').hidden = !on;
     $('#app').classList.toggle('tasks-open', on);
     try { localStorage.setItem(TASKS_KEY, on ? '1' : '0'); } catch (err) { /* private mode */ }
-    if (on) renderTasks();
+    if (on) { renderTasks(); loadNotes(); }
+  }
+
+
+  // ---- Notes card under Tasks in the right sidebar, with a draggable divider between the two cards
+  const notesUi = { list: [], editing: '' };
+  const SPLIT_KEY = 'aether.split';
+
+  function setSplit(top) {
+    const t = Math.max(25, Math.min(75, Math.round(top)));
+    const col = $('#right-col');
+    col.style.setProperty('--split-top', String(t));
+    col.style.setProperty('--split-bot', String(100 - t));
+    $('#split-grip').setAttribute('aria-valuenow', String(t));
+    try { localStorage.setItem(SPLIT_KEY, String(t)); } catch (err) { /* private mode */ }
+    return t;
+  }
+
+  function bindSplit() {
+    let saved = 58;
+    try { saved = Number(localStorage.getItem(SPLIT_KEY)) || 58; } catch (err) { /* private mode */ }
+    setSplit(saved);
+    const grip = $('#split-grip');
+    const col = $('#right-col');
+    const fromPointer = (event) => {
+      const box = col.getBoundingClientRect();
+      return ((event.clientY - box.top) / box.height) * 100;
+    };
+    grip.addEventListener('pointerdown', (event) => {
+      grip.setPointerCapture(event.pointerId);
+      grip.classList.add('drag');
+      setSplit(fromPointer(event));
+    });
+    grip.addEventListener('pointermove', (event) => { if (grip.classList.contains('drag')) setSplit(fromPointer(event)); });
+    const end = () => grip.classList.remove('drag');
+    grip.addEventListener('pointerup', end);
+    grip.addEventListener('pointercancel', end);
+    grip.addEventListener('dblclick', () => setSplit(58));
+    grip.addEventListener('keydown', (event) => {
+      const now = Number(grip.getAttribute('aria-valuenow')) || 58;
+      if (event.key === 'ArrowUp') { event.preventDefault(); setSplit(now - 4); }
+      if (event.key === 'ArrowDown') { event.preventDefault(); setSplit(now + 4); }
+    });
+  }
+
+  async function loadNotes() {
+    try {
+      const data = await api('/api/notes');
+      notesUi.list = data.notes || [];
+    } catch (err) {
+      notesUi.list = [];
+    }
+    renderNotes();
+  }
+
+  function noteTitle(text) {
+    const first = String(text || '').split('\n').find((l) => l.trim()) || 'Empty note';
+    return first.length > 60 ? first.slice(0, 57) + '...' : first;
+  }
+
+  function renderNotes() {
+    const body = $('#notes-body');
+    if (!body) return;
+    body.textContent = '';
+    if (!notesUi.list.length) {
+      body.appendChild(el('div', 'tasks-empty', 'No notes yet. Press + to write one. Aether can write notes here too.'));
+      return;
+    }
+    let focusAfter = null;
+    for (const note of notesUi.list) {
+      const card = el('div', 'note-card' + (notesUi.editing === note.id ? ' editing' : ''));
+      if (notesUi.editing === note.id) {
+        const area = el('textarea', 'note-edit');
+        area.value = note.text;
+        area.rows = 4;
+        area.setAttribute('aria-label', 'Note text');
+        let saved = false;
+        const save = async () => {
+          if (saved) return;
+          saved = true;
+          notesUi.editing = '';
+          const text = area.value.trim();
+          try {
+            if (!text) await api('/api/notes/' + note.id + '/delete', 'POST', {});
+            else if (text !== note.text) await api('/api/notes/' + note.id + '/update', 'POST', { text });
+          } catch (err) { toast(err.message); }
+          loadNotes();
+        };
+        area.addEventListener('blur', save);
+        area.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.preventDefault(); area.blur(); } });
+        card.appendChild(area);
+        focusAfter = area;
+      } else {
+        const lines = String(note.text).split('\n');
+        const open = el('button', 'note-open');
+        open.type = 'button';
+        open.append(el('strong', '', noteTitle(note.text)), el('span', '', lines.slice(1).join(' ').trim() || ' '));
+        open.addEventListener('click', () => { notesUi.editing = note.id; renderNotes(); });
+        const del = el('button', 'icon-btn note-del');
+        del.type = 'button';
+        del.setAttribute('aria-label', 'Delete this note');
+        del.title = 'Delete';
+        del.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+        del.addEventListener('click', async () => {
+          try { await api('/api/notes/' + note.id + '/delete', 'POST', {}); } catch (err) { toast(err.message); }
+          loadNotes();
+        });
+        card.append(open, del);
+      }
+      body.appendChild(card);
+    }
+    if (focusAfter) focusAfter.focus();
+  }
+
+  async function newNote() {
+    try {
+      const made = await api('/api/notes', 'POST', { text: '' });
+      notesUi.list.unshift(made);
+      notesUi.editing = made.id;
+      renderNotes();
+    } catch (err) {
+      toast(err.message);
+    }
   }
 
   function bindTasks() {
@@ -5417,7 +5619,8 @@ body.in-call .topbar .pulse { display: none; }
     try { saved = localStorage.getItem(TASKS_KEY) || '1'; } catch (err) { /* private mode */ }
     setTasksOpen(saved !== '0');
     $('#tasks-close').addEventListener('click', () => setTasksOpen(false));
-    $('#tasks-manage').addEventListener('click', openAgent);
+    $('#notes-new').addEventListener('click', newNote);
+    bindSplit();
     $('#btn-threads').addEventListener('click', (event) => {
       if (window.innerWidth >= 1000) {
         event.stopImmediatePropagation();
