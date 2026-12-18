@@ -504,6 +504,8 @@ static void test_main_chat(const fs::path& dir) {
         if (entry.path().extension() == L".json") archived = true;
     }
     CHECK(archived);
+    // An emptied chat says hello again (Aether reaches out first), once.
+    CHECK(store.say_hello(config::kMainChatId, config::kHelloHiddenText, config::kHelloText));
     CHECK(!store.say_hello(config::kMainChatId, config::kHelloHiddenText, config::kHelloText));
     CHECK(store.get_chat(a.get_str("id")).at("messages").size() == 1);
 }

@@ -407,6 +407,7 @@ Json Store::clear_main_chat() {
     fs::create_directories(dir, ec);
     write_file_atomic(dir / ("chat-" + file_stamp() + ".json"), chat.dump());
     chat.set("messages", Json::array());
+    chat.set("helloed", Json(false));  // an emptied chat gets its hello again, or Aether would never reach out first
     write_chat(chat);
     return chat;
 }
