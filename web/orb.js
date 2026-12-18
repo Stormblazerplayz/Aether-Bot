@@ -360,3 +360,175 @@
   });
   requestAnimationFrame(frame);
 })();
+
+/* ---- Orb styles. "water" is the live water orb above. The others are hand-drawn balls that redraw with a new wobble
+ * about 1.5 times a second (three frames shown in turn by CSS), in the person's theme colours. The person picks a style in
+ * Settings > Look of Aether; "auto" gives each theme its own. The same drawings also fill the small round avatars. */
+(function () {
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const STYLES = ['water', 'pencil', 'planet', 'crayon', 'chalk', 'blueprint', 'neon'];
+  const THEME_ORB = { aurora: 'water', notebook: 'pencil', chalk: 'chalk', midnight: 'water', crayon: 'crayon', blueprint: 'blueprint' };
+  let style = 'water';
+  let uid = 0;
+
+  function rng(seed) { let s = (seed * 2654435761) % 2147483647 || 1; return () => { s = (s * 16807) % 2147483647; return s / 2147483647 - 0.5; }; }
+  function smooth(pts, closed) {
+    const n = pts.length;
+    let d = 'M' + pts[0][0].toFixed(1) + ' ' + pts[0][1].toFixed(1);
+    const last = closed ? n : n - 1;
+    for (let i = 0; i < last; i++) {
+      const p0 = pts[(i - 1 + n) % n], p1 = pts[i], p2 = pts[(i + 1) % n], p3 = pts[(i + 2) % n];
+      const a = closed || i > 0 ? p0 : p1, b = closed || i < n - 2 ? p3 : p2;
+      d += ' C' + (p1[0] + (p2[0] - a[0]) / 6).toFixed(1) + ' ' + (p1[1] + (p2[1] - a[1]) / 6).toFixed(1) + ' ' +
+        (p2[0] - (b[0] - p1[0]) / 6).toFixed(1) + ' ' + (p2[1] - (b[1] - p1[1]) / 6).toFixed(1) + ' ' + p2[0].toFixed(1) + ' ' + p2[1].toFixed(1);
+    }
+    return d + (closed ? 'Z' : '');
+  }
+  function circ(cx, cy, r, seed, amp, n, rot) {
+    const R = rng(seed), pts = [];
+    n = n || 14;
+    for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2 + (rot || 0); const rr = r + R() * amp; pts.push([cx + Math.cos(a) * rr, cy + Math.sin(a) * rr]); }
+    return smooth(pts, true);
+  }
+  function arc(cx, cy, rx, ry, a0, a1, seed, amp, n, tilt) {
+    const R = rng(seed), pts = [], t = tilt || 0;
+    for (let i = 0; i <= n; i++) {
+      const a = a0 + ((a1 - a0) * i) / n;
+      const x = Math.cos(a) * rx + R() * amp, y = Math.sin(a) * ry + R() * amp;
+      pts.push([cx + x * Math.cos(t) - y * Math.sin(t), cy + x * Math.sin(t) + y * Math.cos(t)]);
+    }
+    return smooth(pts, false);
+  }
+  function lines(arr, seed, amp) {
+    const R = rng(seed);
+    return arr.map((l) => 'M' + (l[0] + R() * amp).toFixed(1) + ' ' + (l[1] + R() * amp).toFixed(1) + ' L' + (l[2] + R() * amp).toFixed(1) + ' ' + (l[3] + R() * amp).toFixed(1)).join(' ');
+  }
+  function hatch(cx, cy, r, seed, gap) {
+    const R = rng(seed), out = [];
+    for (let k = -r * 1.4; k <= r * 1.4; k += gap) {
+      const x0 = cx + k, y0 = cy - r, x1 = cx + k - r * 0.8, y1 = cy + r;
+      const mx = (x0 + x1) / 2, my = (y0 + y1) / 2, dist = Math.hypot(mx - cx, my - cy);
+      if (dist > r) continue;
+      const len = Math.hypot(x1 - x0, y1 - y0);
+      const t0 = Math.max(0, 0.5 - Math.sqrt(Math.max(0, r * r - dist * dist)) / len), t1 = 1 - t0;
+      out.push('M' + (x0 + (x1 - x0) * t0 + R()).toFixed(1) + ' ' + (y0 + (y1 - y0) * t0 + R()).toFixed(1) + ' L' + (x0 + (x1 - x0) * t1 + R()).toFixed(1) + ' ' + (y0 + (y1 - y0) * t1 + R()).toFixed(1));
+    }
+    return out.join(' ');
+  }
+  const P = (d, style2) => '<path d="' + d + '" style="' + style2 + '"/>';
+  const INK = 'stroke:var(--ink);fill:none;stroke-linecap:round;stroke-linejoin:round';
+  const A1 = 'var(--aqua)', A2 = 'var(--blue)', A3 = 'var(--green)';
+
+  function frameBody(s, f, id) {
+    const clip = 'clip-path:url(#' + id + 'c)';
+    if (s === 'pencil') {
+      return P(circ(50, 50, 40, f * 7, 3.2, 14), 'fill:url(#' + id + 'g);stroke:none') + P(hatch(50, 50, 36, f, 7), 'stroke:var(--ink);stroke-width:1;opacity:.28;fill:none;' + clip) +
+        P(circ(50, 50, 40, f * 3 + 1, 3.4, 15), INK + ';stroke-width:3') + P(circ(50, 50, 41.5, f * 5 + 2, 3.2, 13, 0.5), INK + ';stroke-width:1.2;opacity:.6') +
+        P(lines([[27, 26, 35, 22], [26, 31, 38, 25], [26, 36, 34, 31]], f, 1.6), INK + ';stroke:#fff;stroke-width:3');
+    }
+    if (s === 'planet') {
+      return P(arc(50, 50, 46, 13, Math.PI, Math.PI * 2, f, 1.4, 10, -0.35), INK + ';stroke-width:2.4') + P(circ(50, 50, 30, f * 4, 2.6, 12), 'fill:url(#' + id + 'g);stroke:none') +
+        P(hatch(50, 50, 28, f, 6), 'stroke:var(--ink);stroke-width:1;opacity:.25;fill:none;' + clip) +
+        P(lines([[28, 43, 72, 36], [26, 52, 74, 46], [28, 61, 70, 57]], f, 1.4), INK + ';stroke-width:1.1;opacity:.45;' + clip) +
+        P(circ(50, 50, 30, f * 6 + 1, 2.8, 13), INK + ';stroke-width:3') + P(arc(50, 50, 46, 13, 0, Math.PI, f + 3, 1.4, 10, -0.35), INK + ';stroke-width:2.4') +
+        P(circ(86, 24, 6, f, 1.2, 8), 'fill:' + A3 + ';stroke:var(--ink);stroke-width:2') + P(lines([[34, 34, 40, 31]], f, 1), INK + ';stroke:#fff;stroke-width:3');
+    }
+    if (s === 'crayon') {
+      let strokes = '';
+      const R = rng(f * 5);
+      for (let i = 0; i < 9; i++) { const y = 22 + i * 7; strokes += P(lines([[24 + R() * 4, y, 76 + R() * 4, y + R() * 5]], f + i, 2), 'stroke:' + (i % 2 ? A1 : A2) + ';stroke-width:9;fill:none;stroke-linecap:round;' + clip); }
+      return P(circ(50, 50, 38, f * 7, 4, 12), 'fill:' + A1 + ';stroke:none') + strokes + P(circ(50, 50, 39, f * 3, 3.6, 12), INK + ';stroke-width:4.4;opacity:.9') +
+        P(lines([[28, 30, 38, 24], [27, 38, 34, 34]], f, 1.6), INK + ';stroke:#fff;stroke-width:4.4');
+    }
+    if (s === 'chalk') {
+      return P(circ(50, 50, 38, f * 7, 3.4, 14), INK + ';stroke-width:3.4;stroke-dasharray:14 3 6 2') + P(circ(50, 50, 40, f * 4 + 3, 3.4, 13), INK + ';stroke-width:1.2;opacity:.5;stroke-dasharray:3 5') +
+        P(hatch(50, 50, 34, f, 6), 'stroke:' + A1 + ';stroke-width:2.2;opacity:.55;fill:none;stroke-linecap:round;' + clip) +
+        P(hatch(50, 50, 34, f + 9, 13), 'stroke:' + A3 + ';stroke-width:2.2;opacity:.5;fill:none;stroke-linecap:round;' + clip) +
+        P(lines([[30, 31, 40, 26], [29, 37, 36, 34]], f, 1.4), INK + ';stroke-width:3.6;opacity:.9');
+    }
+    if (s === 'blueprint') {
+      return P(circ(50, 50, 36, f * 7, 1.2, 24), INK + ';stroke-width:2.2') + P(circ(50, 50, 24, f * 3, 1, 20), INK + ';stroke-width:1;stroke-dasharray:4 3;opacity:.7') +
+        P(lines([[6, 50, 94, 50], [50, 6, 50, 94]], f, 1), INK + ';stroke-width:1;stroke-dasharray:8 3 2 3;opacity:.6') + P(lines([[19, 19, 81, 81], [81, 19, 19, 81]], f + 4, 1), INK + ';stroke-width:.8;opacity:.35') +
+        P(arc(50, 50, 46, 46, -0.6, 0.5, f, 0.8, 8), 'stroke:' + A1 + ';stroke-width:1.6;fill:none') + P(hatch(50, 50, 34, f, 9), 'stroke:' + A2 + ';stroke-width:1;opacity:.45;fill:none;' + clip) +
+        '<circle cx="50" cy="50" r="2.6" style="fill:' + A1 + '"/>';
+    }
+    // neon: a glowing tube
+    return P(circ(50, 50, 38, f * 7, 2.2, 14), 'fill:none;stroke:' + A1 + ';stroke-width:9;opacity:.3') + P(circ(50, 50, 38, f * 7, 2.2, 14), 'fill:none;stroke:' + A1 + ';stroke-width:3.6;stroke-linecap:round') +
+      P(circ(50, 50, 38, f * 7, 2.2, 14), 'fill:none;stroke:#fff;stroke-width:1.2;opacity:.9') + P(arc(50, 50, 22, 22, 3.4, 5.2, f, 1.2, 8), 'stroke:' + A2 + ';stroke-width:3;fill:none;stroke-linecap:round') +
+      P(lines([[34, 32, 42, 27]], f, 1), 'stroke:#fff;stroke-width:3;fill:none;stroke-linecap:round');
+  }
+
+  // The inside of a 100 x 100 drawing: three frames (shown in turn by CSS) with their own gradient and clip.
+  function markup(s) {
+    const id = 'oa' + (++uid);
+    const defs = '<defs><radialGradient id="' + id + 'g" cx="34%" cy="28%" r="80%"><stop offset="0" stop-color="#fff"/><stop offset=".38" style="stop-color:var(--aqua)"/><stop offset="1" style="stop-color:var(--blue)"/></radialGradient>' +
+      '<clipPath id="' + id + 'c"><circle cx="50" cy="50" r="40"/></clipPath></defs>';
+    let out = defs;
+    for (let f = 1; f <= 3; f++) out += '<g class="orb-fr orb-f' + f + '">' + frameBody(s, f, id) + '</g>';
+    return out;
+  }
+
+  function resolved() {
+    if (style !== 'auto') return style;
+    return THEME_ORB[document.body.dataset.theme || 'aurora'] || 'water';
+  }
+
+  let altG = null, altKey = '';
+  function applyMain() {
+    const s = resolved();
+    const svg = document.querySelector('.pulse-dot svg');
+    document.body.classList.toggle('orb-alt', s !== 'water');
+    document.body.dataset.orbStyle = s;
+    if (!svg) return;
+    if (s === 'water') { if (altG) altG.style.display = 'none'; return; }
+    if (!altG) {
+      altG = document.createElementNS(SVG_NS, 'g');
+      altG.setAttribute('id', 'orb-alt-g');
+      svg.appendChild(altG);
+    }
+    altG.style.display = '';
+    const key = s + '|' + (document.body.dataset.theme || '');
+    if (key !== altKey) {
+      altKey = key;
+      altG.innerHTML = '<svg x="-4" y="-4" width="56" height="56" viewBox="0 0 100 100" style="overflow:visible">' + markup(s) + '</svg>';
+    }
+  }
+
+  // The small round avatars of Aether (and the big one on the clean page) take the same drawing.
+  function paintDot(node) {
+    if (!node) return;
+    const s = resolved();
+    if (s === 'water') { node.classList.remove('alt'); node.textContent = ''; return; }
+    node.classList.add('alt');
+    node.innerHTML = '<svg viewBox="0 0 100 100" width="100%" height="100%" style="overflow:visible;display:block">' + markup(s) + '</svg>';
+  }
+  function paintDots() { document.querySelectorAll('.aether-dot').forEach(paintDot); }
+
+  // A little bounce while Aether writes, using the state the water orb already works out.
+  function loop() {
+    requestAnimationFrame(loop);
+    if (!altG || altG.style.display === 'none' || !window.AetherOrb) return;
+    const c = window.AetherOrb.current();
+    const t = performance.now();
+    const k = c.mode === 'replying' ? 1 + 0.06 * Math.sin(t / 110) : c.mode === 'thinking' || c.mode === 'working' ? 1 + 0.035 * Math.sin(t / 220) : c.mode === 'error' ? 1 + 0.08 * Math.sin(t / 60) : 1;
+    const rot = c.mode === 'thinking' || c.mode === 'working' ? Math.sin(t / 400) * 6 : 0;
+    const y = Math.sin(t / 800) * c.bob * 0.5;
+    altG.setAttribute('transform', 'translate(24 ' + (24 + y).toFixed(2) + ') rotate(' + rot.toFixed(1) + ') scale(' + k.toFixed(3) + ') translate(-24 -24)');
+  }
+  requestAnimationFrame(loop);
+
+  Object.assign(window.AetherOrb, {
+    styles: STYLES,
+    setStyle(name) {
+      style = name === 'auto' || STYLES.indexOf(name) !== -1 ? name : 'water';
+      altKey = '';
+      applyMain();
+      paintDots();
+    },
+    styleName() { return style; },
+    resolvedStyle: resolved,
+    refresh() { altKey = ''; applyMain(); paintDots(); },
+    paintDot,
+    markup,
+  });
+})();

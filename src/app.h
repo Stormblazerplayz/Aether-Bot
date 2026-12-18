@@ -46,6 +46,7 @@ struct Assets {
     std::string lightning;  // the Lightning instructions
     std::string orb_js;     // the blue dot's waves
     std::string sound_pack; // the sounds the library starts with (Brawl Bots + Aether's own), see tools/build_sound_pack.py
+    std::string look_js;    // themes, orb choice and the hand-drawn pen lines
 };
 
 class App {

@@ -8,7 +8,7 @@ const exe = process.argv[2], rounds = +(process.argv[3] || 100), par = +(process
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'aether-hammer-'));
 const proc = spawn(exe, ['--serve', '--data', data], { env: { ...process.env, AETHER_API_BASE: 'http://127.0.0.1:9' }, windowsHide: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const files = ['/', '/static/styles.css', '/static/app.js', '/static/lib.js', '/static/orb.js'];
+const files = ['/', '/static/styles.css', '/static/app.js', '/static/lib.js', '/static/orb.js', '/static/look.js'];
 function get(port, p) {
   return new Promise((resolve0) => {
     const resolve = (r) => resolve0(Object.assign(r, { p }));

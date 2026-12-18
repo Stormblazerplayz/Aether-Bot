@@ -1280,6 +1280,152 @@ body.in-call .auto-row { display: none; }
 .limit-pred .pred[data-tone="blue"] { color: #5aa9ff; background: rgba(90,169,255,0.12); border-color: rgba(90,169,255,0.35); }
 .limit-pred .pred[data-tone="yellow"] { color: #ffd24a; background: rgba(255,210,74,0.12); border-color: rgba(255,210,74,0.4); }
 .limit-pred .pred[data-tone="red"] { color: #ff6b7d; background: rgba(255,107,125,0.14); border-color: rgba(255,107,125,0.45); }
+/* ================= Look of Aether: themes, orb styles and pen-drawn lines (web/look.js) =================
+   Aurora (no data-theme) is the glass look above. Every other theme only swaps colours and, with "Hand-drawn lines" on,
+   draws one pen outline per box. Nothing below applies to Aurora unless the person turns the pen lines on. */
+body[data-theme] {
+  --bg2: var(--bg); --line: var(--stroke-soft); --grad: linear-gradient(120deg, var(--aqua), var(--blue));
+  --card: var(--paper); --card-line: var(--stroke-soft); --glow: 0 0 0 2px var(--aqua);
+  color: var(--ink); background: var(--pattern, none), var(--bg);
+  background-size: var(--pattern-size, auto), auto; color-scheme: var(--scheme, dark);
+}
+body[data-theme]::before, body[data-theme] .bg { display: none; }
+body[data-theme] .glass, body[data-theme] .sidebar, body[data-theme] .reply-body, body[data-theme] .composer, body[data-theme] .tasks, body[data-theme] .notes {
+  background: var(--paper); border-color: var(--stroke-soft); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
+body[data-theme] .modal-card { background: var(--paper-solid); border-color: var(--stroke-soft); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35); }
+body[data-theme] .bubble { background: var(--bubble); border-color: var(--stroke-soft); box-shadow: none; color: var(--ink); }
+body[data-theme] .reply-body::before { background: var(--aqua); opacity: 1; }
+body[data-theme] .pick, body[data-theme] .modal-sec select.pick, body[data-theme] .field-inline select { background-color: var(--paper-solid); color: var(--ink); border-color: var(--stroke-soft); }
+body[data-theme] .pick option { background: var(--paper-solid); color: var(--ink); }
+body[data-theme] .btn { background: var(--aqua); color: var(--onaccent); box-shadow: none; }
+body[data-theme] .btn.ghost, body[data-theme] .chip, body[data-theme] .seg { background: var(--paper2); color: var(--ink); border-color: var(--stroke-soft); }
+body[data-theme] .btn.danger { background: transparent; color: var(--danger); border-color: var(--danger); }
+body[data-theme] .send { background: var(--aqua); box-shadow: none; color: var(--onaccent); }
+body[data-theme] .send svg { stroke: var(--onaccent); }
+body[data-theme] .send.stop { background: var(--paper2); }
+body[data-theme] .chat-item:hover, body[data-theme] .bot-item:hover, body[data-theme] .task-row:hover, body[data-theme] .icon-btn:hover, body[data-theme] .tasks-tab:hover { background: var(--paper2); }
+body[data-theme] .chat-item.active, body[data-theme] .bot-item.active, body[data-theme] .tasks-tab.on, body[data-theme] .seg-btn.on {
+  background: color-mix(in srgb, var(--aqua) 22%, transparent); border-color: var(--aqua); color: var(--ink); box-shadow: none; }
+body[data-theme] .seg-btn.on, body[data-theme] .icon-btn.on { color: var(--ink); }
+body[data-theme] .muted, body[data-theme] .head-sub, body[data-theme] .hint, body[data-theme] .task-age, body[data-theme] .task-sub { color: var(--muted); }
+body[data-theme] .md code, body[data-theme] .md pre { background: var(--code); color: var(--ink); border-color: var(--stroke-soft); }
+body[data-theme] .md a { color: var(--blue); }
+body[data-theme] textarea, body[data-theme] input[type="text"], body[data-theme] input[type="password"], body[data-theme] input:not([type]) { color: var(--ink); }
+body[data-theme] .modal-sec { border-top-color: var(--stroke-soft); }
+
+body[data-theme="inkwell"] {
+  --bg: #04141a; --ink: #eafbf6; --ink2: #bfe3dc; --muted: #86aeaa; --stroke: #c4f6ea; --stroke-soft: rgba(196, 246, 234, 0.26);
+  --aqua: #3cf0c8; --blue: #62adff; --green: #9af7b8; --onaccent: #03211c; --danger: #ff8f9c;
+  --paper: rgba(14, 44, 54, 0.72); --paper2: rgba(60, 240, 200, 0.09); --paper-solid: #0a2530; --bubble: rgba(24, 78, 80, 0.62); --code: rgba(5, 22, 30, 0.8);
+  --hatch: rgba(196, 246, 234, 0.55);
+  --pattern: repeating-linear-gradient(0deg, transparent 0 31px, rgba(196, 246, 234, 0.05) 31px 32px); }
+body[data-theme="notebook"] {
+  --bg: #f6f0e1; --ink: #2b2a33; --ink2: #47454f; --muted: #75707a; --stroke: #2b2a33; --stroke-soft: rgba(43, 42, 51, 0.28);
+  --aqua: #3d6bd9; --blue: #e0554f; --green: #2f9e6b; --onaccent: #ffffff; --danger: #c93a3a; --scheme: light;
+  --paper: rgba(255, 252, 240, 0.92); --paper2: rgba(61, 107, 217, 0.08); --paper-solid: #fffdf3; --bubble: #fff1b8; --code: rgba(61, 107, 217, 0.1);
+  --hatch: rgba(43, 42, 51, 0.5);
+  --pattern: repeating-linear-gradient(0deg, transparent 0 29px, rgba(61, 107, 217, 0.16) 29px 30px); }
+body[data-theme="chalk"] {
+  --bg: #24382f; --ink: #f2f1e4; --ink2: #d6d8c6; --muted: #a2b3a5; --stroke: #f2f1e4; --stroke-soft: rgba(242, 241, 228, 0.3);
+  --aqua: #ffe27a; --blue: #9fd6ff; --green: #b6f0b0; --onaccent: #2b2a14; --danger: #ffa3a3;
+  --paper: rgba(255, 255, 255, 0.045); --paper2: rgba(255, 255, 255, 0.08); --paper-solid: #2c443a; --bubble: rgba(255, 226, 122, 0.12); --code: rgba(0, 0, 0, 0.22);
+  --hatch: rgba(242, 241, 228, 0.5);
+  --pattern: radial-gradient(60% 50% at 30% 20%, rgba(255, 255, 255, 0.07), transparent 70%); }
+body[data-theme="crayon"] {
+  --bg: #fff4d6; --ink: #3a2a1f; --ink2: #5a4637; --muted: #8b7664; --stroke: #3a2a1f; --stroke-soft: rgba(58, 42, 31, 0.3);
+  --aqua: #ff5d8f; --blue: #2d9cf0; --green: #3bb273; --onaccent: #ffffff; --danger: #d6334a; --scheme: light;
+  --paper: rgba(255, 255, 255, 0.78); --paper2: rgba(255, 93, 143, 0.1); --paper-solid: #fffaf0; --bubble: #ffd9e6; --code: rgba(255, 200, 61, 0.28);
+  --hatch: rgba(58, 42, 31, 0.5);
+  --pattern: radial-gradient(circle at 12% 14%, rgba(255, 200, 61, 0.3) 0 90px, transparent 91px), radial-gradient(circle at 92% 84%, rgba(45, 156, 240, 0.18) 0 120px, transparent 121px); }
+body[data-theme="blueprint"] {
+  --bg: #0e3a7a; --ink: #e8f2ff; --ink2: #c6dcf7; --muted: #92b2dd; --stroke: #d6e9ff; --stroke-soft: rgba(214, 233, 255, 0.34);
+  --aqua: #7fd0ff; --blue: #ffffff; --green: #a8f0c8; --onaccent: #06264f; --danger: #ffb3b3;
+  --paper: rgba(8, 40, 92, 0.55); --paper2: rgba(127, 208, 255, 0.1); --paper-solid: #0c3270; --bubble: rgba(127, 208, 255, 0.16); --code: rgba(4, 24, 60, 0.55);
+  --hatch: rgba(214, 233, 255, 0.5);
+  --pattern: linear-gradient(rgba(214, 233, 255, 0.09) 1px, transparent 1px), linear-gradient(90deg, rgba(214, 233, 255, 0.09) 1px, transparent 1px); --pattern-size: 28px 28px, 28px 28px; }
+
+/* the pen lines */
+.ink-svg { display: none; }
+body.hd { --hand: "Ink Free", "Segoe Print", "Bradley Hand", "Comic Sans MS", "Comic Neue", cursive; font-family: var(--hand); font-size: 16px; }
+body.hd .md pre, body.hd .md code, body.hd code, body.hd pre, body.hd textarea#input { font-family: "Cascadia Mono", Consolas, "SFMono-Regular", monospace; }
+body.hd .chat-title, body.hd .hero h2, body.hd .modal-head h2, body.hd .modal-sec h3, body.hd .tasks-head h2 { font-family: var(--hand); font-weight: 700; letter-spacing: 0; }
+body.hd .ink-svg { display: block; position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 3; fill: none; stroke: none !important; }
+body.hd .ink-line { fill: var(--stroke, currentColor); stroke: none !important; }
+body.hd .ink-hatch { fill: none; stroke: var(--hatch, currentColor) !important; stroke-width: 1.1; stroke-linecap: round; }
+body.hd .ink-host { border-color: transparent !important; box-shadow: none !important; }
+body.hd .ink-host.glass { -webkit-backdrop-filter: none; backdrop-filter: none; }
+body.hd .modal-sec.ink-host { border-top-color: transparent !important; }
+body.hd .ink-svg .f2, body.hd .ink-svg .f3 { visibility: hidden; }
+body.hd:not(.still) .ink-svg .f1 { animation: ink-f1 1.98s step-end infinite; }
+body.hd:not(.still) .ink-svg .f2 { animation: ink-f2 1.98s step-end infinite; }
+body.hd:not(.still) .ink-svg .f3 { animation: ink-f3 1.98s step-end infinite; }
+@keyframes ink-f1 { 0% { visibility: visible; } 33.33% { visibility: hidden; } }
+@keyframes ink-f2 { 33.33% { visibility: visible; } 66.66% { visibility: hidden; } }
+@keyframes ink-f3 { 66.66% { visibility: visible; } 100% { visibility: hidden; } }
+@media (prefers-reduced-motion: reduce) { body.hd .ink-svg .f1, body.hd .ink-svg .f2, body.hd .ink-svg .f3 { animation: none !important; } body.hd .ink-svg .f2, body.hd .ink-svg .f3 { visibility: hidden; } body.hd .ink-svg .f1 { visibility: visible; } }
+body.hd .send.ink-host, body.hd .btn.ink-host { border-color: transparent !important; }
+body.hd .topbar .pick-wrap { position: relative; }
+body.hd .topbar .pick-wrap .pick { border-color: transparent; background-color: transparent; }
+body.hd .model-tabs { border-color: transparent; }
+body.hd .modal-sec.ink-host { padding-top: 16px; }
+
+/* drawn orbs: three frames shown in turn */
+.orb-fr { visibility: hidden; }
+.orb-f1 { animation: ink-f1 1.98s step-end infinite; }
+.orb-f2 { animation: ink-f2 1.98s step-end infinite; }
+.orb-f3 { animation: ink-f3 1.98s step-end infinite; }
+body.still .orb-f1, body.orb-still .orb-f1 { animation: none; visibility: visible; }
+body.still .orb-f2, body.still .orb-f3 { display: none; }
+@media (prefers-reduced-motion: reduce) { .orb-f1 { animation: none; visibility: visible; } .orb-f2, .orb-f3 { display: none; } }
+body.orb-alt #orb-waves, body.orb-alt .pulse-base, body.orb-alt .pulse-shine, body.orb-alt .orb-ripple, body.orb-alt .orb-splash, body.orb-alt .orb-fx { display: none; }
+body.orb-alt .pulse-dot, body.orb-alt .pulse-dot::after { box-shadow: none; }
+.avatar .aether-dot.alt { background: none; box-shadow: none; animation: none; border-radius: 0; }
+body[data-theme] .avatar .aether-dot:not(.alt) { background: conic-gradient(from 200deg, var(--aqua), var(--blue), var(--green), var(--aqua)); box-shadow: none; }
+
+/* Settings > Look of Aether */
+.look-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.look-label { margin: 10px 0 0; font-size: 12.5px; color: var(--muted); }
+.look-chip { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.04); color: var(--ink2); font: inherit; font-size: 13px; }
+.look-chip:hover { color: var(--ink); background: rgba(255, 255, 255, 0.09); }
+.look-chip.on { color: var(--ink); border-color: var(--aqua); background: color-mix(in srgb, var(--aqua) 20%, transparent); font-weight: 600; }
+.look-dot { width: 11px; height: 11px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35); }
+.look-switch { display: flex; align-items: center; gap: 10px; margin: 8px 0 0; font-size: 14px; color: var(--ink2); }
+.look-switch input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--aqua); }
+.look-switch input[type="range"] { flex: 0 1 160px; accent-color: var(--aqua); }
+.look-switch input:disabled { opacity: 0.45; }
+body.hd .reply-body::before { left: 8px; top: 18px; bottom: 18px; }
+body.hd .reply-body.ink-host { padding-left: 24px; }
+
+/* themed surfaces that the glass look painted in fixed dark colours */
+body[data-theme] .composer::before { background: var(--paper-solid); -webkit-backdrop-filter: none; backdrop-filter: none; }
+body[data-theme] .composer .icon-btn, body[data-theme] .icon-btn { background: var(--paper2); color: var(--ink2); }
+body[data-theme] .note-card, body[data-theme] .tasks-search, body[data-theme] .tasks-add, body[data-theme] .key-line input, body[data-theme] .field select, body[data-theme] .field-row select,
+body[data-theme] .modal-sec textarea, body[data-theme] .modal-sec input[type="text"], body[data-theme] .modal-sec input[type="password"], body[data-theme] .modal-sec input[type="number"] {
+  background: var(--paper2); color: var(--ink); border-color: var(--stroke-soft); }
+body[data-theme] .tasks-add input, body[data-theme] .tasks-search input { color: var(--ink); }
+body[data-theme] .model-tabs { background: var(--paper2); border-color: var(--stroke-soft); }
+body[data-theme] .model-tabs button.on { background: color-mix(in srgb, var(--aqua) 24%, transparent); color: var(--ink); box-shadow: none; }
+body[data-theme] .tasks-go { background: var(--aqua); color: var(--onaccent); }
+body[data-theme] .tasks-go svg { stroke: var(--onaccent); }
+body[data-theme] .note-card:hover { border-color: var(--aqua); }
+body[data-theme] .md details.toolgroup, body[data-theme] .md details.toolgroup > summary { color: var(--muted); }
+body[data-theme] .whatsnew-pill, body[data-theme] .toast { background: var(--paper-solid); color: var(--ink); border-color: var(--stroke-soft); }
+body[data-theme] .auto-sw { background: var(--paper2); }
+body[data-theme] .pulse-base { fill: var(--paper-solid); stroke: var(--stroke-soft); }
+body[data-theme] .chat-title[contenteditable="true"] { outline-color: var(--aqua); }
+body[data-theme] ::placeholder { color: var(--muted); }
+body[data-theme] ::selection { background: color-mix(in srgb, var(--aqua) 35%, transparent); }
+
+/* the welcome pages and the planets take the theme too */
+body[data-theme] .welcome-screen { background: var(--pattern, none), var(--bg); background-size: var(--pattern-size, auto), auto; }
+body[data-theme] .welcome-title { background: none; -webkit-text-fill-color: currentColor; color: var(--ink); }
+body[data-theme] .welcome-field input { background: var(--paper2); color: var(--ink); border-color: var(--stroke-soft); }
+body[data-theme] .welcome-field input:focus { border-color: var(--aqua); box-shadow: 0 0 0 3px color-mix(in srgb, var(--aqua) 20%, transparent); }
+body[data-theme] .welcome-style input { accent-color: var(--aqua); }
+body[data-theme] .welcome-dot { background: var(--stroke-soft); }
+body[data-theme] .welcome-dot.on { background: var(--aqua); }
+body[data-theme] .planet-name, body[data-theme] .planet:not(.on) .planet-name, body[data-theme] .planet.on .planet-name { color: var(--ink2); text-shadow: none; }
+body[data-theme] .planet.on .planet-name { color: var(--ink); }
 
 </style>
 </head>
@@ -1517,6 +1663,17 @@ body.in-call .auto-row { display: none; }
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
       </button>
     </header>
+    <section class="modal-sec" id="look-sec">
+      <h3>Look of Aether</h3>
+      <p class="muted">Pick a theme and an orb. They are separate, so any orb goes with any theme. <span id="look-note"></span></p>
+      <p class="look-label">Theme</p>
+      <div id="look-themes" class="look-row" role="group" aria-label="Theme"></div>
+      <p class="look-label">Orb</p>
+      <div id="look-orbs" class="look-row" role="group" aria-label="Orb style"></div>
+      <label class="look-switch"><input id="look-hd" type="checkbox"> Hand-drawn pen lines</label>
+      <label class="look-switch"><input id="look-shiver" type="checkbox"> Lines shiver a little</label>
+      <label class="look-switch"><span>Wobble</span><input id="look-wob" type="range" min="0" max="6" step="1" value="3" aria-label="How much the pen lines wobble"></label>
+    </section>
     <section class="modal-sec key-sec">
       <div class="key-head">
         <h3>Claude</h3>
@@ -3688,6 +3845,467 @@ body.in-call .auto-row { display: none; }
   requestAnimationFrame(frame);
 })();
 
+/* ---- Orb styles. "water" is the live water orb above. The others are hand-drawn balls that redraw with a new wobble
+ * about 1.5 times a second (three frames shown in turn by CSS), in the person's theme colours. The person picks a style in
+ * Settings > Look of Aether; "auto" gives each theme its own. The same drawings also fill the small round avatars. */
+(function () {
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const STYLES = ['water', 'pencil', 'planet', 'crayon', 'chalk', 'blueprint', 'neon'];
+  const THEME_ORB = { aurora: 'water', notebook: 'pencil', chalk: 'chalk', midnight: 'water', crayon: 'crayon', blueprint: 'blueprint' };
+  let style = 'water';
+  let uid = 0;
+
+  function rng(seed) { let s = (seed * 2654435761) % 2147483647 || 1; return () => { s = (s * 16807) % 2147483647; return s / 2147483647 - 0.5; }; }
+  function smooth(pts, closed) {
+    const n = pts.length;
+    let d = 'M' + pts[0][0].toFixed(1) + ' ' + pts[0][1].toFixed(1);
+    const last = closed ? n : n - 1;
+    for (let i = 0; i < last; i++) {
+      const p0 = pts[(i - 1 + n) % n], p1 = pts[i], p2 = pts[(i + 1) % n], p3 = pts[(i + 2) % n];
+      const a = closed || i > 0 ? p0 : p1, b = closed || i < n - 2 ? p3 : p2;
+      d += ' C' + (p1[0] + (p2[0] - a[0]) / 6).toFixed(1) + ' ' + (p1[1] + (p2[1] - a[1]) / 6).toFixed(1) + ' ' +
+        (p2[0] - (b[0] - p1[0]) / 6).toFixed(1) + ' ' + (p2[1] - (b[1] - p1[1]) / 6).toFixed(1) + ' ' + p2[0].toFixed(1) + ' ' + p2[1].toFixed(1);
+    }
+    return d + (closed ? 'Z' : '');
+  }
+  function circ(cx, cy, r, seed, amp, n, rot) {
+    const R = rng(seed), pts = [];
+    n = n || 14;
+    for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2 + (rot || 0); const rr = r + R() * amp; pts.push([cx + Math.cos(a) * rr, cy + Math.sin(a) * rr]); }
+    return smooth(pts, true);
+  }
+  function arc(cx, cy, rx, ry, a0, a1, seed, amp, n, tilt) {
+    const R = rng(seed), pts = [], t = tilt || 0;
+    for (let i = 0; i <= n; i++) {
+      const a = a0 + ((a1 - a0) * i) / n;
+      const x = Math.cos(a) * rx + R() * amp, y = Math.sin(a) * ry + R() * amp;
+      pts.push([cx + x * Math.cos(t) - y * Math.sin(t), cy + x * Math.sin(t) + y * Math.cos(t)]);
+    }
+    return smooth(pts, false);
+  }
+  function lines(arr, seed, amp) {
+    const R = rng(seed);
+    return arr.map((l) => 'M' + (l[0] + R() * amp).toFixed(1) + ' ' + (l[1] + R() * amp).toFixed(1) + ' L' + (l[2] + R() * amp).toFixed(1) + ' ' + (l[3] + R() * amp).toFixed(1)).join(' ');
+  }
+  function hatch(cx, cy, r, seed, gap) {
+    const R = rng(seed), out = [];
+    for (let k = -r * 1.4; k <= r * 1.4; k += gap) {
+      const x0 = cx + k, y0 = cy - r, x1 = cx + k - r * 0.8, y1 = cy + r;
+      const mx = (x0 + x1) / 2, my = (y0 + y1) / 2, dist = Math.hypot(mx - cx, my - cy);
+      if (dist > r) continue;
+      const len = Math.hypot(x1 - x0, y1 - y0);
+      const t0 = Math.max(0, 0.5 - Math.sqrt(Math.max(0, r * r - dist * dist)) / len), t1 = 1 - t0;
+      out.push('M' + (x0 + (x1 - x0) * t0 + R()).toFixed(1) + ' ' + (y0 + (y1 - y0) * t0 + R()).toFixed(1) + ' L' + (x0 + (x1 - x0) * t1 + R()).toFixed(1) + ' ' + (y0 + (y1 - y0) * t1 + R()).toFixed(1));
+    }
+    return out.join(' ');
+  }
+  const P = (d, style2) => '<path d="' + d + '" style="' + style2 + '"/>';
+  const INK = 'stroke:var(--ink);fill:none;stroke-linecap:round;stroke-linejoin:round';
+  const A1 = 'var(--aqua)', A2 = 'var(--blue)', A3 = 'var(--green)';
+
+  function frameBody(s, f, id) {
+    const clip = 'clip-path:url(#' + id + 'c)';
+    if (s === 'pencil') {
+      return P(circ(50, 50, 40, f * 7, 3.2, 14), 'fill:url(#' + id + 'g);stroke:none') + P(hatch(50, 50, 36, f, 7), 'stroke:var(--ink);stroke-width:1;opacity:.28;fill:none;' + clip) +
+        P(circ(50, 50, 40, f * 3 + 1, 3.4, 15), INK + ';stroke-width:3') + P(circ(50, 50, 41.5, f * 5 + 2, 3.2, 13, 0.5), INK + ';stroke-width:1.2;opacity:.6') +
+        P(lines([[27, 26, 35, 22], [26, 31, 38, 25], [26, 36, 34, 31]], f, 1.6), INK + ';stroke:#fff;stroke-width:3');
+    }
+    if (s === 'planet') {
+      return P(arc(50, 50, 46, 13, Math.PI, Math.PI * 2, f, 1.4, 10, -0.35), INK + ';stroke-width:2.4') + P(circ(50, 50, 30, f * 4, 2.6, 12), 'fill:url(#' + id + 'g);stroke:none') +
+        P(hatch(50, 50, 28, f, 6), 'stroke:var(--ink);stroke-width:1;opacity:.25;fill:none;' + clip) +
+        P(lines([[28, 43, 72, 36], [26, 52, 74, 46], [28, 61, 70, 57]], f, 1.4), INK + ';stroke-width:1.1;opacity:.45;' + clip) +
+        P(circ(50, 50, 30, f * 6 + 1, 2.8, 13), INK + ';stroke-width:3') + P(arc(50, 50, 46, 13, 0, Math.PI, f + 3, 1.4, 10, -0.35), INK + ';stroke-width:2.4') +
+        P(circ(86, 24, 6, f, 1.2, 8), 'fill:' + A3 + ';stroke:var(--ink);stroke-width:2') + P(lines([[34, 34, 40, 31]], f, 1), INK + ';stroke:#fff;stroke-width:3');
+    }
+    if (s === 'crayon') {
+      let strokes = '';
+      const R = rng(f * 5);
+      for (let i = 0; i < 9; i++) { const y = 22 + i * 7; strokes += P(lines([[24 + R() * 4, y, 76 + R() * 4, y + R() * 5]], f + i, 2), 'stroke:' + (i % 2 ? A1 : A2) + ';stroke-width:9;fill:none;stroke-linecap:round;' + clip); }
+      return P(circ(50, 50, 38, f * 7, 4, 12), 'fill:' + A1 + ';stroke:none') + strokes + P(circ(50, 50, 39, f * 3, 3.6, 12), INK + ';stroke-width:4.4;opacity:.9') +
+        P(lines([[28, 30, 38, 24], [27, 38, 34, 34]], f, 1.6), INK + ';stroke:#fff;stroke-width:4.4');
+    }
+    if (s === 'chalk') {
+      return P(circ(50, 50, 38, f * 7, 3.4, 14), INK + ';stroke-width:3.4;stroke-dasharray:14 3 6 2') + P(circ(50, 50, 40, f * 4 + 3, 3.4, 13), INK + ';stroke-width:1.2;opacity:.5;stroke-dasharray:3 5') +
+        P(hatch(50, 50, 34, f, 6), 'stroke:' + A1 + ';stroke-width:2.2;opacity:.55;fill:none;stroke-linecap:round;' + clip) +
+        P(hatch(50, 50, 34, f + 9, 13), 'stroke:' + A3 + ';stroke-width:2.2;opacity:.5;fill:none;stroke-linecap:round;' + clip) +
+        P(lines([[30, 31, 40, 26], [29, 37, 36, 34]], f, 1.4), INK + ';stroke-width:3.6;opacity:.9');
+    }
+    if (s === 'blueprint') {
+      return P(circ(50, 50, 36, f * 7, 1.2, 24), INK + ';stroke-width:2.2') + P(circ(50, 50, 24, f * 3, 1, 20), INK + ';stroke-width:1;stroke-dasharray:4 3;opacity:.7') +
+        P(lines([[6, 50, 94, 50], [50, 6, 50, 94]], f, 1), INK + ';stroke-width:1;stroke-dasharray:8 3 2 3;opacity:.6') + P(lines([[19, 19, 81, 81], [81, 19, 19, 81]], f + 4, 1), INK + ';stroke-width:.8;opacity:.35') +
+        P(arc(50, 50, 46, 46, -0.6, 0.5, f, 0.8, 8), 'stroke:' + A1 + ';stroke-width:1.6;fill:none') + P(hatch(50, 50, 34, f, 9), 'stroke:' + A2 + ';stroke-width:1;opacity:.45;fill:none;' + clip) +
+        '<circle cx="50" cy="50" r="2.6" style="fill:' + A1 + '"/>';
+    }
+    // neon: a glowing tube
+    return P(circ(50, 50, 38, f * 7, 2.2, 14), 'fill:none;stroke:' + A1 + ';stroke-width:9;opacity:.3') + P(circ(50, 50, 38, f * 7, 2.2, 14), 'fill:none;stroke:' + A1 + ';stroke-width:3.6;stroke-linecap:round') +
+      P(circ(50, 50, 38, f * 7, 2.2, 14), 'fill:none;stroke:#fff;stroke-width:1.2;opacity:.9') + P(arc(50, 50, 22, 22, 3.4, 5.2, f, 1.2, 8), 'stroke:' + A2 + ';stroke-width:3;fill:none;stroke-linecap:round') +
+      P(lines([[34, 32, 42, 27]], f, 1), 'stroke:#fff;stroke-width:3;fill:none;stroke-linecap:round');
+  }
+
+  // The inside of a 100 x 100 drawing: three frames (shown in turn by CSS) with their own gradient and clip.
+  function markup(s) {
+    const id = 'oa' + (++uid);
+    const defs = '<defs><radialGradient id="' + id + 'g" cx="34%" cy="28%" r="80%"><stop offset="0" stop-color="#fff"/><stop offset=".38" style="stop-color:var(--aqua)"/><stop offset="1" style="stop-color:var(--blue)"/></radialGradient>' +
+      '<clipPath id="' + id + 'c"><circle cx="50" cy="50" r="40"/></clipPath></defs>';
+    let out = defs;
+    for (let f = 1; f <= 3; f++) out += '<g class="orb-fr orb-f' + f + '">' + frameBody(s, f, id) + '</g>';
+    return out;
+  }
+
+  function resolved() {
+    if (style !== 'auto') return style;
+    return THEME_ORB[document.body.dataset.theme || 'aurora'] || 'water';
+  }
+
+  let altG = null, altKey = '';
+  function applyMain() {
+    const s = resolved();
+    const svg = document.querySelector('.pulse-dot svg');
+    document.body.classList.toggle('orb-alt', s !== 'water');
+    document.body.dataset.orbStyle = s;
+    if (!svg) return;
+    if (s === 'water') { if (altG) altG.style.display = 'none'; return; }
+    if (!altG) {
+      altG = document.createElementNS(SVG_NS, 'g');
+      altG.setAttribute('id', 'orb-alt-g');
+      svg.appendChild(altG);
+    }
+    altG.style.display = '';
+    const key = s + '|' + (document.body.dataset.theme || '');
+    if (key !== altKey) {
+      altKey = key;
+      altG.innerHTML = '<svg x="-4" y="-4" width="56" height="56" viewBox="0 0 100 100" style="overflow:visible">' + markup(s) + '</svg>';
+    }
+  }
+
+  // The small round avatars of Aether (and the big one on the clean page) take the same drawing.
+  function paintDot(node) {
+    if (!node) return;
+    const s = resolved();
+    if (s === 'water') { node.classList.remove('alt'); node.textContent = ''; return; }
+    node.classList.add('alt');
+    node.innerHTML = '<svg viewBox="0 0 100 100" width="100%" height="100%" style="overflow:visible;display:block">' + markup(s) + '</svg>';
+  }
+  function paintDots() { document.querySelectorAll('.aether-dot').forEach(paintDot); }
+
+  // A little bounce while Aether writes, using the state the water orb already works out.
+  function loop() {
+    requestAnimationFrame(loop);
+    if (!altG || altG.style.display === 'none' || !window.AetherOrb) return;
+    const c = window.AetherOrb.current();
+    const t = performance.now();
+    const k = c.mode === 'replying' ? 1 + 0.06 * Math.sin(t / 110) : c.mode === 'thinking' || c.mode === 'working' ? 1 + 0.035 * Math.sin(t / 220) : c.mode === 'error' ? 1 + 0.08 * Math.sin(t / 60) : 1;
+    const rot = c.mode === 'thinking' || c.mode === 'working' ? Math.sin(t / 400) * 6 : 0;
+    const y = Math.sin(t / 800) * c.bob * 0.5;
+    altG.setAttribute('transform', 'translate(24 ' + (24 + y).toFixed(2) + ') rotate(' + rot.toFixed(1) + ') scale(' + k.toFixed(3) + ') translate(-24 -24)');
+  }
+  requestAnimationFrame(loop);
+
+  Object.assign(window.AetherOrb, {
+    styles: STYLES,
+    setStyle(name) {
+      style = name === 'auto' || STYLES.indexOf(name) !== -1 ? name : 'water';
+      altKey = '';
+      applyMain();
+      paintDots();
+    },
+    styleName() { return style; },
+    resolvedStyle: resolved,
+    refresh() { altKey = ''; applyMain(); paintDots(); },
+    paintDot,
+    markup,
+  });
+})();
+
+</script>
+<script>
+/* The look of Aether: themes, orb styles and the hand-drawn "ink" outlines.
+ * Settings > Look of Aether picks the theme and the orb separately. The choice is saved in localStorage "aether.look".
+ * Ink: every box that is listed in INK gets ONE pen outline drawn as a filled shape. The line gets thicker and thinner like a
+ * real pen, starts and ends with a taper, wobbles slowly (low frequency, no zigzag), and three slightly different drawings
+ * are shown in turn ("shiver"). Nothing here touches the data or the server. */
+(function () {
+  'use strict';
+
+  const THEMES = [
+    { id: 'aurora', name: 'Aurora', sw: '#39e5c4', hint: 'The glass look you know' },
+    { id: 'inkwell', name: 'Midnight notebook', sw: '#3cf0c8', hint: 'Dark paper, pale ink' },
+    { id: 'notebook', name: 'Notebook', sw: '#3d6bd9', hint: 'Lined paper, blue pen' },
+    { id: 'chalk', name: 'Chalkboard', sw: '#ffe27a', hint: 'Green board, chalk' },
+    { id: 'crayon', name: 'Crayon pop', sw: '#ff5d8f', hint: 'Warm paper, bright crayons' },
+    { id: 'blueprint', name: 'Blueprint', sw: '#7fd0ff', hint: 'Blue plans, white lines' },
+  ];
+  const ORBS = [
+    ['auto', 'Match theme'], ['water', 'Water'], ['pencil', 'Pencil'], ['planet', 'Planet'],
+    ['crayon', 'Crayon'], ['chalk', 'Chalk'], ['blueprint', 'Blueprint'], ['neon', 'Neon'],
+  ];
+  const KEY = 'aether.look';
+  const DEFAULTS = { theme: 'aurora', orb: 'auto', hd: null, shiver: true, wob: 3 };
+
+  let look = Object.assign({}, DEFAULTS);
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY) || 'null');
+    if (saved && typeof saved === 'object') {
+      if (THEMES.some((t) => t.id === saved.theme)) look.theme = saved.theme;
+      if (ORBS.some((o) => o[0] === saved.orb)) look.orb = saved.orb;
+      if (typeof saved.hd === 'boolean') look.hd = saved.hd;
+      if (typeof saved.shiver === 'boolean') look.shiver = saved.shiver;
+      if (typeof saved.wob === 'number' && saved.wob >= 0 && saved.wob <= 6) look.wob = saved.wob;
+    }
+  } catch (e) { /* a bad value just means the defaults */ }
+
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(look)); } catch (e) { /* storage full or blocked */ } }
+  function hdOn() { return look.hd === null ? look.theme !== 'aurora' : look.hd; }
+
+  /* ---------- ink drawing ---------- */
+  // Boxes that get a pen outline: [selector, mode]. "box" = outline, "rule" = one long line along the top (settings sections).
+  const INK = [
+    ['#sidebar', 'box'], ['#composer', 'box'], ['.msg.user .bubble', 'box'], ['.msg:not(.user) .reply-body', 'box'],
+    ['#tasks', 'box'], ['#notes', 'box'], ['.call-strip', 'box'], ['.topbar .pick-wrap', 'box'], ['.model-tabs', 'box'],
+    ['.modal-sec', 'rule'], ['.send', 'box'], ['.btn', 'box'],
+  ];
+  const SELECTOR = INK.map((p) => p[0]).join(',');
+  const NS = 'http://www.w3.org/2000/svg';
+  let uid = 0;
+  const seen = new WeakMap();   // element -> { id, ro, mode }
+
+  function rng(seed) {   // small seeded random numbers, so a box always gets the same drawing
+    let s = (seed * 2654435761) >>> 0 || 1;
+    return function () { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return (s % 100000) / 100000; };
+  }
+
+  // A rounded box as points walked clockwise, with the outward direction at each point.
+  function boxPoints(w, h, r, step) {
+    const pts = [];
+    const add = (x, y, nx, ny) => pts.push({ x, y, nx, ny });
+    const edge = (x0, y0, x1, y1, nx, ny) => {
+      const len = Math.hypot(x1 - x0, y1 - y0), n = Math.max(1, Math.round(len / step));
+      for (let i = 0; i < n; i++) add(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, nx, ny);
+    };
+    const corner = (cx, cy, a0, rad) => {
+      const n = Math.max(2, Math.round(rad * Math.PI / 2 / (step * 0.7)));
+      for (let i = 0; i < n; i++) {
+        const a = a0 + (Math.PI / 2) * i / n;
+        add(cx + Math.cos(a) * rad, cy + Math.sin(a) * rad, Math.cos(a), Math.sin(a));
+      }
+    };
+    const [tl, tr, br, bl] = r;
+    edge(tl, 0, w - tr, 0, 0, -1);
+    corner(w - tr, tr, -Math.PI / 2, tr);
+    edge(w, tr, w, h - br, 1, 0);
+    corner(w - br, h - br, 0, br);
+    edge(w - br, h, bl, h, 0, 1);
+    corner(bl, h - bl, Math.PI / 2, bl);
+    edge(0, h - bl, 0, tl, -1, 0);
+    corner(tl, tl, Math.PI, tl);
+    return pts;
+  }
+
+  // Smooth closed or open run of points as quadratic curves through the midpoints.
+  function curve(p, closed) {
+    const n = p.length;
+    if (n < 3) return '';
+    const f = (v) => v.toFixed(1);
+    const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    if (closed) {
+      let m = mid(p[n - 1], p[0]), d = 'M' + f(m[0]) + ' ' + f(m[1]);
+      for (let i = 0; i < n; i++) { const c = p[i], e = mid(p[i], p[(i + 1) % n]); d += 'Q' + f(c[0]) + ' ' + f(c[1]) + ' ' + f(e[0]) + ' ' + f(e[1]); }
+      return d + 'Z';
+    }
+    let d = 'M' + f(p[0][0]) + ' ' + f(p[0][1]);
+    for (let i = 1; i < n - 1; i++) { const e = mid(p[i], p[i + 1]); d += 'Q' + f(p[i][0]) + ' ' + f(p[i][1]) + ' ' + f(e[0]) + ' ' + f(e[1]); }
+    return d + 'L' + f(p[n - 1][0]) + ' ' + f(p[n - 1][1]);
+  }
+
+  // One pen stroke along a run of points: wobble sideways, thicker and thinner with "pressure", tapered ends.
+  // Returns the outline of the stroke as a path (left side forward, right side back).
+  function penStroke(pts, o) {
+    const n = pts.length, left = [], right = [];
+    for (let i = 0; i < n; i++) {
+      const p = pts[i], u = i / (n - 1);
+      const along = i * o.step;
+      // slow wobble: two sine waves with long periods, so the line drifts and never zigzags
+      const wob = o.amp * (Math.sin(along / o.p1 + o.ph1) * 0.65 + Math.sin(along / o.p2 + o.ph2) * 0.35) + (o.rand() - 0.5) * o.amp * o.jit;
+      const press = 0.5 + 0.5 * Math.sin(along / o.p3 + o.ph3);              // 0..1, how hard the pen leans
+      const taper = Math.min(1, u / o.tin, (1 - u) / o.tout);                  // 0 at both ends
+      const width = Math.max(0.35, (o.min + (o.max - o.min) * press * (p.corner ? 1 : 0.82)) * (0.28 + 0.72 * Math.sin(Math.min(1, taper) * Math.PI / 2)));
+      const x = p.x + p.nx * (wob + (o.out || 0) * u), y = p.y + p.ny * (wob + (o.out || 0) * u);
+      left.push([x + p.nx * width / 2, y + p.ny * width / 2]);
+      right.push([x - p.nx * width / 2, y - p.ny * width / 2]);
+    }
+    return curve(left, false) + 'L' + right[n - 1][0].toFixed(1) + ' ' + right[n - 1][1].toFixed(1) + curve(right.slice().reverse(), false).replace(/^M[^QL]*/, '') + 'Z';
+  }
+
+  function radiiOf(el, w, h) {
+    const inner = el.querySelector(':scope > .pick, :scope > select');   // a label that wraps a drawn select takes its curve
+    const cs = getComputedStyle(inner || el), m = Math.min(w, h) / 2;
+    const r = (v) => Math.max(2, Math.min(m, parseFloat(v) || 0));
+    return [r(cs.borderTopLeftRadius), r(cs.borderTopRightRadius), r(cs.borderBottomRightRadius), r(cs.borderBottomLeftRadius)];
+  }
+
+  // Pencil shading: a few short parallel ticks in the lower right, like the shadow under a sketched box.
+  function hatchPath(w, h, rand, f) {
+    const cnt = Math.max(0, Math.min(9, Math.floor((w - 40) / 26)));
+    let d = '';
+    const y1 = h - 5.5;
+    for (let i = 0; i < cnt; i++) {
+      const x = w - 22 - i * 6.2 - rand() * 0.8, len = 9 - i * 0.7 + rand() * 1.4;
+      if (len < 3) break;
+      d += 'M' + x.toFixed(1) + ' ' + y1.toFixed(1) + 'l' + (len * 0.62).toFixed(1) + ' ' + (-len * 0.62).toFixed(1);
+    }
+    return d;
+  }
+
+  function draw(el, info) {
+    let box = info.svg;
+    const w = el.offsetWidth, h = el.offsetHeight;
+    if (w < 16 || h < 12 || !hdOn()) { if (box) box.style.display = 'none'; return; }
+    if (!box) {
+      box = document.createElementNS(NS, 'svg');
+      box.setAttribute('class', 'ink-svg');
+      box.setAttribute('aria-hidden', 'true');
+      el.appendChild(box);
+      info.svg = box;
+    }
+    box.style.display = '';
+    box.setAttribute('width', w); box.setAttribute('height', h);
+    box.setAttribute('preserveAspectRatio', 'none');
+    box.style.left = -el.clientLeft + 'px'; box.style.top = -el.clientTop + 'px';   // cover the border box, not only the padding box
+    box.style.width = w + 'px'; box.style.height = h + 'px';
+    box.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+    const wob = look.wob / 3;   // slider 0..6, the middle is "normal"
+    const small = Math.min(w, h) < 46;
+    let out = '';
+    for (let f = 1; f <= 3; f++) {
+      const rand = rng(info.id * 31 + f * 7 + 1);
+      const jitter = rng(info.id * 17 + 3);   // the same slow shape in every frame, only a small difference between frames
+      const base = { ph1: jitter() * 6.28, ph2: jitter() * 6.28, ph3: jitter() * 6.28, p1: 60 + jitter() * 50, p2: 25 + jitter() * 20, p3: 40 + jitter() * 40 };
+      let d, hatch = '';
+      if (info.mode === 'rule') {
+        const n = Math.max(3, Math.round(w / 12)), pts = [];
+        for (let i = 0; i < n; i++) pts.push({ x: 1 + (w - 2) * i / (n - 1), y: 1.2, nx: 0, ny: -1, corner: false });
+        d = penStroke(pts, Object.assign({ step: w / (n - 1), amp: 0.9 * wob + 0.01, jit: 0.25 + f * 0.05, min: 0.9, max: 2.1, tin: 0.08, tout: 0.14, rand }, base));
+      } else {
+        const r = radiiOf(el, w, h);
+        const inset = 1.7 + 0.5 * wob;   // keep the wobbling line inside the box, so a clipped box still shows it all
+        const iw = w - inset * 2, ih = h - inset * 2;
+        const rr = r.map((v) => Math.max(2, Math.min(v, iw / 2, ih / 2)));
+        let pts = boxPoints(iw, ih, rr, small ? 8 : 13);
+        const start = Math.floor(rng(info.id * 7 + 5)() * pts.length * 0.25);
+        pts = pts.slice(start).concat(pts.slice(0, start));
+        const n = pts.length, span = Math.max(2, Math.round(n * 0.035));   // the pen runs a little past where it started
+        const lap = pts.concat(pts.slice(0, span).map((p) => Object.assign({}, p)));
+        lap.forEach((p) => { p.x += inset; p.y += inset; p.corner = Math.abs(p.nx) > 0.2 && Math.abs(p.ny) > 0.2; });
+        d = penStroke(lap, Object.assign({ step: small ? 8 : 13, amp: (small ? 0.5 : 0.85) * wob + 0.01, jit: 0.2 + f * 0.06, min: small ? 1.1 : 1.3, max: small ? 2.3 : 3.1, tin: 0.025, tout: 0.04, out: -0.5, rand }, base));
+        if (info.hatch && !small && h > 52) hatch = hatchPath(w, h - inset + 3, rng(info.id * 13 + f), f);
+      }
+      out += '<g class="f' + f + '"><path class="ink-line" d="' + d + '"/>' + (hatch ? '<path class="ink-hatch" d="' + hatch + '"/>' : '') + '</g>';
+    }
+    box.innerHTML = out;
+  }
+
+  function adopt(el, mode) {
+    if (seen.has(el)) return;
+    const info = { id: ++uid, mode, svg: null, hatch: mode === 'box' && /(bubble|reply-body|tasks|notes|composer)/.test(el.className + ' ' + el.id) };
+    seen.set(el, info);
+    el.classList.add('ink-host');
+    if (getComputedStyle(el).position === 'static') el.style.position = 'relative';
+    let queued = false;
+    const again = () => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; draw(el, info); }); };
+    info.again = again;
+    if (window.ResizeObserver) { info.ro = new ResizeObserver(again); info.ro.observe(el); }
+    again();
+  }
+
+  const tracked = new Set();
+  function scan() {
+    if (!hdOn()) return;
+    for (const [sel, mode] of INK) {
+      document.querySelectorAll(sel).forEach((el) => { if (!seen.has(el)) { adopt(el, mode); tracked.add(el); } });
+    }
+  }
+  function redrawAll() {
+    for (const el of Array.from(tracked)) {
+      if (!el.isConnected) { tracked.delete(el); continue; }
+      const info = seen.get(el);
+      if (info) info.again();
+    }
+  }
+
+  let scanTimer = 0;
+  function scanSoon() { clearTimeout(scanTimer); scanTimer = setTimeout(scan, 120); }
+  new MutationObserver((list) => {
+    // our own drawings are not news
+    if (list.every((m) => (m.target.closest && m.target.closest('.ink-svg')) || Array.from(m.addedNodes).every((n) => n.nodeType === 1 && n.classList && n.classList.contains('ink-svg')) && !m.removedNodes.length)) return;
+    scanSoon();
+  }).observe(document.body, { childList: true, subtree: true });
+
+  /* ---------- applying the look ---------- */
+  function apply() {
+    const b = document.body;
+    if (look.theme === 'aurora') b.removeAttribute('data-theme'); else b.dataset.theme = look.theme;
+    b.classList.toggle('hd', hdOn());
+    b.classList.toggle('still', !look.shiver);
+    if (window.AetherOrb && window.AetherOrb.setStyle) window.AetherOrb.setStyle(look.orb);
+    if (hdOn()) { scan(); redrawAll(); }
+    syncSettings();
+  }
+
+  /* ---------- the Settings section ---------- */
+  function chip(label, on, attrs, sw) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'look-chip' + (on ? ' on' : '');
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    for (const k in attrs) b.setAttribute(k, attrs[k]);
+    if (sw) { const d = document.createElement('i'); d.className = 'look-dot'; d.style.background = sw; b.appendChild(d); }
+    b.appendChild(document.createTextNode(label));
+    return b;
+  }
+  function syncSettings() {
+    const tl = document.getElementById('look-themes'), ol = document.getElementById('look-orbs');
+    if (!tl || !ol) return;
+    tl.querySelectorAll('.look-chip').forEach((c) => { const on = c.dataset.theme === look.theme; c.classList.toggle('on', on); c.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+    ol.querySelectorAll('.look-chip').forEach((c) => { const on = c.dataset.orb === look.orb; c.classList.toggle('on', on); c.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+    const hd = document.getElementById('look-hd'), sh = document.getElementById('look-shiver'), wb = document.getElementById('look-wob');
+    if (hd) hd.checked = hdOn();
+    if (sh) { sh.checked = look.shiver; sh.disabled = !hdOn(); }
+    if (wb) { wb.value = String(look.wob); wb.disabled = !hdOn(); }
+    const note = document.getElementById('look-note');
+    if (note) { const t = THEMES.find((x) => x.id === look.theme); note.textContent = t ? t.hint : ''; }
+  }
+  function buildSettings() {
+    const tl = document.getElementById('look-themes'), ol = document.getElementById('look-orbs');
+    if (!tl || !ol || tl.childElementCount) return;
+    THEMES.forEach((t) => tl.appendChild(chip(t.name, false, { 'data-theme': t.id }, t.sw)));
+    ORBS.forEach((o) => ol.appendChild(chip(o[1], false, { 'data-orb': o[0] })));
+    tl.addEventListener('click', (e) => { const c = e.target.closest('[data-theme]'); if (c) api.set({ theme: c.dataset.theme }); });
+    ol.addEventListener('click', (e) => { const c = e.target.closest('[data-orb]'); if (c) api.set({ orb: c.dataset.orb }); });
+    const hd = document.getElementById('look-hd'), sh = document.getElementById('look-shiver'), wb = document.getElementById('look-wob');
+    if (hd) hd.addEventListener('change', () => api.set({ hd: hd.checked }));
+    if (sh) sh.addEventListener('change', () => api.set({ shiver: sh.checked }));
+    if (wb) wb.addEventListener('input', () => api.set({ wob: Number(wb.value) }));
+  }
+
+  const api = {
+    themes: THEMES, orbs: ORBS,
+    get: () => Object.assign({}, look, { hdOn: hdOn() }),
+    set(patch) {
+      Object.assign(look, patch);
+      if ('theme' in patch && !('hd' in patch) && look.hd !== null && patch.theme !== 'aurora') look.hd = null;   // a new theme brings its own default lines
+      save();
+      apply();
+    },
+    redraw: redrawAll,
+  };
+  window.AetherLook = api;
+
+  buildSettings();
+  apply();
+  // Fonts load late and change box sizes; draw once more when they are in.
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(redrawAll);
+})();
+
 </script>
 <script>
 /* Aether page logic. Plain browser JavaScript: no modules, no libraries, and no network
@@ -3961,7 +4579,9 @@ body.in-call .auto-row { display: none; }
     node.setAttribute('aria-hidden', 'true');
     if (bot.builtin === 'lightning') {
       node.classList.add('dot');   // Aether's own dot, the same orb the app used at the top of the rail
-      node.appendChild(el('i', 'aether-dot'));
+      const dot = el('i', 'aether-dot');
+      node.appendChild(dot);
+      if (window.AetherOrb && window.AetherOrb.paintDot) window.AetherOrb.paintDot(dot);
     } else {
       const first = Array.from((bot.name || '').trim())[0] || '?';
       node.textContent = first.toUpperCase();

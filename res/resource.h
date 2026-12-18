@@ -10,3 +10,4 @@
 #define IDR_LOADER 206
 #define IDR_ORBJS 207
 #define IDR_SOUNDPACK 208
+#define IDR_LOOKJS 240
