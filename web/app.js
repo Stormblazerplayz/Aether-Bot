@@ -4582,10 +4582,12 @@
     for (const b of document.querySelectorAll('#rtabs button')) { const on = b.dataset.rtab === tab; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); }
     $('#notes-body').hidden = tab !== 'notes';
     $('#sounds-body').hidden = tab !== 'sounds';
+    $('#models-body').hidden = tab !== 'models';
     $('#dash-body').hidden = tab !== 'dash';
     $('#notes-new').hidden = tab !== 'notes';
     if (tab === 'notes') loadNotes();
     if (tab === 'sounds') renderSoundHistory();
+    if (tab === 'models') loadModels();
     if (tab === 'dash') loadDashboards();
   }
   function agoText(ms) {
@@ -4643,7 +4645,137 @@
       $('#dash-modal').hidden = false;
     } catch (err) { toast(err.message); }
   }
+
+  // ---- Models: every 3D model Forge 3D makes is kept in the model library (<data>\models); this tab searches it ----
+  const MODELS = { Lib: null, cards: [], q: '', tag: '', fav: false, open: '', confirm: '', loaded: false, token: 0 };
+  function openLabAt(previewId, selectId) {
+    try { localStorage.setItem('aetherLab.last', previewId); } catch (err) { /* storage off */ }
+    try { if (selectId) sessionStorage.setItem('aether.lib.select', selectId); } catch (err) { /* storage off */ }
+    setLab(true);
+    try { const w = $('#lab-frame').contentWindow; if (w && w.AetherLab) w.AetherLab.open(previewId); } catch (err) { /* the lab opens by itself */ }
+  }
+  async function loadModels() {
+    const body = $('#models-body');
+    const my = ++MODELS.token;
+    if (!MODELS.loaded) body.replaceChildren(el('div', 'tasks-empty', 'Loading your models...'));
+    try {
+      if (!MODELS.Lib) MODELS.Lib = await import('/lab/library.js?v=1');
+      const cards = await MODELS.Lib.list();
+      if (my !== MODELS.token) return;
+      MODELS.cards = cards;
+      MODELS.loaded = true;
+    } catch (err) {
+      if (my !== MODELS.token) return;
+      body.replaceChildren(el('div', 'tasks-empty', MODELS.Lib ? 'The model library could not be read: ' + err.message : 'The model library needs the lab folder next to Aether.exe.'));
+      return;
+    }
+    renderModels();
+  }
+  function modelsVisible() {
+    return MODELS.Lib.search(MODELS.cards, MODELS.q, { tag: MODELS.tag, favOnly: MODELS.fav, sort: 'new' });
+  }
+  function modelsSaveError(err) { toast(err && err.message ? err.message : 'That did not work.'); }
+  function renderModels() {
+    const body = $('#models-body');
+    const keep = body.querySelector('.mdl-search');
+    const hadFocus = keep && document.activeElement === keep;
+    const L = MODELS.Lib;
+    body.textContent = '';
+    if (!MODELS.cards.length) {
+      const empty = el('div', 'tasks-empty', 'No models yet. When Forge 3D makes a 3D model, it is saved here by itself.');
+      body.appendChild(empty);
+      const go = el('button', 'mdl-btn on', 'Open Forge 3D');
+      go.type = 'button';
+      go.addEventListener('click', () => openLabAt('@forge'));
+      body.appendChild(go);
+      return;
+    }
+    const top = el('div', 'mdl-top');
+    const search = el('input', 'mdl-search');
+    search.type = 'search'; search.placeholder = 'Search models'; search.value = MODELS.q; search.setAttribute('aria-label', 'Search models');
+    search.addEventListener('input', () => { MODELS.q = search.value; renderModels(); });
+    const fav = el('button', 'mdl-star' + (MODELS.fav ? ' on' : ''), '\u2605');
+    fav.type = 'button'; fav.title = 'Only favourites'; fav.setAttribute('aria-pressed', String(MODELS.fav));
+    fav.addEventListener('click', () => { MODELS.fav = !MODELS.fav; renderModels(); });
+    const labBtn = el('button', 'mdl-btn', 'See in 3D');
+    labBtn.type = 'button'; labBtn.title = 'Open the model library with the 3D viewer';
+    labBtn.addEventListener('click', () => openLabAt('model-library'));
+    top.append(search, fav, labBtn);
+    body.appendChild(top);
+    const tags = L.allTags(MODELS.cards).slice(0, 14);
+    if (tags.length) {
+      const chips = el('div', 'mdl-chips');
+      for (const t of tags) {
+        const b = el('button', 'mdl-chip' + (MODELS.tag === t.tag ? ' on' : ''), t.tag);
+        b.type = 'button';
+        b.addEventListener('click', () => { MODELS.tag = MODELS.tag === t.tag ? '' : t.tag; renderModels(); });
+        chips.appendChild(b);
+      }
+      body.appendChild(chips);
+    }
+    const rows = modelsVisible();
+    if (!rows.length) {
+      body.appendChild(el('div', 'tasks-empty', 'Nothing matches. Try fewer words.'));
+    }
+    for (const c of rows) body.appendChild(modelRow(c));
+    if (hadFocus) { const s = body.querySelector('.mdl-search'); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }
+  }
+  function modelRow(c) {
+    const L = MODELS.Lib;
+    const wrap = el('div', 'mdl' + (MODELS.open === c.id ? ' open' : ''));
+    const head = el('button', 'mdl-head');
+    head.type = 'button';
+    head.setAttribute('aria-expanded', String(MODELS.open === c.id));
+    const pic = el('span', 'mdl-pic');
+    if (c.thumb) pic.style.backgroundImage = 'url("' + c.thumb + '")';
+    const text = el('span', 'mdl-text');
+    text.append(el('strong', '', (c.fav ? '\u2605 ' : '') + c.name), el('small', '', c.parts + (c.parts === 1 ? ' part' : ' parts') + ' \u00b7 ' + c.tris.toLocaleString() + ' triangles \u00b7 ' + agoText(c.updated)));
+    head.append(pic, text);
+    head.addEventListener('click', () => { MODELS.open = MODELS.open === c.id ? '' : c.id; MODELS.confirm = ''; renderModels(); });
+    wrap.appendChild(head);
+    if (MODELS.open !== c.id) return wrap;
+    const more = el('div', 'mdl-more');
+    if (c.thumb) { const big = el('div', 'mdl-big'); big.style.backgroundImage = 'url("' + c.thumb + '")'; more.appendChild(big); }
+    const name = el('input', 'mdl-field'); name.value = c.name; name.maxLength = L.LIMITS.name; name.setAttribute('aria-label', 'Name');
+    name.addEventListener('change', async () => { try { Object.assign(c, await L.update(c.id, { name: name.value })); renderModels(); } catch (err) { modelsSaveError(err); } });
+    const tags = el('input', 'mdl-field'); tags.value = (c.tags || []).join(', '); tags.placeholder = 'Tags, separated by commas'; tags.setAttribute('aria-label', 'Tags');
+    tags.addEventListener('change', async () => { try { Object.assign(c, await L.update(c.id, { tags: tags.value.split(',') })); renderModels(); } catch (err) { modelsSaveError(err); } });
+    more.append(name, tags);
+    if (c.prompt) more.appendChild(el('div', 'mdl-prompt', c.prompt));
+    const acts = el('div', 'mdl-acts');
+    const mk = (text, cls, fn) => { const b = el('button', 'mdl-btn ' + (cls || ''), text); b.type = 'button'; b.addEventListener('click', fn); acts.appendChild(b); };
+    mk('See in 3D', 'on', () => openLabAt('model-library', c.id));
+    mk('Open in Forge', '', () => { try { sessionStorage.setItem('aether.lib.open', c.id); } catch (err) { /* storage off */ } openLabAt('@forge'); });
+    mk(c.fav ? '\u2605 Favourite' : '\u2606 Favourite', '', async () => { try { Object.assign(c, await L.update(c.id, { fav: !c.fav })); renderModels(); } catch (err) { modelsSaveError(err); } });
+    mk('Save OBJ', '', async () => {
+      try {
+        const text = L.toOBJ(await L.get(c.id), c.name);
+        const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+        const a = document.createElement('a'); a.href = url; a.download = (c.name.replace(/[^A-Za-z0-9 _-]+/g, '').trim().replace(/\s+/g, '_') || 'model') + '.obj';
+        document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+      } catch (err) { modelsSaveError(err); }
+    });
+    if (MODELS.confirm === c.id) {
+      mk('Yes, delete', 'danger', async () => { try { await L.remove(c.id); MODELS.cards = MODELS.cards.filter((x) => x.id !== c.id); MODELS.open = ''; MODELS.confirm = ''; renderModels(); } catch (err) { modelsSaveError(err); } });
+      mk('Keep it', '', () => { MODELS.confirm = ''; renderModels(); });
+    } else {
+      mk('Delete', 'danger', () => { MODELS.confirm = c.id; renderModels(); });
+    }
+    more.appendChild(acts);
+    wrap.appendChild(more);
+    return wrap;
+  }
   function bindRtabs() {
+    // new models made in Forge 3D show up while the tab is open (never while a name or tag is being typed)
+    setInterval(() => {
+      const typing = document.activeElement && document.activeElement.closest && document.activeElement.closest('#models-body .mdl-field');
+      if (rtab === 'models' && MODELS.loaded && !typing && !document.hidden) {
+        MODELS.Lib.list().then((next) => {
+          const sig = (a) => a.map((c) => c.id + ':' + c.updated + ':' + c.fav + ':' + c.name + ':' + (c.tags || []).join()).join('|');
+          if (rtab === 'models' && sig(next) !== sig(MODELS.cards)) { MODELS.cards = next; renderModels(); }
+        }).catch(() => { /* next time */ });
+      }
+    }, 4000);
     $('#rtabs').addEventListener('click', (event) => { const b = event.target.closest('button[data-rtab]'); if (b) setRtab(b.dataset.rtab); });
     $('#dash-close').addEventListener('click', () => { $('#dash-modal').hidden = true; $('#dash-stage').replaceChildren(); });
     $('#dash-modal').addEventListener('click', (event) => { if (event.target === $('#dash-modal')) $('#dash-close').click(); });

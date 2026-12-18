@@ -283,8 +283,11 @@ async function refresh() {
 }
 
 S.where = await Lib.where();
+let want = '';
+try { want = sessionStorage.getItem('aether.lib.select') || ''; sessionStorage.removeItem('aether.lib.select'); } catch { /* storage off */ }
 whereEl.textContent = 'Kept in: ' + S.where;
 await refresh();
+if (want && card(want)) select(want);
 // new models made in Forge 3D show up without a reload
 setInterval(async () => {
   try {
