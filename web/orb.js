@@ -43,6 +43,7 @@
   let last = 0;
   let mode = 'rest';
   let els = null;
+  const reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
   function build() {
     const root = document.getElementById('orb-waves');
@@ -70,7 +71,50 @@
       svg.insertBefore(c, after);
       return c;
     });
-    return { root, paths, ripple, splash, shine: document.querySelector('.pulse-shine'), dot: document.querySelector('.pulse-dot') };
+    const pencil = LAYERS.map((layer, i) => {
+      const mk = (cls) => {
+        const p = document.createElementNS(SVG_NS, 'path');
+        p.setAttribute('class', cls);
+        root.appendChild(p);
+        return p;
+      };
+      return { main: mk('orb-pen'), thin: mk('orb-pen thin'), hatch: mk('orb-pen hatch') };
+    });
+    return { root, paths, pencil, ripple, splash, shine: document.querySelector('.pulse-shine'), dot: document.querySelector('.pulse-dot') };
+  }
+
+  // Where a ribbon's top (or bottom) edge is at x. The pencil lines follow exactly these edges.
+  function edgeY(index, layer, sway, x, bottom) {
+    const ph = phase[index] + (bottom ? 1.3 : 0);
+    const amp = cur.amp * layer.amp * RIBBON_RISE;
+    const tilt = cur.tilt * layer.amp * sway;
+    const half = layer.thick / 2;
+    const surf = amp * (Math.sin(layer.k * x + ph) + 0.6 * Math.sin(layer.k * 1.9 * x - ph * 1.4)) / 1.6;
+    return CENTRE + (bottom ? half : -half) + surf + tilt * ((x - 24) / 24);
+  }
+
+  // A steady little random number for (a, b, seed): the same input always gives the same wobble.
+  function wob(a, b, seed) {
+    let t = (Math.imul(a + 17, 374761393) + Math.imul(b + 31, 668265263) + Math.imul(seed + 7, 2147483647)) | 0;
+    t = Math.imul(t ^ (t >>> 13), 1274126177);
+    return (((t ^ (t >>> 16)) >>> 0) / 4294967296) - 0.5;
+  }
+
+  // The hand-drawn water: a wobbly pencil line along each wave, a second thin line over it, and short shading strokes
+  // between the edges. They are redrawn with a new wobble a few times a second, like a flip-book.
+  function pencilPaths(index, layer, sway, seed) {
+    const main = [], thin = [], hatch = [];
+    for (let x = 6; x <= 42; x += 3) {
+      const y = edgeY(index, layer, sway, x, false);
+      main.push((main.length ? 'L' : 'M') + (x + wob(x, index, seed) * 0.8).toFixed(2) + ' ' + (y + wob(x, index + 5, seed) * 0.9).toFixed(2));
+      thin.push((thin.length ? 'L' : 'M') + (x + wob(x, index + 9, seed) * 1.6).toFixed(2) + ' ' + (y + 0.5 + wob(x, index + 13, seed) * 1.6).toFixed(2));
+    }
+    for (let x = 8 + index * 2; x <= 40; x += 6) {
+      const y1 = edgeY(index, layer, sway, x, false) + 1.2, y2 = edgeY(index, layer, sway, x, true) - 0.8;
+      if (y2 - y1 < 1.5) continue;
+      hatch.push('M' + (x + wob(x, index + 21, seed)).toFixed(2) + ' ' + y1.toFixed(2) + ' L' + (x - 1.8 + wob(x, index + 25, seed)).toFixed(2) + ' ' + y2.toFixed(2));
+    }
+    return { main: main.join(' '), thin: thin.join(' '), hatch: hatch.join(' ') };
   }
 
   // One ribbon: its top edge and bottom edge are both waves, so the water floats between them, centred on CENTRE.
@@ -165,6 +209,14 @@
     }
     if (side !== 0) lastSide = side;
     LAYERS.forEach((layer, i) => els.paths[i].setAttribute('d', wavePath(i, layer, sway)));
+    // Pencil: a new wobble about six times a second (still when motion is reduced).
+    const seed = reduced ? 0 : Math.floor(now / 170) % 4;
+    LAYERS.forEach((layer, i) => {
+      const pp = pencilPaths(i, layer, sway, seed);
+      els.pencil[i].main.setAttribute('d', pp.main);
+      els.pencil[i].thin.setAttribute('d', pp.thin);
+      els.pencil[i].hatch.setAttribute('d', pp.hatch);
+    });
     drawSplashes(now, els);
 
     const bobY = Math.sin(now / 800) * cur.bob;
