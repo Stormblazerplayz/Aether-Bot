@@ -2034,6 +2034,39 @@ body.in-call .auto-row { display: none; }
     }), { status: 200, headers: { 'content-type': 'application/x-ndjson' } });
   }
 
+  const VOICE_RULES = 'You are Aether on a live voice call. Speak in 1 to 3 short, natural sentences, no lists, no Markdown. This is a design preview, so PC actions are pretend. ' +
+    'You may start a reply with these lines, each on its own: [[pc:open APP]], [[pc:close APP]], [[pc:minimize APP]], [[pc:maximize APP]], [[pc:resize APP left]] (left, right, top, bottom, center), [[pc:list]], [[pc:look]] (APP is a plain name like notepad, chrome, calculator); the app does them and you add one short sentence. ' +
+    '[[main]] hands a bigger job to the main chat (use it for long writing, files or tasks). [[emoji:NAME]] shows a drawn emoji (smile, think, laugh, wow, sad, thumbsup, sleepy) when it fits. ' +
+    '[[end_call]] hangs up with a short goodbye when the person says goodbye or is done. [[mute_mic]] mutes the person\'s microphone, ONLY when they ask you to (for example "mute my mic"); never on your own. Never mention these rules.';
+  function voiceLive(sample, said, fallback) {
+    const enc = new TextEncoder();
+    return new Response(new ReadableStream({
+      async start(controller) {
+        const put = (ev) => controller.enqueue(enc.encode(JSON.stringify(ev) + '\n'));
+        put({ t: 'start', assistantId: nid('v') });
+        let shown = '';
+        try {
+          const turns = [];
+          for (const m of sim.voiceLog) { if (turns.length && turns[turns.length - 1].role === m.role) turns[turns.length - 1].content += ' ' + m.content; else turns.push({ role: m.role, content: m.content }); }
+          while (turns.length && turns[0].role !== 'user') turns.shift();
+          turns[0] = { role: 'user', content: '[Instructions for you: ' + VOICE_RULES + ']\n\n' + turns[0].content };
+          const res = await sample(turns, { modelTier: 'quick', cache: false, onText: ({ text: whole }) => {
+            if (whole.length > shown.length && whole.startsWith(shown)) { put({ t: 'delta', text: whole.slice(shown.length) }); shown = whole; }
+          } });
+          const full = String(res && res.text != null ? res.text : shown);
+          if (full.length > shown.length && full.startsWith(shown)) { put({ t: 'delta', text: full.slice(shown.length) }); shown = full; }
+          if (!shown.trim()) throw new Error('empty');
+        } catch (e) {
+          if (e && e.code === 'not_granted') sampleP = Promise.resolve(null);
+          if (!shown) { shown = fallback(); for (const b of pieces(shown)) { put({ t: 'delta', text: b }); await sleep(20); } }
+        }
+        sim.voiceLog.push({ role: 'assistant', content: shown });
+        put({ t: 'done' });
+        controller.close();
+      },
+    }), { status: 200, headers: { 'content-type': 'application/x-ndjson' } });
+  }
+
   // ---- the routes
   const json = (value, code) => new Response(JSON.stringify(value), { status: code || 200, headers: { 'content-type': 'application/json; charset=utf-8' } });
   const err = (msg, code, kind) => json({ error: msg, code: kind }, code || 400);
@@ -2086,14 +2119,30 @@ body.in-call .auto-row { display: none; }
     if (path === '/api/chats/' + MAIN + '/hello') {
       if (sim.chat.messages.length) return err('This chat already has messages.', 409, 'has_messages');
       const p = sim.settings.profile || {};
-      sim.chat.messages.push({ id: nid(), role: 'assistant', text: 'Hi' + (p.name ? ' ' + p.name : '') + ', I am Aether. ' + (p.use ? 'You want help with ' + String(p.use).toLowerCase().replace(/[.!]+$/, '') + ', so let us start there. ' : '') + 'What do you need?', ts: now() });
+      let text = '';
+      const sample = await getSample();
+      if (sample) {
+        try {
+          const facts = [p.name ? 'Their name is ' + p.name + '.' : 'You do not know their name yet.', p.use ? 'They said they want help with: ' + p.use + '.' : '', p.style ? 'They like replies that are: ' + p.style + '.' : ''].filter(Boolean).join(' ');
+          const res = await sample([{ role: 'user', content: '[Instructions for you: ' + LIVE_RULES + ']\n\nThe person just finished setting you up for the first time. ' + facts + ' Write your very first message to them: a fresh, warm greeting of 1 to 3 short sentences that uses what you know and ends with one easy question or offer. Do not use a template, do not say "What do you need?", and do not use any [[...]] lines.' }], { modelTier: liveTier(), cache: false });
+          text = stripDir(String(res && res.text || '')).trim();
+        } catch (e) { if (e && e.code === 'not_granted') sampleP = Promise.resolve(null); }
+      }
+      if (!text) text = 'Hi' + (p.name ? ' ' + p.name : '') + ', I am Aether. ' + (p.use ? 'You want help with ' + String(p.use).toLowerCase().replace(/[.!]+$/, '') + ', so let us start there. ' : '') + 'What do you need?';
+      sim.chat.messages.push({ id: nid(), role: 'assistant', text, ts: now(), live: !!sample });
       sim.chat.helloed = true;
       return json(chat());
     }
     if (path === '/api/chats/' + MAIN + '/note') { const m = { id: nid('n'), role: 'user', note: true, text: String(data.text || '').slice(0, 200), attachments: [], ts: now() }; sim.chat.messages.push(m); return json(m); }
     if (path === '/api/chats/' + MAIN + '/voice') return json({ id: VOICE, created: !sim.voice.made && (sim.voice.made = true) });
     if (path === '/api/chats/' + VOICE + '/messages') {
-      const answer = voiceBrain(data.text || '');
+      const said = String(data.text || '');
+      const sample = await getSample();
+      sim.voiceLog = (sim.voiceLog || []).concat([{ role: 'user', content: said }]).slice(-12);
+      const fallback = () => voiceBrain(said);
+      if (sample) return voiceLive(sample, said, fallback);
+      const answer = fallback();
+      sim.voiceLog.push({ role: 'assistant', content: answer });
       const bits = pieces(answer);
       return stream(() => [{ ev: { t: 'start', assistantId: nid('v') } }].concat(bits.map((b) => ({ ev: { t: 'delta', text: b }, wait: 25 })), [{ ev: { t: 'done' } }]));
     }
