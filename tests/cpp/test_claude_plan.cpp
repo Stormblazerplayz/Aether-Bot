@@ -133,6 +133,23 @@ int main() {
         CHECK(claude_plan::arguments("m", "s", {}, "", "m.json", {}).size() == 15);
     }
 
+    // ---- tool lines say what was done, never the name of Claude Code's tools ----
+    {
+        const auto line = [](const std::string& tool) {
+            return "{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_start\",\"content_block\":{\"type\":\"tool_use\",\"name\":\"" + tool + "\"}}}";
+        };
+        CHECK(claude_plan::tool_note(line("Bash")) == "Ran a command");
+        CHECK(claude_plan::tool_note(line("Read")) == "Read a file");
+        CHECK(claude_plan::tool_note(line("Edit")) == "Edited a file");
+        CHECK(claude_plan::tool_note(line("Grep")) == "Searched the files");
+        CHECK(claude_plan::tool_note(line("WebSearch")) == "Searched the web");
+        CHECK(claude_plan::tool_note(line("SomethingNew")) == "Used a tool");
+        CHECK(claude_plan::tool_note(line("mcp__aether__threads")) == "Managed threads");
+        CHECK(claude_plan::tool_note(line("mcp__aether__sound_send")) == "Used the sound library");
+        CHECK(claude_plan::tool_note(line("Bash")).find("Claude") == std::string::npos);
+        CHECK(claude_plan::tool_note("{\"type\":\"result\"}").empty());
+    }
+
     // ---- Windows command lines ----
     CHECK(claude_plan::quote_windows_arg(L"abc") == L"abc");
     CHECK(claude_plan::quote_windows_arg(L"") == L"\"\"");

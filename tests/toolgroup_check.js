@@ -43,6 +43,8 @@ const { chromium } = require('playwright');
   await p.evaluate((t) => window.AetherTest.fillMd(document.getElementById('tg'), t + '\n\nMore words.'), text);
   const after = await p.evaluate(() => [...document.querySelectorAll('#tg details.toolgroup')].map((g) => g.open));
   check('an opened group stays open while the reply streams', after[0] === true && after[1] === false, after);
+  const lines = await p.evaluate(() => [...document.querySelectorAll('#tg details.toolgroup li')].map((x) => x.textContent));
+  check("old chats' Claude Code tool names show in plain words", lines[0] === 'Ran a command.' && !lines.join(' ').includes('Claude Code'), lines);
   check('no page errors', errs.length === 0, errs);
   await b.close();
   console.log(ok ? 'TOOL GROUP OK' : 'TOOL GROUP FAILED');

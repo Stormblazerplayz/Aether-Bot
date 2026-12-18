@@ -3099,6 +3099,8 @@ body.in-call .auto-row { display: none; }
     bubble2: { peak: 0.06, notes: [[0, [560, 1500], 0.07, 1, 0, 5]] },
     bubble3: { peak: 0.06, notes: [[0, [330, 820], 0.12, 1, 0, 3.5], [0.05, [900, 1700], 0.05, 0.4, 0, 6]] },
     ripple: { peak: 0.05, notes: [[0, [300, 190], 0.28, 1, 0, 2.6], [0.04, [452, 285], 0.24, 0.5, 0, 3]] },
+    // The Settings gear: four quick little ratchet teeth that slow down as the gear turns, then one soft low clunk as it seats.
+    gear: { peak: 0.1, notes: [[0, [1800, 1300], 0.02, 0.8, 0.1, 7], [0.05, [1650, 1180], 0.02, 0.8, 0.1, 7], [0.098, [1500, 1080], 0.02, 0.85, 0.1, 7], [0.15, [1360, 960], 0.022, 0.9, 0.1, 7], [0.205, [250, 130], 0.1, 1, 0.12, 4.5]] },
     // Scrolling: one tiny tick every so many pixels, even quieter than hover (peak 0.05). The person picks one of three.
     scroll1: { peak: 0.05, notes: [[0, [980, 840], 0.04, 1, 0.04, 6.5]] },    // Tick: a small round tick
     scroll2: { peak: 0.05, clicks: [[0, 1, 0]] },                              // Soft click: a dry paper-like click
@@ -4673,14 +4675,21 @@ body.in-call .auto-row { display: none; }
 
   // Tool lines ("Used Claude Code's Bash tool.", "Searched the web for ...") are collapsed into one quiet row, such as
   // "2 steps" (as in Squall), that opens on a click to show each line. A group stays open (or shut) while the reply streams.
-  const TOOL_NOTE = /^(Used|Searched|Read|Worked out|Checked|Sent|Listed|Looked|Opened|Saved|Wrote|Made|Moved|Ran|Played|Started|Changed|Deleted|Added|Asked|Took|Found)\b[^]{0,200}\.$/;
+  const TOOL_NOTE = /^(Used|Searched|Read|Worked out|Checked|Sent|Listed|Looked|Opened|Saved|Wrote|Edited|Managed|Updated|Made|Moved|Ran|Played|Started|Changed|Deleted|Added|Asked|Took|Found)\b[^]{0,200}\.$/;
   function isToolNote(node) {
     if (!node || node.nodeName !== 'P' || node.childNodes.length !== 1 || node.firstChild.nodeName !== 'EM') return false;
     return TOOL_NOTE.test(node.textContent.trim());
   }
+  // Older chats saved Claude Code's own tool names ("Used Claude Code's Bash tool."): shown in plain words instead.
+  const CC_TOOL_WORDS = { Bash: 'Ran a command', Read: 'Read a file', Write: 'Wrote a file', Edit: 'Edited a file', MultiEdit: 'Edited a file',
+    Glob: 'Searched the files', Grep: 'Searched the files', WebSearch: 'Searched the web', WebFetch: 'Read a web page' };
+  function plainToolLine(line) {
+    return line.replace(/^Used Claude Code's (\S+) tool\.?$/, (all, name) => (CC_TOOL_WORDS[name] || 'Used a tool') + '.')
+      .replace(/^Used Aether's (\S+) tool\.?$/, (all, name) => 'Used the ' + name + ' tool.');
+  }
   function fillMd(md, text) {
     const wasOpen = Array.from(md.querySelectorAll('details.toolgroup')).map((d) => d.open);
-    md.innerHTML = L.renderMarkdown(text);
+    md.innerHTML = L.renderMarkdown(text.replace(/_Used (?:Claude Code|Aether)'s \S+ tool\._/g, (m) => '_' + plainToolLine(m.slice(1, -1)) + '_'));
     let index = 0;
     let child = md.firstElementChild;
     while (child) {
@@ -5893,7 +5902,7 @@ body.in-call .auto-row { display: none; }
     bindHearing();
     $('#head-bot').addEventListener('click', () => openBotEditor(currentBot()));
     $('#btn-sidebar').addEventListener('click', toggleSidebar);
-    $('#btn-settings').addEventListener('click', () => openSettings());
+    $('#btn-settings').addEventListener('click', () => { playSound('gear'); openSettings(); });
     $('#set-profile-save').addEventListener('click', saveSettingsProfile);
     wireSounds();
     $('#set-system').addEventListener('input', () => { updateSystemCount(); setNote('#set-system-msg', ''); });

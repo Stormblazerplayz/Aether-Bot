@@ -198,9 +198,29 @@ std::string tool_note(const std::string& line) {
     if (block.get_str("type") != "tool_use") return {};
     const std::string name = block.get_str("name");
     if (name.empty() || name.size() > 64) return {};
+    // Plain words about what was done, in Aether's own voice: the person never sees Claude Code's tool names.
     const std::string own = std::string("mcp__") + kMcpServerName + "__";
-    if (name.compare(0, own.size(), own) == 0) return "Used Aether's " + name.substr(own.size()) + " tool";
-    return "Used Claude Code's " + name + " tool";
+    if (name.compare(0, own.size(), own) == 0) {
+        const std::string t = name.substr(own.size());
+        if (t == "threads") return "Managed threads";
+        if (t == "notify") return "Sent a Windows notification";
+        if (t == "notes") return "Used your notes";
+        if (t == "todo") return "Updated the to-do list";
+        if (t == "whats_new") return "Read what is new in this update";
+        if (t == "calculator") return "Worked out a sum";
+        if (t == "get_time") return "Checked the date and time";
+        if (t == "send_file") return "Sent a file";
+        if (t.compare(0, 6, "sound_") == 0) return "Used the sound library";
+        return "Used the " + t + " tool";
+    }
+    if (name == "Bash") return "Ran a command";
+    if (name == "Read") return "Read a file";
+    if (name == "Write") return "Wrote a file";
+    if (name == "Edit" || name == "MultiEdit" || name == "NotebookEdit") return "Edited a file";
+    if (name == "Glob" || name == "Grep") return "Searched the files";
+    if (name == "WebSearch") return "Searched the web";
+    if (name == "WebFetch") return "Read a web page";
+    return "Used a tool";
 }
 
 std::wstring quote_windows_arg(std::wstring_view arg) {

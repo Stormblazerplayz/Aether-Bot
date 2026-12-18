@@ -1003,14 +1003,21 @@
 
   // Tool lines ("Used Claude Code's Bash tool.", "Searched the web for ...") are collapsed into one quiet row, such as
   // "2 steps" (as in Squall), that opens on a click to show each line. A group stays open (or shut) while the reply streams.
-  const TOOL_NOTE = /^(Used|Searched|Read|Worked out|Checked|Sent|Listed|Looked|Opened|Saved|Wrote|Made|Moved|Ran|Played|Started|Changed|Deleted|Added|Asked|Took|Found)\b[^]{0,200}\.$/;
+  const TOOL_NOTE = /^(Used|Searched|Read|Worked out|Checked|Sent|Listed|Looked|Opened|Saved|Wrote|Edited|Managed|Updated|Made|Moved|Ran|Played|Started|Changed|Deleted|Added|Asked|Took|Found)\b[^]{0,200}\.$/;
   function isToolNote(node) {
     if (!node || node.nodeName !== 'P' || node.childNodes.length !== 1 || node.firstChild.nodeName !== 'EM') return false;
     return TOOL_NOTE.test(node.textContent.trim());
   }
+  // Older chats saved Claude Code's own tool names ("Used Claude Code's Bash tool."): shown in plain words instead.
+  const CC_TOOL_WORDS = { Bash: 'Ran a command', Read: 'Read a file', Write: 'Wrote a file', Edit: 'Edited a file', MultiEdit: 'Edited a file',
+    Glob: 'Searched the files', Grep: 'Searched the files', WebSearch: 'Searched the web', WebFetch: 'Read a web page' };
+  function plainToolLine(line) {
+    return line.replace(/^Used Claude Code's (\S+) tool\.?$/, (all, name) => (CC_TOOL_WORDS[name] || 'Used a tool') + '.')
+      .replace(/^Used Aether's (\S+) tool\.?$/, (all, name) => 'Used the ' + name + ' tool.');
+  }
   function fillMd(md, text) {
     const wasOpen = Array.from(md.querySelectorAll('details.toolgroup')).map((d) => d.open);
-    md.innerHTML = L.renderMarkdown(text);
+    md.innerHTML = L.renderMarkdown(text.replace(/_Used (?:Claude Code|Aether)'s \S+ tool\._/g, (m) => '_' + plainToolLine(m.slice(1, -1)) + '_'));
     let index = 0;
     let child = md.firstElementChild;
     while (child) {
@@ -2223,7 +2230,7 @@
     bindHearing();
     $('#head-bot').addEventListener('click', () => openBotEditor(currentBot()));
     $('#btn-sidebar').addEventListener('click', toggleSidebar);
-    $('#btn-settings').addEventListener('click', () => openSettings());
+    $('#btn-settings').addEventListener('click', () => { playSound('gear'); openSettings(); });
     $('#set-profile-save').addEventListener('click', saveSettingsProfile);
     wireSounds();
     $('#set-system').addEventListener('input', () => { updateSystemCount(); setNote('#set-system-msg', ''); });
