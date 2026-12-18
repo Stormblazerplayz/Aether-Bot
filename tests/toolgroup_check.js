@@ -29,12 +29,16 @@ const { chromium } = require('playwright');
       items: groups.map((g) => g.querySelectorAll('li').length), italics: md.querySelectorAll(':scope > p > em').length,
       loose: [...md.querySelectorAll(':scope > p')].map((x) => x.textContent) };
   });
+  check("the 'I'll look.' opening before the first tool is hidden", !info.loose.some((x) => x.includes("I'll look")), info.loose);
+  check('what comes after the tools is kept', info.loose.some((x) => x.includes('I found it')) && info.loose.some((x) => x.includes('Done')), info.loose);
   check('two groups: the two Bash lines, then the search line', info.groups === 2, info);
   check('the first says "2 steps", the second "1 step"', info.heads[0] === '2 steps' && info.heads[1] === '1 step', info.heads);
   check('both start collapsed', info.open.every((o) => o === false), info.open);
   check('each holds its lines', info.items[0] === 2 && info.items[1] === 1, info.items);
+  const long = await p.evaluate(() => { const md = document.createElement('div'); window.AetherTest.fillMd(md, 'Here is the real answer, a whole paragraph that is long. ' + 'x'.repeat(260) + "\n\n_Used Claude Code's Bash tool._\n\nDone."); return md.textContent.includes('real answer'); });
+  check('a long first paragraph (a real answer) is never hidden', long);
   check('a real italic sentence is left alone', info.italics === 1 && info.loose.some((t) => t.includes('not a tool')), info);
-  check('normal text is kept in order', info.loose[0] === "I'll look." && info.loose.includes('I found it.') && info.loose.at(-1) === 'Done.', info.loose);
+  check('normal text is kept in order', info.loose.includes('I found it.') && info.loose.at(-1) === 'Done.', info.loose);
   await p.screenshot({ path: '/tmp/toolgroup-closed.png', clip: { x: 180, y: 100, width: 560, height: 300 } });
   await p.click('#tg details.toolgroup >> nth=0 >> summary');
   check('a click opens the group', await p.evaluate(() => document.querySelector('#tg details.toolgroup').open));

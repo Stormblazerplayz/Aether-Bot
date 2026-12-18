@@ -1057,6 +1057,14 @@
       const notes = [];
       let last = child;
       while (last && isToolNote(last)) { notes.push(last); last = last.nextElementSibling; }
+      // "I'll look at the picture first..." before the first tool call is narration nobody asked for: hide it
+      // (a short opening of one or two plain paragraphs only; a real answer or a list is never hidden).
+      if (index === 0) {
+        const before = [];
+        for (let e = md.firstElementChild; e && e !== child; e = e.nextElementSibling) before.push(e);
+        const chars = before.reduce((n, e) => n + e.textContent.length, 0);
+        if (before.length && before.length <= 2 && chars <= 240 && before.every((e) => e.tagName === 'P')) before.forEach((e) => e.remove());
+      }
       const group = document.createElement('details');
       group.className = 'toolgroup';
       group.open = !!wasOpen[index++];

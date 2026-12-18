@@ -1040,7 +1040,7 @@ html, body { overflow-x: hidden; }
 /* The update screen and the sidebar's update button. */
 .update-btn { color: var(--aqua); border-color: rgba(94, 234, 212, 0.45); box-shadow: 0 0 14px rgba(57, 229, 196, 0.25); animation: up-glow 2.4s ease-in-out infinite; }
 .update-btn[hidden] { display: none; }
-@keyframes up-glow { 50% { box-shadow: 0 0 26px rgba(57, 229, 196, 0.75), 0 0 6px rgba(57, 229, 196, 0.6); transform: scale(1.08); } }
+@keyframes up-glow { 50% { box-shadow: 0 0 26px rgba(57, 229, 196, 0.75), 0 0 6px rgba(57, 229, 196, 0.6); } }
 /* A ring that swells out from the button, so an update that is ready is hard to miss. */
 .update-btn { position: relative; }
 .update-btn::after { content: ''; position: absolute; inset: -3px; border-radius: inherit; border: 2px solid rgba(94, 234, 212, 0.7); pointer-events: none; animation: up-ring 1.8s ease-out infinite; }
@@ -5689,6 +5689,14 @@ body.hd #work-modal.popover .modal-foot { padding-top: 6px; }
       const notes = [];
       let last = child;
       while (last && isToolNote(last)) { notes.push(last); last = last.nextElementSibling; }
+      // "I'll look at the picture first..." before the first tool call is narration nobody asked for: hide it
+      // (a short opening of one or two plain paragraphs only; a real answer or a list is never hidden).
+      if (index === 0) {
+        const before = [];
+        for (let e = md.firstElementChild; e && e !== child; e = e.nextElementSibling) before.push(e);
+        const chars = before.reduce((n, e) => n + e.textContent.length, 0);
+        if (before.length && before.length <= 2 && chars <= 240 && before.every((e) => e.tagName === 'P')) before.forEach((e) => e.remove());
+      }
       const group = document.createElement('details');
       group.className = 'toolgroup';
       group.open = !!wasOpen[index++];
