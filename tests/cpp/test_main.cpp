@@ -225,6 +225,17 @@ static void test_messages() {
     CHECK(clean_bot_name("a\xE2\x80\xAEg\x1b") == "ag");
     CHECK(clean_bot_name(" \n ").empty());
     CHECK(utf8_count(clean_bot_name(std::string(90, 'n'))) == 40);
+
+    // What's new: only a question about changes brings the change list along (for models without tools).
+    CHECK(!whats_new_context("hello there").empty() == false);
+    CHECK(!whats_new_context("What's new in this update?").empty());
+    CHECK(!whats_new_context("whats new").empty());
+    CHECK(!whats_new_context("what changed?").empty());
+    CHECK(!whats_new_context("What\xE2\x80\x99s new").empty());  // a curly apostrophe
+    CHECK(whats_new_context("update my todo list").empty());
+    const std::string news = whats_new_context("what's new");
+    CHECK(news.find("BUILD 2026-12-18") != std::string::npos && news.find("BUILD 2026-12-17") == std::string::npos);
+    CHECK(news.find("own words") != std::string::npos);
 }
 
 static void test_bots(const fs::path& dir) {

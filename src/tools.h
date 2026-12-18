@@ -109,6 +109,7 @@ private:
     ToolResult run_read_file(const Json& args);
     ToolResult run_write_file(const Json& args);
     ToolResult run_time() const;
+    ToolResult run_whats_new(const Json& args) const;
     ToolResult run_notify(const Json& args);
     std::chrono::steady_clock::time_point last_notify_{};
 

@@ -1,4 +1,5 @@
 #include "tools.h"
+#include "whats_new.h"
 
 #include <algorithm>
 #include <cctype>
@@ -65,6 +66,14 @@ std::vector<ToolSpec> make_tools() {
                  false});
     t.push_back({"get_time", "Date and time", "Today's date, the time and the weekday on this PC.",
                  "Get the current date, time, weekday and time zone of this PC.", obj_schema({}, {}), false});
+    t.push_back({"whats_new", "What's new", "What changed in this Aether update (Aether explains it in its own words).",
+                 "Get the list of changes in the Aether build that is running and in earlier builds. Use it whenever the "
+                 "person asks what is new, what changed, or what an update did. Then explain it in your OWN words: short, "
+                 "plain, grouped by what matters to them, with one or two things to try. Never paste the list and never "
+                 "invent changes that are not in it. If they ask about something it does not mention, say it is not in "
+                 "the change list.",
+                 obj_schema({{"builds", prop("integer", "How many builds to read, newest first (default 1, at most 5)")}}, {}),
+                 false});
     t.push_back({"notify", "Windows notifications", "Pop up a Windows notification (a toast in the corner of the screen).",
                  "Send a Windows notification, a small toast in the corner of the screen. Use it when the person asked "
                  "to be told something, or when a background job finishes or needs them and they may not be looking "
@@ -887,6 +896,7 @@ std::string ToolBox::note(const std::string& name, const Json& a) {
     if (name == "read_page") return "Read " + utf8_prefix(a.get_str("url"), 120);
     if (name == "calculator") return "Worked out " + q(a.get_str("expression"));
     if (name == "get_time") return "Checked the date and time";
+    if (name == "whats_new") return "Read what is new in this update";
     if (name == "notify") return "Sent a Windows notification";
     if (name == "notes") {
         std::string act = a.get_str("action");
@@ -963,6 +973,8 @@ ToolResult ToolBox::run(const std::string& name, const Json& args) {
             r = v ? ToolResult{true, format_number(*v)} : ToolResult{false, error};
         } else if (name == "get_time") {
             r = run_time();
+        } else if (name == "whats_new") {
+            r = run_whats_new(args);
         } else if (name == "notify") {
             r = run_notify(args);
         } else if (name == "notes") {
@@ -1101,6 +1113,24 @@ ToolResult ToolBox::run_notify(const Json& args) {
     if (out->find("Exception") != std::string::npos || out->find("rror") != std::string::npos)
         return {false, "Windows did not show the notification: " + utf8_prefix(*out, 200)};
     return {true, "The notification was shown."};
+}
+
+ToolResult ToolBox::run_whats_new(const Json& args) const {
+    long long want = args.at("builds").is_number() ? args.at("builds").integer(1) : 1;
+    if (want < 1) want = 1;
+    if (want > 5) want = 5;
+    const std::string all = whats_new::kChanges;
+    // Entries are separated by a blank line; they are stored newest first.
+    std::string out = std::string("The running build is ") + whats_new::kBuild + ". Changes, newest first:\n\n";
+    size_t pos = 0;
+    for (long long i = 0; i < want && pos < all.size(); ++i) {
+        size_t end = all.find("\n\n", pos);
+        out += all.substr(pos, end == std::string::npos ? std::string::npos : end - pos);
+        out += "\n\n";
+        if (end == std::string::npos) break;
+        pos = end + 2;
+    }
+    return {true, out};
 }
 
 ToolResult ToolBox::run_time() const {

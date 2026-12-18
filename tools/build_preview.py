@@ -19,11 +19,20 @@ def script(path):
         sys.exit('refusing: </script> inside ' + path.name)
     return '<script>\n' + text + '\n</script>'
 
+# The change list comes from the real app's src/whats_new.h, so the preview and the app say the same facts.
+import json as _json
+_h = (root / 'src' / 'whats_new.h').read_text(encoding='utf-8')
+_build = re.search(r'kBuild = "([^"]+)"', _h).group(1)
+_body = _h.split('kChanges =', 1)[1].split(';\n', 1)[0]
+_text = ''.join(bytes(m, 'utf-8').decode('unicode_escape') for m in re.findall(r'"((?:[^"\\]|\\.)*)"', _body))
+_mock = (prev / 'mock.js').read_text(encoding='utf-8').replace('__WHATS_NEW_BUILD__', _json.dumps(_build)).replace('__WHATS_NEW_TEXT__', _json.dumps(_text))
+(prev / '_mock_built.js').write_text(_mock, encoding='utf-8')
+
 for name, src in (('lib.js', web / 'lib.js'), ('orb.js', web / 'orb.js'), ('app.js', web / 'app.js')):
     tag = '<script src="/static/%s"></script>' % name
     if tag not in html:
         sys.exit('missing script tag for ' + name)
-    html = html.replace(tag, (script(prev / 'mock.js') + '\n' if name == 'lib.js' else '') + script(src))
+    html = html.replace(tag, (script(prev / '_mock_built.js') + '\n' if name == 'lib.js' else '') + script(src))
 if '/static/' in html:
     sys.exit('a /static/ reference is left in the page')
 # Planned features that are only in the preview (not in the app yet): the update thread's silent checking and wake-ups.

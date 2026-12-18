@@ -74,6 +74,10 @@ std::string switch_model_id(const std::string& current, const std::string& name)
 std::string claude_model_label(const std::string& id);
 
 // The paragraph that tells the model about those two directives (chat only, not the voice call).
+// For a model that cannot call tools (Claude plan, a model on this PC): when the person's latest message asks what
+// is new or what changed, the newest change list to explain in its own words. Empty for any other message.
+std::string whats_new_context(const std::string& latest_user_text);
+
 std::string reply_directive_instructions(const std::string& current_model_label = std::string());
 
 }  // namespace aether

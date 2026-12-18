@@ -198,6 +198,19 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
         const std::string directives = reply_directive_instructions(claude_model_label(model));
         system = system.empty() ? directives : system + "\n\n" + directives;
     }
+    if (!voice && (config::is_plan_model_id(model) || config::is_local_model_id(model))) {
+        // These models cannot call the whats_new tool, so the change list comes with the question.
+        std::string latest;
+        const Json& all_messages = chat.at("messages");
+        for (size_t i = all_messages.size(); i-- > 0;) {
+            if (all_messages.items()[i].get_str("role") == "user" && !all_messages.items()[i].at("hidden").is_bool()) {
+                latest = all_messages.items()[i].get_str("text");
+                break;
+            }
+        }
+        const std::string news = whats_new_context(latest);
+        if (!news.empty()) system = system.empty() ? news : system + "\n\n" + news;
+    }
     const std::string own = saved_system_prompt(store.root() / "settings.json");
     if (!own.empty()) system = system.empty() ? own : system + "\n\n" + own;
     const std::string about = profile_instructions(saved_profile(store.root() / "settings.json"));

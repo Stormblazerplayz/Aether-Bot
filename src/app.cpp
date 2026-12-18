@@ -1,4 +1,5 @@
 #include "app.h"
+#include "whats_new.h"
 #include "notes_server.h"
 
 #include <algorithm>
@@ -1363,6 +1364,7 @@ Json App::state() {
     for (const char* c : config::kBotColors) colors.push(c);
     Json body = Json::object();
     body.set("version", config::kVersion);
+    body.set("build", whats_new::kBuild);
     body.set("hasKey", has_key);
     body.set("keyError", std::move(key_error));
     body.set("models", std::move(models));

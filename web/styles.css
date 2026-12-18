@@ -1218,3 +1218,15 @@ body.in-call .auto-row { display: none; }
 
 .orb-fx { stroke-width: 1; }
 .pulse-dot svg { overflow: visible; }
+
+/* The composer floats over the chat: no panel behind it, the chat scrolls on behind the bar. */
+.composer-wrap { position: absolute; left: 0; right: 0; bottom: 0; z-index: 5; background: none; border: 0; box-shadow: none;
+  padding-bottom: 16px; pointer-events: none; }
+.composer-wrap > * { pointer-events: auto; }
+.thread { padding-bottom: calc(var(--composer-h, 118px) + 12px); }
+.empty { padding-bottom: calc(var(--composer-h, 118px) + 12px); }
+@media (max-width: 720px) { .composer-wrap { padding-bottom: 14px; } }
+
+.whatsnew-pill { display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 16px; border-radius: 999px; font-size: 14px; }
+.whatsnew-pill[hidden] { display: none; }
+.whatsnew-pill .icon-btn { width: 28px; height: 28px; font-size: 18px; line-height: 1; border-radius: 50%; }

@@ -153,6 +153,16 @@
     });
   }
 
+  // The composer floats over the chat; the chat keeps this much room at the bottom so the last line is never hidden.
+  (function trackComposerHeight() {
+    const wrap = document.querySelector('.composer-wrap');
+    if (!wrap) return;
+    const set = () => document.documentElement.style.setProperty('--composer-h', Math.ceil(wrap.getBoundingClientRect().height) + 'px');
+    set();
+    if (window.ResizeObserver) new ResizeObserver(set).observe(wrap);
+    window.addEventListener('resize', set);
+  })();
+
   // ---- small helpers
   function toast(message) {
     const node = $('#toast');
@@ -2798,6 +2808,33 @@
     saveMorningBrief({ hour: Number(match[1]), minute: Number(match[2]) });
   }
 
+  // ---- "what's new": after an update Aether offers to explain it. The explanation is the model's own words
+  // (it reads the build's change list through the whats_new tool); nothing here is a fixed message.
+  function checkNewBuild() {
+    const build = state.build;
+    if (!build) return;
+    let seen = null;
+    try { seen = localStorage.getItem('aether.lastBuild'); } catch (e) { /* storage blocked: treat as seen */ return; }
+    try { localStorage.setItem('aether.lastBuild', build); } catch (e) { return; }
+    const hasChat = !!(state.chat && state.chat.messages && state.chat.messages.some((m) => !m.hidden && !m.note));
+    if (!seen || seen === build || !hasChat) return;  // first launch, same build, or a brand new chat: nothing to announce
+    const pill = $('#whatsnew-pill');
+    pill.hidden = false;
+    $('#whatsnew-close').onclick = () => { pill.hidden = true; };
+    $('#whatsnew-ask').onclick = () => {
+      pill.hidden = true;
+      askWhatsNew();
+    };
+  }
+
+  function askWhatsNew() {
+    if (state.busy) { toast('Wait for the reply to finish first.'); return; }
+    const input = $('#input');
+    input.value = "What's new in this update?";
+    autosize();
+    send();
+  }
+
   // ---- save a copy of the chat as a Markdown file
   function chatAsMarkdown(chat) {
     const bot = currentBot();
@@ -3866,6 +3903,7 @@
       const info = await api('/api/state');
       state.hasKey = info.hasKey;
       state.keyError = info.keyError;
+      state.build = info.build || "";
       state.models = info.models;
       state.colors = info.colors;
       state.bots = info.bots;
@@ -3911,6 +3949,7 @@
       // The welcome comes first; the hello follows when it closes.
       if (firstRun) welcomeGreetAfter = true;
       else await greetNewChat();
+      checkNewBuild();
       loadConnectors();  // servers that were left on are starting; this also begins listening for their questions
       await pollWork();
     } catch (err) {

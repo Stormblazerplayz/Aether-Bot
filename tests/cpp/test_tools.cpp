@@ -155,9 +155,9 @@ static void test_toolbox(const fs::path& dir) {
     CHECK(box.enabled("write_file"));
     CHECK(box.enabled("run_command"));
     CHECK(!box.enabled("zoom_join"));  // opens another program: off until switched on
-    CHECK(all_tools().size() == 17);
+    CHECK(all_tools().size() == 18);
     Json s = box.settings();
-    CHECK(s.at("tools").size() == 17);
+    CHECK(s.at("tools").size() == 18);
     CHECK(box.work_folder() == dir / "work");
 
     // A switched-off tool is refused and never runs.
@@ -189,9 +189,9 @@ static void test_toolbox(const fs::path& dir) {
     std::vector<ToolSpec> list = again.enabled_tools();
     bool has_search = false;
     for (const ToolSpec& t : list) has_search = has_search || t.name == "web_search";
-    CHECK(!has_search && list.size() == 15);
-    CHECK(anthropic_tools(list).size() == 15);
-    CHECK(openai_tools(list).size() == 15);
+    CHECK(!has_search && list.size() == 16);
+    CHECK(anthropic_tools(list).size() == 16);
+    CHECK(openai_tools(list).size() == 16);
     CHECK(openai_tools(list).items()[0].get_str("type") == "function");
 
     // A tools.json from before every tool was on by default (no "v") keeps no old "off": everything starts on.
@@ -274,6 +274,22 @@ static void test_toolbox(const fs::path& dir) {
     ToolResult c = box.run("calculator", args({{"expression", Json("12 * 12")}}));
     CHECK(c.ok && c.text == "144");
     box.set_clock([] { return std::make_pair(1765584000LL, 60); });  // 2025-12-13 00:00 UTC
+    {
+        ToolResult w = box.run("whats_new", Json::object());
+        CHECK(w.ok && w.text.find("The running build is 2026-12-18") != std::string::npos);
+        CHECK(w.text.find("BUILD 2026-12-18") != std::string::npos && w.text.find("BUILD 2026-12-17") == std::string::npos);
+        Json two = Json::object();
+        two.set("builds", Json(2));
+        ToolResult w2 = box.run("whats_new", two);
+        CHECK(w2.ok && w2.text.find("BUILD 2026-12-17") != std::string::npos);
+        Json many = Json::object();
+        many.set("builds", Json(99));
+        CHECK(box.run("whats_new", many).ok);
+        box.update(args({{"on", args({{"whats_new", Json(false)}})}}));
+        CHECK(!box.run("whats_new", Json::object()).ok);
+        box.update(args({{"on", args({{"whats_new", Json(true)}})}}));
+        CHECK(box.run("whats_new", Json::object()).ok);
+    }
     ToolResult t = box.run("get_time", Json::object());
     CHECK(t.ok && t.text == "Saturday 2025-12-13 01:00 (UTC+01:00)");
 

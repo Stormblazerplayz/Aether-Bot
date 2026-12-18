@@ -10,6 +10,8 @@
   let seq = 100;
   const nid = (p) => (p || 'm') + (++seq);
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Preview only: pretend the last build seen was the day before, so the "Aether was updated" pill shows once.
+  try { if (!localStorage.getItem('aether.lastBuild')) localStorage.setItem('aether.lastBuild', '2026-12-17'); } catch (e) { /* storage blocked */ }
   const store = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem('aether.preview.' + k)); localStorage.setItem('aether.preview.' + k, JSON.stringify(v)); } catch (e) { return null; } return null; };
 
   // ---- the pretend PC
@@ -25,7 +27,7 @@
       { name: 'append', description: 'Add text at the end of a note.', mode: 'ask' }] }],
     tools: [['web_search', 'Web search', false, true], ['read_page', 'Read a web page', false, true], ['calculator', 'Calculator', false, true],
       ['get_time', 'Date and time', false, true], ['notes', 'Notes', false, true], ['todo', 'To-do list', false, true], ['list_files', 'List files', false, true],
-      ['read_file', 'Read files', false, true], ['write_file', 'Write files', true, true], ['run_command', 'Run commands', true, true], ['threads', 'Threads', false, true], ['notify', 'Windows notifications', false, true]]
+      ['read_file', 'Read files', false, true], ['write_file', 'Write files', true, true], ['run_command', 'Run commands', true, true], ['threads', 'Threads', false, true], ['notify', 'Windows notifications', false, true], ['whats_new', "What's new", false, true]]
       .map(([name, label, risky, on]) => ({ name, label, about: label + ' for Aether.', risky, on })),
     workFolder: 'C:\\Aether\\work',
     bots: [{ id: LIGHTNING, name: 'Aether', color: 'aqua', model: PLAN + 'claude-sonnet-5-5', builtin: 'lightning', instructions: '' }],
@@ -342,6 +344,8 @@
         execute: async ({ url }) => { if (!toolOn('read_page')) return { error: off('read_page', 'Read a web page') }; return webAsk('Find what this web page is about and its main points, by searching the web for it: ' + url + '. Say so if you cannot find it.', url); } },
       { name: 'calculator', description: 'Work out a maths expression with + - * / ( ) and decimals.', inputSchema: { type: 'object', properties: { expression: { type: 'string' } }, required: ['expression'] },
         execute: ({ expression }) => { if (!toolOn('calculator')) return { error: off('calculator', 'Calculator') }; const e = String(expression || ''); if (!/^[0-9+\-*/().\s%^]+$/.test(e)) return { error: 'Only numbers and + - * / ( ) can be calculated.' }; try { const v = Function('"use strict"; return (' + e.replace(/\^/g, '**') + ')')(); return Number.isFinite(v) ? { result: v } : { error: 'That does not give a number.' }; } catch (x) { return { error: 'That is not a valid sum.' }; } } },
+      { name: 'whats_new', description: 'The list of changes in the Aether build that is running. Use it when asked what is new or what an update changed, then explain in your own words (short, plain, grouped, one or two things to try); never paste the list or invent changes.', inputSchema: { type: 'object', properties: { builds: { type: 'integer' } } },
+        execute: ({ builds }) => { if (!toolOn('whats_new')) return { error: off('whats_new', "What's new") }; const all = __WHATS_NEW_TEXT__.split('\n\n'); const n = Math.max(1, Math.min(5, Number(builds) || 1)); logTool('whats_new', 'read the change list'); return { runningBuild: __WHATS_NEW_BUILD__, changes: all.slice(0, n).join('\n\n') }; } },
       { name: 'get_time', description: 'The current date and time on this PC.', inputSchema: { type: 'object', properties: {} },
         execute: () => { if (!toolOn('get_time')) return { error: off('get_time', 'Date and time') }; return { now: new Date().toLocaleString(), iso: new Date().toISOString() }; } },
       { name: 'todo', description: 'Keep a to-do list: action add, done, list or remove.', inputSchema: { type: 'object', properties: { action: { type: 'string' }, text: { type: 'string' } }, required: ['action'] },
@@ -484,7 +488,7 @@
   }
   async function route(path, method, data) {
     const chat = () => JSON.parse(JSON.stringify(sim.chat));
-    if (path === '/api/state') return json({ version: 'preview', hasKey: sim.hasKey, keyError: null, colors: ['aqua', 'blue', 'green', 'violet', 'amber', 'rose'], models: modelList(), bots: sim.bots });
+    if (path === '/api/state') return json({ version: 'preview', build: __WHATS_NEW_BUILD__, hasKey: sim.hasKey, keyError: null, colors: ['aqua', 'blue', 'green', 'violet', 'amber', 'rose'], models: modelList(), bots: sim.bots });
     if (path === '/api/chat' || path === '/api/chats/' + MAIN) return json(chat());
     if (path === '/api/chat/clear') { sim.chat.messages = []; sim.chat.helloed = false; return json(chat()); }
     if (path === '/api/chats/' + MAIN + '/update') { if (data.model) sim.chat.model = data.model; if (data.title) sim.chat.title = data.title; return json(chat()); }
