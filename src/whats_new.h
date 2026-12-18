@@ -10,6 +10,7 @@ inline constexpr const char* kBuild = "2026-12-18";
 
 inline constexpr const char* kChanges =
     "BUILD 2026-12-18\n"
+    "- Plan limits window: a bar at the top predicts when you run out, for 5 hours and for 7 days, from the pace so far. Blue means you will not run out before the reset, yellow means close, red means you run out first.\n"
     "- Look: the orb is drawn by hand in pencil, like the reaction emojis, and the update screen uses the Sketch look.\n"
     "- Orb animations: it has its own motion when you are typing (three ticks on the right), when Aether is working "
     "on something (pencil dots circling), when you are away for five minutes (slow, dim, floating Zs), and when the "

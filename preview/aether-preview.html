@@ -1272,6 +1272,15 @@ body.in-call .auto-row { display: none; }
 .queued-x { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line, rgba(170, 255, 240, 0.2)); background: rgba(255, 255, 255, 0.04); color: inherit; font-size: 15px; line-height: 1; cursor: pointer; }
 .queued-x:hover { background: rgba(255, 120, 120, 0.18); }
 
+/* Run-out prediction bar in the plan limits window */
+.limit-pred { display: flex; flex-direction: column; gap: 6px; padding: 14px 22px 0; }
+.limit-pred .pred { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 12px; font-size: 12.5px; line-height: 1.35; border: 1px solid transparent; background: rgba(255,255,255,0.04); color: var(--muted, #9fb0b8); }
+.limit-pred .pred i { flex: none; width: 9px; height: 9px; border-radius: 50%; background: currentColor; box-shadow: 0 0 8px currentColor; }
+.limit-pred .pred span { color: var(--text, #e8f1f4); }
+.limit-pred .pred[data-tone="blue"] { color: #5aa9ff; background: rgba(90,169,255,0.12); border-color: rgba(90,169,255,0.35); }
+.limit-pred .pred[data-tone="yellow"] { color: #ffd24a; background: rgba(255,210,74,0.12); border-color: rgba(255,210,74,0.4); }
+.limit-pred .pred[data-tone="red"] { color: #ff6b7d; background: rgba(255,107,125,0.14); border-color: rgba(255,107,125,0.45); }
+
 </style>
 </head>
 <body>
@@ -1471,6 +1480,10 @@ body.in-call .auto-row { display: none; }
 <div id="limit-modal" class="modal limit-modal" hidden>
   <div class="modal-card limit-card" role="dialog" aria-labelledby="limit-title">
     <header class="dash-head"><strong id="limit-title">Claude plan limits</strong><button id="limit-close" class="icon-btn" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+    <div id="limit-pred" class="limit-pred" hidden>
+      <div id="pred-five" class="pred" data-tone="none"><i></i><span></span></div>
+      <div id="pred-week" class="pred" data-tone="none"><i></i><span></span></div>
+    </div>
     <div class="limit-body">
       <div class="limit-one">
         <svg viewBox="0 0 40 40" class="limit-big" aria-hidden="true"><circle class="lr-track" cx="20" cy="20" r="16"/><circle id="lm-five" class="lr-arc" cx="20" cy="20" r="16" pathLength="100" transform="rotate(-90 20 20)"/></svg>
@@ -2290,7 +2303,7 @@ body.in-call .auto-row { display: none; }
       { name: 'calculator', description: 'Work out a maths expression with + - * / ( ) and decimals.', inputSchema: { type: 'object', properties: { expression: { type: 'string' } }, required: ['expression'] },
         execute: ({ expression }) => { if (!toolOn('calculator')) return { error: off('calculator', 'Calculator') }; const e = String(expression || ''); if (!/^[0-9+\-*/().\s%^]+$/.test(e)) return { error: 'Only numbers and + - * / ( ) can be calculated.' }; try { const v = Function('"use strict"; return (' + e.replace(/\^/g, '**') + ')')(); return Number.isFinite(v) ? { result: v } : { error: 'That does not give a number.' }; } catch (x) { return { error: 'That is not a valid sum.' }; } } },
       { name: 'whats_new', description: 'The list of changes in the Aether build that is running. Use it when asked what is new or what an update changed, then explain in your own words (short, plain, grouped, one or two things to try); never paste the list or invent changes.', inputSchema: { type: 'object', properties: { builds: { type: 'integer' } } },
-        execute: ({ builds }) => { if (!toolOn('whats_new')) return { error: off('whats_new', "What's new") }; const all = "BUILD 2026-12-18\n- Look: the orb is drawn by hand in pencil, like the reaction emojis, and the update screen uses the Sketch look.\n- Orb animations: it has its own motion when you are typing (three ticks on the right), when Aether is working on something (pencil dots circling), when you are away for five minutes (slow, dim, floating Zs), and when the morning brief arrives (rays pulsing out and in all around).\n- Windows notifications: Aether can pop up a Windows notification when you asked to be told something or a job finishes. It is a tool you can switch off in Settings.\n- Hey Aether works while the window is minimized, and there is a Settings switch for it.\n- When Aether finishes a reply while you are in another window, the top bezel pulses and the title shows a dot.\n- Morning brief: you can now choose the days of the week it is written, as well as the time. No days picked means no brief.\n- Your chat is kept across updates: the chat is backed up on every start, Aether keeps the same local port so the window remembers you, and a real chat is never cleared as if it were a first run. Before this, some launches wiped the chat.\n- Aether reaches out first again with its hello when the chat is empty.\n- A thank-you like 'ok thanks' now gets a short answer or a reaction instead of silence.\n- The streaming cursor is a thin blinking line instead of a block.\n- Sound search pages through results with an offset and reports the real total.\n- Claude plan models and Coreshell notes are listed and ready; the 7-day limit follows the reset Claude reports.\n- Also in this build: the model library (every 3D model Aether makes is saved and searchable) and a computer tool (off until you switch it on).\n\nBUILD 2026-12-17\n- Pins: click any picture to comment on one spot; Aether can send sounds, videos, GIFs and files inline.\n- Sound library with search, plus the bundled Brawl Bots and Aether sounds, and a scrolling sound you can pick.\n- Connectors: Aether can use MCP servers, and Coreshell notes are built in.\n- Your own instructions box in Settings, and a pin size slider.\n- The Threads board: Aether can run background threads, ask permission before deleting, and gives a morning brief.\n- A new welcome screen, a pill sidebar and cleaner model names.\n".split('\n\n'); const n = Math.max(1, Math.min(5, Number(builds) || 1)); logTool('whats_new', 'read the change list'); return { runningBuild: "2026-12-18", changes: all.slice(0, n).join('\n\n') }; } },
+        execute: ({ builds }) => { if (!toolOn('whats_new')) return { error: off('whats_new', "What's new") }; const all = "BUILD 2026-12-18\n- Plan limits window: a bar at the top predicts when you run out, for 5 hours and for 7 days, from the pace so far. Blue means you will not run out before the reset, yellow means close, red means you run out first.\n- Look: the orb is drawn by hand in pencil, like the reaction emojis, and the update screen uses the Sketch look.\n- Orb animations: it has its own motion when you are typing (three ticks on the right), when Aether is working on something (pencil dots circling), when you are away for five minutes (slow, dim, floating Zs), and when the morning brief arrives (rays pulsing out and in all around).\n- Windows notifications: Aether can pop up a Windows notification when you asked to be told something or a job finishes. It is a tool you can switch off in Settings.\n- Hey Aether works while the window is minimized, and there is a Settings switch for it.\n- When Aether finishes a reply while you are in another window, the top bezel pulses and the title shows a dot.\n- Morning brief: you can now choose the days of the week it is written, as well as the time. No days picked means no brief.\n- Your chat is kept across updates: the chat is backed up on every start, Aether keeps the same local port so the window remembers you, and a real chat is never cleared as if it were a first run. Before this, some launches wiped the chat.\n- Aether reaches out first again with its hello when the chat is empty.\n- A thank-you like 'ok thanks' now gets a short answer or a reaction instead of silence.\n- The streaming cursor is a thin blinking line instead of a block.\n- Sound search pages through results with an offset and reports the real total.\n- Claude plan models and Coreshell notes are listed and ready; the 7-day limit follows the reset Claude reports.\n- Also in this build: the model library (every 3D model Aether makes is saved and searchable) and a computer tool (off until you switch it on).\n\nBUILD 2026-12-17\n- Pins: click any picture to comment on one spot; Aether can send sounds, videos, GIFs and files inline.\n- Sound library with search, plus the bundled Brawl Bots and Aether sounds, and a scrolling sound you can pick.\n- Connectors: Aether can use MCP servers, and Coreshell notes are built in.\n- Your own instructions box in Settings, and a pin size slider.\n- The Threads board: Aether can run background threads, ask permission before deleting, and gives a morning brief.\n- A new welcome screen, a pill sidebar and cleaner model names.\n".split('\n\n'); const n = Math.max(1, Math.min(5, Number(builds) || 1)); logTool('whats_new', 'read the change list'); return { runningBuild: "2026-12-18", changes: all.slice(0, n).join('\n\n') }; } },
       { name: 'get_time', description: 'The current date and time on this PC.', inputSchema: { type: 'object', properties: {} },
         execute: () => { if (!toolOn('get_time')) return { error: off('get_time', 'Date and time') }; return { now: new Date().toLocaleString(), iso: new Date().toISOString() }; } },
       { name: 'todo', description: 'Keep a to-do list: action add, done, list or remove.', inputSchema: { type: 'object', properties: { action: { type: 'string' }, text: { type: 'string' } }, required: ['action'] },
@@ -7488,8 +7501,37 @@ body.in-call .auto-row { display: none; }
     const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     return d.toDateString() === now.toDateString() ? 'today at ' + time : d.toLocaleDateString([], { weekday: 'long' }) + ' at ' + time;
   }
+  // Run-out prediction from the pace so far in this window: percent used divided by the time gone.
+  // blue = lasts past the reset, yellow = close (runs out within 25% of the time left before the reset), red = runs out first.
+  function predictRunOut(w, windowSec, label) {
+    if (!w || !w.known) return { tone: 'none', text: label + ': not read yet.' };
+    const left = w.resets_at - Date.now() / 1000;
+    if (w.percent >= 100) return { tone: 'red', text: label + ': the limit is reached. ' + resetText(w.resets_at).replace(/^resets/, 'Resets') + '.' };
+    if (left <= 0) return { tone: 'blue', text: label + ': resetting now.' };
+    const gone = windowSec - left;
+    if (gone < windowSec * 0.04 || w.percent < 1) return { tone: 'blue', text: label + ': too early to tell. Plenty left.' };
+    const rate = w.percent / gone; // percent per second
+    const out = (100 - w.percent) / rate; // seconds until 100%
+    const dur = (s) => { const m = Math.round(s / 60); return m < 90 ? m + ' min' : m < 2880 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' days'; };
+    if (out >= left * 1.25) return { tone: 'blue', text: label + ': at this pace you will not run out before the reset.' };
+    if (out >= left) return { tone: 'yellow', text: label + ': close. At this pace you run out in ~' + dur(out) + ', just before the reset.' };
+    return { tone: 'red', text: label + ': at this pace you run out in ~' + dur(out) + ' (' + dur(left - out) + ' before the reset).' };
+  }
+  function renderLimitPred() {
+    const data = limits.data || {};
+    const box = $('#limit-pred');
+    box.hidden = !data.cli && !data.known;
+    for (const [id, w, sec, label] of [['#pred-five', data.five_hour, 18000, '5 hours'], ['#pred-week', data.seven_day, 604800, '7 days']]) {
+      const r = predictRunOut(w, sec, label);
+      const el = $(id);
+      el.dataset.tone = r.tone;
+      el.querySelector('span').textContent = r.text;
+    }
+  }
+  window.AetherTest = Object.assign(window.AetherTest || {}, { predictRunOut });
   function renderLimitModal() {
     if ($('#limit-modal').hidden) return;
+    renderLimitPred();
     const data = limits.data || {};
     for (const [key, w] of [['five', data.five_hour || {}], ['week', data.seven_day || {}]]) {
       const arc = $('#lm-' + key);
@@ -9001,7 +9043,7 @@ body.in-call .auto-row { display: none; }
     return out;
   }
 
-  window.AetherTest = { fillMd };  // for the page checks
+  window.AetherTest = Object.assign(window.AetherTest || {}, { fillMd });  // for the page checks
   window.AetherSketch = { drawEmoji, drawOrbSketch };  // the drawings, for the checks and the emoji sheet
 
   function startOrbSketch() {

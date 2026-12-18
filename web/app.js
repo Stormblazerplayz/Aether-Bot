@@ -3809,8 +3809,37 @@
     const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     return d.toDateString() === now.toDateString() ? 'today at ' + time : d.toLocaleDateString([], { weekday: 'long' }) + ' at ' + time;
   }
+  // Run-out prediction from the pace so far in this window: percent used divided by the time gone.
+  // blue = lasts past the reset, yellow = close (runs out within 25% of the time left before the reset), red = runs out first.
+  function predictRunOut(w, windowSec, label) {
+    if (!w || !w.known) return { tone: 'none', text: label + ': not read yet.' };
+    const left = w.resets_at - Date.now() / 1000;
+    if (w.percent >= 100) return { tone: 'red', text: label + ': the limit is reached. ' + resetText(w.resets_at).replace(/^resets/, 'Resets') + '.' };
+    if (left <= 0) return { tone: 'blue', text: label + ': resetting now.' };
+    const gone = windowSec - left;
+    if (gone < windowSec * 0.04 || w.percent < 1) return { tone: 'blue', text: label + ': too early to tell. Plenty left.' };
+    const rate = w.percent / gone; // percent per second
+    const out = (100 - w.percent) / rate; // seconds until 100%
+    const dur = (s) => { const m = Math.round(s / 60); return m < 90 ? m + ' min' : m < 2880 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' days'; };
+    if (out >= left * 1.25) return { tone: 'blue', text: label + ': at this pace you will not run out before the reset.' };
+    if (out >= left) return { tone: 'yellow', text: label + ': close. At this pace you run out in ~' + dur(out) + ', just before the reset.' };
+    return { tone: 'red', text: label + ': at this pace you run out in ~' + dur(out) + ' (' + dur(left - out) + ' before the reset).' };
+  }
+  function renderLimitPred() {
+    const data = limits.data || {};
+    const box = $('#limit-pred');
+    box.hidden = !data.cli && !data.known;
+    for (const [id, w, sec, label] of [['#pred-five', data.five_hour, 18000, '5 hours'], ['#pred-week', data.seven_day, 604800, '7 days']]) {
+      const r = predictRunOut(w, sec, label);
+      const el = $(id);
+      el.dataset.tone = r.tone;
+      el.querySelector('span').textContent = r.text;
+    }
+  }
+  window.AetherTest = Object.assign(window.AetherTest || {}, { predictRunOut });
   function renderLimitModal() {
     if ($('#limit-modal').hidden) return;
+    renderLimitPred();
     const data = limits.data || {};
     for (const [key, w] of [['five', data.five_hour || {}], ['week', data.seven_day || {}]]) {
       const arc = $('#lm-' + key);
@@ -5322,7 +5351,7 @@
     return out;
   }
 
-  window.AetherTest = { fillMd };  // for the page checks
+  window.AetherTest = Object.assign(window.AetherTest || {}, { fillMd });  // for the page checks
   window.AetherSketch = { drawEmoji, drawOrbSketch };  // the drawings, for the checks and the emoji sheet
 
   function startOrbSketch() {
