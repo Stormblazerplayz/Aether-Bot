@@ -13,6 +13,12 @@
     vibing: { amp: 8, tilt: 6, speed: 3.2, bob: 2.4, glow: 0.18, color: BLUE },
     error: { amp: 14, tilt: 12, speed: 6.5, bob: 3.5, glow: 0.55, color: [240, 90, 90] },
     stop: { amp: 0.8, tilt: 0.2, speed: 0.3, bob: 0.2, glow: 0.05, color: [120, 140, 165] },
+    // The person is typing: the water leans in and ticks along with the keys.
+    typing: { amp: 5, tilt: 3, speed: 4.6, bob: 1.6, glow: 0.16, color: [96, 190, 255] },
+    // A long job or a tool is running: the water churns round and round while little pencil dots orbit the rim.
+    working: { amp: 9, tilt: 15, speed: 7.5, bob: 0.8, glow: 0.34, color: [90, 215, 200] },
+    // Nobody has been around for a while: the water settles almost flat, dims, and breathes slowly. Z's float up.
+    afk: { amp: 1.6, tilt: 0.8, speed: 0.55, bob: 2.4, glow: 0.03, color: [110, 130, 190] },
   };
   // Three ribbons of water float around the middle of the orb (centre line y = 24). The back one is thickest and
   // slowest; the front one is thinnest and runs backwards.
@@ -43,6 +49,12 @@
   let last = 0;
   let mode = 'rest';
   let els = null;
+  let forced = null;
+  let typingUntil = 0;
+  let lastActivity = performance.now();
+  let busySince = 0;
+  const AFK_MS = 5 * 60 * 1000;
+  const WORKING_AFTER_MS = 6000;
   const reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
   function build() {
@@ -80,7 +92,10 @@
       };
       return { main: mk('orb-pen'), thin: mk('orb-pen thin'), hatch: mk('orb-pen hatch') };
     });
-    return { root, paths, pencil, ripple, splash, shine: document.querySelector('.pulse-shine'), dot: document.querySelector('.pulse-dot') };
+    const fx = document.createElementNS(SVG_NS, 'path');
+    fx.setAttribute('class', 'orb-pen orb-fx');
+    svg.appendChild(fx);
+    return { root, paths, pencil, fx, ripple, splash, shine: document.querySelector('.pulse-shine'), dot: document.querySelector('.pulse-dot') };
   }
 
   // Where a ribbon's top (or bottom) edge is at x. The pencil lines follow exactly these edges.
@@ -135,12 +150,59 @@
     return top.join(' ') + ' ' + bottom.join(' ') + ' Z';
   }
 
-  function chooseMode(now, busy, vibing) {
+  function chooseMode(now, busy, vibing, working) {
+    if (forced) return forced;
     if (flashKind && now < flashUntil) return flashKind;
     if (now < stopUntil) return 'stop';
-    if (busy) return now - lastDelta < 1200 ? 'replying' : 'thinking';
+    if (busy) {
+      if (!busySince) busySince = now;
+      if (now - lastDelta < 1200) return 'replying';
+      if (working || (now - busySince > WORKING_AFTER_MS && now - lastDelta > 3000)) return 'working';
+      return 'thinking';
+    }
+    busySince = 0;
     if (vibing) return 'vibing';
+    if (now < typingUntil) return 'typing';
+    if (now - lastActivity > AFK_MS) return 'afk';
     return 'rest';
+  }
+
+  // Little pencil marks around the orb that go with each state (drawn fresh every frame, outside the water).
+  function drawFx(now) {
+    const g = els.fx;
+    if (!g) return;
+    const wb = (i, k) => wob(i, k, Math.floor(now / 170) % 4);
+    const pt = (a, r, i) => [24 + Math.cos(a) * r + wb(i, 1) * 0.5, 24 + Math.sin(a) * r + wb(i, 2) * 0.5];
+    let d = '';
+    if (mode === 'typing') {
+      const on = Math.floor(now / 130) % 4;
+      for (let i = 0; i < 3; i += 1) {
+        if (i > on) continue;
+        const a = -0.55 + i * 0.5, p1 = pt(a, 19.6, i), p2 = pt(a, 22.6 - (i === on ? 0 : 1), i + 3);
+        d += 'M' + p1[0].toFixed(2) + ' ' + p1[1].toFixed(2) + ' L' + p2[0].toFixed(2) + ' ' + p2[1].toFixed(2) + ' ';
+      }
+    } else if (mode === 'working') {
+      for (let k = 0; k < 2; k += 1) {
+        const a = now / 300 + k * Math.PI;
+        const c = pt(a, 20.6, 10 + k);
+        for (let j = 0; j <= 8; j += 1) {
+          const aa = a - 0.075 * j * 1.2;
+          const p = pt(aa, 20.6, 10 + k + j);
+          d += (j ? 'L' : 'M') + p[0].toFixed(2) + ' ' + p[1].toFixed(2) + ' ';
+        }
+        d += 'M' + (c[0] + 1.5).toFixed(2) + ' ' + c[1].toFixed(2);
+        for (let j = 1; j <= 7; j += 1) d += ' L' + (c[0] + Math.cos(j * 0.9) * 1.5).toFixed(2) + ' ' + (c[1] + Math.sin(j * 0.9) * 1.5).toFixed(2);
+      }
+    } else if (mode === 'afk') {
+      for (let k = 0; k < 3; k += 1) {
+        const t = ((now / 3200) + k / 3) % 1;
+        const x = 35 + t * 7 + wb(k, 3) * 0.3, y = 15 - t * 9, sz = 1.5 + t * 2.1;
+        d += 'M' + (x - sz).toFixed(2) + ' ' + (y - sz).toFixed(2) + ' L' + (x + sz).toFixed(2) + ' ' + (y - sz).toFixed(2) +
+          ' L' + (x - sz).toFixed(2) + ' ' + (y + sz).toFixed(2) + ' L' + (x + sz).toFixed(2) + ' ' + (y + sz).toFixed(2) + ' ';
+      }
+    }
+    g.setAttribute('d', d);
+    g.style.opacity = mode === 'afk' ? '0.75' : '1';
   }
 
   function target(name, now) {
@@ -187,7 +249,7 @@
     const dt = last ? Math.min(0.05, (now - last) / 1000) : 0.016;
     last = now;
     const body = document.body.classList;
-    mode = chooseMode(now, body.contains('thinking'), body.contains('vibing'));
+    mode = chooseMode(now, body.contains('thinking'), body.contains('vibing'), body.contains('working'));
     const want = target(mode, now);
     cur.amp += (want.amp - cur.amp) * EASE;
     cur.tilt += (want.tilt - cur.tilt) * EASE;
@@ -219,7 +281,8 @@
     });
     drawSplashes(now, els);
 
-    const bobY = Math.sin(now / 800) * cur.bob;
+    drawFx(now);
+    const bobY = Math.sin(now / (mode === 'afk' ? 1500 : 800)) * cur.bob;
     els.root.setAttribute('transform', 'translate(0 ' + bobY.toFixed(2) + ')');
     if (els.shine) els.shine.setAttribute('cx', (18 + 4 * Math.sin(now / 1300)).toFixed(2));
 
@@ -255,9 +318,20 @@
     setLevel(value) {
       level = Math.min(1, Math.max(0, Number(value) || 0));
     },
+    // For the checks and the GIFs: hold one state (null lets the page choose again).
+    force(name) {
+      forced = name && TARGETS[name] ? name : null;
+    },
     current() {
       return { mode, amp: cur.amp, tilt: cur.tilt, speed: cur.speed, glow: cur.glow, bob: cur.bob, splashes: splashes.length };
     },
   };
+  // The person typing, and the person being around (anything they do resets the AFK clock).
+  document.addEventListener('input', (event) => {
+    if (event.target && event.target.id === 'input') typingUntil = performance.now() + 1500;
+  }, true);
+  ['pointerdown', 'pointermove', 'keydown', 'wheel', 'focus'].forEach((name) => {
+    window.addEventListener(name, () => { lastActivity = performance.now(); }, { passive: true, capture: true });
+  });
   requestAnimationFrame(frame);
 })();

@@ -1209,3 +1209,6 @@ body.in-call .auto-row { display: none; }
 .orb-pen { fill: none; stroke: rgba(235, 247, 255, 0.95); stroke-width: 0.95; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
 .orb-pen.thin { stroke-width: 0.55; opacity: 0.6; }
 .orb-pen.hatch { stroke-width: 0.5; opacity: 0.5; }
+
+.orb-fx { stroke-width: 1; }
+.pulse-dot svg { overflow: visible; }
