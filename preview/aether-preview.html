@@ -2476,6 +2476,7 @@ body[data-theme] .planet.on .planet-name { color: var(--ink); }
     return t;
   }
   window.__showWinToast = showWinToast;
+  window.__sim = sim;
   const logTool = (name, what) => { sim.toolLog.push({ name, what }); return what; };
   // Real web search through the artifact's sample capability (webSearch). If it is not offered, say so plainly.
   async function webAsk(prompt, what) {
@@ -2849,7 +2850,7 @@ body[data-theme] .planet.on .planet-name { color: var(--ink); }
     if (path === '/api/key') { sim.hasKey = !!String(data.key || '').trim(); return json({ ok: true }); }
     if (path === '/api/key/clear') { sim.hasKey = false; return json({ ok: true }); }
     if (path === '/api/key/test') return json({ ok: true, model: data.model });
-    if (path === '/api/work') { const w = sim.work; return json({ active: w.active, status: w.status, steps: w.steps, notes: w.notes, queued: w.queued, now: Date.now(), timeLeftMs: w.active ? Math.max(0, w.minutes * 60000 - (Date.now() - w.startedAt)) : -1, goal: w.goal || '' }); }
+    if (path === '/api/work') { const w = sim.work; return json({ active: w.active, status: w.status, steps: w.steps, notes: w.notes, queued: w.queued, now: Date.now(), timeLeftMs: w.active ? Math.max(0, w.minutes * 60000 - (Date.now() - w.startedAt)) : -1, goal: w.goal || '', inStep: !!(w.active && w.inStep), live: w.active && w.inStep ? (w.live || '') : '' }); }
     if (path === '/api/work/start') { Object.assign(sim.work, { active: true, status: 'working', steps: 0, notes: ['Started: ' + data.goal], goal: data.goal, minutes: data.minutes || 30, startedAt: Date.now() }); return route('/api/work', 'GET', {}); }
     if (path === '/api/work/stop') { sim.work.active = false; sim.work.status = 'idle'; return route('/api/work', 'GET', {}); }
     if (path === '/api/work/say') { sim.work.queued.push(data.text); return route('/api/work', 'GET', {}); }
@@ -3337,6 +3338,9 @@ body[data-theme] .planet.on .planet-name { color: var(--ink); }
     ripple: { peak: 0.05, notes: [[0, [300, 190], 0.28, 1, 0, 2.6], [0.04, [452, 285], 0.24, 0.5, 0, 3]] },
     // The Settings gear: four quick little ratchet teeth that slow down as the gear turns, then one soft low clunk as it seats.
     gear: { peak: 0.1, notes: [[0, [1800, 1300], 0.02, 0.8, 0.1, 7], [0.05, [1650, 1180], 0.02, 0.8, 0.1, 7], [0.098, [1500, 1080], 0.02, 0.85, 0.1, 7], [0.15, [1360, 960], 0.022, 0.9, 0.1, 7], [0.205, [250, 130], 0.1, 1, 0.12, 4.5]] },
+    // Dragging the right sidebar's split bar: a faint stretchy blip while you drag, and a soft boing as it springs back on release.
+    stretch: { peak: 0.04, notes: [[0, [300, 360], 0.05, 1, 0, 5]] },
+    wobble: { peak: 0.09, notes: [[0, [300, 520], 0.09, 1, 0, 3], [0.09, [520, 260], 0.12, 0.7, 0, 3], [0.21, [260, 410], 0.1, 0.5, 0, 3.5], [0.31, [410, 300], 0.13, 0.3, 0, 4]] },
     // Scrolling: one tiny tick every so many pixels, even quieter than hover (peak 0.05). The person picks one of three.
     scroll1: { peak: 0.05, notes: [[0, [980, 840], 0.04, 1, 0.04, 6.5]] },    // Tick: a small round tick
     scroll2: { peak: 0.05, clicks: [[0, 1, 0]] },                              // Soft click: a dry paper-like click
@@ -7592,7 +7596,7 @@ body[data-theme] .planet.on .planet-name { color: var(--ink); }
       applyWork(await api('/api/work/say', 'POST', { text }));
       input.value = '';
       autosize();
-      toast('Sent. Aether reads it at the start of its next step.');
+      toast('Sent. Aether stops its step and answers you now.');
     } catch (err) {
       toast(err.message);
       if (err.code === 'not_working') {
@@ -7642,7 +7646,27 @@ body[data-theme] .planet.on .planet-name { color: var(--ink); }
       return;
     }
     const follow = nearBottom();
+    const text = work.data.live || '';
+    const stepNo = String(work.data.steps + 1);
+    // The card is built once per step and only its text is refreshed: replacing it every second made it flicker and
+    // reset (the "refresh loop"): animations restarted, open tool rows folded, selected text was lost.
+    if (old && old.dataset.step === stepNo) {
+      if (old.dataset.live === text) return;
+      let md = old.querySelector('.md.streaming');
+      if (!md && text) {
+        const dots = old.querySelector('.typing');
+        if (dots) dots.remove();
+        md = el('div', 'md streaming');
+        old.querySelector('.reply-body').appendChild(md);
+      }
+      if (md) fillMd(md, text);
+      old.dataset.live = text;
+      if (follow) keepScrolled(true);
+      return;
+    }
     const node = workLiveNode(currentBot());
+    node.dataset.step = stepNo;
+    node.dataset.live = text;
     if (old) old.replaceWith(node);
     else inner.appendChild(node);
     if (follow) keepScrolled(true);
@@ -9000,10 +9024,25 @@ body[data-theme] .planet.on .planet-name { color: var(--ink); }
     grip.addEventListener('pointerdown', (event) => {
       grip.setPointerCapture(event.pointerId);
       grip.classList.add('drag');
+      startY = event.clientY; lastY = event.clientY; moved = false;
       setSplit(fromPointer(event));
     });
-    grip.addEventListener('pointermove', (event) => { if (grip.classList.contains('drag')) setSplit(fromPointer(event)); });
-    const end = () => grip.classList.remove('drag');
+    let lastBlip = 0, lastY = 0, startY = 0, moved = false;
+    grip.addEventListener('pointermove', (event) => {
+      if (!grip.classList.contains('drag')) return;
+      setSplit(fromPointer(event));
+      // A faint stretch blip while dragging: at most every 110 ms and only when the bar really moved.
+      const now = performance.now();
+      if (Math.abs(event.clientY - startY) > 12) moved = true;
+      if (now - lastBlip > 110 && Math.abs(event.clientY - lastY) > 10) { lastBlip = now; lastY = event.clientY; playSound('stretch'); }
+    });
+    const end = () => {
+      if (!grip.classList.contains('drag')) return;
+      grip.classList.remove('drag');
+      // The boing when the bar was really dragged (not just clicked), as it springs into place.
+      if (moved || Math.abs(split.pos - split.target) > 0.8) playSound('wobble');
+      moved = false;
+    };
     grip.addEventListener('pointerup', end);
     grip.addEventListener('pointercancel', end);
     grip.addEventListener('dblclick', () => setSplit(58));

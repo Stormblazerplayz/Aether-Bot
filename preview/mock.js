@@ -302,6 +302,7 @@
     return t;
   }
   window.__showWinToast = showWinToast;
+  window.__sim = sim;
   const logTool = (name, what) => { sim.toolLog.push({ name, what }); return what; };
   // Real web search through the artifact's sample capability (webSearch). If it is not offered, say so plainly.
   async function webAsk(prompt, what) {
@@ -675,7 +676,7 @@
     if (path === '/api/key') { sim.hasKey = !!String(data.key || '').trim(); return json({ ok: true }); }
     if (path === '/api/key/clear') { sim.hasKey = false; return json({ ok: true }); }
     if (path === '/api/key/test') return json({ ok: true, model: data.model });
-    if (path === '/api/work') { const w = sim.work; return json({ active: w.active, status: w.status, steps: w.steps, notes: w.notes, queued: w.queued, now: Date.now(), timeLeftMs: w.active ? Math.max(0, w.minutes * 60000 - (Date.now() - w.startedAt)) : -1, goal: w.goal || '' }); }
+    if (path === '/api/work') { const w = sim.work; return json({ active: w.active, status: w.status, steps: w.steps, notes: w.notes, queued: w.queued, now: Date.now(), timeLeftMs: w.active ? Math.max(0, w.minutes * 60000 - (Date.now() - w.startedAt)) : -1, goal: w.goal || '', inStep: !!(w.active && w.inStep), live: w.active && w.inStep ? (w.live || '') : '' }); }
     if (path === '/api/work/start') { Object.assign(sim.work, { active: true, status: 'working', steps: 0, notes: ['Started: ' + data.goal], goal: data.goal, minutes: data.minutes || 30, startedAt: Date.now() }); return route('/api/work', 'GET', {}); }
     if (path === '/api/work/stop') { sim.work.active = false; sim.work.status = 'idle'; return route('/api/work', 'GET', {}); }
     if (path === '/api/work/say') { sim.work.queued.push(data.text); return route('/api/work', 'GET', {}); }

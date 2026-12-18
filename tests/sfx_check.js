@@ -182,9 +182,9 @@ const STUBS = () => {
 
   // ---- the sounds themselves
   const names = L.sfxNames;
-  const PEAKS = { hover: 0.07, error: 0.1, typing1: 0.14, typing2: 0.1, typing3: 0.12, bubble1: 0.07, bubble2: 0.06, bubble3: 0.06, ripple: 0.05, gear: 0.1, scroll1: 0.05, scroll2: 0.05, scroll3: 0.05 };
+  const PEAKS = { hover: 0.07, error: 0.1, typing1: 0.14, typing2: 0.1, typing3: 0.12, bubble1: 0.07, bubble2: 0.06, bubble3: 0.06, ripple: 0.05, gear: 0.1, stretch: 0.04, wobble: 0.09, scroll1: 0.05, scroll2: 0.05, scroll3: 0.05 };
   const TINY = ['hover', 'typing2', 'scroll1', 'scroll2', 'scroll3'];
-  check('twenty sounds are defined (12 + 3 bubbles + ripple + gear + 3 scroll)', names.length === 20 && names.includes('gear'), names);
+  check('22 sounds are defined (12 + 3 bubbles + ripple + gear + 3 scroll + stretch + wobble)', names.length === 22 && names.includes('gear') && names.includes('wobble'), names);
   for (const name of names) {
     const rate = 44100;
     const s = L.sfxSamples(name, rate);
@@ -193,7 +193,7 @@ const STUBS = () => {
     for (const v of s) { peak = Math.max(peak, Math.abs(v)); energy += v * v; }
     const secs = s.length / rate;
     check(name + ': short (' + secs.toFixed(2) + ' s) and quiet (peak ' + peak.toFixed(3) + ')', secs > (TINY.includes(name) ? 0.04 : 0.08) && secs < (name === 'error' ? 1.1 : 0.8) && (PEAKS[name] ? (peak > PEAKS[name] - 0.001 && peak <= PEAKS[name] + 0.0001) : (peak > 0.2 && peak <= 0.2201)));
-    check(name + ': not silent, starts and ends at zero', energy > (/^(hover|bubble|ripple|gear)/.test(name) ? 0.1 : name.startsWith('scroll') ? 0.01 : 1) && s[0] === 0 && Math.abs(s[s.length - 1]) < 0.001);
+    check(name + ': not silent, starts and ends at zero', energy > (/^(hover|bubble|ripple|gear|stretch|wobble)/.test(name) ? 0.1 : name.startsWith('scroll') ? 0.01 : 1) && s[0] === 0 && Math.abs(s[s.length - 1]) < 0.001);
     let jump = 0;
     for (let i = 1; i < s.length; i++) jump = Math.max(jump, Math.abs(s[i] - s[i - 1]));
     check(name + ': no click (biggest step ' + jump.toFixed(3) + ')', jump < 0.12);
@@ -268,6 +268,17 @@ const STUBS = () => {
     await page.click('#btn-settings');
     check('pressing the Settings button plays the gear sound', (await sfxLog()).filter((n) => n === 'gear').length === g0 + 1, await sfxLog());
     await page.keyboard.press('Escape');
+    // dragging the split bar: faint stretch blips while dragging, one boing on release
+    const gb = await page.locator('#split-grip').boundingBox();
+    const st0 = (await sfxLog()).filter((n) => n === 'stretch').length, wb0 = (await sfxLog()).filter((n) => n === 'wobble').length;
+    await page.mouse.move(gb.x + gb.width / 2, gb.y + gb.height / 2);
+    await page.mouse.down();
+    for (let i = 1; i <= 8; i++) { await page.mouse.move(gb.x + gb.width / 2, gb.y + gb.height / 2 + i * 22); await page.waitForTimeout(130); }
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+    const after = await sfxLog();
+    check('dragging the split bar plays quiet stretch blips', after.filter((n) => n === 'stretch').length > st0 && after.filter((n) => n === 'stretch').length - st0 <= 8, after);
+    check('letting go plays one boing', after.filter((n) => n === 'wobble').length === wb0 + 1, after);
     await page.mouse.move(5, 5);
     await page.waitForTimeout(700);
     // hovering a button makes one soft tick; a fast sweep over several buttons makes only one; touch makes none

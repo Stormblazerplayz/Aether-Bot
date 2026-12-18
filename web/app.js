@@ -3273,7 +3273,27 @@
       return;
     }
     const follow = nearBottom();
+    const text = work.data.live || '';
+    const stepNo = String(work.data.steps + 1);
+    // The card is built once per step and only its text is refreshed: replacing it every second made it flicker and
+    // reset (the "refresh loop"): animations restarted, open tool rows folded, selected text was lost.
+    if (old && old.dataset.step === stepNo) {
+      if (old.dataset.live === text) return;
+      let md = old.querySelector('.md.streaming');
+      if (!md && text) {
+        const dots = old.querySelector('.typing');
+        if (dots) dots.remove();
+        md = el('div', 'md streaming');
+        old.querySelector('.reply-body').appendChild(md);
+      }
+      if (md) fillMd(md, text);
+      old.dataset.live = text;
+      if (follow) keepScrolled(true);
+      return;
+    }
     const node = workLiveNode(currentBot());
+    node.dataset.step = stepNo;
+    node.dataset.live = text;
     if (old) old.replaceWith(node);
     else inner.appendChild(node);
     if (follow) keepScrolled(true);
@@ -4631,10 +4651,25 @@
     grip.addEventListener('pointerdown', (event) => {
       grip.setPointerCapture(event.pointerId);
       grip.classList.add('drag');
+      startY = event.clientY; lastY = event.clientY; moved = false;
       setSplit(fromPointer(event));
     });
-    grip.addEventListener('pointermove', (event) => { if (grip.classList.contains('drag')) setSplit(fromPointer(event)); });
-    const end = () => grip.classList.remove('drag');
+    let lastBlip = 0, lastY = 0, startY = 0, moved = false;
+    grip.addEventListener('pointermove', (event) => {
+      if (!grip.classList.contains('drag')) return;
+      setSplit(fromPointer(event));
+      // A faint stretch blip while dragging: at most every 110 ms and only when the bar really moved.
+      const now = performance.now();
+      if (Math.abs(event.clientY - startY) > 12) moved = true;
+      if (now - lastBlip > 110 && Math.abs(event.clientY - lastY) > 10) { lastBlip = now; lastY = event.clientY; playSound('stretch'); }
+    });
+    const end = () => {
+      if (!grip.classList.contains('drag')) return;
+      grip.classList.remove('drag');
+      // The boing when the bar was really dragged (not just clicked), as it springs into place.
+      if (moved || Math.abs(split.pos - split.target) > 0.8) playSound('wobble');
+      moved = false;
+    };
     grip.addEventListener('pointerup', end);
     grip.addEventListener('pointercancel', end);
     grip.addEventListener('dblclick', () => setSplit(58));

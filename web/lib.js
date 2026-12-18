@@ -405,6 +405,9 @@
     ripple: { peak: 0.05, notes: [[0, [300, 190], 0.28, 1, 0, 2.6], [0.04, [452, 285], 0.24, 0.5, 0, 3]] },
     // The Settings gear: four quick little ratchet teeth that slow down as the gear turns, then one soft low clunk as it seats.
     gear: { peak: 0.1, notes: [[0, [1800, 1300], 0.02, 0.8, 0.1, 7], [0.05, [1650, 1180], 0.02, 0.8, 0.1, 7], [0.098, [1500, 1080], 0.02, 0.85, 0.1, 7], [0.15, [1360, 960], 0.022, 0.9, 0.1, 7], [0.205, [250, 130], 0.1, 1, 0.12, 4.5]] },
+    // Dragging the right sidebar's split bar: a faint stretchy blip while you drag, and a soft boing as it springs back on release.
+    stretch: { peak: 0.04, notes: [[0, [300, 360], 0.05, 1, 0, 5]] },
+    wobble: { peak: 0.09, notes: [[0, [300, 520], 0.09, 1, 0, 3], [0.09, [520, 260], 0.12, 0.7, 0, 3], [0.21, [260, 410], 0.1, 0.5, 0, 3.5], [0.31, [410, 300], 0.13, 0.3, 0, 4]] },
     // Scrolling: one tiny tick every so many pixels, even quieter than hover (peak 0.05). The person picks one of three.
     scroll1: { peak: 0.05, notes: [[0, [980, 840], 0.04, 1, 0.04, 6.5]] },    // Tick: a small round tick
     scroll2: { peak: 0.05, clicks: [[0, 1, 0]] },                              // Soft click: a dry paper-like click

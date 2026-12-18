@@ -137,11 +137,24 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         }
         App* app = new App(options.data, std::move(assets), upstream);
         {
-            // The Preview Lab: AETHER_LAB, else a "lab" folder beside the exe, else one in the data folder.
+            // The Preview Lab: AETHER_LAB, else a "lab" folder beside the exe (or up to 3 folders above it), else one in the data folder.
             std::string lab = env_var(L"AETHER_LAB");
             std::error_code ec;
             fs::path dir = !lab.empty() ? fs::path(widen(lab)) : exe_dir() / "lab";
-            if (lab.empty() && !fs::is_directory(dir, ec)) dir = options.data / "lab";
+            if (lab.empty() && !fs::is_directory(dir, ec)) {
+                // Not beside the exe (a build in build\Release keeps it at the project root): look up to 3 folders higher.
+                fs::path up = exe_dir();
+                bool found = false;
+                for (int i = 0; i < 3 && !found; i++) {
+                    up = up.parent_path();
+                    if (up.empty()) break;
+                    if (fs::is_directory(up / "lab", ec)) {
+                        dir = up / "lab";
+                        found = true;
+                    }
+                }
+                if (!found) dir = options.data / "lab";
+            }
             app->set_lab_dir(dir);
         }
         std::string error;

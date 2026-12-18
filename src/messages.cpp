@@ -394,7 +394,9 @@ std::string reply_directive_instructions(const std::string& current_model_label)
         "You may react to the person's latest message, or choose to say nothing. To react, put [[react:NAME]] on its "
         "own at the start of your reply, where NAME is one of: smile, think, laugh, wow, sad, thumbsup, "
         "sleepy. It shows as a small hand-drawn emoji on their message. Use it only when it fits, not on every "
-        "message. If a reaction is enough, or the message is only a thanks, an okay or a goodbye (a few words, no question, no request), reply with "
+        "message. Pick the one that fits THIS message, not the one you used before: thumbsup for thanks, okay, got it or agreement; smile "
+        "for friendly or happy; laugh for something funny; wow for something impressive; sad for bad news; think for a puzzling "
+        "question; sleepy for goodnight. Only use a specific emoji if the person asks for it by name. If a reaction is enough, or the message is only a thanks, an okay or a goodbye (a few words, no question, no request), reply with "
         "just [[react:NAME]][[no_reply]] and nothing else: no bubble is shown. Never use [[no_reply]] without a "
         "reaction. Always answer questions and requests, and anything you are not sure about.";
     if (!current_model_label.empty()) {
