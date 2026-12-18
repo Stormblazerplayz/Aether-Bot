@@ -1598,6 +1598,7 @@
     loadMemoryBudget();
     loadMorningBrief();
     loadSettingsProfile();
+    loadSounds(true);
     $('#hear-source').value = hearSource();
     $('#hear-always').checked = hear.always;
     $('#key-input').value = '';
@@ -1609,6 +1610,125 @@
       setNote('#key-msg', state.hasKey ? 'A key is saved. Paste a new one to replace it.' : '');
     }
     setTimeout(() => $('#key-input').focus(), 30);
+  }
+
+  // ---- Sound library (Settings): search, play, remove, add a folder.
+  const sounds = { shown: 40, audio: null, playingId: null, urls: new Map(), poll: 0, search: 0 };
+
+  function soundBlob(sound) {
+    const key = sound.id + '.' + sound.ext;
+    if (!sounds.urls.has(key)) {
+      sounds.urls.set(key, fetch('/api/sounds/' + key, { headers: { 'X-Aether-Token': TOKEN } })
+        .then((res) => (res.ok ? res.blob() : Promise.reject(new Error('gone'))))
+        .then((blob) => URL.createObjectURL(blob))
+        .catch(() => { sounds.urls.delete(key); return null; }));
+    }
+    return sounds.urls.get(key);
+  }
+
+  function stopSound() {
+    if (sounds.audio) { sounds.audio.pause(); sounds.audio = null; }
+    sounds.playingId = null;
+    for (const b of document.querySelectorAll('.sound-play.on')) { b.classList.remove('on'); b.textContent = '\u25B6'; b.setAttribute('aria-label', 'Play ' + (b.dataset.name || 'sound')); }
+  }
+
+  async function toggleSound(sound, button) {
+    if (sounds.playingId === sound.id) { stopSound(); return; }
+    stopSound();
+    const url = await soundBlob(sound);
+    if (!url) { toast('That sound is no longer available.'); return; }
+    const audio = new Audio(url);
+    sounds.audio = audio;
+    sounds.playingId = sound.id;
+    button.classList.add('on');
+    button.textContent = '\u25A0';
+    button.setAttribute('aria-label', 'Stop ' + sound.name);
+    audio.addEventListener('ended', () => { if (sounds.audio === audio) stopSound(); });
+    audio.play().catch(() => { if (sounds.audio === audio) stopSound(); toast('That sound could not be played.'); });
+  }
+
+  function soundLength(s) { return s.seconds > 0 ? (s.seconds < 10 ? s.seconds.toFixed(1) : Math.round(s.seconds)) + ' s' : ''; }
+
+  function renderSounds(data, wanted) {
+    const list = $('#sound-list');
+    stopSound();
+    list.textContent = '';
+    const rows = data.sounds.slice(0, wanted);
+    if (!rows.length) {
+      list.appendChild(el('li', 'sound-empty note muted', data.total ? 'No sounds match. Try fewer or different words.' : (data.busy ? 'Adding the starting sounds...' : 'The library is empty. Add a folder of sounds below.')));
+    }
+    for (const s of rows) {
+      const li = el('li', 'sound-item');
+      const play = el('button', 'sound-play', '\u25B6');
+      play.type = 'button';
+      play.dataset.name = s.name;
+      play.setAttribute('aria-label', 'Play ' + s.name);
+      play.addEventListener('click', () => toggleSound(s, play));
+      const text = el('div', 'sound-text');
+      text.appendChild(el('span', 'sound-name', s.name));
+      const meta = [soundLength(s), s.tags.join(', '), s.description].filter(Boolean).join(' \u00B7 ');
+      if (meta) text.appendChild(el('span', 'sound-meta', meta));
+      const src = el('span', 'sound-src', s.source || 'Unknown');
+      const del = el('button', 'sound-del', '\u00D7');
+      del.type = 'button';
+      del.title = 'Remove from the library';
+      del.setAttribute('aria-label', 'Remove ' + s.name + ' from the library');
+      del.addEventListener('click', async () => {
+        if (!await confirmBox('Remove "' + s.name + '" from the sound library? The original file is not touched.', 'Remove')) return;
+        try { await api('/api/sounds/remove', 'POST', { id: s.id }); loadSounds(); } catch (err) { setNote('#sound-msg', err.message, 'err'); }
+      });
+      li.append(play, text, src, del);
+      list.appendChild(li);
+    }
+    $('#sound-more').hidden = data.sounds.length <= wanted;
+  }
+
+  async function loadSounds(reset) {
+    if (reset) sounds.shown = 40;
+    const q = $('#sound-q').value.trim();
+    const source = $('#sound-source').value;
+    try {
+      const data = await api('/api/sounds?limit=' + (sounds.shown + 1) + '&q=' + encodeURIComponent(q) + '&source=' + encodeURIComponent(source));
+      // The source list follows the library; keep what the person picked.
+      const select = $('#sound-source');
+      const names = Object.keys(data.sources).sort();
+      const have = Array.from(select.options).slice(1).map((o) => o.value);
+      if (names.join('|') !== have.join('|')) {
+        const keep = select.value;
+        while (select.options.length > 1) select.remove(1);
+        for (const n of names) { const o = el('option', '', n + ' (' + data.sources[n] + ')'); o.value = n; select.appendChild(o); }
+        select.value = names.includes(keep) ? keep : '';
+      }
+      const parts = names.map((n) => n + ' ' + data.sources[n]);
+      $('#sound-stats').textContent = data.total + (data.total === 1 ? ' sound' : ' sounds') + (parts.length ? ' \u00B7 ' + parts.join(' \u00B7 ') : '') + (data.busy ? ' \u00B7 adding more...' : '');
+      renderSounds(data, sounds.shown);
+      clearTimeout(sounds.poll);
+      if (data.busy && !$('#settings').hidden) sounds.poll = setTimeout(() => loadSounds(), 1500);
+    } catch (err) {
+      setNote('#sound-msg', err.message, 'err');
+    }
+  }
+
+  async function addSoundFolder() {
+    const folder = $('#sound-folder').value.trim();
+    if (!folder) { setNote('#sound-msg', 'Type the folder to add sounds from.', 'err'); return; }
+    setNote('#sound-msg', '');
+    try {
+      await api('/api/sounds/import', 'POST', { folder: folder, source: 'Added by you' });
+      setNote('#sound-msg', 'Copying the sounds in. Your originals stay where they are.', 'ok');
+      $('#sound-folder').value = '';
+      loadSounds();
+    } catch (err) {
+      setNote('#sound-msg', err.message, 'err');
+    }
+  }
+
+  function wireSounds() {
+    $('#sound-q').addEventListener('input', () => { clearTimeout(sounds.search); sounds.search = setTimeout(() => loadSounds(true), 180); });
+    $('#sound-source').addEventListener('change', () => loadSounds(true));
+    $('#sound-more').addEventListener('click', () => { sounds.shown += 40; loadSounds(); });
+    $('#sound-add').addEventListener('click', addSoundFolder);
+    $('#sound-folder').addEventListener('keydown', (e) => { if (e.key === 'Enter') addSoundFolder(); });
   }
 
   // The About you section in Settings: the same answers the welcome asks for.
@@ -1660,6 +1780,7 @@
   }
 
   function closeSettings() {
+    stopSound();
     $('#settings').hidden = true;
     $('#key-input').value = '';
     $('#input').focus();
@@ -1999,6 +2120,7 @@
     $('#btn-sidebar').addEventListener('click', toggleSidebar);
     $('#btn-settings').addEventListener('click', () => openSettings());
     $('#set-profile-save').addEventListener('click', saveSettingsProfile);
+    wireSounds();
     $('#set-system').addEventListener('input', () => { updateSystemCount(); setNote('#set-system-msg', ''); });
     $('#set-system-save').addEventListener('click', () => saveSystemPrompt($('#set-system').value));
     $('#set-system-clear').addEventListener('click', () => { $('#set-system').value = ''; saveSystemPrompt(''); });
@@ -4114,7 +4236,7 @@
     $('#dash-body').hidden = tab !== 'dash';
     $('#notes-new').hidden = tab !== 'notes';
     if (tab === 'notes') loadNotes();
-    if (tab === 'sounds') renderSounds();
+    if (tab === 'sounds') renderSoundHistory();
     if (tab === 'dash') loadDashboards();
   }
   function agoText(ms) {
@@ -4124,7 +4246,7 @@
     if (s < 3600) return Math.floor(s / 60) + ' min ago';
     return Math.floor(s / 3600) + ' h ago';
   }
-  function renderSounds() {
+  function renderSoundHistory() {
     const body = $('#sounds-body');
     body.textContent = '';
     if (!soundHistory.length) { body.appendChild(el('div', 'tasks-empty', 'No sounds yet. When Aether makes one, it shows up here and you can play it again.')); return; }
@@ -4162,13 +4284,19 @@
       const res = await fetch('/api/dashboards/' + encodeURIComponent(d.name), { headers: { 'X-Aether-Token': TOKEN } });
       if (!res.ok) throw new Error('That dashboard is gone.');
       $('#dash-title').textContent = d.name.replace(/\.html?$/i, '');
-      $('#dash-frame').srcdoc = await res.text();   // sandboxed: its scripts run, but it cannot reach Aether or the network of the page
+      // A fresh sandboxed frame each time: its scripts run, but it cannot reach Aether or the page's storage.
+      const frame = document.createElement('iframe');
+      frame.className = 'dash-frame';
+      frame.title = 'Dashboard';
+      frame.setAttribute('sandbox', 'allow-scripts');
+      frame.srcdoc = await res.text();
+      $('#dash-stage').replaceChildren(frame);
       $('#dash-modal').hidden = false;
     } catch (err) { toast(err.message); }
   }
   function bindRtabs() {
     $('#rtabs').addEventListener('click', (event) => { const b = event.target.closest('button[data-rtab]'); if (b) setRtab(b.dataset.rtab); });
-    $('#dash-close').addEventListener('click', () => { $('#dash-modal').hidden = true; $('#dash-frame').srcdoc = ''; });
+    $('#dash-close').addEventListener('click', () => { $('#dash-modal').hidden = true; $('#dash-stage').replaceChildren(); });
     $('#dash-modal').addEventListener('click', (event) => { if (event.target === $('#dash-modal')) $('#dash-close').click(); });
   }
 
@@ -4310,7 +4438,7 @@
     if (SOUND_LABELS[name] && !(vary && vary.replay)) {
       soundHistory.unshift({ name, at: Date.now() });
       if (soundHistory.length > 40) soundHistory.pop();
-      if (rtab === 'sounds') renderSounds();
+      if (rtab === 'sounds') renderSoundHistory();
     }
     sound.log.push(name);
     if (sound.log.length > 200) sound.log.shift();

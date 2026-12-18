@@ -155,9 +155,9 @@ static void test_toolbox(const fs::path& dir) {
     CHECK(box.enabled("write_file"));
     CHECK(box.enabled("run_command"));
     CHECK(!box.enabled("zoom_join"));  // opens another program: off until switched on
-    CHECK(all_tools().size() == 13);
+    CHECK(all_tools().size() == 16);
     Json s = box.settings();
-    CHECK(s.at("tools").size() == 13);
+    CHECK(s.at("tools").size() == 16);
     CHECK(box.work_folder() == dir / "work");
 
     // A switched-off tool is refused and never runs.
@@ -189,9 +189,9 @@ static void test_toolbox(const fs::path& dir) {
     std::vector<ToolSpec> list = again.enabled_tools();
     bool has_search = false;
     for (const ToolSpec& t : list) has_search = has_search || t.name == "web_search";
-    CHECK(!has_search && list.size() == 11);
-    CHECK(anthropic_tools(list).size() == 11);
-    CHECK(openai_tools(list).size() == 11);
+    CHECK(!has_search && list.size() == 14);
+    CHECK(anthropic_tools(list).size() == 14);
+    CHECK(openai_tools(list).size() == 14);
     CHECK(openai_tools(list).items()[0].get_str("type") == "function");
 
     // A tools.json from before every tool was on by default (no "v") keeps no old "off": everything starts on.

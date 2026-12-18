@@ -26,6 +26,7 @@
 #include "local_engine.h"
 #include "local_models.h"
 #include "mcp.h"
+#include "soundlib.h"
 #include "store.h"
 #include "tools.h"
 #include "turn.h"
@@ -44,6 +45,7 @@ struct Assets {
     std::string lib_js;
     std::string lightning;  // the Lightning instructions
     std::string orb_js;     // the blue dot's waves
+    std::string sound_pack; // the sounds the library starts with (Brawl Bots + Aether's own), see tools/build_sound_pack.py
 };
 
 class App {
@@ -59,6 +61,10 @@ public:
 
 private:
     void seed_coreshell(const std::filesystem::path& data_dir);
+    void seed_sounds(const std::filesystem::path& data_dir);
+    void sounds_get(const HttpRequest& req, HttpResponse& res);
+    void sounds_post(HttpResponse& res, const std::string& path, const Json& body);
+    Json sounds_json(const std::string& query, const std::string& source, size_t limit);
     void handle(const HttpRequest& req, HttpResponse& res);
     bool allowed(const HttpRequest& req, HttpResponse& res, bool api) const;
     void api_get(const HttpRequest& req, HttpResponse& res);
@@ -138,6 +144,11 @@ private:
 
     Store store_;
     std::shared_ptr<ToolBox> tools_;
+    std::shared_ptr<SoundLibrary> sounds_;  // every sound Aether has made or been given, found by name and tags
+    std::thread sounds_thread_;             // first-run seeding or a folder the person added
+    std::atomic<bool> sounds_stop_{false};
+    std::atomic<bool> sounds_busy_{false};
+    std::mutex sounds_lock_;
     Connectors connectors_;
     std::shared_ptr<mcp::Hub> hub_;  // the connectors' servers; its tools reach the model through tools_
     struct PendingAsk {
