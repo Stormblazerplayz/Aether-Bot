@@ -504,6 +504,13 @@ static void test_main_chat(const fs::path& dir) {
         if (entry.path().extension() == L".json") archived = true;
     }
     CHECK(archived);
+    // An empty chat left with helloed=true by an older build is repaired on load.
+    {
+        Json stale = store.main_chat();
+        stale.set("helloed", Json(true));
+        store.mutate_chat(config::kMainChatId, [&](Json& c) { c.set("helloed", Json(true)); });
+        CHECK(!store.main_chat().at("helloed").truthy());
+    }
     // An emptied chat says hello again (Aether reaches out first), once.
     CHECK(store.say_hello(config::kMainChatId, config::kHelloHiddenText, config::kHelloText));
     CHECK(!store.say_hello(config::kMainChatId, config::kHelloHiddenText, config::kHelloText));

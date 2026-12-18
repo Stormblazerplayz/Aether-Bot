@@ -346,6 +346,11 @@ Json Store::main_chat() {
         chat.set("merged", Json(false));
         write_chat(chat);
     }
+    if (exists && chat.at("messages").items().empty() && chat.at("helloed").truthy()) {
+        // An empty chat that still says "hello was said" (an older clear left it so): it gets its hello again.
+        chat.set("helloed", Json(false));
+        write_chat(chat);
+    }
     if (chat.at("merged").truthy()) {
         // Chats merged by an earlier build still carry the old hellos and error messages. This runs once.
         const Json* cleaned = chat.find("cleaned");
