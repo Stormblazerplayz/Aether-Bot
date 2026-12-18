@@ -175,10 +175,15 @@
     const pt = (a, r, i) => [24 + Math.cos(a) * r + wb(i, 1) * 0.5, 24 + Math.sin(a) * r + wb(i, 2) * 0.5];
     let d = '';
     if (mode === 'typing') {
-      const on = Math.floor(now / 130) % 4;
-      for (let i = 0; i < 3; i += 1) {
-        if (i > on) continue;
-        const a = -0.55 + i * 0.5, p1 = pt(a, 19.6, i), p2 = pt(a, 22.6 - (i === on ? 0 : 1), i + 3);
+      // Pencil ticks all the way round the rim: a bright run of them chases around as the keys are pressed.
+      const N = 18;
+      const head = Math.floor(now / 85) % N;
+      for (let i = 0; i < N; i += 1) {
+        const behind = (head - i + N) % N;          // 0 = the newest tick, bigger = older
+        if (behind > 11) continue;
+        const a = -Math.PI / 2 + (i / N) * Math.PI * 2;
+        const len = 1.1 + 2.4 * (1 - behind / 12);
+        const p1 = pt(a, 19.4, i), p2 = pt(a, 19.4 + len, i + 40);
         d += 'M' + p1[0].toFixed(2) + ' ' + p1[1].toFixed(2) + ' L' + p2[0].toFixed(2) + ' ' + p2[1].toFixed(2) + ' ';
       }
     } else if (mode === 'working') {
