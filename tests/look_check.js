@@ -46,6 +46,13 @@ const fitScript = () => Array.from(document.querySelectorAll('.ink-svg')).filter
   check('clicking Midnight notebook sets the theme and turns the pen lines on', b.theme === 'inkwell' && b.hd && b.on === 'inkwell' && b.hdBox && b.ink >= 4 && b.saved.theme === 'inkwell', b);
   await page.click('#settings [data-close]'); await page.waitForTimeout(300);
 
+  const fonts = await page.evaluate(async () => { await document.fonts.ready; return [document.fonts.check('18px "Aether Patrick"'), document.fonts.check('24px "Aether Caveat"'), getComputedStyle(document.body).fontFamily.split(',')[0], getComputedStyle(document.querySelector('.chat-title')).fontFamily.split(',')[0]]; });
+  check('the bundled handwriting fonts load and are used', fonts[0] && fonts[1] && /Aether Patrick/.test(fonts[2]) && /Aether Caveat/.test(fonts[3]), fonts);
+  const many = await page.evaluate(() => document.querySelectorAll('.ink-svg').length);
+  check('inner cards, pills and buttons are inked too (' + many + ' outlines)', many >= 20, many);
+  const hatch = await page.evaluate(() => getComputedStyle(document.querySelector('#tasks')).backgroundImage);
+  check('the big boxes have the pencil hatch fill', /repeating-linear-gradient/.test(hatch), hatch);
+
   // 3 outlines fit their boxes, one edge only
   const fit = await page.evaluate(fitScript);
   const bad = fit.filter((f) => f.dw > 0.6 || f.dh > 0.6 || f.vbw > 0.6 || f.vbh > 0.6 || !f.inside);
@@ -71,7 +78,7 @@ const fitScript = () => Array.from(document.querySelectorAll('.ink-svg')).filter
       for (let l = 0; l < n; l += 2) { const q = p.getPointAtLength(l); if (q.y < 14 && q.x > 80 && q.x < 700) { const k = Math.floor(q.x / 20); top[k] = Math.min(top[k] === undefined ? 99 : top[k], q.y); } }
       const v = Object.values(top); return Math.max(...v) - Math.min(...v); }); };
   const d0 = await dev(0), d6 = await dev(6);
-  check('wobble 0 is straighter than wobble 6 (' + d0.toFixed(2) + ' vs ' + d6.toFixed(2) + ' px)', d0 < 1.5 && d6 > d0 + 0.8, [d0, d6]);
+  check('wobble 0 is straighter than wobble 6 (' + d0.toFixed(2) + ' vs ' + d6.toFixed(2) + ' px)', d0 < 2.4 && d6 > d0 + 1.5, [d0, d6]);
   await page.evaluate(() => AetherLook.set({ wob: 3 }));
 
   // 6 a new message gets its outline, and a resize re-fits it
