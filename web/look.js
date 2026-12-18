@@ -40,10 +40,12 @@
   // Boxes that get a pen outline: [selector, mode]. "box" = outline, "rule" = one long line along the top (settings sections).
   const INK = [
     ['#sidebar', 'box'], ['#composer', 'box'], ['.msg.user .bubble', 'box'], ['.msg:not(.user) .reply-body', 'box'],
-    ['#tasks', 'box'], ['#notes', 'box'], ['.call-strip', 'box'], ['.topbar .pick-wrap', 'box'], ['.model-tabs', 'box'],
-    ['.modal-sec', 'rule'], ['.send', 'box'], ['.btn', 'box'],
-    ['.note-card', 'box'], ['.tasks-add', 'box'], ['.tasks-search', 'box'], ['.chip', 'box'], ['.look-chip', 'box'], ['.icon-btn', 'box'], ['.tasks-tab.on', 'box'],
-    ['.model-tabs button.on', 'box'], ['.chat-item.active', 'box'], ['.bot-item.active', 'box'], ['.seg', 'box'], ['.auto-sw', 'box'], ['.pill', 'box'],
+    ['#tasks', 'box'], ['#notes', 'box'], ['.call-strip', 'box'], ['.model-tabs', 'box'],
+    ['.modal-sec', 'box'], ['.send', 'box'], ['.btn', 'box'],
+    ['.note-card', 'box'], ['.tasks-add', 'box'], ['.chip', 'box'], ['.look-chip', 'box'], ['.icon-btn', 'box'], ['.tasks-tab.on', 'box'],
+    ['.model-tabs button.on', 'box'], ['.chat-item.active', 'box'], ['.bot-item.active', 'box'], ['.seg', 'box'], ['.auto-sw', 'box'], ['.modal-card', 'box'], ['.work-bar', 'box'], ['.time-chip', 'box'], ['.tag', 'box'], ['.call-pill', 'box'], ['.wake-pill', 'box'],
+    ['.listen-pill', 'box'], ['.whatsnew-pill', 'box'], ['.day-chip', 'box'], ['.dd-btn', 'box'], ['.dd-list', 'box'],
+    ['input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):not([type=hidden]):not([type=color]):not([type=button]):not([type=submit]), textarea', 'box'],
   ];
   const SELECTOR = INK.map((p) => p[0]).join(',');
   const NS = 'http://www.w3.org/2000/svg';
@@ -125,14 +127,15 @@
   }
 
   // Pencil shading: a few short parallel ticks in the lower right, like the shadow under a sketched box.
-  function hatchPath(w, h, rand, f) {
+  function hatchPath(w, h, rand, f, topLeft) {
     const cnt = Math.max(0, Math.min(9, Math.floor((w - 40) / 26)));
     let d = '';
     const y1 = h - 5.5;
     for (let i = 0; i < cnt; i++) {
       const x = w - 22 - i * 6.2 - rand() * 0.8, len = 9 - i * 0.7 + rand() * 1.4;
       if (len < 3) break;
-      d += 'M' + x.toFixed(1) + ' ' + y1.toFixed(1) + 'l' + (len * 0.62).toFixed(1) + ' ' + (-len * 0.62).toFixed(1);
+      if (topLeft) d += 'M' + (w - x - len * 0.62).toFixed(1) + ' ' + (5.5 + len * 0.62 + 2).toFixed(1) + 'l' + (len * 0.62).toFixed(1) + ' ' + (-len * 0.62).toFixed(1);
+      else d += 'M' + x.toFixed(1) + ' ' + y1.toFixed(1) + 'l' + (len * 0.62).toFixed(1) + ' ' + (-len * 0.62).toFixed(1);
     }
     return d;
   }
@@ -145,17 +148,19 @@
       box = document.createElementNS(NS, 'svg');
       box.setAttribute('class', 'ink-svg');
       box.setAttribute('aria-hidden', 'true');
-      el.appendChild(box);
+      box._host = el;
+      (info.sib ? el.parentElement : el).appendChild(box);   // an input cannot hold a drawing, so it goes next to it
       info.svg = box;
     }
     box.style.display = '';
     box.setAttribute('width', w); box.setAttribute('height', h);
     box.setAttribute('preserveAspectRatio', 'none');
-    box.style.left = -el.clientLeft + 'px'; box.style.top = -el.clientTop + 'px';   // cover the border box, not only the padding box
+    if (info.sib) { box.style.left = el.offsetLeft + 'px'; box.style.top = el.offsetTop + 'px'; }
+    else { box.style.left = -el.clientLeft + 'px'; box.style.top = (el.scrollTop - el.clientTop) + 'px'; }   // cover the border box; a scrolling box keeps its drawing in view
     box.style.width = w + 'px'; box.style.height = h + 'px';
     box.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
     const wob = look.wob / 3;   // slider 0..6, the middle is "normal"
-    const small = Math.min(w, h) < 46;
+    const small = Math.min(w, h) < 46, k = info.heavy ? 1.75 : 1;
     let out = '';
     for (let f = 1; f <= 3; f++) {
       const rand = rng(info.id * 31 + f * 7 + 1);
@@ -168,7 +173,7 @@
         d = penStroke(pts, Object.assign({ step: w / (n - 1), amp: 0.9 * wob + 0.01, jit: 0.25 + f * 0.05, min: 0.9, max: 2.1, tin: 0.08, tout: 0.14, rand }, base));
       } else {
         const r = radiiOf(el, w, h);
-        const inset = 2 + 0.8 * wob;   // keep the wobbling line inside the box, so a clipped box still shows it all
+        const inset = (info.heavy ? 4 : 2) + 0.8 * wob;   // keep the wobbling line inside the box, so a clipped box still shows it all
         const iw = w - inset * 2, ih = h - inset * 2;
         const rr = r.map((v) => Math.max(2, Math.min(v, iw / 2, ih / 2)));
         let pts = boxPoints(iw, ih, rr, small ? 8 : 13);
@@ -177,8 +182,8 @@
         const n = pts.length, span = Math.max(2, Math.round(n * 0.05));   // the pen runs a little past where it started
         const lap = pts.concat(pts.slice(0, span).map((p) => Object.assign({}, p)));
         lap.forEach((p) => { p.x += inset; p.y += inset; p.corner = Math.abs(p.nx) > 0.2 && Math.abs(p.ny) > 0.2; });
-        d = penStroke(lap, Object.assign({ step: small ? 8 : 13, amp: (small ? 0.75 : 1.35) * wob + 0.01, jit: 0.2 + f * 0.06, min: small ? 1.3 : 1.6, max: small ? 2.7 : 3.8, tin: 0.025, tout: 0.04, out: -1.3, rand }, base));
-        if (info.hatch && !small && h > 52) hatch = hatchPath(w, h - inset + 3, rng(info.id * 13 + f), f);
+        d = penStroke(lap, Object.assign({ step: small ? 8 : 13, amp: (small ? 0.75 : 1.35) * (info.heavy ? 1.25 : 1) * wob + 0.01, jit: 0.2 + f * 0.06, min: (small ? 1.3 : 1.6) * k, max: (small ? 2.7 : 3.8) * k, tin: 0.025, tout: 0.04, out: -1.3, rand }, base));
+        if (info.hatch && !small && h > 52) hatch = hatchPath(w, h - inset + 3, rng(info.id * 13 + f), f) + (info.heavy ? hatchPath(w, h, rng(info.id * 29 + f), f, true) : '');
       }
       out += '<g class="f' + f + '"><path class="ink-line" d="' + d + '"/>' + (hatch ? '<path class="ink-hatch" d="' + hatch + '"/>' : '') + '</g>';
     }
@@ -187,16 +192,105 @@
 
   function adopt(el, mode, sel) {
     if (seen.has(el)) return;
-    const info = { id: ++uid, mode, sel, svg: null, hatch: mode === 'box' && /(bubble|reply-body|tasks|notes|composer)/.test(el.className + ' ' + el.id) };
+    const info = { id: ++uid, mode, sel, svg: null, sib: /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName), heavy: /\b(modal-card|dd-list)\b/.test(el.className), hatch: mode === 'box' && /(bubble|reply-body|tasks|notes|composer|modal-card|dd-list)/.test(el.className + ' ' + el.id) };
     seen.set(el, info);
     el.classList.add('ink-host');
-    if (getComputedStyle(el).position === 'static') el.style.position = 'relative';
+    const anchor = info.sib ? el.parentElement : el;
+    if (getComputedStyle(anchor).position === 'static') anchor.style.position = 'relative';
+    el.addEventListener('scroll', () => { if (info.svg && !info.sib) info.svg.style.top = (el.scrollTop - el.clientTop) + 'px'; }, { passive: true });
     let queued = false;
     const again = () => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; draw(el, info); }); };
     info.again = again;
-    if (window.ResizeObserver) { info.ro = new ResizeObserver(again); info.ro.observe(el, { box: 'border-box' }); }
+    if (window.ResizeObserver) { info.ro = new ResizeObserver(again); info.ro.observe(el, { box: 'border-box' }); if (info.sib) info.ro.observe(el.parentElement); }
     again();
   }
+
+
+  /* ---------- drawn dropdowns ----------
+   * The pop-up of a native <select> belongs to Windows and cannot be drawn. In the pen look every <select> keeps working
+   * (it stays the one source of truth) but a drawn button and a drawn list stand in front of it. */
+  const dds = new Map();   // select -> { sync }
+  let openDd = null;
+  function closeDd(focus) {
+    if (!openDd) return;
+    const d = openDd; openDd = null;
+    d.list.hidden = true; d.btn.setAttribute('aria-expanded', 'false');
+    if (focus) d.btn.focus();
+  }
+  function buildDd(sel) {
+    if (dds.has(sel) || sel.multiple || sel.size > 1) return;
+    const wrap = document.createElement('span'); wrap.className = 'dd-wrap';
+    const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'dd-btn';
+    btn.setAttribute('aria-haspopup', 'listbox'); btn.setAttribute('aria-expanded', 'false');
+    const lab = sel.getAttribute('aria-label') || (sel.labels && sel.labels[0] && sel.labels[0].textContent.trim());
+    if (lab) btn.setAttribute('aria-label', lab);
+    const text = document.createElement('span'); text.className = 'dd-text'; btn.appendChild(text);
+    const list = document.createElement('div'); list.className = 'dd-list'; list.setAttribute('role', 'listbox'); list.hidden = true;
+    wrap.appendChild(btn); wrap.appendChild(list);
+    sel.insertAdjacentElement('afterend', wrap);
+    const d = { sel, wrap, btn, list, text, last: null };
+    const label = () => (sel.selectedOptions[0] ? sel.selectedOptions[0].textContent.trim() : '');
+    d.sync = () => {
+      const t = label() + '|' + sel.disabled + '|' + sel.hidden + '|' + sel.options.length;
+      if (t === d.last) return;
+      d.last = t; text.textContent = label() || '\u00a0'; btn.disabled = sel.disabled; wrap.hidden = sel.hidden;
+    };
+    const items = () => Array.from(list.querySelectorAll('.dd-item'));
+    const choose = (opt) => {
+      if (sel.value !== opt.value) { sel.value = opt.value; sel.dispatchEvent(new Event('input', { bubbles: true })); sel.dispatchEvent(new Event('change', { bubbles: true })); }
+      d.sync(); closeDd(true);
+    };
+    const open = () => {
+      if (btn.disabled) return;
+      closeDd(false);
+      list.textContent = '';
+      Array.from(sel.children).forEach((c) => {
+        const add = (o, indent) => { const it = document.createElement('button'); it.type = 'button'; it.className = 'dd-item' + (o.selected ? ' on' : '') + (indent ? ' in' : ''); it.setAttribute('role', 'option'); it.setAttribute('aria-selected', o.selected ? 'true' : 'false'); it.disabled = o.disabled; it.textContent = o.textContent.trim() || '\u00a0'; it.addEventListener('click', () => choose(o)); list.appendChild(it); };
+        if (c.tagName === 'OPTGROUP') { const g = document.createElement('div'); g.className = 'dd-group'; g.textContent = c.label; list.appendChild(g); Array.from(c.children).forEach((o) => add(o, true)); } else add(c, false);
+      });
+      const r = btn.getBoundingClientRect(), below = window.innerHeight - r.bottom - 12, above = r.top - 12;
+      const up = below < 160 && above > below;
+      list.style.minWidth = Math.max(r.width, 140) + 'px';
+      list.style.maxHeight = Math.max(120, Math.min(300, up ? above : below)) + 'px';
+      list.style.left = Math.max(8, Math.min(r.left, window.innerWidth - Math.max(r.width, 140) - 12)) + 'px';
+      if (up) { list.style.top = 'auto'; list.style.bottom = (window.innerHeight - r.top + 6) + 'px'; } else { list.style.bottom = 'auto'; list.style.top = (r.bottom + 6) + 'px'; }
+      list.hidden = false; btn.setAttribute('aria-expanded', 'true'); openDd = d;
+      scan();
+      const on = items().find((i) => i.classList.contains('on')) || items()[0];
+      if (on) { on.focus(); on.scrollIntoView({ block: 'nearest' }); }
+    };
+    btn.addEventListener('click', () => { if (openDd === d) closeDd(true); else open(); });
+    btn.addEventListener('keydown', (e) => { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); open(); } });
+    list.addEventListener('keydown', (e) => {
+      const its = items().filter((i) => !i.disabled), i = its.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown') { e.preventDefault(); (its[i + 1] || its[0]).focus(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); (its[i - 1] || its[its.length - 1]).focus(); }
+      else if (e.key === 'Home') { e.preventDefault(); its[0].focus(); }
+      else if (e.key === 'End') { e.preventDefault(); its[its.length - 1].focus(); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeDd(true); }
+      else if (e.key === 'Tab') closeDd(false);
+    });
+    sel.addEventListener('change', d.sync);
+    sel.classList.add('dd-native'); sel.tabIndex = -1; sel.setAttribute('aria-hidden', 'true');
+    dds.set(sel, d);
+    d.sync();
+  }
+  function dropdowns() {
+    for (const [sel, d] of Array.from(dds)) {
+      if (!sel.isConnected) { d.wrap.remove(); dds.delete(sel); if (openDd === d) openDd = null; }
+    }
+    document.querySelectorAll('select').forEach(buildDd);
+  }
+  function releaseDropdowns() {   // pen lines off: the native selects are back
+    closeDd(false);
+    dds.forEach((d, sel) => { sel.classList.remove('dd-native'); sel.removeAttribute('aria-hidden'); sel.removeAttribute('tabindex'); d.wrap.remove(); });
+    dds.clear();
+  }
+  document.addEventListener('pointerdown', (e) => { if (openDd && !openDd.wrap.contains(e.target)) closeDd(false); }, true);
+  window.addEventListener('resize', () => closeDd(false));
+  window.addEventListener('blur', () => closeDd(false));
+  document.addEventListener('scroll', (e) => { if (openDd && !openDd.list.contains(e.target)) closeDd(false); }, true);
+  setInterval(() => { if (hdOn()) dds.forEach((d) => d.sync()); }, 400);   // the page sets select.value from code, which fires no event
 
   const tracked = new Set();
   // A box that stopped matching (a tab that is no longer the open one) lets go of its drawing.
@@ -212,8 +306,13 @@
   function scan() {
     if (!hdOn()) return;
     prune();
+    dropdowns();
     for (const [sel, mode] of INK) {
-      document.querySelectorAll(sel).forEach((el) => { if (!seen.has(el)) { adopt(el, mode, sel); tracked.add(el); } });
+      document.querySelectorAll(sel).forEach((el) => {
+        if (seen.has(el) || el.closest('.ink-svg')) return;
+        if (/^(INPUT|TEXTAREA)$/.test(el.tagName) && el.closest('.tasks-add, #composer')) return;   // these sit inside a box that is already drawn
+        adopt(el, mode, sel); tracked.add(el);
+      });
     }
   }
   function redrawAll() {
@@ -239,7 +338,7 @@
     b.classList.toggle('hd', hdOn());
     b.classList.toggle('still', !look.shiver);
     if (window.AetherOrb && window.AetherOrb.setStyle) window.AetherOrb.setStyle(look.orb);
-    if (hdOn()) { scan(); redrawAll(); }
+    if (hdOn()) { scan(); redrawAll(); } else releaseDropdowns();
     syncSettings();
   }
 

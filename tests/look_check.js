@@ -22,7 +22,7 @@ async function open(browser, size) {
 
 // Every drawn outline must cover exactly its box (the bug this guards against: a viewBox squeezed into a smaller svg).
 const fitScript = () => Array.from(document.querySelectorAll('.ink-svg')).filter((v) => getComputedStyle(v).display !== 'none').map((v) => {
-  const host = v.parentElement, hr = host.getBoundingClientRect(), vr = v.getBoundingClientRect(), vb = v.viewBox.baseVal;
+  const host = v._host || v.parentElement, hr = host.getBoundingClientRect(), vr = v.getBoundingClientRect(), vb = v.viewBox.baseVal;
   const bb = v.querySelector('.f1 .ink-line').getBBox();
   return { host: host.id || host.className, dw: Math.abs(vr.width - hr.width), dh: Math.abs(vr.height - hr.height), dx: Math.abs(vr.left - hr.left), dy: Math.abs(vr.top - hr.top),
     vbw: Math.abs(vb.width - hr.width), vbh: Math.abs(vb.height - hr.height), inside: bb.x >= -1.5 && bb.y >= -1.5 && bb.x + bb.width <= hr.width + 1.5 && bb.y + bb.height <= hr.height + 1.5 };
@@ -139,6 +139,51 @@ const fitScript = () => Array.from(document.querySelectorAll('.ink-svg')).filter
     if (shotsAt) await page.screenshot({ path: path.join(shotsAt, t + '.png') });
   }
   check('text on every theme has a contrast of at least 7 (' + JSON.stringify(contrast) + ')', Object.values(contrast).every((v) => v >= 7), contrast);
+
+  // 10 the sweep: drawn dropdowns, dialogs, inputs, ticks
+  await page.evaluate(() => AetherLook.set({ theme: 'inkwell', hd: true, shiver: false })); await page.waitForTimeout(500);
+  await page.evaluate(() => { const s = document.querySelector('.topbar select'); window.__changes = 0; s.addEventListener('change', () => { window.__changes++; }); });
+  const before = await page.evaluate(() => document.querySelector('.topbar select').value);
+  await page.click('.topbar .dd-btn'); await page.waitForTimeout(300);
+  const lst = await page.evaluate(() => { const l = document.querySelector('.topbar .dd-list'); return { shown: !l.hidden, items: l.querySelectorAll('.dd-item').length, ink: !!l.querySelector(':scope > .ink-svg'), native: getComputedStyle(document.querySelector('.topbar select')).opacity }; });
+  check('the model dropdown opens a drawn list (' + lst.items + ' items) with its own pen outline, native pop-up hidden', lst.shown && lst.items >= 3 && lst.ink && lst.native === '0', lst);
+  await page.click('.topbar .dd-item:not(.on)'); await page.waitForTimeout(300);
+  const after = await page.evaluate(() => ({ v: document.querySelector('.topbar select').value, n: window.__changes, text: document.querySelector('.topbar .dd-text').textContent, sel: document.querySelector('.topbar select').selectedOptions[0].textContent.trim(), open: !document.querySelector('.topbar .dd-list').hidden }));
+  check('choosing an item changes the real select, fires change once, and closes', after.v !== before && after.n === 1 && after.text === after.sel && !after.open, after);
+  await page.focus('.topbar .dd-btn'); await page.keyboard.press('ArrowDown'); await page.waitForTimeout(200);
+  const kb1 = await page.evaluate(() => !document.querySelector('.topbar .dd-list').hidden);
+  await page.keyboard.press('Escape'); await page.waitForTimeout(150);
+  const kb2 = await page.evaluate(() => ({ closed: document.querySelector('.topbar .dd-list').hidden, focus: document.activeElement.className }));
+  check('keyboard: arrow opens, Escape closes and returns to the button', kb1 && kb2.closed && /dd-btn/.test(kb2.focus), [kb1, kb2]);
+  await page.evaluate(() => { const s = document.querySelector('.topbar select'); s.value = Array.from(s.options)[0].value; });
+  await page.waitForTimeout(700);
+  const prog = await page.evaluate(() => [document.querySelector('.topbar .dd-text').textContent, document.querySelector('.topbar select').selectedOptions[0].textContent.trim()]);
+  check('a value set by the page itself shows on the drawn button', prog[0] === prog[1], prog);
+
+  await page.click('#btn-work'); await page.waitForTimeout(600);
+  const dlg = await page.evaluate(() => { const c = document.querySelector('#work-modal .modal-card'), v = c.querySelector(':scope > .ink-svg'), ta = document.getElementById('work-goal-input'), tv = Array.from(ta.parentElement.querySelectorAll(':scope > .ink-svg')).find((x) => x._host === ta);
+    const t = (e) => e.querySelector('.ink-line').getBBox(); return { card: !!v, ticks: (v.querySelector('.ink-hatch').getAttribute('d').match(/M/g) || []).length, ta: !!tv && tv._host === ta, secs: c.querySelectorAll('.modal-sec > .ink-svg').length, chips: c.querySelectorAll('.time-chip > .ink-svg').length, btns: c.querySelectorAll('.modal-foot .btn > .ink-svg').length }; });
+  check('the Keep working dialog is inked: card with heavy hatch, text box, sections, time pills, buttons', dlg.card && dlg.ticks >= 12 && dlg.ta && dlg.secs >= 2 && dlg.chips >= 5 && dlg.btns === 2, dlg);
+  const heavy = await page.evaluate(() => { const area = (p) => { const L = p.getTotalLength(); return L; }; const w = (el) => { const p = el.querySelector(':scope > .ink-svg .f1 .ink-line'); return p.getAttribute('d').length; }; return [w(document.querySelector('#work-modal .modal-card')), w(document.getElementById('composer'))]; });
+  const fitD = (await page.evaluate(fitScript)).filter((f) => f.dw > 0.6 || f.dh > 0.6 || f.vbw > 0.6 || f.vbh > 0.6 || !f.inside);
+  check('every outline in the dialog fits its box', fitD.length === 0, fitD.slice(0, 3));
+  await page.click('#work-modal [data-close]'); await page.waitForTimeout(300);
+
+  await page.click('#btn-settings'); await page.waitForTimeout(500);
+  await page.evaluate(() => { document.querySelector('#settings .modal-card').scrollTop = 300; }); await page.waitForTimeout(300);
+  const sc = await page.evaluate(() => { const c = document.querySelector('#settings .modal-card'), v = c.querySelector(':scope > .ink-svg'); return [c.scrollTop, parseFloat(v.style.top), c.clientTop]; });
+  check('a scrolling dialog keeps its outline in view', sc[0] > 100 && Math.abs(sc[1] - (sc[0] - sc[2])) < 1, sc);
+  const tick = await page.evaluate(() => { const c = document.getElementById('look-hd'), r = document.getElementById('look-wob'); return [getComputedStyle(c).appearance, getComputedStyle(c).borderTopWidth, getComputedStyle(r).appearance]; });
+  check('tick boxes and sliders are drawn, not native', tick[0] === 'none' && parseFloat(tick[1]) >= 2 && tick[2] === 'none', tick);
+  const selects = await page.evaluate(() => Array.from(document.querySelectorAll('#settings select')).map((s) => !!s.nextElementSibling && s.nextElementSibling.classList.contains('dd-wrap')));
+  check('every select in Settings has a drawn stand-in (' + selects.length + ')', selects.length >= 3 && selects.every(Boolean), selects);
+  await page.click('#settings [data-close]'); await page.waitForTimeout(200);
+  await page.evaluate(() => AetherLook.set({ hd: false })); await page.waitForTimeout(300);
+  const offd = await page.evaluate(() => { const s = document.querySelector('.topbar select'); return [getComputedStyle(document.querySelector('.topbar .dd-wrap') || document.body).display, getComputedStyle(s).opacity, s.hasAttribute('aria-hidden'), document.querySelectorAll('.dd-wrap').length]; });
+  check('pen lines off: the native selects are back and no drawn dropdowns are left', offd[1] === '1' && !offd[2] && offd[3] === 0, offd);
+  await page.evaluate(() => AetherLook.set({ hd: true })); await page.waitForTimeout(400);
+  const again = await page.evaluate(() => document.querySelectorAll('.topbar .dd-wrap').length);
+  check('and they come back when the pen lines go on again', again === 1, again);
 
   check('no page errors', page.errs.length === 0, page.errs.slice(0, 3));
   await browser.close();
