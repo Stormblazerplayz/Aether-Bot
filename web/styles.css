@@ -1027,7 +1027,7 @@ html, body { overflow-x: hidden; }
 .up-orb { position: relative; width: 120px; height: 120px; margin: -6px 0 2px; }
 .up-art { width: 100%; height: 100%; overflow: visible; }
 .up-art .look { display: none; }
-.up-orb[data-look="1"] .l1, .up-orb[data-look="2"] .l2, .up-orb[data-look="3"] .l3 { display: block; }
+.up-orb .l1 { display: block; }
 .up-art .ink { fill: none; stroke: url(#upl); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .up-art .ink.thin, .up-art .ring { stroke-width: 1.4; opacity: 0.8; }
 .up-art .ring { fill: none; stroke: rgba(170, 255, 240, 0.35); stroke-width: 1.2; stroke-dasharray: 3 4; }
@@ -1040,21 +1040,11 @@ html, body { overflow-x: hidden; }
 @keyframes up-boil-a { 0% { opacity: 1; } 50% { opacity: 0; } } @keyframes up-boil-b { 0% { opacity: 0; } 50% { opacity: 1; } }
 .l1 .spin { transform-origin: 60px 60px; animation: up-spin 2.4s linear infinite; } .l1 .spin.rev { animation-duration: 3.4s; animation-direction: reverse; }
 /* look 2: Aether's dot with three planets on their own orbits */
-.l2 .orbit { transform-origin: 60px 60px; } .l2 .o1 { animation: up-spin 4.2s linear infinite; } .l2 .o2 { animation: up-spin 6.8s linear infinite reverse; } .l2 .o3 { animation: up-spin 2.9s linear infinite; }
-.l2 > circle:first-child { transform-origin: 60px 60px; animation: up-breathe 2.2s ease-in-out infinite; }
 /* look 3: the dot with hand-drawn ripples spreading out and stars twinkling */
-.l3 .rip { transform-origin: 60px 60px; opacity: 0; animation: up-ripple 3s ease-out infinite; } .l3 .r2 { animation-delay: 1s; } .l3 .r3 { animation-delay: 2s; }
-@keyframes up-ripple { 0% { transform: scale(0.8); opacity: 0.9; } 100% { transform: scale(2.1); opacity: 0; } }
-.l3 .dotc { transform-origin: 60px 60px; animation: up-breathe 2.2s ease-in-out infinite; }
-.l3 .tw { fill: none; stroke: #ffe9a8; stroke-width: 1.8; stroke-linecap: round; transform-box: fill-box; transform-origin: center; animation: up-twinkle 1.8s ease-in-out infinite; }
-.l3 .t2 { animation-delay: .4s; } .l3 .t3 { animation-delay: .9s; } .l3 .t4 { animation-delay: 1.3s; }
 @keyframes up-twinkle { 0%, 100% { opacity: 0.15; transform: scale(0.6) rotate(0); } 50% { opacity: 1; transform: scale(1.15) rotate(45deg); } }
 /* states: finished stops the motion and turns it green; failed is quiet */
 .update-screen.done .up-art * { animation-play-state: paused; } .update-screen.done .up-art { filter: hue-rotate(-30deg) saturate(1.1); }
 .update-screen.failed .up-art, .update-screen.idle .up-art * { animation-play-state: paused; } .update-screen.failed .up-art { filter: grayscale(0.7) opacity(0.7); }
-.up-looks { display: inline-flex; gap: 4px; padding: 3px; margin-top: 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.08); }
-.up-looks button { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; padding: 4px 10px; border-radius: 999px; cursor: pointer; }
-.up-looks button.on { background: rgba(57, 229, 196, 0.18); color: var(--ink); box-shadow: inset 0 0 0 1px rgba(93, 240, 209, 0.4); }
 @media (prefers-reduced-motion: reduce) { .up-art * { animation: none !important; } .l1 .boil.b { opacity: 0; } }
 @keyframes up-spin { to { transform: rotate(360deg); } }
 @keyframes up-breathe { 50% { transform: scale(1.06); } }

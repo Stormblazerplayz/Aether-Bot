@@ -5126,17 +5126,6 @@
     $('#call-pill').addEventListener('click', endCall);
     $('#cs-unmute').addEventListener('click', () => { muteMic(false); playSound('toggle'); });
     bindRtabs();
-    // Update screen picture: three looks to choose from (kept in this browser).
-    const LOOK_KEY = 'aether.upd.look';
-    const setLook = (n) => {
-      $('.up-orb').dataset.look = n;
-      for (const b of document.querySelectorAll('.up-looks button')) { const on = b.dataset.look === n; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); }
-      try { localStorage.setItem(LOOK_KEY, n); } catch (err) { /* storage is off */ }
-    };
-    let savedLook = '1';
-    try { savedLook = localStorage.getItem(LOOK_KEY) || '1'; } catch (err) { /* storage is off */ }
-    setLook(['1', '2', '3'].includes(savedLook) ? savedLook : '1');
-    $('.up-looks').addEventListener('click', (event) => { const b = event.target.closest('button[data-look]'); if (b) setLook(b.dataset.look); });
     const autoBox = $('#auto-model');
     autoBox.checked = auto.on;
     autoBox.addEventListener('change', () => {
