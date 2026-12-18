@@ -1380,7 +1380,6 @@ body.in-call .auto-row { display: none; }
       </div>
     </div>
     <p id="limit-note" class="note muted small"></p>
-    <div class="field-row"><button id="limit-check" class="btn ghost" type="button">Check again</button></div>
   </div>
 </div>
 
@@ -2049,6 +2048,7 @@ body.in-call .auto-row { display: none; }
         const evs = [{ ev: { t: 'start', assistantId: aid }, wait: 500 }].concat(bits.map((b, k) => ({ ev: { t: 'delta', text: b }, wait: (k % 9 === 8 ? 220 : 28) })));
         const done = { t: 'done', usage: { input: 120, output: Math.ceil(raw.length / 4) } };
         if (found.reaction) { userMsg.reaction = found.reaction; done.reaction = found.reaction; }
+        sim.usageBump = (sim.usageBump || 0) + 3;  // each reply uses a little of the pretend limit
         if (found.silent) done.silent = true; else sim.chat.messages.push({ id: aid, role: 'assistant', text: found.text, ts: now(), usage: done.usage });
         if (found.model && /(haiku|sonnet|opus|fable)/.test(sim.chat.model)) {
           const id = (sim.chat.model.startsWith(PLAN) ? PLAN : '') + 'claude-' + found.model + '-' + (found.model === 'fable' ? '5-2' : '5-5');
@@ -2093,7 +2093,7 @@ body.in-call .auto-row { display: none; }
     if (path === '/api/prefs') return json(method === 'POST' ? { ok: true } : {});
     if (path === '/api/limits' || path === '/api/limits/refresh') {
       const t = Math.floor(Date.now() / 1000);
-      return json({ cli: true, known: true, probing: false, age_s: 30, five_hour: { known: true, percent: 41, resets_at: t + 2 * 3600 + 600 }, seven_day: { known: true, percent: 63, resets_at: t + 3 * 86400 } });
+      return json({ cli: true, known: true, probing: false, age_s: 30, five_hour: { known: true, percent: Math.min(100, 41 + (sim.usageBump || 0)), resets_at: t + 2 * 3600 + 600 }, seven_day: { known: true, percent: Math.min(100, 63 + Math.floor((sim.usageBump || 0) / 3)), resets_at: t + 3 * 86400 } });
     }
     if (path === '/api/update/apply') { sim.update.t0 = Date.now(); return json({ ok: true }); }
     if (path === '/api/update/ready') return json({ ok: true });
@@ -4161,6 +4161,7 @@ body.in-call .auto-row { display: none; }
       if (turn.errored) playSound('error');
       else if (turn.text) { playSound('receive'); speakReply(turn.text); }
       else if (turn.reaction) playSound('toggle');
+      setTimeout(() => refreshLimits(false), 1500);  // the reply brought fresh usage numbers: show them
       await refreshChat(turn.chatId);
     }
   }
@@ -6599,7 +6600,7 @@ body.in-call .auto-row { display: none; }
   }
 
   // ---- the Claude plan limit ring: what Claude Code reports (outer ring: 5 hours, thin inner ring: 7 days)
-  const limits = { data: null, timer: 0, lastProbe: 0 };
+  const limits = { data: null, timer: 0, lastProbe: 0, live: 0 };
 
   function resetText(sec) {
     const ms = sec * 1000 - Date.now();
@@ -6662,12 +6663,16 @@ body.in-call .auto-row { display: none; }
       $('#lm-' + key + '-num').innerHTML = w.known ? w.percent + '<small>%</small>' : '--';
       $('#lm-' + key + '-text').textContent = w.known ? w.percent + '% used. ' + resetText(w.resets_at).replace(/^resets/, 'Resets') + ' (' + clockText(w.resets_at) + ').' : 'Not read yet.';
     }
-    $('#limit-note').textContent = data.probing ? 'Checking now...' : data.known ? 'These numbers come from Claude Code on this PC and update with every message.' : 'Not read yet. Press Check again.';
+    $('#limit-note').textContent = data.probing ? 'Checking now...' : data.known ? 'These numbers update by themselves: after every reply and every few minutes.' : 'Not read yet. It tries again by itself.';
   }
   function openLimitModal() {
     $('#limit-modal').hidden = false;
     renderLimitModal();
-    refreshLimits(true);
+    // No button: it reads again now (a tiny check only if the numbers are over 5 minutes old) and then every 10 seconds while open.
+    const stale = !limits.data || limits.data.age_s < 0 || limits.data.age_s > 300;
+    refreshLimits(stale && Date.now() - limits.lastProbe > 300000);
+    clearInterval(limits.live);
+    limits.live = setInterval(() => { if ($('#limit-modal').hidden) clearInterval(limits.live); else refreshLimits(false); }, 10000);
   }
 
   async function refreshLimits(probe) {
@@ -6684,9 +6689,8 @@ body.in-call .auto-row { display: none; }
 
   function startLimits() {
     $('#limit-ring').addEventListener('click', openLimitModal);
-    $('#limit-check').addEventListener('click', () => refreshLimits(true));
-    $('#limit-close').addEventListener('click', () => { $('#limit-modal').hidden = true; });
-    $('#limit-modal').addEventListener('click', (event) => { if (event.target === $('#limit-modal')) $('#limit-modal').hidden = true; });
+    $('#limit-close').addEventListener('click', () => { $('#limit-modal').hidden = true; clearInterval(limits.live); });
+    $('#limit-modal').addEventListener('click', (event) => { if (event.target === $('#limit-modal')) $('#limit-close').click(); });
     refreshLimits(false).then(() => {
       if (limits.data && limits.data.cli && !limits.data.known) refreshLimits(true);
     });

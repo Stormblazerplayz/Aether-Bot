@@ -1076,6 +1076,7 @@
       if (turn.errored) playSound('error');
       else if (turn.text) { playSound('receive'); speakReply(turn.text); }
       else if (turn.reaction) playSound('toggle');
+      setTimeout(() => refreshLimits(false), 1500);  // the reply brought fresh usage numbers: show them
       await refreshChat(turn.chatId);
     }
   }
@@ -3514,7 +3515,7 @@
   }
 
   // ---- the Claude plan limit ring: what Claude Code reports (outer ring: 5 hours, thin inner ring: 7 days)
-  const limits = { data: null, timer: 0, lastProbe: 0 };
+  const limits = { data: null, timer: 0, lastProbe: 0, live: 0 };
 
   function resetText(sec) {
     const ms = sec * 1000 - Date.now();
@@ -3577,12 +3578,16 @@
       $('#lm-' + key + '-num').innerHTML = w.known ? w.percent + '<small>%</small>' : '--';
       $('#lm-' + key + '-text').textContent = w.known ? w.percent + '% used. ' + resetText(w.resets_at).replace(/^resets/, 'Resets') + ' (' + clockText(w.resets_at) + ').' : 'Not read yet.';
     }
-    $('#limit-note').textContent = data.probing ? 'Checking now...' : data.known ? 'These numbers come from Claude Code on this PC and update with every message.' : 'Not read yet. Press Check again.';
+    $('#limit-note').textContent = data.probing ? 'Checking now...' : data.known ? 'These numbers update by themselves: after every reply and every few minutes.' : 'Not read yet. It tries again by itself.';
   }
   function openLimitModal() {
     $('#limit-modal').hidden = false;
     renderLimitModal();
-    refreshLimits(true);
+    // No button: it reads again now (a tiny check only if the numbers are over 5 minutes old) and then every 10 seconds while open.
+    const stale = !limits.data || limits.data.age_s < 0 || limits.data.age_s > 300;
+    refreshLimits(stale && Date.now() - limits.lastProbe > 300000);
+    clearInterval(limits.live);
+    limits.live = setInterval(() => { if ($('#limit-modal').hidden) clearInterval(limits.live); else refreshLimits(false); }, 10000);
   }
 
   async function refreshLimits(probe) {
@@ -3599,9 +3604,8 @@
 
   function startLimits() {
     $('#limit-ring').addEventListener('click', openLimitModal);
-    $('#limit-check').addEventListener('click', () => refreshLimits(true));
-    $('#limit-close').addEventListener('click', () => { $('#limit-modal').hidden = true; });
-    $('#limit-modal').addEventListener('click', (event) => { if (event.target === $('#limit-modal')) $('#limit-modal').hidden = true; });
+    $('#limit-close').addEventListener('click', () => { $('#limit-modal').hidden = true; clearInterval(limits.live); });
+    $('#limit-modal').addEventListener('click', (event) => { if (event.target === $('#limit-modal')) $('#limit-close').click(); });
     refreshLimits(false).then(() => {
       if (limits.data && limits.data.cli && !limits.data.known) refreshLimits(true);
     });

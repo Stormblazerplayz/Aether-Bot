@@ -225,6 +225,7 @@
         const evs = [{ ev: { t: 'start', assistantId: aid }, wait: 500 }].concat(bits.map((b, k) => ({ ev: { t: 'delta', text: b }, wait: (k % 9 === 8 ? 220 : 28) })));
         const done = { t: 'done', usage: { input: 120, output: Math.ceil(raw.length / 4) } };
         if (found.reaction) { userMsg.reaction = found.reaction; done.reaction = found.reaction; }
+        sim.usageBump = (sim.usageBump || 0) + 3;  // each reply uses a little of the pretend limit
         if (found.silent) done.silent = true; else sim.chat.messages.push({ id: aid, role: 'assistant', text: found.text, ts: now(), usage: done.usage });
         if (found.model && /(haiku|sonnet|opus|fable)/.test(sim.chat.model)) {
           const id = (sim.chat.model.startsWith(PLAN) ? PLAN : '') + 'claude-' + found.model + '-' + (found.model === 'fable' ? '5-2' : '5-5');
@@ -269,7 +270,7 @@
     if (path === '/api/prefs') return json(method === 'POST' ? { ok: true } : {});
     if (path === '/api/limits' || path === '/api/limits/refresh') {
       const t = Math.floor(Date.now() / 1000);
-      return json({ cli: true, known: true, probing: false, age_s: 30, five_hour: { known: true, percent: 41, resets_at: t + 2 * 3600 + 600 }, seven_day: { known: true, percent: 63, resets_at: t + 3 * 86400 } });
+      return json({ cli: true, known: true, probing: false, age_s: 30, five_hour: { known: true, percent: Math.min(100, 41 + (sim.usageBump || 0)), resets_at: t + 2 * 3600 + 600 }, seven_day: { known: true, percent: Math.min(100, 63 + Math.floor((sim.usageBump || 0) / 3)), resets_at: t + 3 * 86400 } });
     }
     if (path === '/api/update/apply') { sim.update.t0 = Date.now(); return json({ ok: true }); }
     if (path === '/api/update/ready') return json({ ok: true });
