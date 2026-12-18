@@ -45,6 +45,10 @@ public:
         if (type_ != Type::Number) return fallback;
         return is_int_ ? int_ : static_cast<long long>(num_);
     }
+    double number(double fallback = 0) const {
+        if (type_ != Type::Number) return fallback;
+        return is_int_ ? static_cast<double>(int_) : num_;
+    }
     // True for any value Python would treat as truthy.
     bool truthy() const;
 

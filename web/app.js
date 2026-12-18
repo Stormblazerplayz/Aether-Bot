@@ -1709,6 +1709,8 @@
   // ---- tools: the switches Settings and the welcome share
   const TOOLS_RISKY_TEXT = {
     write_file: 'Let Aether write and change files in its work folder? It cannot reach anything outside that folder.',
+    computer: 'Let Aether look at your screen and use your mouse and keyboard? It asks before each action unless you choose otherwise, '
+      + 'a glowing frame shows while it is in control, and Stop (or Ctrl+Alt+Space) ends it at once. It needs the Claude API key.',
     run_command: 'Let Aether run commands on this PC? They run hidden, in its work folder, and are stopped after a time limit. '
       + 'A command can change anything your Windows account can, so only switch this on when you trust the model.',
   };
@@ -1737,9 +1739,10 @@
       if (!tools.length) {
         list.replaceChildren(el('li', 'muted small', 'The tool list could not be loaded. Close this and try again.'));
       } else {
-        list.replaceChildren(...tools.map(toolItem));
+        list.replaceChildren(...tools.filter((t) => sel === '#tool-list' || t.name !== 'computer').map(toolItem));
       }
     }
+    renderComputerMode();
     const folder = $('#work-folder');
     if (toolsData && document.activeElement !== folder) {
       folder.value = toolsData.workFolder || '';
@@ -1756,7 +1759,101 @@
       setNote('#tools-msg', err.message, 'err');
     }
     renderTools();
+    refreshComputer();
     return toolsData;
+  }
+
+  // ---- computer use: the mode, and the bar that shows while Aether is in control (the PC shows its own bar too)
+  const cu = { state: null, timer: null, askId: '' };
+
+  function computerOn() {
+    const t = toolsData && toolsData.tools && toolsData.tools.find((x) => x.name === 'computer');
+    return !!(t && t.on);
+  }
+
+  function renderComputerMode() {
+    const sec = $('#cu-sec');
+    if (!sec) return;
+    const known = !!(toolsData && toolsData.tools && toolsData.tools.some((x) => x.name === 'computer'));
+    sec.hidden = !known;
+    sec.classList.toggle('off', !computerOn());
+    const mode = cu.state ? cu.state.mode : 'each';
+    for (const r of sec.querySelectorAll('input[name="cu-mode"]')) r.checked = r.value === mode;
+    const model = activeModel();
+    let route = '';
+    if (computerOn() && (!state.hasKey || needsNoKey(model))) {
+      route = needsNoKey(model) ? 'This chat uses a model that cannot see pictures from tools. Pick a Claude model that uses your API key, or Aether will not use the computer.'
+        : 'Add your Claude API key first: computer use only works with it.';
+    }
+    $('#cu-route').textContent = route;
+    if (computerOn() && !cu.timer) cu.timer = setInterval(refreshComputer, 700);
+    if (!computerOn() && cu.timer) {
+      clearInterval(cu.timer);
+      cu.timer = null;
+    }
+  }
+
+  function renderComputerBar() {
+    const bar = $('#cu-bar');
+    const s = cu.state;
+    const pending = s && s.pending;
+    const show = !!(computerOn() && s && (s.active || pending) && !s.stopped);
+    bar.hidden = !show;
+    if (!show) return;
+    bar.classList.toggle('risky', !!(pending && pending.risky));
+    $('#cu-line').textContent = pending ? 'Aether wants to: ' + pending.summary
+      : 'Aether is using your computer (' + s.actions + ' of ' + s.max + ' actions)';
+    $('#cu-why').textContent = pending ? pending.why || '' : '';
+    cu.askId = pending ? pending.id : '';
+    for (const id of ['#cu-allow', '#cu-task', '#cu-skip']) $(id).hidden = !pending;
+    $('#cu-task').hidden = !pending || !!pending.risky;
+  }
+
+  async function refreshComputer() {
+    try {
+      cu.state = await api('/api/computer');
+    } catch (err) {
+      cu.state = null;
+    }
+    renderComputerMode();
+    renderComputerBar();
+  }
+
+  async function computerAnswer(answer) {
+    try {
+      cu.state = await api('/api/computer/answer', 'POST', { id: cu.askId, answer });
+    } catch (err) {
+      toast(err.message);
+    }
+    renderComputerBar();
+  }
+
+  async function computerStop() {
+    try {
+      cu.state = await api('/api/computer/stop', 'POST', {});
+      toast('Stopped. Aether let go of the mouse and keyboard.');
+    } catch (err) {
+      toast(err.message);
+    }
+    renderComputerBar();
+  }
+
+  async function setComputerMode(mode) {
+    try {
+      cu.state = await api('/api/computer/mode', 'POST', { mode });
+      setNote('#cu-msg', 'Saved.', 'ok');
+    } catch (err) {
+      setNote('#cu-msg', err.message, 'err');
+    }
+    renderComputerMode();
+  }
+
+  $('#cu-allow').addEventListener('click', () => computerAnswer('allow'));
+  $('#cu-task').addEventListener('click', () => computerAnswer('task'));
+  $('#cu-skip').addEventListener('click', () => computerAnswer('skip'));
+  $('#cu-stop').addEventListener('click', computerStop);
+  for (const r of document.querySelectorAll('input[name="cu-mode"]')) {
+    r.addEventListener('change', () => { if (r.checked) setComputerMode(r.value); });
   }
 
   async function switchTool(tool, box) {
@@ -2590,6 +2687,7 @@
     bindHoverSound();
     bindVibe();
     bindAgent();
+    loadTools();  // computer use polls its bar only when it is on
     try {
       const info = await api('/api/state');
       state.hasKey = info.hasKey;

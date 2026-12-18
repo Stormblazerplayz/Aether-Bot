@@ -1,0 +1,187 @@
+// Checks the computer-use parts of the real page files (web/): the Settings switch (off by default, a confirm before it
+// goes on, not offered on the welcome list), the three "when to ask" choices, the bar that shows while Aether is in
+// control (its question, Allow / Allow this request / Skip, risky styling, Stop) and that it goes away when the tool is
+// off. The server is a small in-memory stand-in. Run from the project folder:
+//
+//   node tests/computer_panel_check.js [--shots folder]
+'use strict';
+
+const fs = require('node:fs');
+const http = require('node:http');
+const path = require('node:path');
+const { chromium } = require('playwright');
+
+const ROOT = path.resolve(__dirname, '..');
+const WEB = path.join(ROOT, 'web');
+const at = process.argv.indexOf('--shots');
+const SHOTS = path.resolve(at > 0 ? process.argv[at + 1] : path.join(ROOT, 'screenshots'));
+const TOKEN = 'test-token';
+const LIGHTNING = '00000000000000000000000000000001';
+const MAIN = '00000000000000000000000000000003';
+
+const results = [];
+function check(name, ok, detail) {
+  results.push({ name, ok: !!ok });
+  console.log((ok ? 'PASS ' : 'FAIL ') + name + (ok || detail === undefined ? '' : '  -> ' + JSON.stringify(detail)));
+}
+
+function startApi(port) {
+  const log = { posts: [] };
+  const tools = ['web_search', 'calculator', 'computer'].map((name) => ({ name, label: name === 'computer' ? 'Computer use' : name, about: 'about ' + name, risky: name === 'computer', on: name !== 'computer' }));
+  const cu = { mode: 'each', available: true, active: false, stopped: false, actions: 0, max: 40, pending: null, hotkey: 'Ctrl+Alt+Space' };
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      const url = new URL(req.url, 'http://x');
+      const json = (code, value) => {
+        res.writeHead(code, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify(value));
+      };
+      if (!url.pathname.startsWith('/api/')) {
+        const file = url.pathname === '/' ? path.join(WEB, 'index.html') : path.join(WEB, url.pathname.replace('/static/', ''));
+        if (!file.startsWith(WEB) || !fs.existsSync(file)) { res.writeHead(404); return res.end(); }
+        const type = file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'text/javascript' : 'text/html';
+        let text = fs.readFileSync(file, 'utf8');
+        if (file.endsWith('index.html')) text = text.replace('__TOKEN__', TOKEN);
+        res.writeHead(200, { 'content-type': type + '; charset=utf-8' });
+        return res.end(text);
+      }
+      if (req.headers['x-aether-token'] !== TOKEN) return json(403, { error: 'no token' });
+      const data = body ? JSON.parse(body) : {};
+      const p = url.pathname;
+      if (p === '/api/state') {
+        return json(200, { version: '1.0.0', hasKey: true, keyError: null, colors: ['aqua'],
+          models: [['sonnet', 'Sonnet 5.5']].map(([k, label]) => ({ id: 'claude-' + k + '-5-5', label, note: 'Your key' })),
+          bots: [{ id: LIGHTNING, name: 'Aether', color: 'aqua', model: 'claude-sonnet-5-5', builtin: 'lightning', instructions: '' }] });
+      }
+      const mainChat = () => ({ id: MAIN, botId: LIGHTNING, model: 'claude-sonnet-5-5', title: 'Aether', messages: [{ id: 'h1', role: 'assistant', text: 'Hi Storm, I am Aether.' }], helloed: true });
+      if (p === '/api/chat' || p === '/api/chats/' + MAIN || p === '/api/chats/' + MAIN + '/update') return json(200, mainChat());
+      if (p === '/api/connectors') return json(200, { connectors: [] });
+      if (p === '/api/tools' && req.method === 'GET') return json(200, { tools, workFolder: '', defaultWorkFolder: 'C:\\Aether\\work' });
+      if (p === '/api/tools') {
+        log.posts.push({ what: 'tools', data });
+        for (const [k, v] of Object.entries(data.on || {})) tools.find((t) => t.name === k).on = !!v;
+        return json(200, { tools, workFolder: '', defaultWorkFolder: 'C:\\Aether\\work' });
+      }
+      if (p === '/api/settings') return json(200, { profile: {} });
+      if (p === '/api/work') return json(200, { active: false, status: 'idle', steps: 0, notes: [], queued: [], now: Date.now(), timeLeftMs: -1 });
+      if (p === '/api/agent') return json(200, { running: false, permissions: {}, threads: [], pending: [], due: [], needsYou: 0 });
+      if (p === '/api/computer' && req.method === 'GET') return json(200, cu);
+      if (p.startsWith('/api/computer/')) {
+        const what = p.slice('/api/computer/'.length);
+        log.posts.push({ what, data });
+        if (what === 'mode') cu.mode = data.mode;
+        if (what === 'stop') { cu.stopped = true; cu.active = false; cu.pending = null; }
+        if (what === 'answer') { cu.pending = null; cu.actions += 1; }
+        return json(200, cu);
+      }
+      return json(404, { error: 'unknown ' + p });
+    });
+  });
+  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve({ server, log, cu, tools })));
+}
+
+(async () => {
+  fs.mkdirSync(SHOTS, { recursive: true });
+  const port = 18811;
+  const { server, log, cu, tools } = await startApi(port);
+  const browser = await chromium.launch();
+  const context = await browser.newContext({ viewport: { width: 1143, height: 818 }, deviceScaleFactor: 1 });
+  await context.addInitScript(() => localStorage.setItem('aether.welcome.hidden', '1'));
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  try {
+    await page.goto('http://127.0.0.1:' + port + '/');
+    await page.waitForSelector('#btn-settings');
+    check('the bar is hidden when computer use is off', await page.locator('#cu-bar').isHidden());
+
+    await page.click('#btn-settings');
+    await page.waitForSelector('#tool-list input[data-tool="computer"]');
+    const box = page.locator('#tool-list input[data-tool="computer"]');
+    check('computer use is listed, off, and marked as changing things', !(await box.isChecked()) &&
+      (await page.locator('#tool-list li').filter({ has: page.locator('input[data-tool="computer"]') }).innerText()).includes('Changes things'));
+    check('the when-to-ask choices show, with "ask before every action" picked', await page.locator('#cu-sec').isVisible() &&
+      await page.locator('input[name="cu-mode"][value="each"]').isChecked());
+    check('the choices look dimmed while the tool is off', await page.locator('#cu-sec.off').count() === 1);
+    check('the welcome list does not offer computer use', await page.locator('#welcome-tools input[data-tool="computer"]').count() === 0);
+
+    // switching on asks first; "Cancel" leaves it off
+    await box.click();
+    await page.waitForSelector('#confirm:not([hidden])');
+    check('switching on asks first and says what it is', (await page.locator('#confirm-text').innerText()).includes('mouse and keyboard'));
+    await page.click('#confirm-cancel');
+    await page.waitForTimeout(150);
+    check('Cancel leaves it off', !(await box.isChecked()) && !log.posts.some((p) => p.what === 'tools'));
+    await box.click();
+    await page.waitForSelector('#confirm:not([hidden])');
+    await page.click('#confirm-ok');
+    await page.waitForFunction(() => document.querySelector('#cu-sec:not(.off)'));
+    check('Switch on turns it on', await box.isChecked() && log.posts.some((p) => p.what === 'tools' && p.data.on.computer === true));
+
+    await page.click('input[name="cu-mode"][value="always"]');
+    await page.waitForTimeout(200);
+    check('choosing "always allow" saves the mode', log.posts.some((p) => p.what === 'mode' && p.data.mode === 'always') && cu.mode === 'always');
+    await page.screenshot({ path: path.join(SHOTS, 'cu_settings.png') });
+    await page.click('input[name="cu-mode"][value="each"]');
+    await page.waitForTimeout(200);
+    check('and back to "each"', cu.mode === 'each');
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => { document.querySelector('#settings').hidden = true; });
+
+    // Aether in control, then a question
+    check('no bar while idle', await page.locator('#cu-bar').isHidden());
+    cu.active = true; cu.actions = 3;
+    await page.waitForSelector('#cu-bar:not([hidden])', { timeout: 4000 });
+    check('the bar shows while Aether is in control, with the count', (await page.locator('#cu-line').innerText()).includes('3 of 40') &&
+      await page.locator('#cu-stop').isVisible() && await page.locator('#cu-allow').isHidden());
+    cu.pending = { id: 'a1', summary: 'Click at (412, 230)', why: '', risky: false };
+    await page.waitForFunction(() => document.querySelector('#cu-line').textContent.includes('Click at'), null, { timeout: 4000 });
+    check('a question shows what it will do, with Allow / Allow this request / Skip / Stop',
+      await page.locator('#cu-allow').isVisible() && await page.locator('#cu-task').isVisible() && await page.locator('#cu-skip').isVisible() && await page.locator('#cu-stop').isVisible());
+    await page.screenshot({ path: path.join(SHOTS, 'cu_bar_ask.png') });
+    await page.click('#cu-allow');
+    await page.waitForTimeout(200);
+    check('Allow answers the question with its id', log.posts.some((p) => p.what === 'answer' && p.data.id === 'a1' && p.data.answer === 'allow'));
+    cu.pending = { id: 'a2', summary: 'Press alt+F4', why: 'Alt+F4 closes the window, and anything not saved is lost.', risky: true };
+    await page.waitForFunction(() => document.querySelector('#cu-bar.risky'), null, { timeout: 4000 });
+    check('a risky question shows why and has no "allow this request"',
+      (await page.locator('#cu-why').innerText()).includes('closes the window') && await page.locator('#cu-task').isHidden());
+    await page.screenshot({ path: path.join(SHOTS, 'cu_bar_risky.png') });
+    await page.click('#cu-skip');
+    await page.waitForTimeout(200);
+    check('Skip answers skip', log.posts.some((p) => p.what === 'answer' && p.data.id === 'a2' && p.data.answer === 'skip'));
+    cu.pending = { id: 'a3', summary: 'Type "hello"', why: '', risky: false };
+    await page.waitForFunction(() => document.querySelector('#cu-line').textContent.includes('Type'), null, { timeout: 4000 });
+    await page.click('#cu-task');
+    await page.waitForTimeout(200);
+    check('"Allow this request" answers task', log.posts.some((p) => p.what === 'answer' && p.data.id === 'a3' && p.data.answer === 'task'));
+
+    // Stop
+    cu.active = true;
+    await page.waitForSelector('#cu-bar:not([hidden])', { timeout: 4000 });
+    await page.click('#cu-stop');
+    await page.waitForTimeout(250);
+    check('Stop tells the server and the bar goes', log.posts.some((p) => p.what === 'stop') && await page.locator('#cu-bar').isHidden());
+    check('a toast says it stopped', (await page.locator('#toast').innerText()).toLowerCase().includes('stopped'));
+
+    // Off again: the bar never shows
+    await page.click('#btn-settings');
+    await page.waitForSelector('#tool-list input[data-tool="computer"]');
+    await page.locator('#tool-list input[data-tool="computer"]').click();
+    await page.waitForTimeout(300);
+    cu.stopped = false; cu.active = true; cu.pending = { id: 'z', summary: 'x', why: '', risky: false };
+    await page.waitForTimeout(1600);
+    check('switching it off hides the bar for good', !tools.find((t) => t.name === 'computer').on && await page.locator('#cu-bar').isHidden());
+    check('no page errors', errors.length === 0, errors);
+  } catch (err) {
+    check('the check ran to the end', false, String(err && err.stack || err));
+  } finally {
+    await browser.close();
+    server.close();
+  }
+  const failed = results.filter((r) => !r.ok).length;
+  console.log('\n' + results.length + ' checks, ' + failed + ' failed');
+  process.exit(failed ? 1 : 0);
+})();

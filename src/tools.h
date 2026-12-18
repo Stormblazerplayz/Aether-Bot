@@ -37,6 +37,8 @@ const ToolSpec* find_tool_spec(const std::string& name);
 struct ToolResult {
     bool ok = false;
     std::string text;
+    std::string image;       // base64 of a picture to hand back with the text (computer use), or empty
+    std::string image_type;  // its media type, such as image/jpeg
 };
 
 class ToolBox {
@@ -53,7 +55,9 @@ public:
     Json update(const Json& patch);
 
     bool enabled(const std::string& name) const;
-    std::vector<ToolSpec> enabled_tools() const;
+    // The tools that are on. The computer tool is left out unless with_computer: only the Claude API route can use it,
+    // and never a background step.
+    std::vector<ToolSpec> enabled_tools(bool with_computer = false) const;
     std::filesystem::path work_folder() const;
 
     // Runs one call. Refused when the tool is off or the arguments are wrong.
@@ -74,6 +78,18 @@ public:
     // The threads tool: App answers it from the agent board.
     using AgentFn = std::function<ToolResult(const Json& arguments)>;
     void set_agent(AgentFn fn) { agent_ = std::move(fn); }
+
+    // Computer use: App wires these to ComputerUse. run_computer is for a call to a member of the computer toolset
+    // (left_click, type, ...). begin_reply and end_reply bracket one reply, which is one task.
+    using ComputerFn = std::function<ToolResult(const std::string& action, const Json& input)>;
+    void set_computer(ComputerFn run, std::function<void()> begin, std::function<void()> end) {
+        computer_ = std::move(run);
+        computer_begin_ = std::move(begin);
+        computer_end_ = std::move(end);
+    }
+    ToolResult run_computer(const std::string& action, const Json& input);
+    void begin_reply() const { if (computer_begin_) computer_begin_(); }
+    void end_reply() const { if (computer_end_) computer_end_(); }
 
     // Tests only: a clock for the time tool (seconds since 1970, and the minutes east of UTC).
     void set_clock(std::function<std::pair<long long, int>()> fn) { clock_ = std::move(fn); }
@@ -98,6 +114,8 @@ private:
     FetchFn fetch_;
     CommandFn command_;
     AgentFn agent_;
+    ComputerFn computer_;
+    std::function<void()> computer_begin_, computer_end_;
     std::function<std::pair<long long, int>()> clock_;
 };
 
@@ -124,7 +142,7 @@ std::string page_text(const std::string& html);
 std::string clip_result(const std::string& text, size_t max_chars);
 
 // The three forms the model routes want, built from the tools that are on.
-Json anthropic_tools(const std::vector<ToolSpec>& tools);    // [{name, description, input_schema}]
+Json anthropic_tools(const std::vector<ToolSpec>& tools);    // [{name, description, input_schema}]; computer is {type: computer_toolset_20260801}
 Json openai_tools(const std::vector<ToolSpec>& tools);       // [{type:function, function:{...}}] (Ollama)
 std::string tide_tool_json(const ToolSpec& tool);            // one tool, as Tide's chat template wants it
 

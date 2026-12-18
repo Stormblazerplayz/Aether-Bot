@@ -10,6 +10,17 @@
 <body>
 <div class="bg" aria-hidden="true"><span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span></div>
 
+<div id="cu-bar" class="cu-bar" role="alert" hidden>
+  <span class="cu-dot" aria-hidden="true"></span>
+  <div class="cu-text"><strong id="cu-line">Aether is using your computer</strong><span id="cu-why" class="cu-why"></span></div>
+  <div class="cu-btns">
+    <button id="cu-allow" class="btn slim" type="button" hidden>Allow</button>
+    <button id="cu-task" class="btn slim ghost" type="button" hidden>Allow this request</button>
+    <button id="cu-skip" class="btn slim ghost" type="button" hidden>Skip</button>
+    <button id="cu-stop" class="btn slim danger" type="button">Stop</button>
+  </div>
+</div>
+
 <div id="app" class="app">
   <aside id="sidebar" class="sidebar glass" aria-label="Bots and chats">
     <div class="brand"><span class="orb" aria-hidden="true"></span><span class="brand-name">Aether</span></div>
@@ -205,8 +216,17 @@
     </section>
     <section class="modal-sec" id="tools-sec">
       <h3>Tools</h3>
-      <p class="muted">What Aether may use while it answers. Each one works with every model. Everything is on. The two marked "Changes things" can write files and run commands on this PC, so switch them off if you would rather not allow that.</p>
+      <p class="muted">What Aether may use while it answers. Each one works with every model. Everything is on except Computer use, which stays off until you switch it on. The three marked "Changes things" can write files, run commands and use your mouse and keyboard on this PC, so switch them off if you would rather not allow that.</p>
       <ul id="tool-list" class="tool-list" aria-live="polite"></ul>
+      <div id="cu-sec" class="cu-sec" hidden>
+        <h4>Computer use: when should Aether ask?</h4>
+        <p class="muted small">Only matters once "Computer use" above is on. It works with the Claude API key. While Aether is in control a glowing frame and a small bar show on your screen. <strong>Stop</strong> works any time: the Stop button, or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> from any app. Aether never uses its own windows.</p>
+        <label class="cu-opt"><input type="radio" name="cu-mode" value="each"><span><strong>Ask before every action</strong> <em>(recommended)</em><span>Every click, key and look at the screen waits for your Allow.</span></span></label>
+        <label class="cu-opt"><input type="radio" name="cu-mode" value="task"><span><strong>Ask once per request</strong><span>You approve the whole job once. Risky steps still ask.</span></span></label>
+        <label class="cu-opt"><input type="radio" name="cu-mode" value="always"><span><strong>Always allow</strong><span>No questions, up to 40 actions per request. Closing windows, deleting and the Windows key still ask.</span></span></label>
+        <p id="cu-route" class="note err" role="status"></p>
+        <p id="cu-msg" class="note" role="status"></p>
+      </div>
       <label class="field-label" for="work-folder">Work folder for the file and command tools</label>
       <div class="field-row">
         <input id="work-folder" type="text" maxlength="1000" spellcheck="false" autocomplete="off" aria-label="Work folder">

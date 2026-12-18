@@ -154,9 +154,10 @@ static void test_toolbox(const fs::path& dir) {
     CHECK(box.enabled("read_file"));
     CHECK(box.enabled("write_file"));
     CHECK(box.enabled("run_command"));
-    CHECK(all_tools().size() == 11);
+    CHECK(!box.enabled("computer"));  // the one tool that starts off: computer use
+    CHECK(all_tools().size() == 12);
     Json s = box.settings();
-    CHECK(s.at("tools").size() == 11);
+    CHECK(s.at("tools").size() == 12);
     CHECK(box.work_folder() == dir / "work");
 
     // A switched-off tool is refused and never runs.

@@ -8,6 +8,7 @@
 #include "brief.h"
 #include "claude_cli.h"
 #include "claude_plan.h"
+#include "computer.h"
 #include "config.h"
 #include "local_engine.h"
 #include <chrono>
@@ -119,6 +120,12 @@ App::App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream
       token_(new_token()) {
     upstream_.set_tools(tools_);
     tools_->set_agent([this](const Json& args) { return agent_tool(args); });
+    computer_ = std::make_shared<ComputerUse>(data_dir, make_windows_backend());
+    {
+        std::shared_ptr<ComputerUse> cu = computer_;
+        tools_->set_computer([cu](const std::string& action, const Json& input) { return cu->run(action, input); },
+                             [cu] { cu->begin_task(); }, [cu] { cu->end_task(); });
+    }
     upstream_.set_local_route([this](const Json& body, const std::function<bool(const std::string&)>& on_text,
                                      const std::function<bool()>& cancelled, Usage& usage) {
         return route_local(body, on_text, cancelled, usage);
@@ -1371,6 +1378,7 @@ void App::api_get(const HttpRequest& req, HttpResponse& res) {
     if (path == "/api/settings") return send_json(res, 200, settings_json());
     if (path == "/api/work") return send_json(res, 200, work_json());
     if (path == "/api/agent") return send_json(res, 200, agent_json());
+    if (path == "/api/computer") return send_json(res, 200, computer_->state());
     if (path == "/api/hear") return send_json(res, 200, hear_json());
     if (path == "/api/chat") return send_json(res, 200, store_.main_chat());
     if (path == "/api/audio-level") {
@@ -1420,6 +1428,7 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
     }
     if (path == "/api/settings") return update_settings(res, body);
     if (path.rfind("/api/agent/", 0) == 0) return agent_post(res, path, body);
+    if (path.rfind("/api/computer/", 0) == 0) return computer_post(res, path, body);
     if (path == "/api/work/start") return work_start(res, body);
     if (path == "/api/work/stop") return work_stop(res);
     if (path == "/api/work/say") return work_say(res, body);
@@ -1733,7 +1742,37 @@ void App::chat_action(HttpResponse& res, const std::string& chat_id, const std::
         store_.delete_chat(chat_id);
         return send_json(res, 200, ok_json(true));
     }
+    computer_->stop();  // the person's Stop also lets go of the mouse and keyboard
     send_json(res, 200, ok_json(active_.cancel(chat_id)));  // stop
+}
+
+// POST /api/computer/<what>: mode (pick when to ask), answer (the page's Allow / Skip / Stop on an ask), stop.
+void App::computer_post(HttpResponse& res, const std::string& path, const Json& body) {
+    const std::string what = path.substr(std::string("/api/computer/").size());
+    if (what == "stop") {
+        computer_->stop();
+        return send_json(res, 200, computer_->state());
+    }
+    if (what == "mode") {
+        try {
+            return send_json(res, 200, computer_->update(body));
+        } catch (const std::invalid_argument& e) {
+            return send_error(res, 400, e.what(), "bad_request");
+        }
+    }
+    if (what == "answer") {
+        const std::string a = body.get_str("answer");
+        CuAnswer answer;
+        if (a == "allow") answer = CuAnswer::Allow;
+        else if (a == "task") answer = CuAnswer::AllowTask;
+        else if (a == "skip") answer = CuAnswer::Skip;
+        else if (a == "stop") answer = CuAnswer::Stop;
+        else return send_error(res, 400, "The answer must be allow, task, skip or stop.", "bad_request");
+        if (a == "stop") computer_->stop();
+        computer_->answer(body.get_str("id"), answer);  // false: the ask is already gone; nothing to do
+        return send_json(res, 200, computer_->state());
+    }
+    send_error(res, 404, "There is nothing at that address.", "not_found");
 }
 
 }  // namespace aether

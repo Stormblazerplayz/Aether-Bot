@@ -8,6 +8,7 @@
 
 #include "config.h"
 #include "local_engine.h"
+#include "computer.h"
 #include "tools.h"
 #include "util.h"
 
@@ -220,7 +221,10 @@ std::optional<UpstreamError> Upstream::stream(const std::string& api_key, Json b
     }
     if (local_) return local_->stream(body, on_text, cancelled, usage);
 
-    std::vector<ToolSpec> specs = tools_ && !body.find("tools") ? tools_->enabled_tools() : std::vector<ToolSpec>{};
+    // The computer tool goes only to a reply the person asked for (never a background step), and only on this route.
+    const bool no_computer = body.find("aetherNoComputer") != nullptr;
+    body.erase("aetherNoComputer");
+    std::vector<ToolSpec> specs = tools_ && !body.find("tools") ? tools_->enabled_tools(!no_computer) : std::vector<ToolSpec>{};
     if (const Json* only = body.find("aetherToolsOnly")) {
         // A voice session: only the tools named here (and switched on) are offered, and only these may run.
         std::vector<ToolSpec> kept;
@@ -233,7 +237,36 @@ std::optional<UpstreamError> Upstream::stream(const std::string& api_key, Json b
         body.erase("aetherToolsOnly");
     }
     if (!specs.empty()) body.set("tools", anthropic_tools(specs));
+    bool computer_on = false;
+    for (const ToolSpec& spec : specs) computer_on = computer_on || spec.name == "computer";
+    // One reply is one computer-use task: the action count starts again, and the on-screen frame goes when it ends.
+    struct ReplyScope {
+        const ToolBox* box;
+        ~ReplyScope() { if (box) box->end_reply(); }
+    } scope{computer_on ? tools_.get() : nullptr};
+    if (computer_on) {
+        tools_->begin_reply();
+        static const char* kNote =
+            "You can use the computer tool to look at the person's screen and use their mouse and keyboard. Say in one "
+            "short line what you are about to do before you do it. Work in the app they asked about, take a screenshot "
+            "to check the result of a step, and stop and ask when something is unclear, looks risky, or asks for a "
+            "password, payment or personal details. A small Aether bar sits at the top centre of the screen: never click "
+            "it, and Aether's own windows cannot be used. The person can press Stop (or Ctrl+Alt+Space) at any time; if "
+            "they do, stop at once and say what is left. At most 40 actions fit in one reply.";
+        const Json* sys = body.find("system");
+        if (sys && sys->is_string()) {
+            body.set("system", sys->str().empty() ? std::string(kNote) : sys->str() + "\n\n" + kNote);
+        } else if (sys && sys->is_array()) {
+            Json block = Json::object();
+            block.set("type", "text");
+            block.set("text", kNote);
+            body.find("system")->push(std::move(block));
+        } else {
+            body.set("system", std::string(kNote));
+        }
+    }
     int calls = 0;
+    int computer_calls = 0;
     long long output_total = 0;
     for (;;) {
         Json blocks = Json::array();
@@ -251,12 +284,24 @@ std::optional<UpstreamError> Upstream::stream(const std::string& api_key, Json b
             if (block.get_str("type") != "tool_use") continue;
             const std::string name = block.get_str("name");
             const Json& input = block.at("input");
+            const bool member = block.get_str("toolset_name") == "computer";  // a member of the computer toolset
             bool offered = false;
-            for (const ToolSpec& spec : specs) offered = offered || spec.name == name;
+            for (const ToolSpec& spec : specs) offered = offered || spec.name == (member ? "computer" : name);
             ToolResult result{false, "Only " + std::to_string(ToolBox::kMaxCallsPerReply) +
                                          " tool calls fit in one reply. Answer with what you have now."};
             if (!offered) {
                 result = ToolResult{false, "That tool is not available in this session."};
+            } else if (member) {
+                // The limit of 40 actions per task is the gate's; they do not count against the 12.
+                if (++computer_calls > 60) {
+                    result = ToolResult{false, "That is enough computer actions for one reply. Say what is done and stop."};
+                } else {
+                    if (!on_text("\n\n_" + cu_describe(name, input) + "._\n\n")) {
+                        usage.stop_reason = "stopped";
+                        return std::nullopt;
+                    }
+                    result = tools_->run_computer(name, input);
+                }
             } else if (calls < ToolBox::kMaxCallsPerReply) {
                 ++calls;
                 if (!on_text("\n\n_" + ToolBox::note(name, input) + "._\n\n")) {
@@ -272,7 +317,25 @@ std::optional<UpstreamError> Upstream::stream(const std::string& api_key, Json b
             Json r = Json::object();
             r.set("type", "tool_result");
             r.set("tool_use_id", block.get_str("id"));
-            r.set("content", result.text.empty() ? std::string("(empty)") : result.text);
+            if (member) r.set("toolset_name", "computer");
+            if (!result.image.empty()) {
+                Json content = Json::array();
+                Json text = Json::object();
+                text.set("type", "text");
+                text.set("text", result.text.empty() ? std::string("(empty)") : result.text);
+                content.push(std::move(text));
+                Json source = Json::object();
+                source.set("type", "base64");
+                source.set("media_type", result.image_type.empty() ? std::string("image/jpeg") : result.image_type);
+                source.set("data", result.image);
+                Json image = Json::object();
+                image.set("type", "image");
+                image.set("source", std::move(source));
+                content.push(std::move(image));
+                r.set("content", std::move(content));
+            } else {
+                r.set("content", result.text.empty() ? std::string("(empty)") : result.text);
+            }
             if (!result.ok) r.set("is_error", true);
             results.push(std::move(r));
         }
@@ -285,6 +348,7 @@ std::optional<UpstreamError> Upstream::stream(const std::string& api_key, Json b
         user.set("content", std::move(results));
         body.find("messages")->push(std::move(assistant));
         body.find("messages")->push(std::move(user));
+        if (computer_on) cu_prune_images(*body.find("messages"), 3);  // only the newest pictures stay
     }
 }
 
