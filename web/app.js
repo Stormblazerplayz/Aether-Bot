@@ -4368,6 +4368,7 @@
       $('#input').value = '';
       autosize();
       await loadMainChat();
+      restoreAfterReload();
       if (updatedInfo) finishUpdateBoot(updatedInfo);
       // The welcome is only for a real first run: nothing of the person's is saved yet (no name, no message of theirs).
       // Anything else means they already know Aether, so it never shows (and is remembered as seen).
@@ -4863,6 +4864,33 @@
 
   // ---- lower card tabs: Notes, Sounds (history with replay), Dashboards (html pages Aether made in the work folder)
   let rtab = 'notes';
+  // A page reload (a web or core update swaps the files under the same window) keeps what the person was doing:
+  // the typed draft, the chat's scroll place and the open lower tab. Saved when the page goes away, put back at start.
+  const RELOAD_KEY = 'aether.reloadState';
+  function saveForReload() {
+    try {
+      const draft = $('#input') ? $('#input').value : '';
+      const th = $('#thread');
+      sessionStorage.setItem(RELOAD_KEY, JSON.stringify({ t: Date.now(), draft, scroll: th ? th.scrollTop : 0, atEnd: th ? !!nearBottom() : true, rtab }));
+    } catch (err) { /* storage is off: nothing is kept */ }
+  }
+  function restoreAfterReload() {
+    try {
+      const raw = sessionStorage.getItem(RELOAD_KEY);
+      if (!raw) return;
+      sessionStorage.removeItem(RELOAD_KEY);
+      const st = JSON.parse(raw);
+      if (!st || Date.now() - st.t > 120000) return;  // only a reload that just happened
+      const input = $('#input');
+      if (st.draft && input && !input.value) { input.value = st.draft; autosize(); }
+      if (st.rtab && typeof setRtab === 'function') setRtab(st.rtab);
+      const th = $('#thread');
+      if (th && !st.atEnd) requestAnimationFrame(() => { th.scrollTop = st.scroll; });
+    } catch (err) { /* a bad value is ignored */ }
+  }
+  window.addEventListener('pagehide', saveForReload);
+  window.AetherTest = Object.assign(window.AetherTest || {}, { saveForReload });
+
   function setRtab(tab) {
     rtab = tab;
     for (const b of document.querySelectorAll('#rtabs button')) { const on = b.dataset.rtab === tab; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); }
