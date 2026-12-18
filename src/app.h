@@ -26,6 +26,7 @@
 #include "json.h"
 #include "local_engine.h"
 #include "local_models.h"
+#include "notify.h"
 #include "store.h"
 #include "tools.h"
 #include "turn.h"
@@ -141,6 +142,23 @@ private:
     Upstream upstream_;
     Assets assets_;
     std::string token_;
+    // Windows notifications (see notify.h): a poll thread that reads Windows' list while the tool is on.
+    void notify_loop();
+    ToolResult notify_tool(const Json& args);
+    Json notify_json();
+    void notify_post(HttpResponse& res, const std::string& path, const Json& body);
+    std::string notify_live_note();
+    notify::Settings notify_settings();
+    notify::Feed notify_feed_;
+    std::mutex notify_lock_;
+    std::condition_variable notify_wake_;
+    std::thread notify_thread_;
+    bool notify_quit_ = false;
+    notify::Settings notify_settings_;  // under notify_lock_
+    std::string notify_error_;          // why Windows' list cannot be read, or empty; under notify_lock_
+    long long notify_told_ = 0;         // the feed position the model was last told about (live mode); under notify_lock_
+    bool mcp_with_computer_ = false;    // what the open plan run's MCP server carries; under mcp_lock_
+    bool mcp_with_notify_ = false;
     std::mutex mcp_lock_;
     std::string mcp_token_;  // the secret path of the computer MCP server while one plan run may use it; else empty
     std::set<std::string> hosts_;

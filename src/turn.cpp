@@ -59,6 +59,16 @@ struct Claim {
 
 }  // namespace
 
+namespace {
+std::mutex g_note_lock;
+std::function<std::string()> g_context_note;
+}  // namespace
+
+void set_context_note(std::function<std::string()> fn) {
+    std::lock_guard<std::mutex> guard(g_note_lock);
+    g_context_note = std::move(fn);
+}
+
 Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::optional<std::string>()>& get_key,
                 const std::string& lightning, const std::string& chat_id, const Json& body, bool hidden) {
     const Json* text_value = body.find("text");
@@ -178,6 +188,15 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
     }
     const std::string about = profile_instructions(saved_profile(store.root() / "settings.json"));
     if (!about.empty()) system = system.empty() ? about : system + "\n\n" + about;
+    if (!hidden && !voice) {
+        std::function<std::string()> note;
+        {
+            std::lock_guard<std::mutex> guard(g_note_lock);
+            note = g_context_note;
+        }
+        const std::string extra = note ? note() : std::string();
+        if (!extra.empty()) system = system.empty() ? extra : system + "\n\n" + extra;
+    }
     if (!system.empty()) request.set("system", system);
 
     claim.keep = true;

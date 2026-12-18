@@ -99,6 +99,22 @@ Json computer_mcp_tool() {
     return tool;
 }
 
+Json notifications_mcp_tool() {
+    const ToolSpec* spec = find_tool_spec("notifications");
+    Json tool = Json::object();
+    tool.set("name", "notifications");
+    tool.set("description", spec ? spec->description : std::string("Read the user's recent Windows notifications."));
+    Json schema = Json::object();
+    schema.set("type", "object");
+    Json props = Json::object();
+    props.set("minutes", prop("integer", "How far back to look, in minutes (default 30, at most 1440)."));
+    props.set("app", prop("string", "Only this app, such as Discord."));
+    props.set("limit", prop("integer", "The most notifications to return (default 20, at most 50)."));
+    schema.set("properties", std::move(props));
+    tool.set("inputSchema", std::move(schema));
+    return tool;
+}
+
 std::string computer_mcp_config(const std::string& url) {
     Json server = Json::object();
     server.set("type", "http");
@@ -110,7 +126,8 @@ std::string computer_mcp_config(const std::string& url) {
     return out.dump();
 }
 
-std::optional<Json> computer_mcp_handle(const Json& message, const ComputerMcpRun& run) {
+std::optional<Json> computer_mcp_handle(const Json& message, const ComputerMcpRun& run, const McpExtra* extra,
+                                        bool with_computer) {
     if (!message.is_object()) return error_reply(Json(), -32600, "The message must be a JSON object.");
     const std::string method = message.get_str("method");
     const Json* id_ptr = message.find("id");
@@ -142,14 +159,33 @@ std::optional<Json> computer_mcp_handle(const Json& message, const ComputerMcpRu
     if (method == "tools/list") {
         Json result = Json::object();
         Json list = Json::array();
-        list.push(computer_mcp_tool());
+        if (with_computer) list.push(computer_mcp_tool());
+        if (extra) list.push(extra->tool);
         result.set("tools", std::move(list));
         return result_reply(id, std::move(result));
     }
     if (method == "tools/call") {
         const Json& params = message.at("params");
         const std::string name = params.get_str("name");
-        if (name != "computer") return error_reply(id, -32602, "There is no tool called " + name.substr(0, 40) + ".");
+        if (extra && name == extra->tool.get_str("name")) {
+            Json input = params.at("arguments");
+            if (!input.is_object()) input = Json::object();
+            ToolResult r;
+            try {
+                r = extra->run(input);
+            } catch (const std::exception&) {
+                r = {false, "That tool failed on this PC."};
+            }
+            Json result = Json::object();
+            Json content = Json::array();
+            content.push(text_block(r.text.empty() ? (r.ok ? "Done." : "That did not work.") : r.text));
+            result.set("content", std::move(content));
+            result.set("isError", !r.ok);
+            return result_reply(id, std::move(result));
+        }
+        if (name != "computer" || !with_computer) {
+            return error_reply(id, -32602, "There is no tool called " + name.substr(0, 40) + ".");
+        }
         Json input = params.at("arguments");
         if (!input.is_object()) input = Json::object();
         const std::string action = input.get_str("action");

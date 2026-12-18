@@ -227,6 +227,24 @@
         <p id="cu-route" class="note err" role="status"></p>
         <p id="cu-msg" class="note" role="status"></p>
       </div>
+      <div id="nf-sec" class="cu-sec" hidden>
+        <h4>Windows notifications</h4>
+        <p class="muted small">Only matters once "Windows notifications" above is on. Aether reads the notifications Windows shows on this PC, only the ones that arrive after you switch it on. They stay in memory (the latest 100), are never saved, and are forgotten when you switch it off or close Aether. Windows has no permission popup for this, so the switch above is the permission. If you use a Claude model, the ones Aether reads are sent to Claude to answer you.</p>
+        <label class="cu-opt"><input type="radio" name="nf-mode" value="ask"><span><strong>Only when I ask</strong> <em>(recommended)</em><span>Aether looks when you ask, like "what did I miss?".</span></span></label>
+        <label class="cu-opt"><input type="radio" name="nf-mode" value="live"><span><strong>Live feed</strong><span>New ones also go to Aether with your next message, so it can mention an important one.</span></span></label>
+        <label class="tool nf-hide"><input id="nf-hidetext" type="checkbox"><span class="tool-text"><strong>Hide message text</strong><span>Aether and this list show the app and the title only, never the words inside.</span></span></label>
+        <h5>Apps Aether never sees</h5>
+        <p class="muted small">Tap an app to hide it. Hidden apps are dropped the moment they arrive.</p>
+        <div id="nf-apps" class="nf-apps"></div>
+        <div class="field-row">
+          <input id="nf-app-add" type="text" maxlength="80" spellcheck="false" autocomplete="off" placeholder="Another app, such as Messenger" aria-label="Another app to hide">
+          <button id="nf-app-add-btn" class="btn ghost" type="button">Hide app</button>
+        </div>
+        <h5>Seen so far <button id="nf-clear" class="btn ghost small" type="button">Clear</button></h5>
+        <ul id="nf-feed" class="nf-feed" aria-live="polite"></ul>
+        <p id="nf-err" class="note err" role="status"></p>
+        <p id="nf-msg" class="note" role="status"></p>
+      </div>
       <label class="field-label" for="work-folder">Work folder for the file and command tools</label>
       <div class="field-row">
         <input id="work-folder" type="text" maxlength="1000" spellcheck="false" autocomplete="off" aria-label="Work folder">

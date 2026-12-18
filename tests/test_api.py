@@ -953,8 +953,9 @@ class ToolTests(ServerCase):
     def test_tool_switches(self):
         app = self.app
         states = self.tool_states()
-        self.assertEqual(len(states), 11)
-        self.assertEqual([n for n, on in states.items() if not on], [])  # everything is on by default
+        self.assertEqual(len(states), 13)
+        # everything is on by default, except the two that read or act on this PC: the screen and the notifications
+        self.assertEqual(sorted(n for n, on in states.items() if not on), ["computer", "notifications"])
         status, body = app.post("/api/tools", {"on": {"run_command": False, "notes": False}})
         self.assertEqual(status, 200)
         states = self.tool_states()
@@ -970,6 +971,28 @@ class ToolTests(ServerCase):
         self.assertEqual((status, Path(body["workFolder"])), (200, temp_root))
         app.post("/api/tools", {"workFolder": "", "on": {"run_command": False, "notes": True}})
         self.assertEqual(Path(app.get("/api/tools")[1]["workFolder"]), app.data / "work")
+
+    def test_notification_settings(self):
+        # Only the settings: switching the tool on would read this PC's real notification list.
+        app = self.app
+        status, body = app.get("/api/notifications")
+        self.assertEqual(status, 200)
+        self.assertFalse(body["on"])
+        self.assertEqual(body["items"], [])
+        self.assertEqual(body["settings"], {"mode": "ask", "hideText": False, "hidden": []})
+        status, body = app.post("/api/notifications/settings", {"mode": "live", "hideText": True, "hidden": ["Messenger", "messenger", " Steam "]})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["settings"], {"mode": "live", "hideText": True, "hidden": ["Messenger", "Steam"]})
+        self.assertEqual(app.get("/api/notifications")[1]["settings"]["mode"], "live")
+        for bad in [{"mode": "always"}, {"hideText": "yes"}, {"hidden": "x"}, {"hidden": [5]}, {"hidden": [""]}, []]:
+            self.assertEqual(app.post("/api/notifications/settings", bad)[0], 400, bad)
+        self.assertEqual(app.get("/api/notifications")[1]["settings"]["hidden"], ["Messenger", "Steam"])  # a bad request changes nothing
+        self.assertEqual(app.post("/api/notifications/clear")[0], 200)
+        self.assertEqual(app.post("/api/notifications/nothing")[0], 404)
+        saved = json.loads((app.data / "notify.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["mode"], "live")
+        # switched back for the other tests, and the saved file survives a restart
+        app.post("/api/notifications/settings", {"mode": "ask", "hideText": False, "hidden": []})
 
     def test_switches_survive_a_restart(self):
         data = Path(tempfile.mkdtemp(dir=temp_root))

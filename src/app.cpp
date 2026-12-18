@@ -121,6 +121,13 @@ App::App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream
       token_(new_token()) {
     upstream_.set_tools(tools_);
     tools_->set_agent([this](const Json& args) { return agent_tool(args); });
+    tools_->set_notify([this](const Json& args) { return notify_tool(args); });
+    {
+        std::string saved;
+        Json j;
+        if (read_file(store_.root() / "notify.json", saved) && Json::parse(saved, j)) notify_settings_ = notify::settings_from_json(j);
+    }
+    set_context_note([this] { return notify_live_note(); });
     computer_ = std::make_shared<ComputerUse>(data_dir, make_windows_backend());
     {
         std::shared_ptr<ComputerUse> cu = computer_;
@@ -186,31 +193,41 @@ std::optional<UpstreamError> App::route_local(const Json& body, const std::funct
         // loopback path, so the same gate (asks, Stop, 40 actions) applies. Only to a reply the person asked for.
         const bool wants_computer = allowed("computer") && !body.find("aetherNoComputer") && tools_->enabled("computer") &&
                                     computer_->available();
+        // The notifications tool reaches a plan run the same way: it is a second tool of that small server.
+        const bool wants_notify = allowed("notifications") && tools_->enabled("notifications");
         std::string token;
-        if (wants_computer) {
+        if (wants_computer || wants_notify) {
             std::lock_guard<std::mutex> g(mcp_lock_);
-            if (mcp_token_.empty()) mcp_token_ = token = new_token();  // one plan run at a time may use the computer
+            if (mcp_token_.empty()) {
+                mcp_token_ = token = new_token();  // one plan run at a time may use the server
+                mcp_with_computer_ = wants_computer;
+                mcp_with_notify_ = wants_notify;
+            }
         }
         struct Scope {
             App* app;
             bool on;
+            bool computer;
             ~Scope() {
                 if (!on) return;
                 {
                     std::lock_guard<std::mutex> g(app->mcp_lock_);
                     app->mcp_token_.clear();
                 }
-                app->tools_->end_reply();
+                if (computer) app->tools_->end_reply();
             }
-        } scope{this, !token.empty()};
+        } scope{this, !token.empty(), !token.empty() && wants_computer};
         Json request = body;
         std::string mcp_config;
         std::vector<std::string> mcp_tools;
         if (!token.empty()) {
-            tools_->begin_reply();
-            cu_add_system_note(request);
+            if (wants_computer) {
+                tools_->begin_reply();
+                cu_add_system_note(request);
+                mcp_tools.push_back(kComputerMcpTool);
+            }
+            if (wants_notify) mcp_tools.push_back(kNotificationsMcpTool);
             mcp_config = computer_mcp_config(url() + "mcp/computer/" + token);
-            mcp_tools.push_back(kComputerMcpTool);
         }
         request.erase("aetherNoComputer");
         return claude_plan_stream(id, request, store_.root() / "claude-plan", on_text, cancelled, usage,
@@ -540,6 +557,13 @@ bool fatal_work_error(const std::string& kind) {
 }  // namespace
 
 App::~App() {
+    set_context_note(nullptr);
+    {
+        std::lock_guard<std::mutex> guard(notify_lock_);
+        notify_quit_ = true;
+    }
+    notify_wake_.notify_all();
+    if (notify_thread_.joinable()) notify_thread_.join();
     {
         std::lock_guard<std::mutex> guard(agent_lock_);
         agent_quit_ = true;
@@ -1009,6 +1033,11 @@ bool App::start(std::string& error) {
         brief_quit_ = false;
     }
     brief_thread_ = std::thread([this] { brief_loop(); });
+    {
+        std::lock_guard<std::mutex> guard(notify_lock_);
+        notify_quit_ = false;
+    }
+    if (!notify_thread_.joinable()) notify_thread_ = std::thread([this] { notify_loop(); });
 
     // The agent loop: loads agent.json, then every 5 seconds finds the threads due for a step. (Running the steps with a
     // model is the next piece; until then the due list is only shown, never acted on.)
@@ -1413,6 +1442,7 @@ void App::api_get(const HttpRequest& req, HttpResponse& res) {
     if (path == "/api/work") return send_json(res, 200, work_json());
     if (path == "/api/agent") return send_json(res, 200, agent_json());
     if (path == "/api/computer") return send_json(res, 200, computer_->state());
+    if (path == "/api/notifications") return send_json(res, 200, notify_json());
     if (path == "/api/hear") return send_json(res, 200, hear_json());
     if (path == "/api/chat") return send_json(res, 200, store_.main_chat());
     if (path == "/api/audio-level") {
@@ -1463,6 +1493,7 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
     if (path == "/api/settings") return update_settings(res, body);
     if (path.rfind("/api/agent/", 0) == 0) return agent_post(res, path, body);
     if (path.rfind("/api/computer/", 0) == 0) return computer_post(res, path, body);
+    if (path.rfind("/api/notifications/", 0) == 0) return notify_post(res, path, body);
     if (path == "/api/work/start") return work_start(res, body);
     if (path == "/api/work/stop") return work_stop(res);
     if (path == "/api/work/say") return work_say(res, body);
@@ -1785,11 +1816,20 @@ void App::computer_mcp(const HttpRequest& req, HttpResponse& res) {
     if (!allowed(req, res, false)) return;
     const std::string given = req.path.substr(std::string("/mcp/computer/").size());
     bool ok;
+    bool with_computer = false, with_notify = false;
     {
         std::lock_guard<std::mutex> g(mcp_lock_);
         ok = !mcp_token_.empty() && constant_time_equals(given, mcp_token_);
+        with_computer = mcp_with_computer_;
+        with_notify = mcp_with_notify_;
     }
     if (!ok) return not_found(res);
+    McpExtra extra;
+    if (with_notify) {
+        extra.tool = notifications_mcp_tool();
+        extra.run = [this](const Json& args) { return tools_->run("notifications", args); };
+    }
+    const McpExtra* extra_ptr = with_notify ? &extra : nullptr;
     Json message;
     if (!Json::parse(req.body, message)) return send_error(res, 400, "The request is not valid JSON.", "bad_request");
     const ComputerMcpRun run = [this](const std::string& action, const Json& input) {
@@ -1798,14 +1838,167 @@ void App::computer_mcp(const HttpRequest& req, HttpResponse& res) {
     if (message.is_array()) {
         Json out = Json::array();
         for (const Json& m : message.items()) {
-            if (std::optional<Json> r = computer_mcp_handle(m, run)) out.push(std::move(*r));
+            if (std::optional<Json> r = computer_mcp_handle(m, run, extra_ptr, with_computer)) out.push(std::move(*r));
         }
         if (out.size() == 0) return res.send(202, "text/plain", "");
         return send_json(res, 200, out);
     }
-    std::optional<Json> reply = computer_mcp_handle(message, run);
+    std::optional<Json> reply = computer_mcp_handle(message, run, extra_ptr, with_computer);
     if (!reply) return res.send(202, "text/plain", "");
     send_json(res, 200, *reply);
+}
+
+// ---- Windows notifications (see notify.h)
+
+notify::Settings App::notify_settings() {
+    std::lock_guard<std::mutex> guard(notify_lock_);
+    return notify_settings_;
+}
+
+// Polls Windows' notification list every few seconds, but only while the tool is switched on. Turning it on starts
+// from the newest row (old notifications are never read); turning it off forgets everything it had seen.
+void App::notify_loop() {
+    std::unique_ptr<notify::Reader> reader;
+    bool was_on = false;
+    long long after = 0;
+    std::error_code ec;
+    std::filesystem::remove_all(store_.root() / "notify-tmp", ec);  // a copy left by a crash
+    while (true) {
+        {
+            std::unique_lock<std::mutex> lock(notify_lock_);
+            notify_wake_.wait_for(lock, std::chrono::seconds(3), [this] { return notify_quit_; });
+            if (notify_quit_) return;
+        }
+        if (!tools_->enabled("notifications")) {
+            if (was_on) {
+                notify_feed_.clear();
+                std::lock_guard<std::mutex> lock(notify_lock_);
+                notify_error_.clear();
+                notify_told_ = 0;
+                was_on = false;
+            }
+            continue;
+        }
+        if (!reader) reader = std::make_unique<notify::Reader>(notify::Reader::default_db(), store_.root() / "notify-tmp");
+        std::string error;
+        try {
+            if (!was_on) {
+                std::optional<long long> newest = reader->newest_id(error);
+                std::lock_guard<std::mutex> lock(notify_lock_);
+                if (!newest) {
+                    notify_error_ = error;
+                    continue;
+                }
+                after = *newest;
+                notify_feed_.clear();
+                notify_told_ = 0;
+                notify_error_.clear();
+                was_on = true;
+                continue;
+            }
+            std::optional<std::vector<notify::Row>> rows = reader->read_after(after, error);
+            if (!rows) {
+                std::lock_guard<std::mutex> lock(notify_lock_);
+                notify_error_ = error;
+                continue;
+            }
+            for (const notify::Row& r : *rows) after = std::max(after, r.id);
+            const notify::Settings settings = notify_settings();
+            for (const notify::Item& it : notify::items_from_rows(*rows)) notify_feed_.add(it, settings);
+            std::lock_guard<std::mutex> lock(notify_lock_);
+            notify_error_.clear();
+        } catch (const std::exception& e) {
+            std::lock_guard<std::mutex> lock(notify_lock_);
+            notify_error_ = std::string("it failed: ") + e.what();
+        }
+    }
+}
+
+ToolResult App::notify_tool(const Json& args) {
+    const notify::Settings settings = notify_settings();
+    std::string error;
+    {
+        std::lock_guard<std::mutex> lock(notify_lock_);
+        error = notify_error_;
+    }
+    const int minutes = static_cast<int>(std::clamp<long long>(args.at("minutes").integer(30), 1, 1440));
+    const int limit = static_cast<int>(std::clamp<long long>(args.at("limit").integer(20), 1, 50));
+    const std::string app = args.is_object() ? trim(args.get_str("app")) : std::string();
+    return {true, notify::tool_answer(notify_feed_, settings, minutes, app, limit, notify::now_ms(),
+                                      notify::local_utc_offset_min(), error)};
+}
+
+std::string App::notify_live_note() {
+    if (!tools_->enabled("notifications")) return std::string();
+    const notify::Settings settings = notify_settings();
+    std::lock_guard<std::mutex> lock(notify_lock_);
+    return notify::live_note(notify_feed_, settings, notify_told_, notify::local_utc_offset_min());
+}
+
+Json App::notify_json() {
+    const bool on = tools_->enabled("notifications");
+    const notify::Settings settings = notify_settings();
+    Json out = Json::object();
+    out.set("on", on);
+    out.set("settings", notify::settings_to_json(settings));
+    std::string error;
+    {
+        std::lock_guard<std::mutex> lock(notify_lock_);
+        error = notify_error_;
+    }
+    out.set("error", on ? error : std::string());
+    Json items = Json::array();
+    Json apps = Json::array();
+    std::vector<std::string> seen;
+    if (on) {
+        for (const notify::Item& it : notify_feed_.recent(0, "", notify::kKeep)) {
+            Json j = Json::object();
+            j.set("id", it.id);
+            j.set("time", it.time_ms);
+            j.set("app", it.app);
+            j.set("title", it.title);
+            j.set("text", settings.hide_text ? std::string() : it.text);  // hidden words stay hidden on the page too
+            items.push(std::move(j));
+            bool known = false;
+            for (const std::string& a : seen) known = known || a == it.app;
+            if (!known) seen.push_back(it.app);
+        }
+    }
+    for (const std::string& h : settings.hidden) {
+        bool known = false;
+        for (const std::string& a : seen) known = known || a == h;
+        if (!known) seen.push_back(h);
+    }
+    for (const std::string& a : seen) apps.push(a);
+    out.set("items", std::move(items));
+    out.set("apps", std::move(apps));
+    out.set("reader", !notify::Reader::default_db().empty());
+    return out;
+}
+
+// POST /api/notifications/<what>: settings (mode, hideText, hidden), clear (the feed).
+void App::notify_post(HttpResponse& res, const std::string& path, const Json& body) {
+    const std::string what = path.substr(std::string("/api/notifications/").size());
+    if (what == "clear") {
+        notify_feed_.clear();
+        return send_json(res, 200, notify_json());
+    }
+    if (what == "settings") {
+        try {
+            notify::Settings fresh;
+            {
+                std::lock_guard<std::mutex> lock(notify_lock_);
+                fresh = notify::settings_update(notify_settings_, body);
+                notify_settings_ = fresh;
+            }
+            write_file_atomic(store_.root() / "notify.json", notify::settings_to_json(fresh).dump());
+            for (const std::string& h : fresh.hidden) notify_feed_.drop_app(h);  // hidden apps are forgotten at once
+        } catch (const std::invalid_argument& e) {
+            return send_error(res, 400, e.what(), "bad_request");
+        }
+        return send_json(res, 200, notify_json());
+    }
+    not_found(res);
 }
 
 // POST /api/computer/<what>: mode (pick when to ask), answer (the page's Allow / Skip / Stop on an ask), stop.

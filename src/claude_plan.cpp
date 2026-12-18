@@ -179,6 +179,7 @@ std::string tool_note(const std::string& line) {
     const std::string name = block.get_str("name");
     if (name.empty() || name.size() > 64) return {};
     if (name.rfind("mcp__aether__computer", 0) == 0) return "Used the computer";
+    if (name.rfind("mcp__aether__notifications", 0) == 0) return "Read the Windows notifications";
     return "Used Claude Code's " + name + " tool";
 }
 
