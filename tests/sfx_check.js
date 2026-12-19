@@ -242,6 +242,7 @@ const STUBS = () => {
   const browser = await chromium.launch();
   const context = await browser.newContext({ viewport: { width: 1143, height: 818 }, deviceScaleFactor: 2 });
   await context.addInitScript(STUBS);
+  await context.addInitScript(() => localStorage.setItem('aether.callBar', 'classic'));
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));

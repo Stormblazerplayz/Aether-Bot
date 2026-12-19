@@ -8,7 +8,7 @@ const check = (name, ok, extra) => { total++; if (!ok) failed++; console.log((ok
   const b = await chromium.launch();
   const p = await b.newPage({ viewport: { width: 1280, height: 800 } });
   const errs = []; p.on('pageerror', (e) => errs.push(e.message));
-  await p.addInitScript(() => {
+  await p.addInitScript(() => { localStorage.setItem('aether.callBar', 'classic');
     localStorage.setItem('aether.welcome.hidden', '1');
     window.__spoken = [];
     window.SpeechSynthesisUtterance = function (t) { this.text = t; };

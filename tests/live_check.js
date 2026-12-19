@@ -10,7 +10,7 @@ async function run(mode, body) {
   const b = await chromium.launch();
   const p = await b.newPage({ viewport: { width: 1280, height: 800 } });
   const errs = []; p.on('pageerror', (e) => errs.push(e.message));
-  await p.addInitScript((m) => {
+  await p.addInitScript((m) => { localStorage.setItem('aether.callBar', 'classic');
     localStorage.setItem('aether.welcome.hidden', '1');
     window.__calls = [];
     if (m === 'none') return;                                   // no sample capability at all

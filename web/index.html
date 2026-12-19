@@ -100,6 +100,11 @@
       </div>
     </section>
 
+    <div id="call-halo" class="call-halo" hidden>
+      <canvas id="halo-canvas" class="halo-canvas" width="880" height="660" aria-hidden="true"></canvas>
+      <svg id="halo-words" class="halo-words" viewBox="0 0 520 90" aria-hidden="true"><defs><path id="halo-arc" d="M12 18 Q260 100 508 18"/></defs><text><textPath id="halo-text" href="#halo-arc" startOffset="50%" text-anchor="middle"></textPath></text></svg>
+      <div class="halo-row"><span id="halo-time" class="halo-time">0:00</span><button id="halo-mute" class="halo-btn" type="button" title="Mute or unmute your microphone" aria-label="Mute microphone"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button><button id="halo-end" class="halo-btn halo-end" type="button" title="End the voice call" aria-label="End call"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 14c5-5 13-5 18 0l-2 3-3-1.5V13c-2-.7-4-.7-6 0v2.5L5 17z"/></svg></button></div>
+    </div>
     <section id="thread" class="thread" aria-live="polite" hidden></section>
 
     <footer class="composer-wrap">

@@ -1749,3 +1749,25 @@ body.hd .cb-demo[data-callbar="line"] .ink-svg, body.hd .cb-demo[data-callbar="s
 body.hd .cb-demo[data-callbar="ticket"] .call-strip > .ink-svg { display: none; }
 :is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .cs-wave { height: 20px; }
 :is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .cs-wave i:nth-child(4n+1) { height: 6px; } :is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .cs-wave i:nth-child(4n+2) { height: 11px; } :is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .cs-wave i:nth-child(4n+3) { height: 8px; } :is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .cs-wave i:nth-child(4n) { height: 14px; }
+
+/* ---- Scribble halo: the call fills the middle with a hand-drawn orb, a pencil line that moves with the voice, Aether's words
+   curved under it, and two doodled buttons. Drawn on a canvas that "boils" a few times a second like pencil on paper. ---- */
+.call-halo { display: none; position: absolute; left: 0; right: 0; top: 54px; bottom: 0; z-index: 8; flex-direction: column; align-items: center; justify-content: center; gap: 0;
+  padding-bottom: var(--composer-h, 90px); background: rgba(5, 16, 22, 0.985); }
+body[data-callbar="halo"].in-call .call-halo:not([hidden]) { display: flex; }
+body[data-callbar="halo"] .call-strip { display: none !important; }
+body.in-call:not([data-callbar]) .call-halo { display: none; }
+.halo-canvas { width: min(520px, 84vw); aspect-ratio: 4 / 3; max-height: 52vh; height: auto; }
+.halo-words { width: min(520px, 94vw); height: auto; margin-top: -22px; overflow: visible; }
+.halo-words text { font-family: var(--hand-head, "Aether Caveat", cursive); font-size: 34px; fill: #eaf7f3; stroke: none; }
+.halo-row { display: flex; align-items: center; gap: 16px; margin-top: 6px; }
+.halo-time { font-family: var(--hand-head, "Aether Caveat", cursive); font-size: 22px; color: #8fd6c0; min-width: 44px; text-align: right; }
+.halo-btn { width: 44px; height: 44px; padding: 0; display: grid; place-items: center; cursor: pointer; color: var(--ink); background: repeating-linear-gradient(135deg, transparent 0 5px, rgba(93, 240, 209, 0.12) 5px 6px);
+  border: 2.5px solid #bff7ea; border-radius: 52% 48% 50% 50% / 48% 52% 49% 51%; transition: transform 0.15s, background 0.15s; }
+.halo-btn:hover { transform: rotate(-4deg) scale(1.06); }
+.halo-btn svg { width: 22px; height: 22px; max-width: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.halo-btn.on { border-color: #ffd36e; color: #ffd36e; background: repeating-linear-gradient(135deg, transparent 0 5px, rgba(255, 211, 110, 0.2) 5px 6px); }
+.halo-end { width: 50px; height: 50px; color: #fff; border-color: #ff6b75; border-radius: 48% 52% 51% 49% / 52% 48% 50% 50%; background: repeating-linear-gradient(135deg, #e5484d 0 3px, rgba(229, 72, 77, 0.55) 3px 5px); }
+.halo-end svg { fill: #fff; stroke: #fff; }
+@media (prefers-reduced-motion: reduce) { .halo-btn { transition: none; } }
+.cb-halo-demo { width: 100%; max-width: 300px; height: auto; display: block; margin: 0 auto; }

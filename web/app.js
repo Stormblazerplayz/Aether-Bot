@@ -3911,6 +3911,7 @@
 
   function setVibeLevel(level) {
     if (window.AetherOrb) window.AetherOrb.setLevel(level);
+    window.__vibeLevel = level;
     document.documentElement.style.setProperty('--vibe', String(Math.min(1, Math.max(0, level))));
   }
 
@@ -5312,20 +5313,126 @@
       });
     }
   }
+
+  // ---- Scribble halo drawing. Everything is drawn with shaky, overdrawn strokes; a new "boil" of jitter every ~110 ms.
+  const HALO_INK = '#bff7ea', HALO_TEAL = '#5df0d1';
+  function drawHalo(cv, opt) {
+    const g = cv.getContext('2d');
+    const W = cv.width, H = cv.height;
+    let seed = (opt.seed || 1) * 9301 + 49297;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    const rr = (a, b) => a + (b - a) * rnd();
+    const lvl = Math.min(1, Math.max(0, opt.level || 0));
+    const t = opt.t || 0;
+    g.clearRect(0, 0, W, H);
+    g.save();
+    g.scale(W / 440, W / 440);
+    const VH = H / (W / 440);
+    const cx = 220, cy = VH * 0.5;
+    g.lineCap = 'round'; g.lineJoin = 'round';
+    const stroke = (pts, col, w, al, j) => {
+      g.strokeStyle = col; g.globalAlpha = al; g.lineWidth = w * rr(0.85, 1.15); g.beginPath();
+      pts.forEach((q, i) => { const x = q[0] + rr(-j, j), y = q[1] + rr(-j, j); if (i) g.lineTo(x, y); else g.moveTo(x, y); });
+      g.stroke(); g.globalAlpha = 1;
+    };
+    const line = (r, amp, k, ph, col, w, passes, jit) => {
+      for (let q = 0; q < passes; q++) {
+        const pts = []; const n = 110, off = rr(0, 0.4);
+        for (let i = 0; i <= n; i++) {
+          const a = i / n * 6.4 + off;
+          const rad = r + rr(-jit, jit) + amp * (Math.sin(a * k + ph) * 0.6 + Math.sin(a * (2 * k + 1) + ph * 2) * 0.4);
+          pts.push([cx + Math.cos(a) * rad, cy + Math.sin(a) * rad]);
+        }
+        stroke(pts, col, w, q ? 0.55 : 1, 0.3);
+      }
+    };
+    const amp = 4 + lvl * 22;
+    line(100, amp * 0.8, 7, t * 1.3 + 0.4, HALO_TEAL, 2.6, 3, 1.2);
+    line(109, amp * 0.65, 5, -t * 1.1 + 2.2, '#5aa8ff', 2.2, 3, 1.2);
+    line(85, amp * 0.4, 9, t * 0.9 + 1.1, '#9af0c8', 1.3, 2, 0.8);
+    // the orb: soft fill, cross-hatching, a thick shaded side, a scribbled highlight, an inked rim
+    const R = 52;
+    g.beginPath(); g.arc(cx, cy, R, 0, 6.28); g.fillStyle = 'rgba(60,210,205,0.38)'; g.fill();
+    g.save(); g.beginPath(); g.arc(cx, cy, R, 0, 6.28); g.clip();
+    for (const [ang, gap, col, al] of [[0.9, 5, '#2a6fd6', 0.5], [-0.7, 6, HALO_TEAL, 0.45]]) {
+      for (let q = -R * 1.5; q < R * 1.5; q += gap) {
+        const x1 = cx + Math.cos(ang) * q - Math.sin(ang) * R * 1.4, y1 = cy + Math.sin(ang) * q + Math.cos(ang) * R * 1.4;
+        const x2 = cx + Math.cos(ang) * q + Math.sin(ang) * R * 1.4, y2 = cy + Math.sin(ang) * q - Math.cos(ang) * R * 1.4;
+        stroke([[x1, y1], [x2, y2]], col, 1.1, al, 1);
+      }
+    }
+    g.restore();
+    for (let k = 0; k < 6; k++) stroke([[cx + R * 0.35 + k * 2.6, cy + R * 0.7 - k * 1.6], [cx + R * 0.75, cy + R * 0.1 + k * 3.4]], '#12304a', 2, 0.7, 0.8);
+    for (let k = 0; k < 4; k++) stroke([[cx - R * 0.55, cy - R * 0.45 + k * 2.6], [cx - R * 0.25, cy - R * 0.7 + k * 2.6]], '#fff', 1.8, 0.8, 0.7);
+    for (let q = 0; q < 3; q++) {
+      const pts = []; const off = rr(0, 6), over = rr(0.05, 0.4);
+      for (let i = 0; i <= 44; i++) { const a = off + i / 44 * (6.28 + over); pts.push([cx + Math.cos(a) * (R + rr(-1.4, 1.4)), cy + Math.sin(a) * (R + rr(-1.4, 1.4))]); }
+      stroke(pts, HALO_INK, 2.4, q ? 0.6 : 1, 0.3);
+    }
+    g.restore();
+  }
+
+  const halo = { on: false, raf: 0, last: 0, level: 0, t: 0 };
+  function haloLevel() {
+    const real = window.__vibeLevel || 0;
+    if (call.on && call.muted) return 0.04;
+    if (call.speaking) return Math.max(real, 0.25 + 0.2 * Math.sin(halo.t * 7) * Math.sin(halo.t * 2.3 + 1));
+    return Math.max(real * 0.8, 0.07 + 0.05 * Math.sin(halo.t * 1.6));
+  }
+  function haloFrame(now) {
+    halo.raf = 0;
+    if (!halo.on) return;
+    const still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const every = still ? 1000 : 110;
+    halo.t = now / 1000;
+    if (now - halo.last >= every) {
+      halo.last = now;
+      halo.level += (haloLevel() - halo.level) * 0.5;
+      const cv = $('#halo-canvas');
+      if (cv) drawHalo(cv, { level: halo.level, t: halo.t, seed: Math.floor(now / every) + 1 });
+    }
+    halo.raf = requestAnimationFrame(haloFrame);
+  }
+  function renderHalo() {
+    const root = $('#call-halo');
+    if (!root) return;
+    const show = call.on && document.body.getAttribute('data-callbar') === 'halo';
+    root.hidden = !call.on;
+    if (show && !halo.on) { halo.on = true; if (!halo.raf) halo.raf = requestAnimationFrame(haloFrame); }
+    if (!show) halo.on = false;
+    $('#halo-mute').classList.toggle('on', !!(call.on && call.muted));
+    $('#halo-mute').setAttribute('aria-pressed', call.muted ? 'true' : 'false');
+  }
+  function renderHaloWords() {
+    const tp = $('#halo-text');
+    if (!tp) return;
+    const aether = $('#call-aether').textContent || '';
+    const you = $('#call-you').textContent || '';
+    let text = aether || you;
+    const sentences = text.split(/(?<=[.!?])\s+/).filter(Boolean);
+    text = sentences.length ? sentences[sentences.length - 1] : text;
+    if (text.length > 44) text = text.slice(0, 43).trim() + '\u2026';
+    tp.textContent = aether || !you ? text : text;
+    $('#halo-words').style.opacity = aether ? '1' : '0.6';
+    const sec = Math.max(0, Math.floor((Date.now() - (call.startedAt || Date.now())) / 1000));
+    $('#halo-time').textContent = callLength(sec);
+  }
+
   // The call bar has a few looks. The settings list shows each one as a small live copy of the bar; clicking one picks it.
   const CALLBAR_KEY = 'aether.callBar';
   const CALLBARS = [
-    { id: 'classic', name: 'Classic', note: 'The bar as it is now' },
+    { id: 'halo', name: 'Scribble halo', note: 'Hand-drawn orb and pencil line, words curved under it' },
+    { id: 'classic', name: 'Classic', note: 'The bar as it was' },
     { id: 'slim', name: 'Slim', note: 'Thin bar, round hang-up button' },
     { id: 'line', name: 'Underline', note: 'No box, just a pencil line' },
     { id: 'ticket', name: 'Ticket', note: 'Dashed ticket, rubber-stamp End call' },
   ];
   function bindCallBar() {
-    let choice = 'classic';
+    let choice = 'halo';
     try { const saved = localStorage.getItem(CALLBAR_KEY); if (CALLBARS.some((c) => c.id === saved)) choice = saved; } catch (err) { /* storage is off */ }
     const apply = () => {
-      if (choice === 'classic') document.body.removeAttribute('data-callbar');
-      else document.body.setAttribute('data-callbar', choice);
+      document.body.setAttribute('data-callbar', choice);
+      renderHalo();
       document.querySelectorAll('#callbar-picks .cb-pick').forEach((b) => {
         const on = b.dataset.id === choice;
         b.classList.toggle('on', on);
@@ -5343,6 +5450,16 @@
         btn.appendChild(el('span', 'cb-name', c.name + ' · ' + c.note));
         const demo = document.createElement('div');
         demo.className = 'cb-demo';
+        if (c.id === 'halo') {
+          const cv = document.createElement('canvas');
+          cv.width = 440; cv.height = 150; cv.className = 'cb-halo-demo';
+          demo.appendChild(cv);
+          btn.appendChild(demo);
+          btn.addEventListener('click', () => { choice = c.id; try { localStorage.setItem(CALLBAR_KEY, choice); } catch (err) { /* storage is off */ } apply(); });
+          holder.appendChild(btn);
+          setTimeout(() => drawHalo(cv, { level: 0.5, seed: 3, demo: true }), 0);
+          continue;
+        }
         if (c.id !== 'classic') demo.dataset.callbar = c.id;
         const copy = strip.cloneNode(true);
         copy.removeAttribute('id');
@@ -5468,6 +5585,7 @@
     $('#call-strip').classList.toggle('muted', call.on && call.muted);
     $('#cs-unmute').hidden = !(call.on && call.muted);
     document.body.classList.toggle('in-call', call.on);
+    renderHalo();
     renderWake();
     if (!call.on) wakeLoop(1500);
     $('#btn-call').hidden = call.on;
@@ -5541,6 +5659,7 @@
     const text = looking ? '\u25cf Looking at your screen' : aether ? 'Aether: ' + aether : you ? 'You: ' + you : callLength(sec) + (call.muted ? ' \u00b7 mic muted' : call.speaking ? ' \u00b7 speaking' : ' \u00b7 listening');
     sub.textContent = text;
     sub.title = text;
+    renderHaloWords();
   }
 
   async function ensureVoiceSession() {
@@ -6072,6 +6191,8 @@
     });
     $('#btn-call').addEventListener('click', startCall);
     $('#call-pill').addEventListener('click', endCall);
+    $('#halo-end').addEventListener('click', endCall);
+    $('#halo-mute').addEventListener('click', () => { muteMic(!call.muted); playSound('toggle'); });
     $('#cs-unmute').addEventListener('click', () => { muteMic(false); playSound('toggle'); });
     bindRtabs();
     startOrbSketch();

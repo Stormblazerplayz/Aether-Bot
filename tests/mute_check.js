@@ -9,7 +9,7 @@ const check = (name, ok, extra) => { total++; if (!ok) failed++; console.log((ok
   const p = await b.newPage({ viewport: { width: 1280, height: 800 } });
   const errs = []; p.on('pageerror', (e) => errs.push(e.message));
   // Headless Chrome never finishes speaking, so give the page a pretend voice that finishes after a moment.
-  await p.addInitScript(() => {
+  await p.addInitScript(() => { localStorage.setItem('aether.callBar', 'classic');
     try { localStorage.setItem('aether.welcome.hidden', '1'); localStorage.setItem('aether.welcomed', '1'); } catch (e) { /* none */ }
     window.SpeechSynthesisUtterance = function (t) { this.text = t; };
     Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: { speak(u) { setTimeout(() => u.onend && u.onend(), 700); }, cancel() {}, getVoices() { return []; }, addEventListener() {}, removeEventListener() {} } });

@@ -1759,6 +1759,28 @@ body.hd .cb-demo[data-callbar="ticket"] .call-strip > .ink-svg { display: none; 
 :is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .cs-wave { height: 20px; }
 :is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .cs-wave i:nth-child(4n+1) { height: 6px; } :is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .cs-wave i:nth-child(4n+2) { height: 11px; } :is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .cs-wave i:nth-child(4n+3) { height: 8px; } :is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .cs-wave i:nth-child(4n) { height: 14px; }
 
+/* ---- Scribble halo: the call fills the middle with a hand-drawn orb, a pencil line that moves with the voice, Aether's words
+   curved under it, and two doodled buttons. Drawn on a canvas that "boils" a few times a second like pencil on paper. ---- */
+.call-halo { display: none; position: absolute; left: 0; right: 0; top: 54px; bottom: 0; z-index: 8; flex-direction: column; align-items: center; justify-content: center; gap: 0;
+  padding-bottom: var(--composer-h, 90px); background: rgba(5, 16, 22, 0.985); }
+body[data-callbar="halo"].in-call .call-halo:not([hidden]) { display: flex; }
+body[data-callbar="halo"] .call-strip { display: none !important; }
+body.in-call:not([data-callbar]) .call-halo { display: none; }
+.halo-canvas { width: min(520px, 84vw); aspect-ratio: 4 / 3; max-height: 52vh; height: auto; }
+.halo-words { width: min(520px, 94vw); height: auto; margin-top: -22px; overflow: visible; }
+.halo-words text { font-family: var(--hand-head, "Aether Caveat", cursive); font-size: 34px; fill: #eaf7f3; stroke: none; }
+.halo-row { display: flex; align-items: center; gap: 16px; margin-top: 6px; }
+.halo-time { font-family: var(--hand-head, "Aether Caveat", cursive); font-size: 22px; color: #8fd6c0; min-width: 44px; text-align: right; }
+.halo-btn { width: 44px; height: 44px; padding: 0; display: grid; place-items: center; cursor: pointer; color: var(--ink); background: repeating-linear-gradient(135deg, transparent 0 5px, rgba(93, 240, 209, 0.12) 5px 6px);
+  border: 2.5px solid #bff7ea; border-radius: 52% 48% 50% 50% / 48% 52% 49% 51%; transition: transform 0.15s, background 0.15s; }
+.halo-btn:hover { transform: rotate(-4deg) scale(1.06); }
+.halo-btn svg { width: 22px; height: 22px; max-width: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.halo-btn.on { border-color: #ffd36e; color: #ffd36e; background: repeating-linear-gradient(135deg, transparent 0 5px, rgba(255, 211, 110, 0.2) 5px 6px); }
+.halo-end { width: 50px; height: 50px; color: #fff; border-color: #ff6b75; border-radius: 48% 52% 51% 49% / 52% 48% 50% 50%; background: repeating-linear-gradient(135deg, #e5484d 0 3px, rgba(229, 72, 77, 0.55) 3px 5px); }
+.halo-end svg { fill: #fff; stroke: #fff; }
+@media (prefers-reduced-motion: reduce) { .halo-btn { transition: none; } }
+.cb-halo-demo { width: 100%; max-width: 300px; height: auto; display: block; margin: 0 auto; }
+
 </style>
 </head>
 <body>
@@ -1854,6 +1876,11 @@ body.hd .cb-demo[data-callbar="ticket"] .call-strip > .ink-svg { display: none; 
       </div>
     </section>
 
+    <div id="call-halo" class="call-halo" hidden>
+      <canvas id="halo-canvas" class="halo-canvas" width="880" height="660" aria-hidden="true"></canvas>
+      <svg id="halo-words" class="halo-words" viewBox="0 0 520 90" aria-hidden="true"><defs><path id="halo-arc" d="M12 18 Q260 100 508 18"/></defs><text><textPath id="halo-text" href="#halo-arc" startOffset="50%" text-anchor="middle"></textPath></text></svg>
+      <div class="halo-row"><span id="halo-time" class="halo-time">0:00</span><button id="halo-mute" class="halo-btn" type="button" title="Mute or unmute your microphone" aria-label="Mute microphone"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button><button id="halo-end" class="halo-btn halo-end" type="button" title="End the voice call" aria-label="End call"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 14c5-5 13-5 18 0l-2 3-3-1.5V13c-2-.7-4-.7-6 0v2.5L5 17z"/></svg></button></div>
+    </div>
     <section id="thread" class="thread" aria-live="polite" hidden></section>
 
     <footer class="composer-wrap">
@@ -2834,7 +2861,7 @@ body.hd .cb-demo[data-callbar="ticket"] .call-strip > .ink-svg { display: none; 
       { name: 'calculator', description: 'Work out a maths expression with + - * / ( ) and decimals.', inputSchema: { type: 'object', properties: { expression: { type: 'string' } }, required: ['expression'] },
         execute: ({ expression }) => { if (!toolOn('calculator')) return { error: off('calculator', 'Calculator') }; const e = String(expression || ''); if (!/^[0-9+\-*/().\s%^]+$/.test(e)) return { error: 'Only numbers and + - * / ( ) can be calculated.' }; try { const v = Function('"use strict"; return (' + e.replace(/\^/g, '**') + ')')(); return Number.isFinite(v) ? { result: v } : { error: 'That does not give a number.' }; } catch (x) { return { error: 'That is not a valid sum.' }; } } },
       { name: 'whats_new', description: 'The list of changes in the Aether build that is running. Use it when asked what is new or what an update changed, then explain in your own words (short, plain, grouped, one or two things to try); never paste the list or invent changes.', inputSchema: { type: 'object', properties: { builds: { type: 'integer' } } },
-        execute: ({ builds }) => { if (!toolOn('whats_new')) return { error: off('whats_new', "What's new") }; const all = "BUILD 2026-12-18\n- Aether can highlight the key part of a reply in yellow, green, red, blue, purple or orange, with a tint and an underline that read in every theme. It uses it sparingly.\n- A slimmer header: the top bar is about 54 px tall instead of 88 in a wide window (smaller orb, Auto model beside the model picker).\n- Call bar looks: Settings > Call bar lets you pick Classic, Slim, Underline or Ticket, each shown as a small live copy.\n- Autocorrect in the send bar: common typos are fixed as you type a space or punctuation. Backspace or Ctrl+Z right after a fix takes it back. Code, links, paths and app names are left alone. A Settings switch turns it off.\n- Long messages you send fold with a See more button and a fade at the bottom.\n- Onboarding has a Pick my look page (theme and orb), and Aether searches your notes folders for how you like to work (Setting Up Your Aether) before its first hello.\n- Updates stay in the same window: Aether is now a small window program plus a swappable core. A new core is swapped in while the window stays open, and the page keeps its place. A reply in progress is finished first. If a new core cannot start, the old one keeps running.\n- Plan limits window: a bar at the top predicts when you run out, for 5 hours and for 7 days, from the pace so far. Blue means you will not run out before the reset, yellow means close, red means you run out first.\n- Look: the orb is drawn by hand in pencil, like the reaction emojis, and the update screen uses the Sketch look.\n- Orb animations: it has its own motion when you are typing (three ticks on the right), when Aether is working on something (pencil dots circling), when you are away for five minutes (slow, dim, floating Zs), and when the morning brief arrives (rays pulsing out and in all around).\n- Windows notifications: Aether can pop up a Windows notification when you asked to be told something or a job finishes. It is a tool you can switch off in Settings.\n- Hey Aether works while the window is minimized, and there is a Settings switch for it.\n- When Aether finishes a reply while you are in another window, the top bezel pulses and the title shows a dot.\n- Morning brief: you can now choose the days of the week it is written, as well as the time. No days picked means no brief.\n- Your chat is kept across updates: the chat is backed up on every start, Aether keeps the same local port so the window remembers you, and a real chat is never cleared as if it were a first run. Before this, some launches wiped the chat.\n- Aether reaches out first again with its hello when the chat is empty.\n- A thank-you like 'ok thanks' now gets a short answer or a reaction instead of silence.\n- The streaming cursor is a thin blinking line instead of a block.\n- Sound search pages through results with an offset and reports the real total.\n- Claude plan models and Coreshell notes are listed and ready; the 7-day limit follows the reset Claude reports.\n- Also in this build: the model library (every 3D model Aether makes is saved and searchable) and a computer tool (off until you switch it on).\n\nBUILD 2026-12-17\n- Pins: click any picture to comment on one spot; Aether can send sounds, videos, GIFs and files inline.\n- Sound library with search, plus the bundled Brawl Bots and Aether sounds, and a scrolling sound you can pick.\n- Connectors: Aether can use MCP servers, and Coreshell notes are built in.\n- Your own instructions box in Settings, and a pin size slider.\n- The Threads board: Aether can run background threads, ask permission before deleting, and gives a morning brief.\n- A new welcome screen, a pill sidebar and cleaner model names.\n".split('\n\n'); const n = Math.max(1, Math.min(5, Number(builds) || 1)); logTool('whats_new', 'read the change list'); return { runningBuild: "2026-12-18", changes: all.slice(0, n).join('\n\n') }; } },
+        execute: ({ builds }) => { if (!toolOn('whats_new')) return { error: off('whats_new', "What's new") }; const all = "BUILD 2026-12-18\n- Aether can highlight the key part of a reply in yellow, green, red, blue, purple or orange, with a tint and an underline that read in every theme. It uses it sparingly.\n- A slimmer header: the top bar is about 54 px tall instead of 88 in a wide window (smaller orb, Auto model beside the model picker).\n- Voice calls now show the Scribble halo by default: a hand-drawn orb with pencil lines that move with the voice, Aether's words curved under it, and doodled mute and end buttons. The other looks (Classic, Slim, Underline, Ticket) are still in Settings > Call bar.\n- Call bar looks: Settings > Call bar lets you pick Classic, Slim, Underline or Ticket, each shown as a small live copy.\n- Autocorrect in the send bar: common typos are fixed as you type a space or punctuation. Backspace or Ctrl+Z right after a fix takes it back. Code, links, paths and app names are left alone. A Settings switch turns it off.\n- Long messages you send fold with a See more button and a fade at the bottom.\n- Onboarding has a Pick my look page (theme and orb), and Aether searches your notes folders for how you like to work (Setting Up Your Aether) before its first hello.\n- Updates stay in the same window: Aether is now a small window program plus a swappable core. A new core is swapped in while the window stays open, and the page keeps its place. A reply in progress is finished first. If a new core cannot start, the old one keeps running.\n- Plan limits window: a bar at the top predicts when you run out, for 5 hours and for 7 days, from the pace so far. Blue means you will not run out before the reset, yellow means close, red means you run out first.\n- Look: the orb is drawn by hand in pencil, like the reaction emojis, and the update screen uses the Sketch look.\n- Orb animations: it has its own motion when you are typing (three ticks on the right), when Aether is working on something (pencil dots circling), when you are away for five minutes (slow, dim, floating Zs), and when the morning brief arrives (rays pulsing out and in all around).\n- Windows notifications: Aether can pop up a Windows notification when you asked to be told something or a job finishes. It is a tool you can switch off in Settings.\n- Hey Aether works while the window is minimized, and there is a Settings switch for it.\n- When Aether finishes a reply while you are in another window, the top bezel pulses and the title shows a dot.\n- Morning brief: you can now choose the days of the week it is written, as well as the time. No days picked means no brief.\n- Your chat is kept across updates: the chat is backed up on every start, Aether keeps the same local port so the window remembers you, and a real chat is never cleared as if it were a first run. Before this, some launches wiped the chat.\n- Aether reaches out first again with its hello when the chat is empty.\n- A thank-you like 'ok thanks' now gets a short answer or a reaction instead of silence.\n- The streaming cursor is a thin blinking line instead of a block.\n- Sound search pages through results with an offset and reports the real total.\n- Claude plan models and Coreshell notes are listed and ready; the 7-day limit follows the reset Claude reports.\n- Also in this build: the model library (every 3D model Aether makes is saved and searchable) and a computer tool (off until you switch it on).\n\nBUILD 2026-12-17\n- Pins: click any picture to comment on one spot; Aether can send sounds, videos, GIFs and files inline.\n- Sound library with search, plus the bundled Brawl Bots and Aether sounds, and a scrolling sound you can pick.\n- Connectors: Aether can use MCP servers, and Coreshell notes are built in.\n- Your own instructions box in Settings, and a pin size slider.\n- The Threads board: Aether can run background threads, ask permission before deleting, and gives a morning brief.\n- A new welcome screen, a pill sidebar and cleaner model names.\n".split('\n\n'); const n = Math.max(1, Math.min(5, Number(builds) || 1)); logTool('whats_new', 'read the change list'); return { runningBuild: "2026-12-18", changes: all.slice(0, n).join('\n\n') }; } },
       { name: 'get_time', description: 'The current date and time on this PC.', inputSchema: { type: 'object', properties: {} },
         execute: () => { if (!toolOn('get_time')) return { error: off('get_time', 'Date and time') }; return { now: new Date().toLocaleString(), iso: new Date().toISOString() }; } },
       { name: 'todo', description: 'Keep a to-do list: action add, done, list or remove.', inputSchema: { type: 'object', properties: { action: { type: 'string' }, text: { type: 'string' } }, required: ['action'] },
@@ -8797,6 +8824,7 @@ body.hd .cb-demo[data-callbar="ticket"] .call-strip > .ink-svg { display: none; 
 
   function setVibeLevel(level) {
     if (window.AetherOrb) window.AetherOrb.setLevel(level);
+    window.__vibeLevel = level;
     document.documentElement.style.setProperty('--vibe', String(Math.min(1, Math.max(0, level))));
   }
 
@@ -10198,20 +10226,126 @@ body.hd .cb-demo[data-callbar="ticket"] .call-strip > .ink-svg { display: none; 
       });
     }
   }
+
+  // ---- Scribble halo drawing. Everything is drawn with shaky, overdrawn strokes; a new "boil" of jitter every ~110 ms.
+  const HALO_INK = '#bff7ea', HALO_TEAL = '#5df0d1';
+  function drawHalo(cv, opt) {
+    const g = cv.getContext('2d');
+    const W = cv.width, H = cv.height;
+    let seed = (opt.seed || 1) * 9301 + 49297;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    const rr = (a, b) => a + (b - a) * rnd();
+    const lvl = Math.min(1, Math.max(0, opt.level || 0));
+    const t = opt.t || 0;
+    g.clearRect(0, 0, W, H);
+    g.save();
+    g.scale(W / 440, W / 440);
+    const VH = H / (W / 440);
+    const cx = 220, cy = VH * 0.5;
+    g.lineCap = 'round'; g.lineJoin = 'round';
+    const stroke = (pts, col, w, al, j) => {
+      g.strokeStyle = col; g.globalAlpha = al; g.lineWidth = w * rr(0.85, 1.15); g.beginPath();
+      pts.forEach((q, i) => { const x = q[0] + rr(-j, j), y = q[1] + rr(-j, j); if (i) g.lineTo(x, y); else g.moveTo(x, y); });
+      g.stroke(); g.globalAlpha = 1;
+    };
+    const line = (r, amp, k, ph, col, w, passes, jit) => {
+      for (let q = 0; q < passes; q++) {
+        const pts = []; const n = 110, off = rr(0, 0.4);
+        for (let i = 0; i <= n; i++) {
+          const a = i / n * 6.4 + off;
+          const rad = r + rr(-jit, jit) + amp * (Math.sin(a * k + ph) * 0.6 + Math.sin(a * (2 * k + 1) + ph * 2) * 0.4);
+          pts.push([cx + Math.cos(a) * rad, cy + Math.sin(a) * rad]);
+        }
+        stroke(pts, col, w, q ? 0.55 : 1, 0.3);
+      }
+    };
+    const amp = 4 + lvl * 22;
+    line(100, amp * 0.8, 7, t * 1.3 + 0.4, HALO_TEAL, 2.6, 3, 1.2);
+    line(109, amp * 0.65, 5, -t * 1.1 + 2.2, '#5aa8ff', 2.2, 3, 1.2);
+    line(85, amp * 0.4, 9, t * 0.9 + 1.1, '#9af0c8', 1.3, 2, 0.8);
+    // the orb: soft fill, cross-hatching, a thick shaded side, a scribbled highlight, an inked rim
+    const R = 52;
+    g.beginPath(); g.arc(cx, cy, R, 0, 6.28); g.fillStyle = 'rgba(60,210,205,0.38)'; g.fill();
+    g.save(); g.beginPath(); g.arc(cx, cy, R, 0, 6.28); g.clip();
+    for (const [ang, gap, col, al] of [[0.9, 5, '#2a6fd6', 0.5], [-0.7, 6, HALO_TEAL, 0.45]]) {
+      for (let q = -R * 1.5; q < R * 1.5; q += gap) {
+        const x1 = cx + Math.cos(ang) * q - Math.sin(ang) * R * 1.4, y1 = cy + Math.sin(ang) * q + Math.cos(ang) * R * 1.4;
+        const x2 = cx + Math.cos(ang) * q + Math.sin(ang) * R * 1.4, y2 = cy + Math.sin(ang) * q - Math.cos(ang) * R * 1.4;
+        stroke([[x1, y1], [x2, y2]], col, 1.1, al, 1);
+      }
+    }
+    g.restore();
+    for (let k = 0; k < 6; k++) stroke([[cx + R * 0.35 + k * 2.6, cy + R * 0.7 - k * 1.6], [cx + R * 0.75, cy + R * 0.1 + k * 3.4]], '#12304a', 2, 0.7, 0.8);
+    for (let k = 0; k < 4; k++) stroke([[cx - R * 0.55, cy - R * 0.45 + k * 2.6], [cx - R * 0.25, cy - R * 0.7 + k * 2.6]], '#fff', 1.8, 0.8, 0.7);
+    for (let q = 0; q < 3; q++) {
+      const pts = []; const off = rr(0, 6), over = rr(0.05, 0.4);
+      for (let i = 0; i <= 44; i++) { const a = off + i / 44 * (6.28 + over); pts.push([cx + Math.cos(a) * (R + rr(-1.4, 1.4)), cy + Math.sin(a) * (R + rr(-1.4, 1.4))]); }
+      stroke(pts, HALO_INK, 2.4, q ? 0.6 : 1, 0.3);
+    }
+    g.restore();
+  }
+
+  const halo = { on: false, raf: 0, last: 0, level: 0, t: 0 };
+  function haloLevel() {
+    const real = window.__vibeLevel || 0;
+    if (call.on && call.muted) return 0.04;
+    if (call.speaking) return Math.max(real, 0.25 + 0.2 * Math.sin(halo.t * 7) * Math.sin(halo.t * 2.3 + 1));
+    return Math.max(real * 0.8, 0.07 + 0.05 * Math.sin(halo.t * 1.6));
+  }
+  function haloFrame(now) {
+    halo.raf = 0;
+    if (!halo.on) return;
+    const still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const every = still ? 1000 : 110;
+    halo.t = now / 1000;
+    if (now - halo.last >= every) {
+      halo.last = now;
+      halo.level += (haloLevel() - halo.level) * 0.5;
+      const cv = $('#halo-canvas');
+      if (cv) drawHalo(cv, { level: halo.level, t: halo.t, seed: Math.floor(now / every) + 1 });
+    }
+    halo.raf = requestAnimationFrame(haloFrame);
+  }
+  function renderHalo() {
+    const root = $('#call-halo');
+    if (!root) return;
+    const show = call.on && document.body.getAttribute('data-callbar') === 'halo';
+    root.hidden = !call.on;
+    if (show && !halo.on) { halo.on = true; if (!halo.raf) halo.raf = requestAnimationFrame(haloFrame); }
+    if (!show) halo.on = false;
+    $('#halo-mute').classList.toggle('on', !!(call.on && call.muted));
+    $('#halo-mute').setAttribute('aria-pressed', call.muted ? 'true' : 'false');
+  }
+  function renderHaloWords() {
+    const tp = $('#halo-text');
+    if (!tp) return;
+    const aether = $('#call-aether').textContent || '';
+    const you = $('#call-you').textContent || '';
+    let text = aether || you;
+    const sentences = text.split(/(?<=[.!?])\s+/).filter(Boolean);
+    text = sentences.length ? sentences[sentences.length - 1] : text;
+    if (text.length > 44) text = text.slice(0, 43).trim() + '\u2026';
+    tp.textContent = aether || !you ? text : text;
+    $('#halo-words').style.opacity = aether ? '1' : '0.6';
+    const sec = Math.max(0, Math.floor((Date.now() - (call.startedAt || Date.now())) / 1000));
+    $('#halo-time').textContent = callLength(sec);
+  }
+
   // The call bar has a few looks. The settings list shows each one as a small live copy of the bar; clicking one picks it.
   const CALLBAR_KEY = 'aether.callBar';
   const CALLBARS = [
-    { id: 'classic', name: 'Classic', note: 'The bar as it is now' },
+    { id: 'halo', name: 'Scribble halo', note: 'Hand-drawn orb and pencil line, words curved under it' },
+    { id: 'classic', name: 'Classic', note: 'The bar as it was' },
     { id: 'slim', name: 'Slim', note: 'Thin bar, round hang-up button' },
     { id: 'line', name: 'Underline', note: 'No box, just a pencil line' },
     { id: 'ticket', name: 'Ticket', note: 'Dashed ticket, rubber-stamp End call' },
   ];
   function bindCallBar() {
-    let choice = 'classic';
+    let choice = 'halo';
     try { const saved = localStorage.getItem(CALLBAR_KEY); if (CALLBARS.some((c) => c.id === saved)) choice = saved; } catch (err) { /* storage is off */ }
     const apply = () => {
-      if (choice === 'classic') document.body.removeAttribute('data-callbar');
-      else document.body.setAttribute('data-callbar', choice);
+      document.body.setAttribute('data-callbar', choice);
+      renderHalo();
       document.querySelectorAll('#callbar-picks .cb-pick').forEach((b) => {
         const on = b.dataset.id === choice;
         b.classList.toggle('on', on);
@@ -10229,6 +10363,16 @@ body.hd .cb-demo[data-callbar="ticket"] .call-strip > .ink-svg { display: none; 
         btn.appendChild(el('span', 'cb-name', c.name + ' · ' + c.note));
         const demo = document.createElement('div');
         demo.className = 'cb-demo';
+        if (c.id === 'halo') {
+          const cv = document.createElement('canvas');
+          cv.width = 440; cv.height = 150; cv.className = 'cb-halo-demo';
+          demo.appendChild(cv);
+          btn.appendChild(demo);
+          btn.addEventListener('click', () => { choice = c.id; try { localStorage.setItem(CALLBAR_KEY, choice); } catch (err) { /* storage is off */ } apply(); });
+          holder.appendChild(btn);
+          setTimeout(() => drawHalo(cv, { level: 0.5, seed: 3, demo: true }), 0);
+          continue;
+        }
         if (c.id !== 'classic') demo.dataset.callbar = c.id;
         const copy = strip.cloneNode(true);
         copy.removeAttribute('id');
@@ -10354,6 +10498,7 @@ body.hd .cb-demo[data-callbar="ticket"] .call-strip > .ink-svg { display: none; 
     $('#call-strip').classList.toggle('muted', call.on && call.muted);
     $('#cs-unmute').hidden = !(call.on && call.muted);
     document.body.classList.toggle('in-call', call.on);
+    renderHalo();
     renderWake();
     if (!call.on) wakeLoop(1500);
     $('#btn-call').hidden = call.on;
@@ -10427,6 +10572,7 @@ body.hd .cb-demo[data-callbar="ticket"] .call-strip > .ink-svg { display: none; 
     const text = looking ? '\u25cf Looking at your screen' : aether ? 'Aether: ' + aether : you ? 'You: ' + you : callLength(sec) + (call.muted ? ' \u00b7 mic muted' : call.speaking ? ' \u00b7 speaking' : ' \u00b7 listening');
     sub.textContent = text;
     sub.title = text;
+    renderHaloWords();
   }
 
   async function ensureVoiceSession() {
@@ -10958,6 +11104,8 @@ body.hd .cb-demo[data-callbar="ticket"] .call-strip > .ink-svg { display: none; 
     });
     $('#btn-call').addEventListener('click', startCall);
     $('#call-pill').addEventListener('click', endCall);
+    $('#halo-end').addEventListener('click', endCall);
+    $('#halo-mute').addEventListener('click', () => { muteMic(!call.muted); playSound('toggle'); });
     $('#cs-unmute').addEventListener('click', () => { muteMic(false); playSound('toggle'); });
     bindRtabs();
     startOrbSketch();
