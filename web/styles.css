@@ -1810,3 +1810,10 @@ body.in-call:not([data-callbar]) .call-halo { display: none; }
 .cb-halo-demo { width: 100%; max-width: 300px; height: auto; display: block; margin: 0 auto; }
 /* Tasks open in a narrower window: the Claude / On this PC tabs step aside so the model name is not cut off. */
 @media (min-width: 761px) and (max-width: 1299px) { .app.tasks-open .topbar .model-tabs { display: none; } }
+
+/* Empty right column: when Tasks and Notes both have nothing in them, the column hides and the chat takes the width.
+   The Threads button in the side rail peeks it open (right-peek). */
+.app.tasks-open.right-idle:not(.right-peek) .right-col { display: none; }
+.app.tasks-open.right-idle:not(.right-peek) { grid-template-columns: 178px minmax(0, 1fr); }
+.app.tasks-open.right-idle:not(.right-peek):not(.side-closed) { grid-template-columns: 60px minmax(0, 1fr); }
+.app.tasks-open.right-idle:not(.right-peek).side-closed { grid-template-columns: minmax(0, 1fr); }

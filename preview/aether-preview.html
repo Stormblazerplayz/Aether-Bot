@@ -1820,6 +1820,13 @@ body.in-call:not([data-callbar]) .call-halo { display: none; }
 /* Tasks open in a narrower window: the Claude / On this PC tabs step aside so the model name is not cut off. */
 @media (min-width: 761px) and (max-width: 1299px) { .app.tasks-open .topbar .model-tabs { display: none; } }
 
+/* Empty right column: when Tasks and Notes both have nothing in them, the column hides and the chat takes the width.
+   The Threads button in the side rail peeks it open (right-peek). */
+.app.tasks-open.right-idle:not(.right-peek) .right-col { display: none; }
+.app.tasks-open.right-idle:not(.right-peek) { grid-template-columns: 178px minmax(0, 1fr); }
+.app.tasks-open.right-idle:not(.right-peek):not(.side-closed) { grid-template-columns: 60px minmax(0, 1fr); }
+.app.tasks-open.right-idle:not(.right-peek).side-closed { grid-template-columns: minmax(0, 1fr); }
+
 </style>
 </head>
 <body>
@@ -9744,12 +9751,25 @@ body.in-call:not([data-callbar]) .call-halo { display: none; }
       parts.push(el('div', 'tasks-empty', none));
     }
     body.replaceChildren(...parts);
+    updateRightIdle();
+  }
+
+  // The right column hides itself when Tasks and Notes are both empty (nothing to show, so the chat gets the width).
+  // The Threads button in the side rail brings it back on request ("right-peek"); it hides again when closed.
+  function updateRightIdle() {
+    const app = $('#app');
+    if (!app) return;
+    const tasksEmpty = !!document.querySelector('#tasks-body .tasks-empty');
+    const notesEmpty = !!document.querySelector('#notes-body .tasks-empty');
+    const otherTab = ['#sounds-body', '#models-body', '#dash-body'].some((id) => { const el = $(id); return el && !el.hidden; });
+    app.classList.toggle('right-idle', tasksEmpty && notesEmpty && !otherTab);
   }
 
   function setTasksOpen(on) {
     tasksUi.open = on;
     $('#right-col').hidden = !on;
     $('#app').classList.toggle('tasks-open', on);
+    if (!on) $('#app').classList.remove('right-peek');
     try { localStorage.setItem(TASKS_KEY, on ? '1' : '0'); } catch (err) { /* private mode */ }
     if (on) { renderTasks(); setRtab(rtab); }
   }
@@ -10103,6 +10123,7 @@ body.in-call:not([data-callbar]) .call-halo { display: none; }
     body.textContent = '';
     if (!notesUi.list.length) {
       body.appendChild(el('div', 'tasks-empty', 'No notes yet. Press + to write one.'));
+      updateRightIdle();
       return;
     }
     let focusAfter = null;
@@ -10172,6 +10193,13 @@ body.in-call:not([data-callbar]) .call-halo { display: none; }
     $('#btn-threads').addEventListener('click', (event) => {
       if (window.innerWidth >= 1000) {
         event.stopImmediatePropagation();
+        const app = $('#app');
+        if (app.classList.contains('right-idle')) {
+          // Nothing to show: the button peeks the empty panel open, or closes it again.
+          if (app.classList.contains('right-peek')) setTasksOpen(false);
+          else { if (!tasksUi.open) setTasksOpen(true); app.classList.add('right-peek'); }
+          return;
+        }
         setTasksOpen(!tasksUi.open);
       }
     }, true);

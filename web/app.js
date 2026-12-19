@@ -4782,12 +4782,25 @@
       parts.push(el('div', 'tasks-empty', none));
     }
     body.replaceChildren(...parts);
+    updateRightIdle();
+  }
+
+  // The right column hides itself when Tasks and Notes are both empty (nothing to show, so the chat gets the width).
+  // The Threads button in the side rail brings it back on request ("right-peek"); it hides again when closed.
+  function updateRightIdle() {
+    const app = $('#app');
+    if (!app) return;
+    const tasksEmpty = !!document.querySelector('#tasks-body .tasks-empty');
+    const notesEmpty = !!document.querySelector('#notes-body .tasks-empty');
+    const otherTab = ['#sounds-body', '#models-body', '#dash-body'].some((id) => { const el = $(id); return el && !el.hidden; });
+    app.classList.toggle('right-idle', tasksEmpty && notesEmpty && !otherTab);
   }
 
   function setTasksOpen(on) {
     tasksUi.open = on;
     $('#right-col').hidden = !on;
     $('#app').classList.toggle('tasks-open', on);
+    if (!on) $('#app').classList.remove('right-peek');
     try { localStorage.setItem(TASKS_KEY, on ? '1' : '0'); } catch (err) { /* private mode */ }
     if (on) { renderTasks(); setRtab(rtab); }
   }
@@ -5141,6 +5154,7 @@
     body.textContent = '';
     if (!notesUi.list.length) {
       body.appendChild(el('div', 'tasks-empty', 'No notes yet. Press + to write one.'));
+      updateRightIdle();
       return;
     }
     let focusAfter = null;
@@ -5210,6 +5224,13 @@
     $('#btn-threads').addEventListener('click', (event) => {
       if (window.innerWidth >= 1000) {
         event.stopImmediatePropagation();
+        const app = $('#app');
+        if (app.classList.contains('right-idle')) {
+          // Nothing to show: the button peeks the empty panel open, or closes it again.
+          if (app.classList.contains('right-peek')) setTasksOpen(false);
+          else { if (!tasksUi.open) setTasksOpen(true); app.classList.add('right-peek'); }
+          return;
+        }
         setTasksOpen(!tasksUi.open);
       }
     }, true);
