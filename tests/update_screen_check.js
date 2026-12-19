@@ -18,7 +18,7 @@ const { chromium } = require('playwright');
   check('the button glows and a ring pulses', anim[0] === 'up-glow' && anim[1] === 'up-ring', anim);
   await p.click('#btn-update', { force: true });
   await p.waitForTimeout(400);
-  check('the update screen lists what is in the new build', (await p.$$eval('#up-changes-list li', (e) => e.length)) === 4 && await p.isVisible('#up-changes'));
+  check('the update screen lists what is in the new build', (await p.$$eval('#up-changes-list li', (e) => e.length)) === 6 && await p.isVisible('#up-changes'));
   check('no page errors', errs.length === 0, errs);
   await b.close();
   process.exit(ok ? 0 : 1);

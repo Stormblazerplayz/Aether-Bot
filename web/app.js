@@ -4135,18 +4135,33 @@
     const err = $('#up-error');
     err.hidden = !error;
     err.textContent = error || '';
-    $('.up-actions').hidden = mode === 'running' || mode === 'done';
+    $('#update-screen .up-actions').hidden = mode === 'running' || mode === 'done';
     $('#up-go').textContent = mode === 'failed' ? 'Try again' : 'Update now';
     $('#up-later').textContent = mode === 'failed' ? 'Close' : 'Later';
     $('#up-steps').hidden = mode === 'idle';
-    $('.up-bar').hidden = mode === 'idle';
-    // What is in the new build: the server reads it from the staged exe and sends it as a list of plain lines.
+    $('#update-screen .up-bar').hidden = mode === 'idle';
+    $('#up-pct').hidden = $('#up-now').hidden = mode === 'idle';
     const list = $('#up-changes-list');
-    const lines = mode === 'idle' && upd.data && Array.isArray(upd.data.changes) ? upd.data.changes.filter((l) => typeof l === 'string' && l.trim()).slice(0, 12) : [];
+    // What is in the new build: the server reads it from the staged exe. The sticky note shows each line as a short headline.
+    const lines = mode === 'idle' && upd.data && Array.isArray(upd.data.changes) ? upd.data.changes.map(upHeadline).filter(Boolean).slice(0, 6) : [];
     list.replaceChildren(...lines.map((l) => { const li = document.createElement('li'); li.textContent = l; return li; }));
     $('#up-changes').hidden = !lines.length;
     upd.shown = true;
   }
+
+  // One change line -> a short sticky-note headline: the first sentence or clause, about 40 characters, cut at a comma or a word.
+  function upHeadline(line) {
+    if (typeof line !== 'string') return '';
+    let t = line.replace(/^\s*[-*\u2022]\s*/, '').trim();
+    if (!t || /^BUILD\b/.test(t)) return '';
+    t = t.split(/(?<=[.!?])\s|:\s|;\s/)[0].replace(/[.:;]+$/, '');
+    if (t.length > 40) {
+      const head = t.slice(0, 40), comma = head.lastIndexOf(', ');
+      t = comma >= 18 ? head.slice(0, comma) : head.slice(0, Math.max(head.lastIndexOf(' '), 20)) + '...';
+    }
+    return t;
+  }
+  const UP_NOW = { checking: 'checking the new version', saving: 'saving your place', swapping: 'swapping the files', starting: 'starting the new Aether', switching: 'switching over' };
 
   function upPhase(phase) {
     // A phase that is not a step (idle, failed) leaves every step unmarked: nothing is "in progress".
@@ -4155,7 +4170,11 @@
       li.classList.toggle('ok', i < at);
       li.classList.toggle('now', i === at);
     });
-    $('#up-fill').style.width = Math.round((Math.max(0, at) / UP_STEPS.length) * 100) + '%';
+    const pct = Math.round((Math.max(0, at) / UP_STEPS.length) * 100);
+    $('#up-fill').style.width = pct + '%';
+    for (const id of ['#up-wave-a', '#up-wave-b']) $(id).style.strokeDashoffset = String(100 - pct);
+    $('#up-pct').textContent = pct + '%';
+    $('#up-now').textContent = pct >= 100 ? 'all done' : UP_NOW[phase] || '';
   }
 
   function upHide() {

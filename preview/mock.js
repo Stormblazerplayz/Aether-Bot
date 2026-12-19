@@ -597,7 +597,7 @@
         if (i >= steps.length) { u.t0 = 0; u.available = false; return json({ available: false, phase: 'closing' }); }
         return json({ available: true, phase: steps[i] });
       }
-      return json({ available: u.available, phase: 'idle', version: 'next', changes: ['Hand-drawn dropdowns, dialogs and inputs.', 'Pick the theme and the orb when you set up.', 'Long messages fold with See more.', 'Your messages are answered at once while Aether is working.'] });
+      return json({ available: u.available, phase: 'idle', version: 'next', changes: __WHATS_NEW_TEXT__.split('\n\n')[0].split('\n').filter((l) => l.charAt(0) === '-') });
     }
     if (path === '/api/context') {
       const n = sim.chat.messages.reduce((a, m) => a + Math.ceil(String(m.text || '').length / 4) + 8, 0);
