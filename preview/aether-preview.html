@@ -1693,6 +1693,72 @@ mark.hl-orange { --hl-bg: rgba(255, 150, 60, 0.30); --hl-line: #e07a1a; }
 .right-col > .tasks:has(.tasks-empty) ~ .split-grip, .right-col:has(.tasks-empty) > .split-grip { display: none; }
 .right-col > .notes:has(.tasks-empty) { margin-top: 12px; }
 
+/* A slimmer top bar: a smaller orb and less padding, so the header takes less of the window. */
+.topbar { padding-top: 4px; padding-bottom: 4px; }
+.topbar .pulse { zoom: 0.72; }
+.topbar .auto-row { margin-top: 2px; }
+/* Wide enough: the Auto model switch sits in the same row as the model picker instead of under it. When room is
+   short (Tasks open, or a narrower window) only the switch shows; its tooltip says what it is. */
+@media (min-width: 1180px) {
+  .topbar .model-col { display: flex; flex-direction: row-reverse; align-items: center; gap: 12px; }
+  .topbar .model-col .auto-row { margin-top: 0; white-space: nowrap; }
+  .topbar .auto-note { display: none; }
+}
+@media (min-width: 1180px) and (max-width: 1399px) { .topbar .auto-label { display: none; } }
+@media (min-width: 1180px) and (max-width: 1899px) { .app.tasks-open .topbar .auto-label { display: none; } }
+
+/* ---- Call bar looks (Settings > Call bar). Classic is the bar above; these change it when body[data-callbar] is set.
+   The same rules draw the small live copies in the Settings list (.cb-demo[data-callbar]). ---- */
+.callbar-picks { display: grid; gap: 10px; margin-top: 8px; }
+.cb-pick { display: grid; gap: 6px; text-align: left; padding: 10px 12px; border-radius: 14px; border: 1.5px solid var(--line); background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
+.cb-pick:hover { border-color: rgba(93, 240, 209, 0.5); }
+.cb-pick.on { border-color: var(--aqua, #5df0d1); box-shadow: 0 0 0 1px var(--aqua, #5df0d1) inset; }
+.cb-name { font-size: 13px; color: var(--muted); }
+.cb-pick.on .cb-name { color: var(--ink); }
+.cb-demo { pointer-events: none; }
+.cb-demo .call-strip { container-type: normal; margin: 0; max-width: none; }
+.cb-demo .call-strip .cs-wave { flex: 0 1 90px; }
+.cb-demo .call-strip .cs-ball { box-shadow: 0 0 8px rgba(57, 229, 196, 0.3), inset -4px -5px 9px rgba(5, 30, 60, 0.45); }
+
+/* Slim: a thin bar and a round hang-up button with only the phone */
+:is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .call-strip { height: 40px; border-radius: 20px; gap: 10px; padding: 0 5px 0 8px; }
+:is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .cs-planet { width: 26px; height: 26px; }
+:is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .cs-ring { display: none; }
+:is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .cs-text strong { display: none; }
+:is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .cs-sub { font-size: 14px; color: var(--ink); }
+:is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .cs-wave { height: 22px; }
+:is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .call-strip .call-pill { width: 32px; height: 32px; padding: 0; border-radius: 50%; justify-content: center; gap: 0; box-shadow: none; }
+:is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .call-strip .call-pill .call-text, :is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .call-strip .call-pill .call-text ~ .call-ico { display: none; }
+:is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .call-strip .call-pill .call-ico { animation: none; transform: rotate(135deg); }
+
+/* Underline: no box at all, one pencil line under the row, End call as plain red words */
+:is(body[data-callbar="line"], .cb-demo[data-callbar="line"]) .call-strip { height: 42px; border-radius: 0; background: none; border: 0; border-bottom: 2px solid rgba(93, 240, 209, 0.55) !important; padding: 0 2px 2px; box-shadow: none; }
+:is(body[data-callbar="line"], .cb-demo[data-callbar="line"]) .cs-ring { display: none; }
+:is(body[data-callbar="line"], .cb-demo[data-callbar="line"]) .cs-planet { width: 24px; height: 24px; }
+:is(body[data-callbar="line"], .cb-demo[data-callbar="line"]) .cs-text strong { display: none; }
+:is(body[data-callbar="line"], .cb-demo[data-callbar="line"]) .cs-sub { font-size: 14px; color: var(--ink); }
+:is(body[data-callbar="line"], .cb-demo[data-callbar="line"]) .call-strip .call-pill { background: none; border: 0; box-shadow: none; color: #ff8a94; height: 30px; padding: 0 4px; text-decoration: underline wavy #ff8a94; text-underline-offset: 5px; }
+:is(body[data-callbar="line"], .cb-demo[data-callbar="line"]) .call-strip .call-pill:hover { background: none; color: #ffb0b7; }
+:is(body[data-callbar="line"], .cb-demo[data-callbar="line"]) .call-strip .call-pill .call-ico { display: none; }
+
+/* Ticket: dashed outline like a paper ticket, End call stamped in red ink */
+:is(body[data-callbar="ticket"], .cb-demo[data-callbar="ticket"]) .call-strip { height: 46px; border-radius: 12px; border: 2px dashed rgba(93, 240, 209, 0.5) !important; background: rgba(10, 24, 34, 0.6); padding: 0 8px; }
+:is(body[data-callbar="ticket"], .cb-demo[data-callbar="ticket"]) .cs-planet { width: 28px; height: 28px; }
+:is(body[data-callbar="ticket"], .cb-demo[data-callbar="ticket"]) .cs-text strong { display: none; }
+:is(body[data-callbar="ticket"], .cb-demo[data-callbar="ticket"]) .cs-sub { font-size: 14px; color: var(--ink); letter-spacing: 0.04em; }
+:is(body[data-callbar="ticket"], .cb-demo[data-callbar="ticket"]) .cs-wave i { background: #5df0d1; border-radius: 0; width: 2px; }
+:is(body[data-callbar="ticket"], .cb-demo[data-callbar="ticket"]) .call-strip .call-pill { background: transparent; border: 2px solid #ff6b75; color: #ff8f98; height: 32px; border-radius: 8px; padding: 0 12px; box-shadow: none; transform: rotate(-2deg); text-transform: uppercase; letter-spacing: 0.1em; font-size: 12px; }
+:is(body[data-callbar="ticket"], .cb-demo[data-callbar="ticket"]) .call-strip .call-pill:hover { background: rgba(255, 107, 117, 0.14); }
+:is(body[data-callbar="ticket"], .cb-demo[data-callbar="ticket"]) .call-strip .call-pill .call-ico { display: none; }
+/* The hand-drawn look draws its own ink box on the bar and the button; the Underline look is a bare line, and the Slim
+   button is a plain circle, so those two skip the ink box. */
+body.hd[data-callbar="line"] .call-strip > .ink-svg, body.hd[data-callbar="line"] .call-pill > .ink-svg,
+body.hd[data-callbar="slim"] .call-pill > .ink-svg, body.hd[data-callbar="ticket"] .call-strip > .ink-svg,
+body.hd .cb-demo[data-callbar="line"] .ink-svg, body.hd .cb-demo[data-callbar="slim"] .call-pill > .ink-svg,
+body.hd .cb-demo[data-callbar="ticket"] .call-strip > .ink-svg { display: none; }
+:is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .cs-wave { height: 20px; }
+:is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .cs-wave i:nth-child(4n+1) { height: 6px; } :is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .cs-wave i:nth-child(4n+2) { height: 11px; } :is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .cs-wave i:nth-child(4n+3) { height: 8px; } :is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .cs-wave i:nth-child(4n) { height: 14px; }
+
 </style>
 </head>
 <body>
@@ -2068,6 +2134,11 @@ mark.hl-orange { --hl-bg: rgba(255, 150, 60, 0.30); --hl-line: #e07a1a; }
         <label class="day-chip"><input type="checkbox" data-day="0"><span>Sun</span></label>
       </div>
       <p id="brief-msg" class="note" role="status"></p>
+    </section>
+    <section class="modal-sec" id="callbar-sec">
+      <h3>Call bar</h3>
+      <p class="hint">Pick how the bar looks while you are in a voice call.</p>
+      <div id="callbar-picks" class="callbar-picks" role="radiogroup" aria-label="Call bar look"></div>
     </section>
     <section class="modal-sec" id="sound-sec">
       <h3>Sounds and voice</h3>
@@ -2763,7 +2834,7 @@ mark.hl-orange { --hl-bg: rgba(255, 150, 60, 0.30); --hl-line: #e07a1a; }
       { name: 'calculator', description: 'Work out a maths expression with + - * / ( ) and decimals.', inputSchema: { type: 'object', properties: { expression: { type: 'string' } }, required: ['expression'] },
         execute: ({ expression }) => { if (!toolOn('calculator')) return { error: off('calculator', 'Calculator') }; const e = String(expression || ''); if (!/^[0-9+\-*/().\s%^]+$/.test(e)) return { error: 'Only numbers and + - * / ( ) can be calculated.' }; try { const v = Function('"use strict"; return (' + e.replace(/\^/g, '**') + ')')(); return Number.isFinite(v) ? { result: v } : { error: 'That does not give a number.' }; } catch (x) { return { error: 'That is not a valid sum.' }; } } },
       { name: 'whats_new', description: 'The list of changes in the Aether build that is running. Use it when asked what is new or what an update changed, then explain in your own words (short, plain, grouped, one or two things to try); never paste the list or invent changes.', inputSchema: { type: 'object', properties: { builds: { type: 'integer' } } },
-        execute: ({ builds }) => { if (!toolOn('whats_new')) return { error: off('whats_new', "What's new") }; const all = "BUILD 2026-12-18\n- Aether can highlight the key part of a reply in yellow, green, red, blue, purple or orange, with a tint and an underline that read in every theme. It uses it sparingly.\n- Autocorrect in the send bar: common typos are fixed as you type a space or punctuation. Backspace or Ctrl+Z right after a fix takes it back. Code, links, paths and app names are left alone. A Settings switch turns it off.\n- Long messages you send fold with a See more button and a fade at the bottom.\n- Onboarding has a Pick my look page (theme and orb), and Aether searches your notes folders for how you like to work (Setting Up Your Aether) before its first hello.\n- Updates stay in the same window: Aether is now a small window program plus a swappable core. A new core is swapped in while the window stays open, and the page keeps its place. A reply in progress is finished first. If a new core cannot start, the old one keeps running.\n- Plan limits window: a bar at the top predicts when you run out, for 5 hours and for 7 days, from the pace so far. Blue means you will not run out before the reset, yellow means close, red means you run out first.\n- Look: the orb is drawn by hand in pencil, like the reaction emojis, and the update screen uses the Sketch look.\n- Orb animations: it has its own motion when you are typing (three ticks on the right), when Aether is working on something (pencil dots circling), when you are away for five minutes (slow, dim, floating Zs), and when the morning brief arrives (rays pulsing out and in all around).\n- Windows notifications: Aether can pop up a Windows notification when you asked to be told something or a job finishes. It is a tool you can switch off in Settings.\n- Hey Aether works while the window is minimized, and there is a Settings switch for it.\n- When Aether finishes a reply while you are in another window, the top bezel pulses and the title shows a dot.\n- Morning brief: you can now choose the days of the week it is written, as well as the time. No days picked means no brief.\n- Your chat is kept across updates: the chat is backed up on every start, Aether keeps the same local port so the window remembers you, and a real chat is never cleared as if it were a first run. Before this, some launches wiped the chat.\n- Aether reaches out first again with its hello when the chat is empty.\n- A thank-you like 'ok thanks' now gets a short answer or a reaction instead of silence.\n- The streaming cursor is a thin blinking line instead of a block.\n- Sound search pages through results with an offset and reports the real total.\n- Claude plan models and Coreshell notes are listed and ready; the 7-day limit follows the reset Claude reports.\n- Also in this build: the model library (every 3D model Aether makes is saved and searchable) and a computer tool (off until you switch it on).\n\nBUILD 2026-12-17\n- Pins: click any picture to comment on one spot; Aether can send sounds, videos, GIFs and files inline.\n- Sound library with search, plus the bundled Brawl Bots and Aether sounds, and a scrolling sound you can pick.\n- Connectors: Aether can use MCP servers, and Coreshell notes are built in.\n- Your own instructions box in Settings, and a pin size slider.\n- The Threads board: Aether can run background threads, ask permission before deleting, and gives a morning brief.\n- A new welcome screen, a pill sidebar and cleaner model names.\n".split('\n\n'); const n = Math.max(1, Math.min(5, Number(builds) || 1)); logTool('whats_new', 'read the change list'); return { runningBuild: "2026-12-18", changes: all.slice(0, n).join('\n\n') }; } },
+        execute: ({ builds }) => { if (!toolOn('whats_new')) return { error: off('whats_new', "What's new") }; const all = "BUILD 2026-12-18\n- Aether can highlight the key part of a reply in yellow, green, red, blue, purple or orange, with a tint and an underline that read in every theme. It uses it sparingly.\n- A slimmer header: the top bar is about 54 px tall instead of 88 in a wide window (smaller orb, Auto model beside the model picker).\n- Call bar looks: Settings > Call bar lets you pick Classic, Slim, Underline or Ticket, each shown as a small live copy.\n- Autocorrect in the send bar: common typos are fixed as you type a space or punctuation. Backspace or Ctrl+Z right after a fix takes it back. Code, links, paths and app names are left alone. A Settings switch turns it off.\n- Long messages you send fold with a See more button and a fade at the bottom.\n- Onboarding has a Pick my look page (theme and orb), and Aether searches your notes folders for how you like to work (Setting Up Your Aether) before its first hello.\n- Updates stay in the same window: Aether is now a small window program plus a swappable core. A new core is swapped in while the window stays open, and the page keeps its place. A reply in progress is finished first. If a new core cannot start, the old one keeps running.\n- Plan limits window: a bar at the top predicts when you run out, for 5 hours and for 7 days, from the pace so far. Blue means you will not run out before the reset, yellow means close, red means you run out first.\n- Look: the orb is drawn by hand in pencil, like the reaction emojis, and the update screen uses the Sketch look.\n- Orb animations: it has its own motion when you are typing (three ticks on the right), when Aether is working on something (pencil dots circling), when you are away for five minutes (slow, dim, floating Zs), and when the morning brief arrives (rays pulsing out and in all around).\n- Windows notifications: Aether can pop up a Windows notification when you asked to be told something or a job finishes. It is a tool you can switch off in Settings.\n- Hey Aether works while the window is minimized, and there is a Settings switch for it.\n- When Aether finishes a reply while you are in another window, the top bezel pulses and the title shows a dot.\n- Morning brief: you can now choose the days of the week it is written, as well as the time. No days picked means no brief.\n- Your chat is kept across updates: the chat is backed up on every start, Aether keeps the same local port so the window remembers you, and a real chat is never cleared as if it were a first run. Before this, some launches wiped the chat.\n- Aether reaches out first again with its hello when the chat is empty.\n- A thank-you like 'ok thanks' now gets a short answer or a reaction instead of silence.\n- The streaming cursor is a thin blinking line instead of a block.\n- Sound search pages through results with an offset and reports the real total.\n- Claude plan models and Coreshell notes are listed and ready; the 7-day limit follows the reset Claude reports.\n- Also in this build: the model library (every 3D model Aether makes is saved and searchable) and a computer tool (off until you switch it on).\n\nBUILD 2026-12-17\n- Pins: click any picture to comment on one spot; Aether can send sounds, videos, GIFs and files inline.\n- Sound library with search, plus the bundled Brawl Bots and Aether sounds, and a scrolling sound you can pick.\n- Connectors: Aether can use MCP servers, and Coreshell notes are built in.\n- Your own instructions box in Settings, and a pin size slider.\n- The Threads board: Aether can run background threads, ask permission before deleting, and gives a morning brief.\n- A new welcome screen, a pill sidebar and cleaner model names.\n".split('\n\n'); const n = Math.max(1, Math.min(5, Number(builds) || 1)); logTool('whats_new', 'read the change list'); return { runningBuild: "2026-12-18", changes: all.slice(0, n).join('\n\n') }; } },
       { name: 'get_time', description: 'The current date and time on this PC.', inputSchema: { type: 'object', properties: {} },
         execute: () => { if (!toolOn('get_time')) return { error: off('get_time', 'Date and time') }; return { now: new Date().toLocaleString(), iso: new Date().toISOString() }; } },
       { name: 'todo', description: 'Keep a to-do list: action add, done, list or remove.', inputSchema: { type: 'object', properties: { action: { type: 'string' }, text: { type: 'string' } }, required: ['action'] },
@@ -10127,6 +10198,60 @@ mark.hl-orange { --hl-bg: rgba(255, 150, 60, 0.30); --hl-line: #e07a1a; }
       });
     }
   }
+  // The call bar has a few looks. The settings list shows each one as a small live copy of the bar; clicking one picks it.
+  const CALLBAR_KEY = 'aether.callBar';
+  const CALLBARS = [
+    { id: 'classic', name: 'Classic', note: 'The bar as it is now' },
+    { id: 'slim', name: 'Slim', note: 'Thin bar, round hang-up button' },
+    { id: 'line', name: 'Underline', note: 'No box, just a pencil line' },
+    { id: 'ticket', name: 'Ticket', note: 'Dashed ticket, rubber-stamp End call' },
+  ];
+  function bindCallBar() {
+    let choice = 'classic';
+    try { const saved = localStorage.getItem(CALLBAR_KEY); if (CALLBARS.some((c) => c.id === saved)) choice = saved; } catch (err) { /* storage is off */ }
+    const apply = () => {
+      if (choice === 'classic') document.body.removeAttribute('data-callbar');
+      else document.body.setAttribute('data-callbar', choice);
+      document.querySelectorAll('#callbar-picks .cb-pick').forEach((b) => {
+        const on = b.dataset.id === choice;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-checked', on ? 'true' : 'false');
+      });
+    };
+    const holder = $('#callbar-picks');
+    const strip = $('#call-strip');
+    if (holder && strip) {
+      for (const c of CALLBARS) {
+        const btn = el('button', 'cb-pick');
+        btn.type = 'button';
+        btn.dataset.id = c.id;
+        btn.setAttribute('role', 'radio');
+        btn.appendChild(el('span', 'cb-name', c.name + ' · ' + c.note));
+        const demo = document.createElement('div');
+        demo.className = 'cb-demo';
+        if (c.id !== 'classic') demo.dataset.callbar = c.id;
+        const copy = strip.cloneNode(true);
+        copy.removeAttribute('id');
+        copy.hidden = false;
+        copy.classList.add('speaking');
+        copy.querySelectorAll('[id]').forEach((n) => n.removeAttribute('id'));
+        copy.querySelectorAll('.sr, .cs-confirm, .cs-unmute').forEach((n) => n.remove());
+        const pill = copy.querySelector('.call-pill');
+        if (pill) { pill.hidden = false; pill.tabIndex = -1; }
+        const sub = copy.querySelector('.cs-sub');
+        if (sub) sub.textContent = '2:41 · listening';
+        demo.appendChild(copy);
+        btn.appendChild(demo);
+        btn.addEventListener('click', () => {
+          choice = c.id;
+          try { localStorage.setItem(CALLBAR_KEY, choice); } catch (err) { /* storage is off */ }
+          apply();
+        });
+        holder.appendChild(btn);
+      }
+    }
+    apply();
+  }
   const SCROLL_KEY = 'aether.scrollSound';
   const SCROLL_CHOICES = ['scroll1', 'scroll2', 'scroll3', 'off'];
   const scrolling = { choice: 'scroll1', until: 0, held: false, acc: 0, lastAt: 0, last: new WeakMap() };
@@ -10859,6 +10984,7 @@ mark.hl-orange { --hl-bg: rgba(255, 150, 60, 0.30); --hl-line: #e07a1a; }
       if (sound.on) playSound('toggle');
     });
     bindAutocorrect();
+    bindCallBar();
     const scrollPick = $('#scroll-sound');
     scrollPick.value = scrolling.choice;
     scrollPick.addEventListener('change', () => {

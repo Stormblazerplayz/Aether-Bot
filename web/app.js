@@ -5312,6 +5312,60 @@
       });
     }
   }
+  // The call bar has a few looks. The settings list shows each one as a small live copy of the bar; clicking one picks it.
+  const CALLBAR_KEY = 'aether.callBar';
+  const CALLBARS = [
+    { id: 'classic', name: 'Classic', note: 'The bar as it is now' },
+    { id: 'slim', name: 'Slim', note: 'Thin bar, round hang-up button' },
+    { id: 'line', name: 'Underline', note: 'No box, just a pencil line' },
+    { id: 'ticket', name: 'Ticket', note: 'Dashed ticket, rubber-stamp End call' },
+  ];
+  function bindCallBar() {
+    let choice = 'classic';
+    try { const saved = localStorage.getItem(CALLBAR_KEY); if (CALLBARS.some((c) => c.id === saved)) choice = saved; } catch (err) { /* storage is off */ }
+    const apply = () => {
+      if (choice === 'classic') document.body.removeAttribute('data-callbar');
+      else document.body.setAttribute('data-callbar', choice);
+      document.querySelectorAll('#callbar-picks .cb-pick').forEach((b) => {
+        const on = b.dataset.id === choice;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-checked', on ? 'true' : 'false');
+      });
+    };
+    const holder = $('#callbar-picks');
+    const strip = $('#call-strip');
+    if (holder && strip) {
+      for (const c of CALLBARS) {
+        const btn = el('button', 'cb-pick');
+        btn.type = 'button';
+        btn.dataset.id = c.id;
+        btn.setAttribute('role', 'radio');
+        btn.appendChild(el('span', 'cb-name', c.name + ' · ' + c.note));
+        const demo = document.createElement('div');
+        demo.className = 'cb-demo';
+        if (c.id !== 'classic') demo.dataset.callbar = c.id;
+        const copy = strip.cloneNode(true);
+        copy.removeAttribute('id');
+        copy.hidden = false;
+        copy.classList.add('speaking');
+        copy.querySelectorAll('[id]').forEach((n) => n.removeAttribute('id'));
+        copy.querySelectorAll('.sr, .cs-confirm, .cs-unmute').forEach((n) => n.remove());
+        const pill = copy.querySelector('.call-pill');
+        if (pill) { pill.hidden = false; pill.tabIndex = -1; }
+        const sub = copy.querySelector('.cs-sub');
+        if (sub) sub.textContent = '2:41 · listening';
+        demo.appendChild(copy);
+        btn.appendChild(demo);
+        btn.addEventListener('click', () => {
+          choice = c.id;
+          try { localStorage.setItem(CALLBAR_KEY, choice); } catch (err) { /* storage is off */ }
+          apply();
+        });
+        holder.appendChild(btn);
+      }
+    }
+    apply();
+  }
   const SCROLL_KEY = 'aether.scrollSound';
   const SCROLL_CHOICES = ['scroll1', 'scroll2', 'scroll3', 'off'];
   const scrolling = { choice: 'scroll1', until: 0, held: false, acc: 0, lastAt: 0, last: new WeakMap() };
@@ -6044,6 +6098,7 @@
       if (sound.on) playSound('toggle');
     });
     bindAutocorrect();
+    bindCallBar();
     const scrollPick = $('#scroll-sound');
     scrollPick.value = scrolling.choice;
     scrollPick.addEventListener('change', () => {

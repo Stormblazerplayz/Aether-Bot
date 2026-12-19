@@ -269,6 +269,8 @@ const STUBS = () => {
     check('pressing the Settings button plays the gear sound', (await sfxLog()).filter((n) => n === 'gear').length === g0 + 1, await sfxLog());
     await page.keyboard.press('Escape');
     // dragging the split bar: faint stretch blips while dragging, one boing on release
+    // The bar is hidden while a pane is empty, so give both panes content first.
+    await page.evaluate(() => document.querySelectorAll('#tasks .tasks-empty, #notes .tasks-empty').forEach((e) => e.classList.remove('tasks-empty')));
     const gb = await page.locator('#split-grip').boundingBox();
     const st0 = (await sfxLog()).filter((n) => n === 'stretch').length, wb0 = (await sfxLog()).filter((n) => n === 'wobble').length;
     await page.mouse.move(gb.x + gb.width / 2, gb.y + gb.height / 2);

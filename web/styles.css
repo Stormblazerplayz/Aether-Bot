@@ -1683,3 +1683,69 @@ mark.hl-orange { --hl-bg: rgba(255, 150, 60, 0.30); --hl-line: #e07a1a; }
 .right-col > .tasks:has(.tasks-empty) .tasks-body, .right-col > .notes:has(.tasks-empty) .notes-body { overflow: visible; flex: 0 0 auto; padding-bottom: 12px; }
 .right-col > .tasks:has(.tasks-empty) ~ .split-grip, .right-col:has(.tasks-empty) > .split-grip { display: none; }
 .right-col > .notes:has(.tasks-empty) { margin-top: 12px; }
+
+/* A slimmer top bar: a smaller orb and less padding, so the header takes less of the window. */
+.topbar { padding-top: 4px; padding-bottom: 4px; }
+.topbar .pulse { zoom: 0.72; }
+.topbar .auto-row { margin-top: 2px; }
+/* Wide enough: the Auto model switch sits in the same row as the model picker instead of under it. When room is
+   short (Tasks open, or a narrower window) only the switch shows; its tooltip says what it is. */
+@media (min-width: 1180px) {
+  .topbar .model-col { display: flex; flex-direction: row-reverse; align-items: center; gap: 12px; }
+  .topbar .model-col .auto-row { margin-top: 0; white-space: nowrap; }
+  .topbar .auto-note { display: none; }
+}
+@media (min-width: 1180px) and (max-width: 1399px) { .topbar .auto-label { display: none; } }
+@media (min-width: 1180px) and (max-width: 1899px) { .app.tasks-open .topbar .auto-label { display: none; } }
+
+/* ---- Call bar looks (Settings > Call bar). Classic is the bar above; these change it when body[data-callbar] is set.
+   The same rules draw the small live copies in the Settings list (.cb-demo[data-callbar]). ---- */
+.callbar-picks { display: grid; gap: 10px; margin-top: 8px; }
+.cb-pick { display: grid; gap: 6px; text-align: left; padding: 10px 12px; border-radius: 14px; border: 1.5px solid var(--line); background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
+.cb-pick:hover { border-color: rgba(93, 240, 209, 0.5); }
+.cb-pick.on { border-color: var(--aqua, #5df0d1); box-shadow: 0 0 0 1px var(--aqua, #5df0d1) inset; }
+.cb-name { font-size: 13px; color: var(--muted); }
+.cb-pick.on .cb-name { color: var(--ink); }
+.cb-demo { pointer-events: none; }
+.cb-demo .call-strip { container-type: normal; margin: 0; max-width: none; }
+.cb-demo .call-strip .cs-wave { flex: 0 1 90px; }
+.cb-demo .call-strip .cs-ball { box-shadow: 0 0 8px rgba(57, 229, 196, 0.3), inset -4px -5px 9px rgba(5, 30, 60, 0.45); }
+
+/* Slim: a thin bar and a round hang-up button with only the phone */
+:is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .call-strip { height: 40px; border-radius: 20px; gap: 10px; padding: 0 5px 0 8px; }
+:is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .cs-planet { width: 26px; height: 26px; }
+:is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .cs-ring { display: none; }
+:is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .cs-text strong { display: none; }
+:is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .cs-sub { font-size: 14px; color: var(--ink); }
+:is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .cs-wave { height: 22px; }
+:is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .call-strip .call-pill { width: 32px; height: 32px; padding: 0; border-radius: 50%; justify-content: center; gap: 0; box-shadow: none; }
+:is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .call-strip .call-pill .call-text, :is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .call-strip .call-pill .call-text ~ .call-ico { display: none; }
+:is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .call-strip .call-pill .call-ico { animation: none; transform: rotate(135deg); }
+
+/* Underline: no box at all, one pencil line under the row, End call as plain red words */
+:is(body[data-callbar="line"], .cb-demo[data-callbar="line"]) .call-strip { height: 42px; border-radius: 0; background: none; border: 0; border-bottom: 2px solid rgba(93, 240, 209, 0.55) !important; padding: 0 2px 2px; box-shadow: none; }
+:is(body[data-callbar="line"], .cb-demo[data-callbar="line"]) .cs-ring { display: none; }
+:is(body[data-callbar="line"], .cb-demo[data-callbar="line"]) .cs-planet { width: 24px; height: 24px; }
+:is(body[data-callbar="line"], .cb-demo[data-callbar="line"]) .cs-text strong { display: none; }
+:is(body[data-callbar="line"], .cb-demo[data-callbar="line"]) .cs-sub { font-size: 14px; color: var(--ink); }
+:is(body[data-callbar="line"], .cb-demo[data-callbar="line"]) .call-strip .call-pill { background: none; border: 0; box-shadow: none; color: #ff8a94; height: 30px; padding: 0 4px; text-decoration: underline wavy #ff8a94; text-underline-offset: 5px; }
+:is(body[data-callbar="line"], .cb-demo[data-callbar="line"]) .call-strip .call-pill:hover { background: none; color: #ffb0b7; }
+:is(body[data-callbar="line"], .cb-demo[data-callbar="line"]) .call-strip .call-pill .call-ico { display: none; }
+
+/* Ticket: dashed outline like a paper ticket, End call stamped in red ink */
+:is(body[data-callbar="ticket"], .cb-demo[data-callbar="ticket"]) .call-strip { height: 46px; border-radius: 12px; border: 2px dashed rgba(93, 240, 209, 0.5) !important; background: rgba(10, 24, 34, 0.6); padding: 0 8px; }
+:is(body[data-callbar="ticket"], .cb-demo[data-callbar="ticket"]) .cs-planet { width: 28px; height: 28px; }
+:is(body[data-callbar="ticket"], .cb-demo[data-callbar="ticket"]) .cs-text strong { display: none; }
+:is(body[data-callbar="ticket"], .cb-demo[data-callbar="ticket"]) .cs-sub { font-size: 14px; color: var(--ink); letter-spacing: 0.04em; }
+:is(body[data-callbar="ticket"], .cb-demo[data-callbar="ticket"]) .cs-wave i { background: #5df0d1; border-radius: 0; width: 2px; }
+:is(body[data-callbar="ticket"], .cb-demo[data-callbar="ticket"]) .call-strip .call-pill { background: transparent; border: 2px solid #ff6b75; color: #ff8f98; height: 32px; border-radius: 8px; padding: 0 12px; box-shadow: none; transform: rotate(-2deg); text-transform: uppercase; letter-spacing: 0.1em; font-size: 12px; }
+:is(body[data-callbar="ticket"], .cb-demo[data-callbar="ticket"]) .call-strip .call-pill:hover { background: rgba(255, 107, 117, 0.14); }
+:is(body[data-callbar="ticket"], .cb-demo[data-callbar="ticket"]) .call-strip .call-pill .call-ico { display: none; }
+/* The hand-drawn look draws its own ink box on the bar and the button; the Underline look is a bare line, and the Slim
+   button is a plain circle, so those two skip the ink box. */
+body.hd[data-callbar="line"] .call-strip > .ink-svg, body.hd[data-callbar="line"] .call-pill > .ink-svg,
+body.hd[data-callbar="slim"] .call-pill > .ink-svg, body.hd[data-callbar="ticket"] .call-strip > .ink-svg,
+body.hd .cb-demo[data-callbar="line"] .ink-svg, body.hd .cb-demo[data-callbar="slim"] .call-pill > .ink-svg,
+body.hd .cb-demo[data-callbar="ticket"] .call-strip > .ink-svg { display: none; }
+:is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .cs-wave { height: 20px; }
+:is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .cs-wave i:nth-child(4n+1) { height: 6px; } :is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .cs-wave i:nth-child(4n+2) { height: 11px; } :is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .cs-wave i:nth-child(4n+3) { height: 8px; } :is(body[data-callbar="slim"], .cb-demo[data-callbar="slim"]) .cs-wave i:nth-child(4n) { height: 14px; }
