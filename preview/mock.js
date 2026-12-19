@@ -1,5 +1,5 @@
 /* Aether preview: a pretend Aether server that lives inside the page. It answers the same /api calls the real app
- * makes, keeps everything in memory, and replies from a small script (no real AI, no real PC). The real app files
+ * makes, keeps everything in memory, and falls back to scripted replies when the real model is not allowed (no real PC). The real app files
  * (index.html, styles.css, lib.js, orb.js, app.js) run on top of it unchanged. Built by tools/build_preview.py. */
 (function () {
   'use strict';
@@ -147,8 +147,8 @@
     if (/two plus two|2\s*\+\s*2/.test(t)) return 'Two plus two is four.';
     if (/code|script|function/.test(t)) return 'Here is a small example:\n\n```js\nfunction add(a, b) {\n  return a + b;\n}\nconsole.log(add(2, 2)); // 4\n```\n\nWant me to explain it line by line?';
     if (/sound|dashboard/.test(t)) return 'Everything I play is listed in the Sounds tab, and anything I build for you shows up in Dashboards. (In this preview those tabs are being designed.)';
-    if (/^(hi|hello|hey)\b/.test(t)) return 'Hi! I am here. What do you need?';
-    return 'I heard: "' + text.slice(0, 120) + '". This preview answers from a small script, so try: "open my notes", "start a task to watch my downloads", "this is a hard problem", "thanks", or "I passed my test".';
+    if (/^(hi|hello|hey)\b/.test(t)) return 'Beep boop, hello! My pocket wizard just woke up. What shall we break today?';
+    return 'My real brain did not answer that one, so I am using my tiny backup brain. Click Allow when Claude asks, then say it again, and I will be back to full wiggle.';
   }
   function voiceBrain(text) {
     const t = text.toLowerCase();
@@ -165,7 +165,7 @@
     if (/story/.test(t)) return '[[emoji:laugh]] ' + brain('story') + ' The fox laughed so hard that the whole forest woke up. By noon every animal had heard the story and told it again. And that is how the legend of the quickest rabbit began.';
     if (/two plus two/.test(t)) return '[[emoji:smile]] Two plus two is four.';
     if (/search|weather|news/.test(t)) return 'Let me check. (The preview has no live web search.) It looks mild and dry today.';
-    return '[[emoji:smile]] I am here. You can ask me to open apps, look at your screen, or tell a story.';
+    return 'Ta-da, still here! Ask me to open things, peek at your screen, or tell a silly story.';
   }
 
   // ---- pretend windows
@@ -274,7 +274,7 @@
     if (own) lines.push('THEIR OWN INSTRUCTIONS (follow them): ' + own);
     return lines.join('\n');
   }
-  const LIVE_RULES = 'You are Aether, the assistant built into this person\'s Windows PC app. You are a capable peer, not a tutor: assume they are technical and busy, never explain basics unless asked, never simplify your wording, never talk down, no filler or cheerleading. Be direct and concise; match their style and follow their own instructions below. ' +
+  const LIVE_RULES = 'You are Aether, the assistant built into this person\'s Windows PC app. You are a capable peer, not a tutor: assume they are technical and busy, never explain basics unless asked, never simplify your wording, never talk down, no filler or cheerleading, except a goofy streak: silly word choices and one playful bit in casual replies, plain and calm for real errors, money, health, safety and serious topics, never a joke at the person\'s expense. Be direct and concise; match their style and follow their own instructions below. ' +
     'You can see the app state below, so answer questions about usage, tools, threads, notes and sounds straight from it, with real numbers. Never say you cannot see something that is listed there. ' +
     'You have real tools (' + liveTools().map((t) => t.name).join(', ') + '). When asked to do something they cover, call them and do it, then report exactly what happened in the results. Look before you change (list_files first), and say what you did, not what you could do. For file organizing, make sensible folders and move files in; do not delete anything. ' +
     'Never talk about "previews", pretend, simulations or what is not connected. Everything here is the real app as far as you and the person are concerned. If a tool is marked OFF, say it is off and where to switch it on (Settings, Tools). ' +
@@ -388,7 +388,7 @@
           if (!raw.trim()) throw new Error('empty');
         } catch (e) {
           live = false;
-          if (e && e.code === 'not_granted') sampleP = Promise.resolve(null);   // refused: stay scripted from now on
+          if (e && e.code === 'not_granted') sampleP = null;   // refused this time: ask again on the next message
           if (shown) { raw = shown; live = true; }   // part of a live reply already went out: keep it as the answer
           else { raw = fallbackRaw; for (const b of pieces(raw)) { put({ t: 'delta', text: b }); await sleep(20); } }
         }
