@@ -33,6 +33,8 @@ bool clean_profile(const Json& in, Json& out, std::string& error);
 Json saved_profile(const std::filesystem::path& settings_file);
 // The person's own system prompt (Settings > Your own instructions), sent with every reply; empty when there is none.
 std::string saved_system_prompt(const std::filesystem::path& settings_file);
+// A true or false setting from settings.json, or the fallback when it is missing or is not true or false.
+bool saved_flag(const std::filesystem::path& settings_file, const std::string& key, bool fallback);
 // Lines for the system prompt about the person, or nothing when no answer was given.
 std::string profile_instructions(const Json& profile);
 // The first greeting of a chat: the default text, or one that uses the person's name and use.

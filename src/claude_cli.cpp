@@ -242,6 +242,7 @@ std::optional<UpstreamError> claude_plan_stream(const std::string& model_id, con
             if (stopped || failure) return;
             const std::string note = claude_plan::tool_note(text);
             if (!note.empty()) {
+                ++usage.tool_uses;  // a tool ran, so this reply is work and gets its ETA line (eta.h)
                 if (!on_text("\n\n_" + note + "._\n\n")) stopped = true;
                 return;
             }

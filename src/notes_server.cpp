@@ -144,7 +144,7 @@ private:
             Json p = Json::object();
             p.set("query", str_prop("Words to look for, in the title, the folder or the text of a note."));
             p.set("limit", int_prop("How many results, 1 to 30 (default 10)."));
-            list.push(tool_def("search_notes", "Search Storm's Coreshell notes. Returns the best matching notes with the line that matched.", p, {"query"}, true));
+            list.push(tool_def("search_notes", "Search the Coreshell notes. Returns the best matching notes with the line that matched.", p, {"query"}, true));
         }
         {
             Json p = Json::object();
@@ -496,17 +496,10 @@ std::unique_ptr<Transport> make_notes_transport(const fs::path& vault_dir, const
 }
 
 fs::path find_coreshell_vault() {
+    // Only the folder named by AETHER_NOTES_VAULT (for tests and odd setups). No folder on the PC is guessed.
     std::error_code ec0;
-    std::string forced = env_var(L"AETHER_NOTES_VAULT");  // tests and odd setups
+    std::string forced = env_var(L"AETHER_NOTES_VAULT");
     if (!forced.empty()) return fs::is_directory(from_text(forced), ec0) ? from_text(forced) : fs::path();
-    std::string home = env_var(L"USERPROFILE");
-    if (home.empty()) return {};
-    const char* candidates[] = {"Documents/Projects/Coreshell/Vault", "Documents/EVO/Evo", "Documents/Projects/Coreshell/vault"};
-    for (const char* c : candidates) {
-        fs::path p = from_text(home) / fs::path(c);
-        std::error_code ec;
-        if (fs::is_directory(p, ec)) return p;
-    }
     return {};
 }
 

@@ -153,6 +153,11 @@ private:
     void agent_save_locked();
     void agent_run_step(const std::string& id);  // one model step of one thread, in its own saved chat
     void agent_post(HttpResponse& res, const std::string& path, const Json& body);
+    // The corrections memory (corrections.h): the window's routes and the corrections tool. Files: corrections_store.h.
+    Json corrections_json();
+    ToolResult corrections_tool(const Json& args);
+    void corrections_post(HttpResponse& res, const std::string& path, const Json& body);
+    void corrections_picture(HttpResponse& res, const std::string& id);
     bool brief_quit_ = false;             // Aether is closing
     std::string brief_day_;               // the day a brief was last written this run ("YYYY-MM-DD")
     int memory_budget_mb();               // RAM cap for a model on this PC, from settings.json

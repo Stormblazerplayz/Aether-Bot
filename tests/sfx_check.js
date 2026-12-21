@@ -73,7 +73,7 @@ function startApi(port) {
       if (p === '/api/chats/' + MAIN + '/hello') {
         if (messages.length) return json(409, { error: 'This chat already has messages.', code: 'has_messages' });
         log.hellos = (log.hellos || 0) + 1;
-        messages.push({ id: 'h1', role: 'assistant', text: 'Hi Storm, I am Aether. Tell me what you need.' });
+        messages.push({ id: 'h1', role: 'assistant', text: 'Hi Sam, I am Aether. Tell me what you need.' });
         return json(200, chat());
       }
       if (p === '/api/pc') {

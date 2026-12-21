@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "permissions.h"
 #include "util.h"
 
 namespace aether::agent {
@@ -9,8 +10,6 @@ namespace aether::agent {
 namespace {
 
 const char* const kActions[] = {"create", "model", "message", "delete"};
-
-std::string default_permission(const std::string& action) { return action == "delete" ? "ask" : "allow"; }
 
 std::string clip(const std::string& text, size_t max_points) { return utf8_prefix(trim(text), max_points); }
 
@@ -45,6 +44,34 @@ Result ask(Board& b, Pending p, long long now) {
     r.asked = true;
     r.id = p.id;
     b.pending.push_back(std::move(p));
+    return r;
+}
+
+// Adds one entry to the log. The oldest entry goes once the log is full.
+void log_activity(Board& b, Activity a, long long now) {
+    a.id = "a" + std::to_string(++b.activity_counter);
+    a.at_ms = now;
+    b.activity.push_back(std::move(a));
+    while (b.activity.size() > kMaxActivity) b.activity.erase(b.activity.begin());
+}
+
+// Moves a live thread to the archive and drops the requests about it. No permission is asked here: undo uses it too.
+Result move_to_archive(Board& b, const std::string& id_in, long long now) {
+    const std::string id = id_in;  // a copy: the thread's own id string is moved below
+    Thread* t = find_mut(b, id);
+    if (!t) return fail("There is no such thread.");
+    Thread gone = std::move(*t);
+    b.threads.erase(b.threads.begin() + (t - b.threads.data()));
+    gone.status = "archived";
+    gone.updated_ms = now;
+    b.archived.push_back(std::move(gone));
+    while (b.archived.size() > kMaxArchived) b.archived.erase(b.archived.begin());
+    // Requests about a thread that is gone are dropped.
+    b.pending.erase(std::remove_if(b.pending.begin(), b.pending.end(), [&](const Pending& p) { return p.thread_id == id; }),
+                    b.pending.end());
+    Result r;
+    r.ok = true;
+    r.id = id;
     return r;
 }
 
@@ -113,9 +140,10 @@ bool is_action(const std::string& action) {
 }
 
 std::string permission_of(const Board& b, const std::string& action) {
+    if (b.ask_first) return "ask";  // the stricter setting asks for every action, whatever was saved
     for (const auto& [name, value] : b.permissions)
         if (name == action) return value;
-    return default_permission(action);
+    return permissions::thread_default(action, false);
 }
 
 bool set_permission(Board& b, const std::string& action, const std::string& value) {
@@ -129,6 +157,8 @@ bool set_permission(Board& b, const std::string& action, const std::string& valu
     b.permissions.emplace_back(action, value);
     return true;
 }
+
+void set_ask_first(Board& b, bool on) { b.ask_first = on; }
 
 Json to_json(const Board& b) {
     Json o = Json::object();
@@ -154,8 +184,31 @@ Json to_json(const Board& b) {
     Json perms = Json::object();
     for (const char* a : kActions) perms.set(a, permission_of(b, a));
     o.set("permissions", std::move(perms));
+    Json activity = Json::array();
+    for (const Activity& a : b.activity) {
+        Json aj = Json::object();
+        aj.set("id", a.id);
+        aj.set("at", a.at_ms);
+        aj.set("text", a.text);
+        aj.set("threadId", a.thread_id);
+        aj.set("undo", a.undo);
+        aj.set("previous", a.previous);
+        aj.set("undone", a.undone);
+        activity.push(std::move(aj));
+    }
+    o.set("activity", std::move(activity));
+    o.set("activityCounter", b.activity_counter);
+    o.set("askFirst", b.ask_first);  // the stricter setting, so the window can show that every action waits
     o.set("counter", b.counter);
     o.set("running", b.running);
+    return o;
+}
+
+Json to_saved_json(const Board& b) {
+    Json o = to_json(b);
+    Json perms = Json::object();
+    for (const auto& [name, value] : b.permissions) perms.set(name, value);
+    o.set("permissions", std::move(perms));
     return o;
 }
 
@@ -183,7 +236,24 @@ Board from_json(const Json& j) {
     }
     const Json& perms = j.at("permissions");
     if (perms.is_object())
-        for (const std::string& key : perms.keys()) set_permission(b, key, perms.at(key).str());
+        for (const std::string& key : perms.keys()) {
+            // A value that is only the default is not a choice. Leaving it out lets the default move with the settings.
+            const std::string value = perms.at(key).str();
+            if (value != permissions::thread_default(key, false)) set_permission(b, key, value);
+        }
+    for (const Json& a : j.at("activity").items()) {
+        Activity e;
+        e.id = a.get_str("id");
+        e.at_ms = a.at("at").integer();
+        e.text = a.get_str("text");
+        e.thread_id = a.get_str("threadId");
+        e.undo = a.get_str("undo");
+        e.previous = a.get_str("previous");
+        e.undone = a.at("undone").boolean(false);
+        if (!e.id.empty() && b.activity.size() < kMaxActivity) b.activity.push_back(std::move(e));
+    }
+    // The saved counter is never below the number of entries kept, so a damaged counter cannot repeat an id by much.
+    b.activity_counter = std::max(static_cast<int>(j.at("activityCounter").integer()), static_cast<int>(b.activity.size()));
     b.counter = static_cast<int>(j.at("counter").integer());
     b.running = j.at("running").boolean(true);
     return b;
@@ -217,7 +287,12 @@ Result create_thread(Board& b, const std::string& goal_in, const std::string& mo
     Result r;
     r.ok = true;
     r.id = t.id;
+    Activity a;
+    a.text = "Started the thread \"" + t.title + "\"";
+    a.thread_id = t.id;
+    a.undo = "archive";
     b.threads.push_back(std::move(t));
+    log_activity(b, std::move(a), now);
     return r;
 }
 
@@ -233,8 +308,14 @@ Result set_model(Board& b, const std::string& id, const std::string& model, long
         p.detail = "Switch \"" + t->title + "\" to " + model;
         return ask(b, std::move(p), now);
     }
+    Activity a;
+    a.text = "Switched \"" + t->title + "\" to " + model;
+    a.thread_id = id;
+    a.undo = "model";
+    a.previous = t->model;
     t->model = model;
     t->updated_ms = now;
+    log_activity(b, std::move(a), now);
     Result r;
     r.ok = true;
     r.id = id;
@@ -262,6 +343,12 @@ Result message(Board& b, const std::string& id, const std::string& from, const s
     t->inbox.push_back(std::move(m));
     while (t->inbox.size() > kMaxInbox) t->inbox.erase(t->inbox.begin());
     t->updated_ms = now;
+    Activity a;
+    a.text = "Sent a quiet message to \"" + t->title + "\"";
+    a.thread_id = id;
+    a.undo = "message";
+    a.previous = text;
+    log_activity(b, std::move(a), now);
     Result r;
     r.ok = true;
     r.id = id;
@@ -287,18 +374,17 @@ Result remove(Board& b, const std::string& id, long long now) {
         }
         return ask(b, std::move(p), now);
     }
-    Thread gone = std::move(*t);
-    b.threads.erase(b.threads.begin() + (t - b.threads.data()));
-    gone.status = "archived";
-    gone.updated_ms = now;
-    b.archived.push_back(std::move(gone));
-    while (b.archived.size() > kMaxArchived) b.archived.erase(b.archived.begin());
-    // Requests about a thread that is gone are dropped.
-    b.pending.erase(std::remove_if(b.pending.begin(), b.pending.end(), [&](const Pending& p) { return p.thread_id == id; }),
-                    b.pending.end());
-    Result r;
-    r.ok = true;
-    r.id = id;
+    const std::string thread_id = id;  // a copy: the thread's own id string is moved below
+    const std::string title = t->title;
+    const std::string before = t->status;
+    Result r = move_to_archive(b, thread_id, now);
+    if (!r.ok) return r;
+    Activity a;
+    a.text = "Moved \"" + title + "\" to the archive";
+    a.thread_id = thread_id;
+    a.undo = "restore";
+    a.previous = before;
+    log_activity(b, std::move(a), now);
     return r;
 }
 
@@ -306,8 +392,14 @@ Result set_status(Board& b, const std::string& id, const std::string& status, lo
     Thread* t = find_mut(b, id);
     if (!t) return fail("There is no such thread.");
     if (status != "active" && status != "paused" && status != "done") return fail("A thread can be active, paused or done.");
+    Activity a;
+    a.text = "Set \"" + t->title + "\" to " + status;
+    a.thread_id = id;
+    a.undo = "status";
+    a.previous = t->status;
     t->status = status;
     t->updated_ms = now;
+    log_activity(b, std::move(a), now);
     Result r;
     r.ok = true;
     r.id = id;
@@ -325,15 +417,84 @@ Result resolve(Board& b, const std::string& pending_id, bool approve, bool alway
         r.id = pending_id;
         return r;
     }
-    // Approved: run it with the action allowed for this one time (or from now on).
-    const std::string before = permission_of(b, p.action);
+    // Approved: run it with the action allowed for this one time (or from now on). The stricter setting is lifted for this
+    // one run, because the person has just said yes to it.
+    bool had = false;
+    std::string prior;
+    for (const auto& [name, value] : b.permissions)
+        if (name == p.action) {
+            had = true;
+            prior = value;
+        }
+    const bool strict = b.ask_first;
+    b.ask_first = false;
     set_permission(b, p.action, "allow");
     Result r;
     if (p.action == "create") r = create_thread(b, p.goal, p.model, now, valid);
     else if (p.action == "model") r = set_model(b, p.thread_id, p.model, now, valid);
     else if (p.action == "message") r = message(b, p.thread_id, "you", p.goal, now);
     else r = remove(b, p.thread_id, now);
-    if (!always) set_permission(b, p.action, before);
+    b.ask_first = strict;
+    if (!always) {
+        if (had) {
+            set_permission(b, p.action, prior);
+        } else {
+            b.permissions.erase(std::remove_if(b.permissions.begin(), b.permissions.end(),
+                                               [&](const std::pair<std::string, std::string>& e) { return e.first == p.action; }),
+                                b.permissions.end());
+        }
+    }
+    return r;
+}
+
+Result undo(Board& b, const std::string& activity_id, long long now) {
+    auto it = std::find_if(b.activity.begin(), b.activity.end(), [&](const Activity& a) { return a.id == activity_id; });
+    if (it == b.activity.end()) return fail("That action is not in the log any more.");
+    if (it->undone) return fail("That action was already undone.");
+    if (it->undo.empty()) return fail("That action cannot be taken back.");
+    // Copied out first: the steps below change the threads, and the log is marked by id at the end.
+    const std::string kind = it->undo;
+    const std::string thread_id = it->thread_id;
+    const std::string previous = it->previous;
+    const long long at_ms = it->at_ms;
+    Result r;
+    if (kind == "archive") {
+        if (!find(b, thread_id)) return fail("That thread is no longer there.");
+        r = move_to_archive(b, thread_id, now);
+    } else if (kind == "restore") {
+        auto found = std::find_if(b.archived.begin(), b.archived.end(), [&](const Thread& t) { return t.id == thread_id; });
+        if (found == b.archived.end()) return fail("That thread is no longer in the archive.");
+        if (live_count(b) >= kMaxActive) return fail("There are already " + std::to_string(kMaxActive) + " threads. Finish or delete one first.");
+        Thread back = std::move(*found);
+        b.archived.erase(found);
+        back.status = (previous == "active" || previous == "paused" || previous == "done") ? previous : "paused";
+        back.updated_ms = now;
+        b.threads.push_back(std::move(back));
+        r.ok = true;
+        r.id = thread_id;
+    } else if (kind == "model" || kind == "status") {
+        Thread* t = find_mut(b, thread_id);
+        if (!t) return fail("That thread is no longer there.");
+        if (kind == "model") t->model = previous;
+        else t->status = previous;
+        t->updated_ms = now;
+        r.ok = true;
+        r.id = thread_id;
+    } else if (kind == "message") {
+        Thread* t = find_mut(b, thread_id);
+        if (!t) return fail("That thread is no longer there.");
+        auto msg = std::find_if(t->inbox.begin(), t->inbox.end(),
+                                [&](const Message& m) { return m.at_ms == at_ms && m.text == previous; });
+        if (msg == t->inbox.end()) return fail("That message is no longer in the thread.");
+        t->inbox.erase(msg);
+        r.ok = true;
+        r.id = thread_id;
+    } else {
+        return fail("That action cannot be taken back.");
+    }
+    if (!r.ok) return r;
+    for (Activity& a : b.activity)
+        if (a.id == activity_id) a.undone = true;
     return r;
 }
 

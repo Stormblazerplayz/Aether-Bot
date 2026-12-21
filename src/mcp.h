@@ -24,6 +24,7 @@
 
 #include "connectors.h"
 #include "json.h"
+#include "permissions.h"
 #include "tools.h"
 
 namespace aether::mcp {
@@ -84,6 +85,7 @@ struct ToolInfo {
     std::string description;
     Json schema = Json::object();
     bool read_only = false;   // the server's readOnlyHint
+    permissions::Hint hint = permissions::Hint::unknown;  // the server's destructiveHint: a tool asks unless it says not destructive
 };
 
 class Client {
@@ -134,6 +136,8 @@ public:
     void set_asker(AskFn fn) { ask_ = std::move(fn); }
     // Where the built-in notes connector keeps a copy of a note before it changes it.
     void set_notes_backup(std::filesystem::path dir) { notes_backup_ = std::move(dir); }
+    // The stricter setting: every connector tool asks until it is turned off. mode_of reads it.
+    void set_ask_first(bool on);
 
     // Brings the running servers in line with the saved list: starts the ones switched on, stops the rest.
     // Starting happens on background threads; this returns at once.
@@ -168,6 +172,7 @@ private:
     TransportFn make_;
     TokenFn token_;
     AskFn ask_;
+    bool ask_first_ = false;  // the stricter setting; read under lock_ by mode_of
     std::filesystem::path notes_backup_;
     std::mutex lock_;
     std::condition_variable idle_;

@@ -419,7 +419,7 @@
   };
 
   // ---- autocorrect for the message box: fixes common typos when a word ends (space or punctuation). Pure functions,
-  // so they are easy to test. Never touches code, links, file paths, numbers or the names of Storm's apps.
+  // so they are easy to test. Never touches code, links, file paths, numbers or the names of the owner's apps.
   const FIXES = {
     teh: 'the', hte: 'the', adn: 'and', taht: 'that', waht: 'what', tihs: 'this', jsut: 'just', yuo: 'you', wnat: 'want',
     dont: "don't", cant: "can't", wont: "won't", doesnt: "doesn't", didnt: "didn't", isnt: "isn't", wasnt: "wasn't",

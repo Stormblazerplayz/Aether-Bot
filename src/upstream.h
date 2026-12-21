@@ -27,6 +27,7 @@ struct Usage {
     std::string stop_reason;
     long long input_tokens = -1;  // -1: not reported
     long long output_tokens = -1;
+    int tool_uses = 0;  // tool calls the Claude CLI reported in this reply: a reply that ran tools is work (eta.h)
 };
 
 struct ApiEndpoint {

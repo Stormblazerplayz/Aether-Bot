@@ -250,6 +250,14 @@ Json saved_profile(const std::filesystem::path& settings_file) {
     return profile && profile->is_object() ? *profile : Json();
 }
 
+bool saved_flag(const std::filesystem::path& settings_file, const std::string& key, bool fallback) {
+    std::string text;
+    Json j;
+    if (!read_file(settings_file, text) || !Json::parse(text, j) || !j.is_object()) return fallback;
+    const Json* v = j.find(key);
+    return v && v->is_bool() ? v->boolean() : fallback;
+}
+
 std::string saved_system_prompt(const std::filesystem::path& settings_file) {
     std::string text;
     Json settings;

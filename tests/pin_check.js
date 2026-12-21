@@ -72,7 +72,7 @@ function startApi(port) {
   const chat = {
     id: MAIN, botId: LIGHTNING, model: CLAUDE, title: 'Aether', helloed: true,
     messages: [
-      { id: 'h1', role: 'assistant', text: 'Hi Storm, I am Aether.' },
+      { id: 'h1', role: 'assistant', text: 'Hi Sam, I am Aether.' },
       { id: 'u1', role: 'user', text: 'Is this the right house?', attachments: [{ id: 'img1', name: 'house.png', mediaType: 'image/png' }] },
       { id: 'a1', role: 'assistant', text: 'Yes, that looks like it.' },
       { id: 'a4', role: 'assistant', text: 'A tone, a clip, a gif and a report:\n\n![tone.wav](/api/media/' + 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' + '.wav)\n\n![clip.mp4](/api/media/' + 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' + '.mp4)\n\n![dance.gif](/api/uploads/cccccccccccccccccccccccccccccccc)\n\n![report.pdf](/api/media/' + 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' + '.pdf)' },

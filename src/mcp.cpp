@@ -753,7 +753,11 @@ bool Client::start(std::string& error) {
             if (ti.description.empty()) ti.description = t.get_str("title");
             ti.schema = t.at("inputSchema").is_object() ? t.at("inputSchema") : Json::object();
             if (ti.schema.get_str("type").empty()) ti.schema.set("type", "object");
-            ti.read_only = t.at("annotations").at("readOnlyHint").boolean(false);
+            const Json& annotations = t.at("annotations");
+            ti.read_only = annotations.at("readOnlyHint").boolean(false);
+            if (annotations.is_object() && annotations.at("destructiveHint").is_bool()) {
+                ti.hint = annotations.at("destructiveHint").boolean() ? permissions::Hint::destructive : permissions::Hint::not_destructive;
+            }
             tools_.push_back(std::move(ti));
         }
         cursor = list->at("result").get_str("nextCursor");
@@ -911,7 +915,12 @@ void Hub::wait_idle(int timeout_ms) {
 std::string Hub::mode_of(const Json& c, const ToolInfo& tool) const {
     const std::string saved = c.at("toolModes").get_str(tool.name);
     if (saved == "allow" || saved == "ask" || saved == "block") return saved;
-    return tool.read_only ? "allow" : "ask";
+    return permissions::connector_default(tool.read_only, tool.hint, ask_first_);
+}
+
+void Hub::set_ask_first(bool on) {
+    std::lock_guard<std::mutex> lk(lock_);
+    ask_first_ = on;
 }
 
 Json Hub::status() {

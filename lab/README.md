@@ -28,7 +28,7 @@ It shows up in the list while the Lab is open. A mistake shows in the top bar an
 
 ## Forge 3D
 
-The **Forge 3D** entry in the Lab is Storm's text-to-3D modeler (copied from `Documents\Projects\Forge3D\web`, offline
+The **Forge 3D** entry in the Lab is the owner's text-to-3D modeler (copied from a local folder, offline
 catalog only; the C# server parts are not part of Aether). Make a 3D part there, export it, use it in a preview.
 
 ## Model library

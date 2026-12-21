@@ -8,8 +8,11 @@
 #include <deque>
 #include <thread>
 
+#include "agent.h"
 #include "config.h"
+#include "eta.h"
 #include "history.h"
+#include "corrections_store.h"
 #include "messages.h"
 #include "util.h"
 
@@ -198,6 +201,11 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
         const std::string directives = reply_directive_instructions(claude_model_label(model));
         system = system.empty() ? directives : system + "\n\n" + directives;
     }
+    // Every reply that starts or reports work ends with an ETA line in Eastern time (eta.h). Settings can turn this off.
+    if (!voice && saved_flag(store.root() / "settings.json", "etaOnWork", true)) {
+        const std::string eta_rule = eta::rule_text();
+        system = system.empty() ? eta_rule : system + "\n\n" + eta_rule;
+    }
     if (!voice && (config::is_plan_model_id(model) || config::is_local_model_id(model))) {
         // These models cannot call the whats_new tool, so the change list comes with the question.
         std::string latest;
@@ -215,6 +223,14 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
     if (!own.empty()) system = system.empty() ? own : system + "\n\n" + own;
     const std::string about = profile_instructions(saved_profile(store.root() / "settings.json"));
     if (!about.empty()) system = system.empty() ? about : system + "\n\n" + about;
+    // The person's corrections, kept as rules: every answer and every hand-off checks them first (corrections.h). A
+    // damaged corrections file must never stop an answer, so a failure here sends the answer without the rules.
+    try {
+        const std::string rules = corrections_store::rules_for_answer(store.root(), now_iso());
+        if (!rules.empty()) system = system.empty() ? rules : system + "\n\n" + rules;
+    } catch (const std::exception&) {
+        // Nothing to send: the answer goes out as it would without the corrections memory.
+    }
     if (!system.empty()) request.set("system", system);
 
     claim.keep = true;
@@ -328,6 +344,15 @@ void run_turn(Store& store, ActiveStreams& active, const Upstream& upstream, con
             if (silent && reaction.empty() && text.empty()) { silent = false; text = "Okay, nothing more to add on that. Ask me anything else."; }
         }
         if (!found.model.empty() && !turn.request.find("aetherToolsOnly")) switch_to = switch_model_id(turn.model, found.model);
+    }
+
+    // A reply that ran tools is work, so it ends with its ETA line when the model left that line out (eta.h).
+    if (!stopped && !error && saved_flag(store.root() / "settings.json", "etaOnWork", true)) {
+        const eta::Work work = usage.tool_uses == 0 ? eta::Work::none
+                               : (agent::reply_says_done(text) ? eta::Work::finished : eta::Work::started);
+        const int64_t now_s =
+            std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        text = eta::ensure_eta(text, work, now_s, eta::kDefaultEstimateMinutes);
     }
 
     Json message = Json::object();

@@ -17,7 +17,7 @@ add_subdirectory(engine)
 add_library(aether_core STATIC
   src/app.cpp src/claude_cli.cpp src/claude_plan.cpp src/connectors.cpp src/http.cpp src/json.cpp
   src/local_engine.cpp src/local_models.cpp src/gguf_types.cpp src/history.cpp src/messages.cpp src/ollama.cpp
-  src/search.cpp src/store.cpp src/turn.cpp src/upstream.cpp src/util.cpp src/vault.cpp src/vibe.cpp src/loopback.cpp src/tools.cpp src/tools_win.cpp src/work.cpp src/hearing.cpp src/hearing_win.cpp src/brief.cpp src/status.cpp src/agent.cpp src/pc.cpp src/mcp.cpp src/notes_server.cpp src/soundlib.cpp src/notes_scan.cpp)
+  src/search.cpp src/store.cpp src/turn.cpp src/upstream.cpp src/util.cpp src/vault.cpp src/vibe.cpp src/loopback.cpp src/tools.cpp src/tools_win.cpp src/work.cpp src/hearing.cpp src/hearing_win.cpp src/brief.cpp src/status.cpp src/agent.cpp src/corrections.cpp src/corrections_store.cpp src/pc.cpp src/mcp.cpp src/notes_server.cpp src/soundlib.cpp src/notes_scan.cpp src/eta.cpp src/permissions.cpp)
 target_include_directories(aether_core PUBLIC src)
 target_link_libraries(aether_core PUBLIC tide_engine ws2_32 winhttp bcrypt crypt32 ole32 oleaut32 windowscodecs uuid user32 gdi32 dwmapi shell32 advapi32)
 
@@ -108,6 +108,18 @@ target_link_libraries(aether_status_tests PRIVATE aether_core)
 # The agent board: threads, permissions, pending requests, due steps and the saved form.
 add_executable(aether_agent_tests tests/cpp/test_agent.cpp)
 target_link_libraries(aether_agent_tests PRIVATE aether_core)
+
+# The corrections memory: cleaning text, statuses, the rules sent with each answer, and the saved files and pictures.
+add_executable(aether_corrections_tests tests/cpp/test_corrections.cpp)
+target_link_libraries(aether_corrections_tests PRIVATE aether_core)
+add_executable(aether_corrections_store_tests tests/cpp/test_corrections_store.cpp)
+target_link_libraries(aether_corrections_store_tests PRIVATE aether_core)
+
+# The ETA line and the default permissions: pure rules, tested on their own.
+add_executable(aether_eta_tests tests/cpp/test_eta.cpp)
+target_link_libraries(aether_eta_tests PRIVATE aether_core)
+add_executable(aether_permissions_tests tests/cpp/test_permissions.cpp)
+target_link_libraries(aether_permissions_tests PRIVATE aether_core)
 
 # About you: the cleaned profile, the system prompt lines, the greeting and the saved settings file.
 add_executable(aether_profile_tests tests/cpp/test_profile.cpp)

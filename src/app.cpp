@@ -8,6 +8,8 @@
 #include <thread>
 
 #include "brief.h"
+#include "corrections.h"
+#include "corrections_store.h"
 #include "claude_cli.h"
 #include "claude_plan.h"
 #include "config.h"
@@ -111,8 +113,8 @@ std::string apply_bot_fields(const Json& body, Json& bot) {
 
 }  // namespace
 
-// Connects Coreshell, Storm's notes app, the first time Aether starts on a PC where its vault is. It is a normal
-// connector after that (switch off, remove, change what asks), and a removed one stays removed.
+// Connects the Coreshell notes folder named by AETHER_NOTES_VAULT, the first time Aether starts with it set. It is a
+// normal connector after that (switch off, remove, change what asks), and a removed one stays removed.
 void App::seed_coreshell(const std::filesystem::path& data_dir) {
     if (!env_var(L"AETHER_API_BASE").empty() && env_var(L"AETHER_NOTES_VAULT").empty()) return;  // test runs
     const std::filesystem::path marker = data_dir / "coreshell-seeded";
@@ -332,6 +334,7 @@ App::App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream
     hub_->set_token_source([this](const std::string& id) { return connector_token(id); });
     hub_->set_asker([this](const mcp::Ask& ask, bool& always) { return ask_person(ask, always); });
     hub_->set_notes_backup(data_dir / "notes-backup");
+    hub_->set_ask_first(saved_flag(data_dir / "settings.json", "askFirst", false));
     seed_coreshell(data_dir);
     tools_->set_extra(hub_);
     tools_->set_open(open_external_url);
@@ -348,6 +351,7 @@ App::App(const std::filesystem::path& data_dir, Assets assets, Upstream upstream
         }
     });
     tools_->set_agent([this](const Json& args) { return agent_tool(args); });
+    tools_->set_corrections([this](const Json& args) { return corrections_tool(args); });
     upstream_.set_local_route([this](const Json& body, const std::function<bool(const std::string&)>& on_text,
                                      const std::function<bool()>& cancelled, Usage& usage) {
         return route_local(body, on_text, cancelled, usage);
@@ -504,6 +508,8 @@ Json App::settings_json() {
     out.set("profile", saved_profile(store_.root() / "settings.json"));
     out.set("systemPrompt", saved_system_prompt(store_.root() / "settings.json"));
     out.set("maxSystemPromptChars", static_cast<long long>(config::kMaxInstructionChars));
+    out.set("etaOnWork", saved_flag(store_.root() / "settings.json", "etaOnWork", true));
+    out.set("askFirst", saved_flag(store_.root() / "settings.json", "askFirst", false));
     return out;
 }
 
@@ -551,6 +557,28 @@ void App::update_settings(HttpResponse& res, const Json& body) {
             write_file_atomic(store_.root() / "settings.json", j.dump());
         } catch (const std::exception&) {
             return send_error(res, 500, "The setting could not be saved on this PC.", "storage");
+        }
+    }
+    for (const char* key : {"etaOnWork", "askFirst"}) {
+        const Json* v = body.find(key);
+        if (!v) continue;
+        if (!v->is_bool()) return send_error(res, 400, "Turn that setting on or off.", "bad_request");
+        {
+            std::lock_guard<std::mutex> guard(settings_lock_);
+            std::string text;
+            Json j;
+            if (!read_file(store_.root() / "settings.json", text) || !Json::parse(text, j) || !j.is_object()) j = Json::object();
+            j.set(key, v->boolean());
+            try {
+                write_file_atomic(store_.root() / "settings.json", j.dump());
+            } catch (const std::exception&) {
+                return send_error(res, 500, "The setting could not be saved on this PC.", "storage");
+            }
+        }
+        if (std::string(key) == "askFirst") {
+            hub_->set_ask_first(v->boolean());
+            std::lock_guard<std::mutex> guard(agent_lock_);
+            agent::set_ask_first(agent_board_, v->boolean());
         }
     }
     if (const Json* v = body.find("morningBrief")) {
@@ -1275,6 +1303,7 @@ bool App::start(std::string& error) {
         std::lock_guard<std::mutex> guard(agent_lock_);
         agent_quit_ = false;
         if (read_file(store_.root() / "agent.json", saved) && Json::parse(saved, j)) agent_board_ = agent::from_json(j);
+        agent::set_ask_first(agent_board_, saved_flag(store_.root() / "settings.json", "askFirst", false));
     }
     agent_thread_ = std::thread([this] {
         for (;;) {
@@ -1798,10 +1827,10 @@ Json App::agent_json() {
 }
 
 void App::agent_save_locked() {
-    write_file_atomic(store_.root() / "agent.json", agent::to_json(agent_board_).dump());
+    write_file_atomic(store_.root() / "agent.json", agent::to_saved_json(agent_board_).dump());
 }
 
-// POST /api/agent/<what>: threads (create), model, message, delete, status, permission, resolve.
+// POST /api/agent/<what>: threads (create), model, message, delete, status, undo, permission, resolve.
 void App::agent_post(HttpResponse& res, const std::string& path, const Json& body) {
     const agent::ModelCheck valid = [](const std::string& m) { return config::is_model(m); };
     const long long now = static_cast<long long>(now_ms());
@@ -1818,6 +1847,7 @@ void App::agent_post(HttpResponse& res, const std::string& path, const Json& bod
         } else if (what == "delete") r = agent::remove(agent_board_, body.get_str("id"), now);
         else if (what == "status") r = agent::set_status(agent_board_, body.get_str("id"), body.get_str("status"), now);
         else if (what == "resolve") r = agent::resolve(agent_board_, body.get_str("id"), body.at("approve").boolean(false), body.at("always").boolean(false), now, valid);
+        else if (what == "undo") r = agent::undo(agent_board_, body.get_str("id"), now);
         else if (what == "permission") {
             if (!agent::set_permission(agent_board_, body.get_str("action"), body.get_str("value"))) {
                 return send_error(res, 400, "Pick an action and allow or ask.", "bad_request");
@@ -1982,6 +2012,16 @@ void App::api_get(const HttpRequest& req, HttpResponse& res) {
     if (parse_chat_route(path, id, action) && action.empty()) return send_json(res, 200, store_.get_chat(id));
     if (path == "/api/notes_scan") return notes_scan_get(res);
     if (path == "/api/sounds" || path.rfind("/api/sounds/", 0) == 0) return sounds_get(req, res);
+    if (path == "/api/corrections") {
+        try {
+            return send_json(res, 200, corrections_json());
+        } catch (const std::exception&) {
+            return send_error(res, 500, "The corrections could not be read. Nothing was changed.", "storage");
+        }
+    }
+    if (path.rfind(std::string("/api/corrections/picture/"), 0) == 0) {
+        return corrections_picture(res, path.substr(std::string("/api/corrections/picture/").size()));
+    }
     if (path.rfind("/api/media/", 0) == 0) {
         // A file Aether sent: /api/media/<id>.<ext>. Pictures, sounds and videos play inline; anything else only downloads.
         const std::string rest = path.substr(11);
@@ -2056,6 +2096,7 @@ void App::api_post(const HttpRequest& req, HttpResponse& res, const Json& body) 
     }
     if (path == "/api/settings") return update_settings(res, body);
     if (path.rfind("/api/agent/", 0) == 0) return agent_post(res, path, body);
+    if (path.rfind("/api/corrections/", 0) == 0) return corrections_post(res, path, body);
     if (path == "/api/work/start") return work_start(res, body);
     if (path == "/api/work/stop") return work_stop(res);
     if (path == "/api/work/say") return work_say(res, body);
@@ -2476,6 +2517,117 @@ void App::chat_action(HttpResponse& res, const std::string& chat_id, const std::
         return send_json(res, 200, ok_json(true));
     }
     send_json(res, 200, ok_json(active_.cancel(chat_id)));  // stop
+}
+
+// ---- corrections: the rules every answer checks (corrections.h). The Corrections window and the corrections tool use the
+// routes below. Nothing here deletes a correction, and a damaged file is kept as a copy (corrections_store.cpp).
+
+namespace {
+
+// What the window shows: the items, the counts, the checks so far, and how many rules the next answer will check.
+Json corrections_view(const corrections::Board& board) {
+    Json out = corrections::to_json(board);
+    Json counts = Json::object();
+    counts.set("open", static_cast<long long>(corrections::count_status(board, "open")));
+    counts.set("fixed", static_cast<long long>(corrections::count_status(board, "fixed")));
+    counts.set("verified", static_cast<long long>(corrections::count_status(board, "verified")));
+    out.set("counts", std::move(counts));
+    std::vector<std::string> next;
+    corrections::rules_for_prompt(board, &next);
+    out.set("nextAnswerRules", static_cast<long long>(next.size()));
+    out.set("promptLimit", static_cast<long long>(corrections::kPromptRules));
+    return out;
+}
+
+}  // namespace
+
+Json App::corrections_json() { return corrections_view(corrections_store::load(store_.root())); }
+
+ToolResult App::corrections_tool(const Json& args) {
+    const std::string action = args.get_str("action");
+    const std::string now = now_iso();
+    try {
+        if (action == "list") {
+            const corrections::Board board = corrections_store::load(store_.root());
+            if (board.items.empty()) return ToolResult{true, "There are no corrections yet."};
+            std::string text;
+            for (size_t i = 0; i < board.items.size() && i < 60; ++i) {
+                text += board.items[i].id + " (" + board.items[i].status + "): " + board.items[i].rule + "\n";
+            }
+            return ToolResult{true, text};
+        }
+        corrections::Outcome o;
+        if (action == "add") {
+            o = corrections_store::mutate(store_.root(), [&](corrections::Board& b) {
+                return corrections::add(b, args.get_str("view"), args.get_str("problem"), args.get_str("rule"), now);
+            });
+            if (o.ok) return ToolResult{true, "Logged " + o.id + " as a rule. Every answer checks it from now on."};
+        } else if (action == "fix") {
+            o = corrections_store::mutate(store_.root(), [&](corrections::Board& b) {
+                return corrections::fix(b, args.get_str("id"), args.get_str("note"), now);
+            });
+            if (o.ok) return ToolResult{true, "Marked " + o.id + " fixed. The person attaches a picture before it is verified."};
+        } else {
+            return ToolResult{false, "Choose list, add or fix."};
+        }
+        return ToolResult{false, o.error};
+    } catch (const std::exception&) {
+        return ToolResult{false, "The corrections could not be saved on this PC. Nothing was changed."};
+    }
+}
+
+void App::corrections_post(HttpResponse& res, const std::string& path, const Json& body) {
+    const std::string what = path.substr(std::string("/api/corrections/").size());
+    const std::string now = now_iso();
+    try {
+        corrections::Outcome o;
+        if (what == "add") {
+            o = corrections_store::mutate(store_.root(), [&](corrections::Board& b) {
+                return corrections::add(b, body.get_str("view"), body.get_str("problem"), body.get_str("rule"), now);
+            });
+        } else if (what == "fix") {
+            o = corrections_store::mutate(store_.root(), [&](corrections::Board& b) {
+                return corrections::fix(b, body.get_str("id"), body.get_str("note"), now);
+            });
+        } else if (what == "reopen") {
+            o = corrections_store::mutate(store_.root(), [&](corrections::Board& b) {
+                return corrections::reopen(b, body.get_str("id"), now);
+            });
+        } else if (what == "verify") {
+            std::string raw;
+            if (!base64_decode(body.get_str("data"), raw)) {
+                return send_error(res, 400, "The picture data is damaged. Attach it again.", "bad_request");
+            }
+            if (raw.size() > config::kMaxImageBytes) return send_error(res, 413, "Pictures must be 5 MB or smaller.", "too_large");
+            const char* kind = sniff_image(raw);
+            if (!kind) return send_error(res, 415, "Only PNG, JPEG, GIF and WEBP pictures can be attached.", "bad_type");
+            o = corrections_store::attach_picture(store_.root(), body.get_str("id"), raw, kind, now);
+        } else {
+            return not_found(res);
+        }
+        if (!o.ok) return send_error(res, 400, o.error, "bad_request");
+        Json out = corrections_view(corrections_store::load(store_.root()));
+        out.set("id", o.id);
+        return send_json(res, 200, out);
+    } catch (const std::exception&) {
+        return send_error(res, 500, "The corrections could not be saved on this PC. Nothing was changed.", "storage");
+    }
+}
+
+void App::corrections_picture(HttpResponse& res, const std::string& id) {
+    try {
+        const corrections::Board board = corrections_store::load(store_.root());
+        const corrections::Item* item = corrections::find(board, id);
+        std::optional<std::filesystem::path> file;
+        if (item) file = corrections_store::picture_file(store_.root(), item->picture);
+        std::string bytes;
+        if (!file || !read_file(*file, bytes)) return send_error(res, 404, "That picture is gone.", "not_found");
+        const std::string ext = narrow(file->extension().wstring()).substr(1);
+        const std::vector<std::pair<std::string, std::string>> extra = {{"X-Content-Type-Options", "nosniff"}};
+        return res.send(200, media_type(ext), bytes, extra);
+    } catch (const std::exception&) {
+        return send_error(res, 500, "The picture could not be read.", "storage");
+    }
 }
 
 }  // namespace aether

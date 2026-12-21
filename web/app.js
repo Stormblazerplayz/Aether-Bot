@@ -2547,6 +2547,8 @@
         $('#limit-close').click();
       } else if (!$('#dash-modal').hidden) {
         $('#dash-close').click();
+      } else if (!$('#rules-modal').hidden) {
+        closeRules();
       } else if (!$('#agent-modal').hidden) {
         closeAgent();
       } else if (!$('#work-modal').hidden) {
@@ -4361,6 +4363,7 @@
     bindScrollSound();
     bindVibe();
     bindAgent();
+    bindRules();
     try {
       const info = await api('/api/state');
       state.hasKey = info.hasKey;
@@ -4492,18 +4495,73 @@
     $('#agent-empty').hidden = data.threads.length > 0;
     list.replaceChildren(...data.threads.map(agentCard));
 
+    // The stricter setting asks for everything, so the choices wait until it is off (the server says so in askFirst).
+    const strict = !!data.askFirst;
     const perms = $('#agent-perms');
-    perms.replaceChildren(...AGENT_ACTIONS.map(([action, label]) => {
+    const rows = AGENT_ACTIONS.map(([action, label]) => {
       const row = el('li', 'agent-perm');
       row.appendChild(el('span', '', label));
       const select = el('select', 'pick');
       select.setAttribute('aria-label', label);
       fillSelect(select, [['allow', 'Do it'], ['ask', 'Ask me first']]);
       select.value = (data.permissions && data.permissions[action]) || 'ask';
+      select.disabled = strict;
       select.addEventListener('change', () => agentPost('permission', { action, value: select.value }));
       row.appendChild(select);
       return row;
+    });
+    if (strict) rows.unshift(el('li', 'agent-perm-note', 'The stricter setting is on in Settings, so every action asks you first. Turn it off there to use these choices.'));
+    rows.push(el('li', 'agent-perm-note', 'Tools from connectors: ones that only read, or that say they are not destructive, run on their own. Every other connector tool asks you first.'));
+    perms.replaceChildren(...rows);
+    renderLog(data);
+  }
+
+  // Eastern time the way the app writes it: a fixed 5 hours behind UTC on a 12-hour clock (the same rule as the ETA line).
+  function estTime(ms) {
+    const d = new Date(ms - 5 * 3600 * 1000);
+    const hour = d.getUTCHours();
+    return (hour % 12 || 12) + ':' + String(d.getUTCMinutes()).padStart(2, '0') + ' ' + (hour < 12 ? 'AM' : 'PM') + ' EST';
+  }
+
+  // What Aether did on its own: the newest 20 changes, each with Undo while it can still be taken back.
+  function renderLog(data) {
+    const items = (data.activity || []).slice().reverse().slice(0, 20);
+    $('#agent-log-empty').hidden = items.length > 0;
+    $('#agent-log').replaceChildren(...items.map((a) => {
+      const row = el('li', 'agent-log-row' + (a.undone ? ' is-undone' : ''));
+      row.append(el('span', 'agent-log-text', a.text), el('span', 'agent-log-time muted small', estTime(a.at)));
+      if (a.undone) {
+        row.appendChild(el('span', 'agent-chip paused', 'Undone'));
+      } else if (a.undo) {
+        const undo = el('button', 'btn ghost small-btn', 'Undo');
+        undo.type = 'button';
+        undo.setAttribute('aria-label', 'Undo: ' + a.text);
+        undo.addEventListener('click', () => agentPost('undo', { id: a.id }));
+        row.appendChild(undo);
+      }
+      return row;
     }));
+  }
+
+  // The two switches under Settings, Aether's own work. The server keeps the value; a switch shows what the server has.
+  async function loadWorkSettings() {
+    try {
+      const data = await api('/api/settings');
+      $('#eta-on').checked = data.etaOnWork !== false;
+      $('#ask-first').checked = data.askFirst === true;
+    } catch (err) {
+      // The switches keep what they show; the next open tries again.
+    }
+  }
+
+  async function saveWorkSetting(body) {
+    try {
+      await api('/api/settings', 'POST', body);
+    } catch (err) {
+      toast(err.message);
+    }
+    await loadWorkSettings();
+    await refreshAgent();
   }
 
   function agentCard(t) {
@@ -4605,6 +4663,358 @@
     $('#input').focus();
   }
 
+  // ---- Corrections: each correction the person makes is a rule that every answer checks first (the Corrections window) ----
+  const RULE_GROUPS = [['open', 'Open'], ['fixed', 'Fixed, waiting for a picture'], ['verified', 'Verified with a picture']];
+  const RULE_WORDS = { open: 'Open', fixed: 'Fixed', verified: 'Verified' };
+  const RULE_PICTURE_MAX = 5 * 1024 * 1024;
+  const rules = { data: null, error: '', open: false, busy: false, editing: null, drafts: {}, history: new Set(), pictures: new Map(), shown: '' };
+
+  function rulesSignature() { return JSON.stringify([rules.data, rules.error]); }
+
+  function ruleTime(iso) {
+    const when = new Date(iso);
+    if (!iso || Number.isNaN(when.getTime())) return '';
+    return when.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  }
+
+  function ruleNumber(id) { return parseInt(String(id).slice(1), 10) || 0; }
+
+  function ruleLine(label, text) {
+    const row = el('p', 'rule-line');
+    row.append(el('span', 'rule-label', label), el('span', 'rule-text', text));
+    return row;
+  }
+
+  // A verified correction's picture is fetched with the token and shown as a blob URL, the same way chat pictures are.
+  function pictureUrl(id, name) {
+    const key = id + ':' + name;
+    if (!rules.pictures.has(key)) {
+      const pending = fetch('/api/corrections/picture/' + encodeURIComponent(id), { headers: { 'X-Aether-Token': TOKEN } })
+        .then((res) => {
+          if (!res.ok) throw new Error('gone');
+          return res.blob();
+        })
+        .then((blob) => URL.createObjectURL(blob))
+        .catch(() => { rules.pictures.delete(key); return null; });
+      rules.pictures.set(key, pending);
+    }
+    return rules.pictures.get(key);
+  }
+
+  function ruleShot(it) {
+    const figure = el('figure', 'rule-shot');
+    const img = el('img', 'rule-img');
+    img.alt = 'Picture that verified ' + it.id;
+    pictureUrl(it.id, it.picture).then((url) => {
+      if (url) img.src = url;
+      else img.alt = 'The picture for ' + it.id + ' is gone.';
+    });
+    const when = ruleTime(it.updated);
+    figure.append(img, el('figcaption', 'muted small', 'Proof attached' + (when ? ' ' + when : '')));
+    return figure;
+  }
+
+  function actionButton(label, onClick) {
+    const button = el('button', 'btn ghost slim', label);
+    button.type = 'button';
+    button.addEventListener('click', onClick);
+    return button;
+  }
+
+  // "Attach a picture" is a label around a hidden file input, so it looks and works like a button.
+  function attachButton(it) {
+    const label = el('label', 'btn ghost slim rule-attach', 'Attach a picture');
+    const input = el('input', 'rule-file');
+    input.type = 'file';
+    input.accept = 'image/png,image/jpeg,image/gif,image/webp';
+    input.setAttribute('aria-label', 'Picture that shows ' + it.id + ' is fixed');
+    input.addEventListener('change', () => attachPicture(it.id, input.files && input.files[0], input));
+    label.append(input);
+    return label;
+  }
+
+  function ruleActions(it) {
+    const row = el('div', 'rule-actions');
+    if (rules.editing && rules.editing.id === it.id) return row;   // the note box has its own Save fix and Cancel
+    if (it.status === 'open') row.append(actionButton('Mark fixed', () => openFixForm(it.id)));
+    if (it.status === 'fixed') row.append(attachButton(it), actionButton('Change the fix', () => openFixForm(it.id)));
+    if (it.status !== 'open') row.append(actionButton('Reopen', () => reopenRule(it.id)));
+    return row;
+  }
+
+  function ruleHistory(it) {
+    const details = el('details', 'rule-history');
+    const log = it.log || [];
+    details.open = rules.history.has(it.id);
+    details.addEventListener('toggle', () => {
+      if (details.open) rules.history.add(it.id); else rules.history.delete(it.id);
+    });
+    details.append(el('summary', '', 'History (' + log.length + ')'));
+    const list = el('ul', 'rule-log');
+    for (const line of log.slice().reverse()) {
+      const space = line.indexOf(' ');
+      const when = space > 0 ? ruleTime(line.slice(0, space)) : '';
+      list.append(el('li', '', when ? when + ': ' + line.slice(space + 1) : line));
+    }
+    details.append(list);
+    return details;
+  }
+
+  function openFixForm(id) {
+    rules.editing = { id };
+    renderRules();
+    const area = $('#rules-groups .rules-fixform textarea');
+    if (area) area.focus();
+  }
+
+  function fixForm(it) {
+    const form = el('form', 'rules-fixform');
+    const label = el('label', 'welcome-field');
+    label.append(el('span', '', 'What did you change to fix ' + it.id + '?'));
+    const area = el('textarea');
+    area.rows = 2;
+    area.value = rules.drafts[it.id] || '';
+    area.addEventListener('input', () => {
+      rules.drafts[it.id] = area.value;
+      const note = form.querySelector('.rule-msg');
+      if (note) note.textContent = '';   // an old refusal does not stay beside the new text
+    });
+    label.append(area);
+    const save = el('button', 'btn slim', 'Save fix');
+    save.type = 'submit';
+    const msg = el('span', 'note muted rule-msg');
+    msg.setAttribute('role', 'status');
+    const row = el('div', 'field-row');
+    row.append(save, actionButton('Cancel', () => { rules.editing = null; renderRules(); }), msg);
+    form.append(label, row);
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (rules.busy) return;
+      rules.busy = true;
+      save.disabled = true;
+      msg.className = 'note muted rule-msg';
+      msg.textContent = 'Saving…';
+      const result = await rulesPost('fix', { id: it.id, note: area.value });
+      rules.busy = false;
+      save.disabled = false;
+      if (!result.ok) {
+        msg.className = 'note err rule-msg';
+        msg.textContent = result.message;
+        return;
+      }
+      delete rules.drafts[it.id];
+      rules.editing = null;
+      renderRules();
+      toast(it.id + ' is marked fixed. Attach a picture to verify it.');
+    });
+    return form;
+  }
+
+  function ruleCard(it) {
+    const card = el('li', 'rule-item st-' + it.status);
+    card.dataset.id = it.id;
+    const box = el('span', 'rule-box rule-box-' + it.status);
+    box.setAttribute('aria-hidden', 'true');
+    if (it.status === 'verified') {
+      box.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="#04141a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 12.5l4 4 8-9"/></svg>';
+    }
+    const head = el('div', 'rule-head');
+    head.append(box, el('span', 'rule-id', it.id), el('span', 'rule-status', RULE_WORDS[it.status] || it.status), el('span', 'rule-time', ruleTime(it.created)));
+    const body = el('div', 'rule-body');
+    if (it.view) body.append(ruleLine('Where', it.view));
+    if (it.problem) body.append(ruleLine('Wrong', it.problem));
+    if (it.rule) body.append(ruleLine('Rule', it.rule));
+    if (it.fix && it.status !== 'open') body.append(ruleLine('Fix', it.fix));
+    if (it.status === 'verified' && it.picture) body.append(ruleShot(it));
+    if (rules.editing && rules.editing.id === it.id && it.status !== 'verified') body.append(fixForm(it));
+    card.append(head, body, ruleActions(it), ruleHistory(it));
+    return card;
+  }
+
+  function renderRulesSummary() {
+    const data = rules.data;
+    if (!data) {
+      $('#rules-summary').textContent = 'Every correction you make becomes a rule. Each answer checks the rules first.';
+      $('#rules-checked').textContent = '';
+      return;
+    }
+    const c = data.counts;
+    $('#rules-summary').textContent = data.items.length
+      ? c.open + ' open, ' + c.fixed + ' fixed, ' + c.verified + ' verified. Each answer checks the rules first.'
+      : 'Every correction you make becomes a rule. Each answer checks the rules first.';
+    let checked = data.checks
+      ? 'Checked before ' + data.checks + (data.checks === 1 ? ' answer' : ' answers')
+      : 'No answer has checked the rules yet';
+    if (data.checks && data.lastCheck) checked += ', last check ' + ruleTime(data.lastCheck);
+    checked += '. The next answer checks ' + data.nextAnswerRules + (data.nextAnswerRules === 1 ? ' rule' : ' rules') + '.';
+    $('#rules-checked').textContent = checked;
+  }
+
+  function setRulesError() {
+    $('#rules-error').hidden = !rules.error;
+    $('#rules-error-text').textContent = rules.error;
+  }
+
+  function renderRules() {
+    rules.shown = rulesSignature();
+    renderRulesSummary();
+    setRulesError();
+    const items = rules.data ? rules.data.items : [];
+    $('#rules-loading').hidden = !!rules.data || !!rules.error;
+    $('#rules-empty').hidden = !rules.data || items.length > 0;
+    const groups = $('#rules-groups');
+    groups.hidden = items.length === 0;
+    groups.replaceChildren();
+    const newest = items.slice().sort((a, b) => ruleNumber(b.id) - ruleNumber(a.id));
+    for (const [status, label] of RULE_GROUPS) {
+      const inGroup = newest.filter((it) => it.status === status);
+      if (!inGroup.length) continue;
+      const section = el('section', 'rules-group');
+      section.append(el('h4', '', label + ' (' + inGroup.length + ')'));
+      const list = el('ul', 'rules-list');
+      for (const it of inGroup) list.append(ruleCard(it));
+      section.append(list);
+      groups.append(section);
+    }
+  }
+
+  function showRulesBadge() {
+    const counts = rules.data && rules.data.counts;
+    const open = counts ? counts.open : 0;
+    const badge = $('#rules-badge');
+    badge.hidden = !open;
+    badge.textContent = open > 99 ? '99+' : String(open);
+    $('#btn-rules').title = counts
+      ? 'Corrections: ' + counts.open + ' open, ' + counts.fixed + ' fixed, ' + counts.verified + ' verified'
+      : 'Corrections';
+  }
+
+  async function refreshRules() {
+    if (refreshRules.running) return;
+    refreshRules.running = true;
+    try {
+      rules.data = await api('/api/corrections');
+      rules.error = '';
+    } catch (err) {
+      rules.error = err.message || 'The corrections could not be read.';
+    } finally {
+      refreshRules.running = false;
+    }
+    showRulesBadge();
+    if (!rules.open || rulesSignature() === rules.shown) return;
+    if ($('#rules-groups').contains(document.activeElement)) {
+      renderRulesSummary();   // the list stays still while the person types in it
+      setRulesError();
+    } else {
+      renderRules();
+    }
+  }
+
+  // Sends one change to the server. Returns what happened in words; the caller shows it and draws the list again.
+  async function rulesPost(path, body) {
+    try {
+      rules.data = await api('/api/corrections/' + path, 'POST', body);
+      rules.error = '';
+      showRulesBadge();
+      return { ok: true, id: rules.data.id || '', message: '' };
+    } catch (err) {
+      return { ok: false, id: '', message: err.message || 'The correction could not be saved. Nothing was changed.' };
+    }
+  }
+
+  async function reopenRule(id) {
+    if (rules.busy) return;
+    rules.busy = true;
+    const result = await rulesPost('reopen', { id });
+    rules.busy = false;
+    if (!result.ok) {
+      toast(result.message);
+      return;
+    }
+    if (rules.editing && rules.editing.id === id) rules.editing = null;
+    renderRules();
+    toast(id + ' is open again. Every answer checks it.');
+  }
+
+  async function attachPicture(id, file, input) {
+    if (!file) return;
+    if (file.size > RULE_PICTURE_MAX) {
+      input.value = '';
+      toast('Pictures must be 5 MB or smaller.');
+      return;
+    }
+    if (rules.busy) {
+      input.value = '';
+      return;
+    }
+    rules.busy = true;
+    toast('Attaching the picture to ' + id + '…');
+    try {
+      const data = await blobToBase64(file);
+      const result = await rulesPost('verify', { id, data });
+      if (!result.ok) {
+        toast(result.message);
+        return;
+      }
+      renderRules();
+      toast(id + ' is verified with your picture.');
+    } catch (err) {
+      toast(err.message || 'The picture could not be read.');
+    } finally {
+      rules.busy = false;
+      input.value = '';
+    }
+  }
+
+  function openRules() {
+    rules.open = true;
+    $('#rules-modal').hidden = false;
+    renderRules();
+    refreshRules();
+    $('#rules-view').focus();
+  }
+
+  function closeRules() {
+    rules.open = false;
+    $('#rules-modal').hidden = true;
+    $('#input').focus();
+  }
+
+  function bindRules() {
+    $('#btn-rules').addEventListener('click', () => (rules.open ? closeRules() : openRules()));
+    $('#rules-modal').addEventListener('click', (event) => {
+      if (event.target.closest('[data-close]') || event.target === $('#rules-modal')) closeRules();
+    });
+    $('#rules-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (rules.busy) return;
+      rules.busy = true;
+      $('#rules-add').disabled = true;
+      setNote('#rules-msg', 'Saving…');
+      const result = await rulesPost('add', {
+        view: $('#rules-view').value,
+        problem: $('#rules-problem').value,
+        rule: $('#rules-rule').value,
+      });
+      rules.busy = false;
+      $('#rules-add').disabled = false;
+      if (!result.ok) {
+        setNote('#rules-msg', result.message, 'err');
+        return;
+      }
+      $('#rules-view').value = '';
+      $('#rules-problem').value = '';
+      $('#rules-rule').value = '';
+      setNote('#rules-msg', 'Saved as ' + result.id + '. Every answer checks it from now on.', 'ok');
+      renderRules();
+      $('#rules-view').focus();
+    });
+    $('#rules-retry').addEventListener('click', () => refreshRules());
+    window.__rulesRefresh = refreshRules;  // for the page tests
+    refreshRules();
+    rules.timer = setInterval(refreshRules, 10000);
+  }
+
   // ---- Preview Lab: a page of the Lab folder shown over the app, so a new feature can be tried before it goes in ----
   function setLab(open) {
     const box = $('#lab-modal');
@@ -4636,10 +5046,15 @@
     bindLump();
     bindCall();
     $('#btn-threads').addEventListener('click', openAgent);
+    // On a wide window the Threads button shows or hides the Tasks panel instead, so this is the way in there.
+    $('#tasks-agent').addEventListener('click', openAgent);
     $('#agent-modal').addEventListener('click', (event) => {
       if (event.target.closest('[data-close]') || event.target === $('#agent-modal')) closeAgent();
     });
     $('#agent-running').addEventListener('change', (event) => agentPost('running', { on: event.target.checked }));
+    $('#eta-on').addEventListener('change', (event) => saveWorkSetting({ etaOnWork: event.target.checked }));
+    $('#ask-first').addEventListener('change', (event) => saveWorkSetting({ askFirst: event.target.checked }));
+    loadWorkSettings();
     $('#agent-start').addEventListener('click', async () => {
       const goal = $('#agent-goal').value.trim();
       if (!goal) {
@@ -6022,7 +6437,7 @@
   }
 
   // The reactions on messages shiver like the one on the call: one timer redraws every reaction that is on screen
-  // from a new seed a few times a second. It is a tiny pencil shiver (not a movement across the screen) and Storm
+  // from a new seed a few times a second. It is a tiny pencil shiver (not a movement across the screen) and the owner
   // asked for it to be animated, so it runs even when Windows has animations turned down; it pauses only while
   // the window is hidden.
   (function boilReactions() {

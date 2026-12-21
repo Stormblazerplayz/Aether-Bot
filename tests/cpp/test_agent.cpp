@@ -175,6 +175,86 @@ int main() {
     Board bad = from_json(Json::parse("[1,2]", text) ? text : Json());
     CHECK(bad.threads.empty() && permission_of(bad, "delete") == "ask");
 
+    // The stricter setting asks for every action, whatever was saved. It is never saved with the board.
+    Board strict;
+    set_ask_first(strict, true);
+    CHECK(permission_of(strict, "create") == "ask" && permission_of(strict, "message") == "ask");
+    CHECK(create_thread(strict, "Ask first", "claude-haiku-5-5", 5000, kValid).asked);
+    CHECK(strict.threads.empty() && strict.pending.size() == 1);
+    CHECK(to_json(strict).at("permissions").at("model").str() == "ask");
+    CHECK(to_json(strict).at("askFirst").boolean(false) == true);
+    CHECK(to_saved_json(strict).at("permissions").keys().empty());
+    Board reloaded = from_json(to_saved_json(strict));
+    CHECK(!reloaded.ask_first && permission_of(reloaded, "create") == "allow");
+    // Approving the request runs it once while the setting asks; the setting stays on afterwards.
+    const std::string asked_id = strict.pending[0].id;
+    CHECK(resolve(strict, asked_id, true, false, 5100, kValid).ok);
+    CHECK(strict.threads.size() == 1 && strict.ask_first && strict.pending.empty());
+    CHECK(strict.permissions.empty() && permission_of(strict, "create") == "ask");
+    set_ask_first(strict, false);
+    CHECK(permission_of(strict, "create") == "allow");
+    CHECK(to_json(strict).at("askFirst").boolean(true) == false);
+
+    // The log: an allowed action is logged with its plain words, and undo takes it back.
+    Board trail;
+    CHECK(create_thread(trail, "Plan the week", "claude-haiku-5-5", 6000, kValid).ok);
+    CHECK(trail.activity.size() == 1);
+    CHECK(trail.activity[0].text == "Started the thread \"Plan the week\"" && trail.activity[0].undo == "archive");
+    const std::string created_id = trail.activity[0].id;
+    CHECK(undo(trail, created_id, 6100).ok && trail.threads.empty() && trail.archived.size() == 1);
+    CHECK(trail.archived[0].status == "archived");
+    CHECK(undo(trail, created_id, 6200).error == "That action was already undone.");
+    CHECK(undo(trail, "a999", 6200).error == "That action is not in the log any more.");
+
+    // A model switch goes back to the model it had.
+    Board swap;
+    create_thread(swap, "Switch me", "claude-haiku-5-5", 7000, kValid);
+    const std::string id = swap.threads[0].id;
+    CHECK(set_model(swap, id, "local:gguf:a.gguf", 7100, kValid).ok);
+    CHECK(swap.threads[0].model == "local:gguf:a.gguf" && swap.activity.back().undo == "model");
+    const std::string model_id = swap.activity.back().id;
+    CHECK(undo(swap, model_id, 7200).ok && swap.threads[0].model == "claude-haiku-5-5");
+
+    // A status change goes back, and so does a quiet message (only that one message is taken out).
+    CHECK(set_status(swap, id, "paused", 7300).ok && swap.threads[0].status == "paused");
+    const std::string pause_id = swap.activity.back().id;
+    CHECK(undo(swap, pause_id, 7400).ok && swap.threads[0].status == "active");
+    CHECK(message(swap, id, "", "Remember the milk", 7500).ok && swap.threads[0].inbox.size() == 1);
+    const std::string note_id = swap.activity.back().id;
+    CHECK(swap.activity.back().undo == "message");
+    CHECK(undo(swap, note_id, 7600).ok && swap.threads[0].inbox.empty());
+
+    // Delete (allowed here) moves the thread to the archive; undo brings it back with the status it had.
+    set_permission(swap, "delete", "allow");
+    CHECK(remove(swap, id, 7700).ok && swap.threads.empty() && swap.archived.size() == 1);
+    const std::string gone_id = swap.activity.back().id;
+    CHECK(swap.activity.back().undo == "restore" && swap.activity.back().previous == "active");
+    CHECK(undo(swap, gone_id, 7800).ok && swap.threads.size() == 1 && swap.archived.empty());
+    CHECK(swap.threads[0].status == "active" && swap.threads[0].id == id);
+
+    // Undo is refused in words when the thread is no longer in the archive.
+    Board vanished;
+    create_thread(vanished, "Gone soon", "claude-haiku-5-5", 8000, kValid);
+    set_permission(vanished, "delete", "allow");
+    const std::string doomed = vanished.threads[0].id;
+    CHECK(remove(vanished, doomed, 8100).ok);
+    const std::string vanished_id = vanished.activity.back().id;
+    vanished.archived.clear();
+    CHECK(undo(vanished, vanished_id, 8200).error == "That thread is no longer in the archive.");
+
+    // The log keeps the newest 50 entries: 61 logged actions leave 50, and the inbox keeps 50 messages as before.
+    Board busy;
+    create_thread(busy, "Chatty", "claude-haiku-5-5", 9000, kValid);
+    const std::string chatty = busy.threads[0].id;
+    for (int i = 0; i < 60; ++i) message(busy, chatty, "", "note " + std::to_string(i), 9100 + i);
+    CHECK(busy.activity.size() == kMaxActivity && busy.activity.size() == 50);
+    CHECK(busy.activity.front().text == "Sent a quiet message to \"Chatty\"");
+    CHECK(busy.threads[0].inbox.size() == kMaxInbox);
+
+    // The log survives a save and a reload, with what has been undone still undone.
+    Board trail_back = from_json(to_saved_json(trail));
+    CHECK(trail_back.activity.size() == 1 && trail_back.activity[0].undone && trail_back.activity[0].undo == "archive");
+
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

@@ -189,9 +189,9 @@ static void test_toolbox(const fs::path& dir) {
     std::vector<ToolSpec> list = again.enabled_tools();
     bool has_search = false;
     for (const ToolSpec& t : list) has_search = has_search || t.name == "web_search";
-    CHECK(!has_search && list.size() == 16);
-    CHECK(anthropic_tools(list).size() == 16);
-    CHECK(openai_tools(list).size() == 16);
+    CHECK(!has_search && list.size() == 17);  // 17 with the corrections tool
+    CHECK(anthropic_tools(list).size() == 17);
+    CHECK(openai_tools(list).size() == 17);
     CHECK(openai_tools(list).items()[0].get_str("type") == "function");
 
     // A tools.json from before every tool was on by default (no "v") keeps no old "off": everything starts on.
