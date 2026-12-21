@@ -19,4 +19,13 @@ std::string connector_default(bool read_only, Hint hint, bool ask_first);
 // "allow" or "ask" for a thread action: create, model and message run; delete asks. Any other name asks.
 std::string thread_default(const std::string& action, bool ask_first);
 
+// What a shell command does that needs the person's yes before it runs: "installs software" or "changes a security
+// setting". Empty when it does neither. Only the text is read. It errs toward asking: a phrase such as "pip install"
+// counts even when the command only prints it.
+std::string command_needs_yes(const std::string& command);
+
+// What run_command answers instead of running the command: empty when it may run now (it needs no yes, or confirmed is
+// true, which the model sets only after the person has said yes). Otherwise a message for the model saying what to do.
+std::string command_refusal(const std::string& command, bool confirmed);
+
 }  // namespace aether::permissions

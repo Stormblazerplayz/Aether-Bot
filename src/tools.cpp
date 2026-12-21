@@ -11,6 +11,7 @@
 
 #include "config.h"
 #include "messages.h"
+#include "permissions.h"
 #include "search.h"
 #include "util.h"
 
@@ -133,9 +134,11 @@ std::vector<ToolSpec> make_tools() {
     t.push_back({"run_command", "Run commands", "Run commands on this PC (cmd.exe, in the work folder, no window).",
                  "Run one command in Windows cmd.exe, in the work folder, and read what it prints. Use it to build, "
                  "test or run code. It has no window and cannot ask questions; it is stopped after timeout_s "
-                 "seconds (default 60, at most 600).",
+                 "seconds (default 60, at most 600). A command that installs software or changes a security setting "
+                 "is not run until the person has said yes; then pass confirmed as true.",
                  obj_schema({{"command", prop("string", "The command line")},
-                             {"timeout_s", prop("integer", "Seconds before it is stopped")}},
+                             {"timeout_s", prop("integer", "Seconds before it is stopped")},
+                             {"confirmed", prop("boolean", "True only after the person has said yes to a command that installs software or changes a security setting")}},
                             {"command"}),
                  true});
     t.push_back({"send_file", "Send files and media", "Show pictures, GIFs, sounds, videos and files from the work folder in the chat.",
@@ -1027,6 +1030,9 @@ ToolResult ToolBox::run(const std::string& name, const Json& args) {
         } else if (name == "run_command") {
             std::string command = trim(args.get_str("command"));
             if (command.empty() || command.size() > 4000) return {false, "Give a command of 1 to 4000 characters."};
+            // An install or a security change waits for the person's yes: the model passes confirmed only after it.
+            if (std::string refusal = permissions::command_refusal(command, args.at("confirmed").boolean(false)); !refusal.empty())
+                return {false, refusal};
             long long t = args.at("timeout_s").integer(60);
             int timeout = static_cast<int>(std::clamp<long long>(t, 1, 600));
             fs::path folder = work_folder();

@@ -53,7 +53,11 @@ The stricter setting (`askFirst`):
 - Saved choices stay in the file, but they are not used while the setting is on.
 - When the person approves one waiting action, it runs once and the setting stays on (`agent::resolve`).
 
-Built-in tools that change something on the PC (`risky` in `src/tools.h`) stay off until the person switches each one on once. After that they run without a question for each call. So installing software or turning off security is not asked about one step at a time. This is the main gap.
+Built-in tools that change something on the PC (`risky` in `src/tools.h`) stay off until the person switches each one on once. After that they run without a question for each call, except one case: `run_command` asks before a command that installs software or changes a security setting.
+
+- `command_needs_yes` (`src/permissions.cpp`) reads the command text and finds phrases such as `pip install`, `winget install`, `msiexec`, `Set-MpPreference`, `netsh advfirewall`, `Set-ExecutionPolicy`, `net user`, `sc stop`, `reg add`, `schtasks /create` or `icacls ... /grant`. A plain listing such as `winget list` or `sc query` runs on its own.
+- `command_refusal` answers instead of running such a command. The model is told to ask the person in chat, and to run the command again with `confirmed` set to true only after they say yes. The rule is in `presets/lightning.txt`.
+- This is a check the model follows, not a question the window shows. A model that ignores the rule can set `confirmed` itself. A window button for each approval is the next step.
 
 ## What Aether did on its own
 
@@ -69,7 +73,7 @@ Open the log with the **What Aether did** button in the Tasks panel header. On w
 | Suite | Checks | Result |
 |---|---|---|
 | `tests/cpp/test_eta.cpp` | 33 | `ETA TESTS OK` |
-| `tests/cpp/test_permissions.cpp` | 19 | `PERMISSIONS TESTS OK` |
+| `tests/cpp/test_permissions.cpp` | 63 | `PERMISSIONS TESTS OK` |
 | `tests/cpp/test_agent.cpp` | 131 | 0 failed |
 | `tests/agent_check.js` (real page, Playwright) | 24 | `AGENT PAGE OK` |
 
@@ -80,6 +84,9 @@ Deliberate breaks, each made on a copy of the source. Every break failed the sui
 | EST offset set to UTC-4 instead of UTC-5 | `ETA TESTS FAILED` |
 | `ensure_eta` adds no line | `ETA TESTS FAILED` |
 | `delete` allowed without asking | `PERMISSIONS TESTS FAILED` |
+| `command_needs_yes` never matches | `PERMISSIONS TESTS FAILED` (27 checks fail) |
+| Word boundary removed from the phrase match | 1 check fails (`xpip install x`) |
+| `confirmed` ignored by `command_refusal` | 1 check fails |
 | Activity cap raised from 50 to 51 | 1 check fails |
 | Page shows the log oldest first | `AGENT PAGE FAILED (4 of 18)` |
 | Page clock set to UTC-4 instead of UTC-5 | `AGENT PAGE FAILED (1 of 24)` |
@@ -101,6 +108,8 @@ NODE_PATH=<folder that holds playwright> node tests/agent_check.js
 ## Known gaps
 
 - The Windows build is not linked or run here. The changed Windows-linked files pass `x86_64-w64-mingw32-g++ -fsyntax-only`.
+- The `run_command` check in `src/tools.cpp` is not run here, because `test_tools` needs the Windows core. Its logic is in `command_refusal`, which the permission suite runs.
+- Claude plan models run commands with Claude Code's own Bash tool (`run_command` maps to `Bash` in `src/claude_plan.cpp`). The yes check does not see those commands, so an install from a Claude plan model still runs without a question. Closing it means routing those commands through Aether, which changes the shell they run in, or using Claude Code's own permission rules, which were not tested here.
 - Real connector annotations and real Claude CLI tool notes are not tested end to end. The tests use fixtures.
 - A reply that ran no tools gets no ETA line, even when it describes work.
 - Built-in risky tools have no per-call question once switched on (see Permissions).
