@@ -23,6 +23,10 @@ inline constexpr Model kModels[] = {
 
 inline constexpr const char* kDefaultModel = "claude-haiku-5-5";
 
+// The model Aether uses with the API key when a Claude plan is used up, or when the key is used from the start.
+// Settings can change it to any model in kModels.
+inline constexpr const char* kDefaultApiModel = "claude-haiku-5-5";
+
 // The two built-in bots. Lightning is always there; the plain Claude bot can be deleted.
 inline constexpr const char* kLightningBotId = "00000000000000000000000000000001";
 inline constexpr const char* kClaudeBotId = "00000000000000000000000000000002";
@@ -94,6 +98,14 @@ inline bool is_plan_model_id(std::string_view id) {
 
 inline bool is_model(std::string_view id) {
     if (is_local_model_id(id) || is_plan_model_id(id)) return true;
+    for (const Model& m : kModels) {
+        if (id == m.id) return true;
+    }
+    return false;
+}
+
+// An API model: one of kModels, run with the API key. Plan models and models on this PC are not API models.
+inline bool is_api_model(std::string_view id) {
     for (const Model& m : kModels) {
         if (id == m.id) return true;
     }

@@ -10,6 +10,7 @@
 #include <string>
 
 #include "json.h"
+#include "plan_out.h"
 #include "store.h"
 #include "upstream.h"
 
@@ -40,10 +41,18 @@ private:
 struct Turn {
     std::string chat_id;
     std::string assistant_id;
-    std::string model;
+    std::string model;  // the model this reply runs on: an API model when the reply goes to the API key
     std::string key;
     Json request;  // the Messages API body
     CancelFlag cancel;
+    // Only for a Claude plan reply (plan_out.h). The chat's own model, what to do when the plan is used up, the saved
+    // API key that may answer in its place (empty when there is none), and the API model used with it.
+    std::string chat_model;
+    plan_out::After if_plan_out = plan_out::After::show_error;
+    std::string api_key;
+    std::string api_model;
+    // The line above the reply when it goes to the API key (plan_out.h). Empty when the reply goes to the plan.
+    std::string api_note;
 };
 
 // get_key returns the saved key (nothing if none) and throws std::runtime_error if it cannot be read.

@@ -236,8 +236,16 @@ int main() {
     // ---- errors shown ----
     CHECK(claude_plan::error_for_result("Authentication error · Claude Code isn't signed in").kind == "auth");
     CHECK(claude_plan::error_for_result("Please run /login").kind == "auth");
-    CHECK(claude_plan::error_for_result("Claude AI usage limit reached").kind == "rate");
+    CHECK(claude_plan::error_for_result("Claude AI usage limit reached").kind == "plan_out");
+    CHECK(claude_plan::error_for_result("5-hour limit reached, resets 3pm").kind == "plan_out");
     CHECK(claude_plan::error_for_result("API Error: rate limit exceeded").kind == "rate");
+    CHECK(claude_plan::error_for_result("Rate limit reached").kind == "rate");
+    CHECK(claude_plan::error_for_result("Rate limit reached, limit reached").kind == "rate");
+    CHECK(claude_plan::error_for_result("You've hit your limit · resets 3pm").kind == "plan_out");
+    CHECK(claude_plan::error_for_result("Weekly limit reached ∙ resets Mon 9am").kind == "plan_out");
+    CHECK(claude_plan::error_for_result("Opus limit reached").kind == "plan_out");
+    CHECK(claude_plan::error_for_result("Context limit reached").kind == "other");
+    CHECK(claude_plan::error_for_result("Output limit reached, try a shorter question").kind == "other");
     {
         UpstreamError e = claude_plan::error_for_result("Something odd\n happened  here");
         CHECK(e.kind == "other");

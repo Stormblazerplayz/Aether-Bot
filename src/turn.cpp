@@ -126,10 +126,26 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
     }
 
     // A model on this PC, or a Claude model run through Claude Code, needs no saved key; only a
-    // Claude API model reads it.
+    // Claude API model reads it. A Claude plan reply can go to the API key instead (plan_out.h): the setting "api"
+    // does it from the start, and the "Use the API key" button (viaApi) does it once.
+    const bool plan_chosen = config::is_plan_model_id(chosen);
+    const plan_out::Choice choice =
+        plan_out::choice_or_default(saved_text(store.root() / "settings.json", "whenPlanRunsOut", ""));
+    const std::string api_model =
+        plan_out::api_model_or_default(saved_text(store.root() / "settings.json", "apiModel", ""));
+    const bool once_api = body.at("viaApi").truthy();
+    const bool via_api = plan_chosen && plan_out::starts_on_api(choice, once_api);
     std::optional<std::string> key;
-    if (config::is_local_model_id(chosen) || config::is_plan_model_id(chosen)) {
+    std::string fallback_key;  // the saved key, kept for a plan reply that runs out (ask and switch)
+    if (config::is_local_model_id(chosen) || (plan_chosen && !via_api)) {
         key = std::string("local-model");
+        if (plan_chosen && (choice == plan_out::Choice::ask || choice == plan_out::Choice::switch_over)) {
+            try {
+                if (std::optional<std::string> saved = get_key()) fallback_key = *saved;
+            } catch (const std::exception&) {
+                // No readable key: a plan reply that runs out then just says so.
+            }
+        }
     } else {
         try {
             key = get_key();
@@ -172,6 +188,8 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
     if (!bot) bot = store.find_bot(config::kLightningBotId);
     std::string model = chat.get_str("model");
     if (!config::is_model(model)) model = bot ? bot->get_str("model") : config::kDefaultModel;
+    const std::string chat_model = model;
+    if (via_api) model = api_model;  // the reply goes to the API key with the API model (see above)
 
     ImageLoader load = [&](const std::string& id) -> std::optional<std::pair<std::string, std::string>> {
         auto found = store.upload_file(id);
@@ -234,7 +252,13 @@ Turn start_turn(Store& store, ActiveStreams& active, const std::function<std::op
     if (!system.empty()) request.set("system", system);
 
     claim.keep = true;
-    return Turn{chat_id, new_id(), model, *key, std::move(request), claim.flag};
+    const plan_out::After if_plan_out =
+        plan_chosen && !via_api ? plan_out::after_plan_out(choice) : plan_out::After::show_error;
+    // The line above the reply when it goes to the API key: why, and with which model (plan_out.h).
+    const std::string api_line =
+        plan_out::api_reply_note(plan_chosen && via_api, once_api, choice, claude_model_label(api_model));
+    return Turn{chat_id, new_id(), model, *key, std::move(request), claim.flag, chat_model,
+                if_plan_out, fallback_key, api_model, api_line};
 }
 
 namespace {
@@ -249,6 +273,8 @@ struct Pump {
     bool done = false;
     std::optional<UpstreamError> error;
     Usage usage;
+    std::atomic<size_t> pieces{0};  // text pieces sent so far: a plan reply may go on with the API key only before any
+    std::string fallback_note;      // set when a plan reply goes on with the API key; shown above the reply
 };
 
 }  // namespace
@@ -270,25 +296,49 @@ void run_turn(Store& store, ActiveStreams& active, const Upstream& upstream, con
     start.set("assistantId", turn.assistant_id);
     start.set("model", turn.model);
     send(start);
+    if (!turn.api_note.empty()) {
+        // The reply goes to the API key: the line above the reply says so.
+        Json note = Json::object();
+        note.set("t", "note");
+        note.set("text", turn.api_note);
+        send(note);
+    }
 
     auto pump = std::make_shared<Pump>();
-    std::thread([pump, upstream, key = turn.key, request = turn.request] {
+    std::thread([pump, upstream, key = turn.key, request = turn.request, fallback = turn.if_plan_out,
+                 fallback_key = turn.api_key, api_model = turn.api_model] {
         Usage usage;
-        std::optional<UpstreamError> error;
-        try {
-            error = upstream.stream(
-                key, request,
-                [&](const std::string& piece) {
-                    {
-                        std::lock_guard<std::mutex> guard(pump->lock);
-                        pump->texts.push_back(piece);
-                    }
-                    pump->wake.notify_one();
-                    return !pump->cancel.load();
-                },
-                [&] { return pump->cancel.load(); }, usage);
-        } catch (const std::exception&) {
-            error = UpstreamError{"other", "Unexpected error while talking to Claude."};
+        // One request to Claude. Text pieces reach the page as they come, and a stop ends the request.
+        const auto attempt = [&](const std::string& use_key, const Json& use_request) -> std::optional<UpstreamError> {
+            try {
+                return upstream.stream(
+                    use_key, use_request,
+                    [&](const std::string& piece) {
+                        {
+                            std::lock_guard<std::mutex> guard(pump->lock);
+                            pump->texts.push_back(piece);
+                        }
+                        pump->pieces.fetch_add(1);
+                        pump->wake.notify_one();
+                        return !pump->cancel.load();
+                    },
+                    [&] { return pump->cancel.load(); }, usage);
+            } catch (const std::exception&) {
+                return UpstreamError{"other", "Unexpected error while talking to Claude."};
+            }
+        };
+        std::optional<UpstreamError> error = attempt(key, request);
+        // The plan is used up before any text came, and the setting is "switch": the same question goes to the API key.
+        if (error && error->kind == "plan_out" && fallback == plan_out::After::switch_to_api && !fallback_key.empty() &&
+            pump->pieces.load() == 0 && !pump->cancel.load()) {
+            {
+                std::lock_guard<std::mutex> guard(pump->lock);
+                pump->fallback_note = plan_out::api_switch_note(claude_model_label(api_model));
+            }
+            pump->wake.notify_one();
+            Json api_request = request;
+            api_request.set("model", api_model);
+            error = attempt(fallback_key, api_request);
         }
         std::lock_guard<std::mutex> guard(pump->lock);
         pump->error = error;
@@ -301,19 +351,32 @@ void run_turn(Store& store, ActiveStreams& active, const Upstream& upstream, con
     std::optional<UpstreamError> error;
     Usage usage;
     bool stopped = false;
+    std::string fallback_note;  // the note of a plan reply that went on with the API key (the thread sets it)
     while (true) {
         std::deque<std::string> batch;
         bool done = false;
+        std::string new_note;
         {
             std::unique_lock<std::mutex> guard(pump->lock);
-            pump->wake.wait_for(guard, std::chrono::milliseconds(50),
-                                [&] { return !pump->texts.empty() || pump->done; });
+            pump->wake.wait_for(guard, std::chrono::milliseconds(50), [&] {
+                return !pump->texts.empty() || pump->done || (fallback_note.empty() && !pump->fallback_note.empty());
+            });
             batch.swap(pump->texts);
             done = pump->done;
             if (done) {
                 error = pump->error;
                 usage = pump->usage;
             }
+            if (fallback_note.empty() && !pump->fallback_note.empty()) {
+                fallback_note = pump->fallback_note;
+                new_note = fallback_note;
+            }
+        }
+        if (!new_note.empty()) {
+            Json note = Json::object();
+            note.set("t", "note");
+            note.set("text", new_note);
+            send(note);
         }
         for (const std::string& piece : batch) {
             text += piece;
@@ -343,7 +406,7 @@ void run_turn(Store& store, ActiveStreams& active, const Upstream& upstream, con
             // Never leave the person with nothing: a silent reply needs a reaction to show; otherwise say a few words.
             if (silent && reaction.empty() && text.empty()) { silent = false; text = "Okay, nothing more to add on that. Ask me anything else."; }
         }
-        if (!found.model.empty() && !turn.request.find("aetherToolsOnly")) switch_to = switch_model_id(turn.model, found.model);
+        if (!found.model.empty() && !turn.request.find("aetherToolsOnly")) switch_to = switch_model_id(turn.chat_model, found.model);
     }
 
     // A reply that ran tools is work, so it ends with its ETA line when the model left that line out (eta.h).
@@ -361,9 +424,16 @@ void run_turn(Store& store, ActiveStreams& active, const Upstream& upstream, con
     message.set("text", text);
     message.set("ts", now_iso());
     if (stopped) message.set("stopped", true);
+    // The line above the reply: only when it goes to the API key for a plan (start_turn, and the fallback above).
+    const std::string reply_note = !turn.api_note.empty() ? turn.api_note : fallback_note;
+    if (!reply_note.empty()) message.set("apiNote", reply_note);
     if (!stopped && error) {
         message.set("error", error->message);
         message.set("errorKind", error->kind);
+        // A used-up plan with a saved key: the page offers to answer with the key for this one reply.
+        if (error->kind == "plan_out" && turn.if_plan_out == plan_out::After::offer_api && !turn.api_key.empty()) {
+            message.set("offerApi", Json(true));
+        }
     }
     if (!stopped && !error) {
         Json u = Json::object();
@@ -412,6 +482,7 @@ void run_turn(Store& store, ActiveStreams& active, const Upstream& upstream, con
         last.set("assistantId", turn.assistant_id);
         last.set("kind", error->kind);
         last.set("message", error->message);
+        if (error->kind == "plan_out" && message.at("offerApi").truthy()) last.set("offerApi", Json(true));
     } else {
         last.set("t", "done");
         last.set("assistantId", turn.assistant_id);

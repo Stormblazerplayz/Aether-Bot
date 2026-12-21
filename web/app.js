@@ -68,6 +68,7 @@
     auth: 'Key problem', forbidden: 'Not allowed', model: 'Model not available', rate: 'Rate limit',
     too_large: 'Too large', bad_request: 'Request refused', server: 'Claude is busy',
     network: 'Connection problem', connection: 'Connection problem', storage: 'Not saved',
+    plan_out: 'Claude plan used up',
   };
   const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
   const LIGHTNING_ID = '00000000000000000000000000000001';
@@ -793,17 +794,24 @@
       const again = el('button', 'act', 'Regenerate');
       again.type = 'button';
       again.disabled = state.busy;
-      again.addEventListener('click', regenerate);
+      again.addEventListener('click', () => regenerate(false));
       foot.appendChild(again);
     }
     return foot;
   }
 
-  function errorNode(kind, message) {
+  // offerApi: a used-up Claude plan and a saved key. The button answers this one reply with the API key.
+  function errorNode(kind, message, offerApi) {
     const box = el('div', 'error-box');
     box.setAttribute('role', 'alert');
     box.appendChild(el('div', 'err-kind', ERROR_TITLES[kind] || 'Error'));
     box.appendChild(el('div', '', message || 'Something went wrong.'));
+    if (offerApi) {
+      const use = el('button', 'act', 'Use the API key for this reply');
+      use.type = 'button';
+      use.addEventListener('click', () => regenerate(true));
+      box.appendChild(use);
+    }
     return box;
   }
 
@@ -889,13 +897,15 @@
     const reply = el('div', 'reply');
     reply.appendChild(avatar(bot, 'mark'));
     const body = el('div', 'reply-body');
+    // The line above a reply that used the API key for a plan (saved with the reply; the model never sees it).
+    if (message.apiNote) body.appendChild(el('div', 'reply-note api-note', message.apiNote));
     if (message.text) {
       const md = el('div', 'md');
       fillMd(md, message.text);
       hydrateImages(md);
       body.appendChild(md);
     }
-    if (message.error) body.appendChild(errorNode(message.errorKind, message.error));
+    if (message.error) body.appendChild(errorNode(message.errorKind, message.error, isLast && message.offerApi === true));
     const note = replyNote(message);
     if (note) body.appendChild(el('div', 'reply-note', note));
     body.appendChild(footNode(message, isLast));
@@ -1088,6 +1098,7 @@
     turn.frame = 0;
     if (!turn.md) {
       turn.body.textContent = '';
+      if (turn.apiNote) turn.body.appendChild(turn.apiNote);  // the line above a reply that uses the API key stays
       turn.md = el('div', 'md streaming');
       turn.body.appendChild(turn.md);
     }
@@ -1103,7 +1114,7 @@
     }
   }
 
-  function showTurnError(turn, kind, message) {
+  function showTurnError(turn, kind, message, offerApi) {
     if (turn.frame) cancelAnimationFrame(turn.frame);
     turn.frame = 0;
     if (turn.text) {
@@ -1111,8 +1122,9 @@
       turn.md.classList.remove('streaming');
     } else {
       turn.body.textContent = '';
+      if (turn.apiNote) turn.body.appendChild(turn.apiNote);
     }
-    turn.body.appendChild(errorNode(kind, message));
+    turn.body.appendChild(errorNode(kind, message, offerApi));
     keepScrolled(false);
   }
 
@@ -1150,11 +1162,15 @@
       turn.done = true;
       if (event.reaction) turn.reaction = event.reaction;
       if (event.silent) turn.silent = true;
+    } else if (event.t === 'note') {
+      // A line above the reply: this reply uses the API key because the Claude plan is used up.
+      turn.apiNote = el('div', 'reply-note api-note', event.text);
+      turn.body.insertBefore(turn.apiNote, turn.body.firstChild);
     } else if (event.t === 'error') {
       turn.done = true;
       turn.errored = true;
       if (window.AetherOrb) window.AetherOrb.flash('error');
-      showTurnError(turn, event.kind, event.message);
+      showTurnError(turn, event.kind, event.message, event.offerApi === true);
     }
   }
 
@@ -1353,7 +1369,8 @@
     await runTurn(turn, { body: { text: sentBody, attachments: sentAtts }, restore });
   }
 
-  async function regenerate() {
+  // viaApi: answer this reply with the API key once (the "Use the API key for this reply" button).
+  async function regenerate(viaApi) {
     if (state.busy || !state.chat) return;
     if (refuseWhileBusy()) return;
     const messages = state.chat.messages;
@@ -1364,7 +1381,7 @@
     }
     messages.pop();
     const turn = startTurnUI(false);
-    await runTurn(turn, { body: { regenerate: true }, restore: null });
+    await runTurn(turn, { body: viaApi === true ? { regenerate: true, viaApi: true } : { regenerate: true }, restore: null });
   }
 
   async function stopReply() {
@@ -4549,6 +4566,9 @@
       const data = await api('/api/settings');
       $('#eta-on').checked = data.etaOnWork !== false;
       $('#ask-first').checked = data.askFirst === true;
+      const plan = document.querySelector('input[name="plan-out"][value="' + (data.whenPlanRunsOut || 'stay') + '"]');
+      if (plan) plan.checked = true;
+      $('#api-model').value = data.apiModel || 'claude-haiku-5-5';
     } catch (err) {
       // The switches keep what they show; the next open tries again.
     }
@@ -5054,6 +5074,10 @@
     $('#agent-running').addEventListener('change', (event) => agentPost('running', { on: event.target.checked }));
     $('#eta-on').addEventListener('change', (event) => saveWorkSetting({ etaOnWork: event.target.checked }));
     $('#ask-first').addEventListener('change', (event) => saveWorkSetting({ askFirst: event.target.checked }));
+    document.querySelectorAll('input[name="plan-out"]').forEach((radio) => {
+      radio.addEventListener('change', (event) => { if (event.target.checked) saveWorkSetting({ whenPlanRunsOut: event.target.value }); });
+    });
+    $('#api-model').addEventListener('change', (event) => saveWorkSetting({ apiModel: event.target.value }));
     loadWorkSettings();
     $('#agent-start').addEventListener('click', async () => {
       const goal = $('#agent-goal').value.trim();
