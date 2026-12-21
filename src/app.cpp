@@ -113,8 +113,8 @@ std::string apply_bot_fields(const Json& body, Json& bot) {
 
 }  // namespace
 
-// Connects Coreshell, Storm's notes app, the first time Aether starts on a PC where its vault is. It is a normal
-// connector after that (switch off, remove, change what asks), and a removed one stays removed.
+// Connects the Coreshell notes folder named by AETHER_NOTES_VAULT, the first time Aether starts with it set. It is a
+// normal connector after that (switch off, remove, change what asks), and a removed one stays removed.
 void App::seed_coreshell(const std::filesystem::path& data_dir) {
     if (!env_var(L"AETHER_API_BASE").empty() && env_var(L"AETHER_NOTES_VAULT").empty()) return;  // test runs
     const std::filesystem::path marker = data_dir / "coreshell-seeded";

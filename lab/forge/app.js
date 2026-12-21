@@ -93,7 +93,7 @@ scene.add(gizmo);
 let counter = 0;
 const objects = new Map();
 
-// Storm 2026-11-18 ("BRo how am I supposed to make something with this on my screen"): the "Type what you want to make" welcome sat in the
+// Owner feedback 2026-11-18 ("BRo how am I supposed to make something with this on my screen"): the "Type what you want to make" welcome sat in the
 // middle of the view until the scene had an object. It now steps aside the moment you start working - a click, drag or scroll in the view,
 // or a key - and stays away for the session. Its own buttons (coffee mug, chair...) still work.
 var emptyDismissed = false;

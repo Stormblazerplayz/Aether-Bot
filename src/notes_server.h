@@ -1,4 +1,4 @@
-// Coreshell, built in: Storm's notes (a folder of Markdown files, the "vault") as an MCP server that runs inside
+// Coreshell, built in: the owner's notes (a folder of Markdown files, the "vault") as an MCP server that runs inside
 // Aether. It speaks the same JSON-RPC the other connectors do, so Settings, the per-tool Allow / Ask / Block
 // choice and the permission popup all work on it with no special cases.
 //
@@ -21,7 +21,7 @@ namespace aether::mcp {
 std::unique_ptr<Transport> make_notes_transport(const std::filesystem::path& vault_dir, const std::filesystem::path& backup_dir,
                                                 std::string& error);
 
-// Where Coreshell's vault usually is on this PC (first one that exists), or empty.
+// The Coreshell vault named by AETHER_NOTES_VAULT, if that is a folder; otherwise empty.
 std::filesystem::path find_coreshell_vault();
 
 // Pure helpers, exposed for the tests.

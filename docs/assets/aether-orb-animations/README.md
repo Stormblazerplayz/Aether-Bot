@@ -1,6 +1,6 @@
 # Aether orb animations (hand drawn)
 
-Storm loved these (2026-12-18): "Keep those. Lock them in there."
+The owner liked these (2026-12-18): "Keep those. Lock them in there."
 
 The orb in Aether's header is drawn in pencil, like the reaction emojis, and changes with what Aether is doing:
 

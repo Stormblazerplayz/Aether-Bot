@@ -3951,7 +3951,7 @@ body.in-call:not([data-callbar]) .call-halo { display: none; }
   };
 
   // ---- autocorrect for the message box: fixes common typos when a word ends (space or punctuation). Pure functions,
-  // so they are easy to test. Never touches code, links, file paths, numbers or the names of Storm's apps.
+  // so they are easy to test. Never touches code, links, file paths, numbers or the names of the owner's apps.
   const FIXES = {
     teh: 'the', hte: 'the', adn: 'and', taht: 'that', waht: 'what', tihs: 'this', jsut: 'just', yuo: 'you', wnat: 'want',
     dont: "don't", cant: "can't", wont: "won't", doesnt: "doesn't", didnt: "didn't", isnt: "isn't", wasnt: "wasn't",
@@ -11601,7 +11601,7 @@ body.in-call:not([data-callbar]) .call-halo { display: none; }
   }
 
   // The reactions on messages shiver like the one on the call: one timer redraws every reaction that is on screen
-  // from a new seed a few times a second. It is a tiny pencil shiver (not a movement across the screen) and Storm
+  // from a new seed a few times a second. It is a tiny pencil shiver (not a movement across the screen) and the owner
   // asked for it to be animated, so it runs even when Windows has animations turned down; it pauses only while
   // the window is hidden.
   (function boilReactions() {

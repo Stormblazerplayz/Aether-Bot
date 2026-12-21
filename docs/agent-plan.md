@@ -1,6 +1,6 @@
 # Aether as an always-on agent: plan
 
-Storm's idea: Aether is a proactive agent that is always on. It can start threads, switch their models, message them
+The owner's idea: Aether is a proactive agent that is always on. It can start threads, switch their models, message them
 silently and delete them. It gives a morning brief every day, and it reaches out only when it lacks permission.
 
 ## Mapping onto what Aether already has
@@ -9,13 +9,13 @@ silently and delete them. It gives a morning brief every day, and it reaches out
 | Always on | work loop (`work.cpp`), brief timer, status timer | one **agent loop** thread that ticks every 5 s |
 | Threads | one main chat only | **agent threads**: a goal, a model, a status and a silent inbox each (`src/agent.*`, `agent.json`) |
 | Switch a thread's model | model picker for the chat | `set_model` on a thread, checked against the real model list |
-| Message a thread silently | work mode "say" | `message`: goes to the thread's inbox, never pings Storm |
+| Message a thread silently | work mode "say" | `message`: goes to the thread's inbox, never pings the owner |
 | Delete a thread | `clear_main_chat` archives | `remove`: moves the thread to an archive list in the same file. Nothing is lost |
 | Morning brief | PR #18 (`brief.cpp`) | unchanged; the agent loop will hand it the thread summaries later |
-| Ask only without permission | tool switches, confirm boxes | a **permission table** per action; an action set to "ask" becomes a pending request, which is the only thing that can ping Storm |
+| Ask only without permission | tool switches, confirm boxes | a **permission table** per action; an action set to "ask" becomes a pending request, which is the only thing that can ping the owner |
 
 ## Safety rules kept
-- Defaults: create and switch model and message are allowed; **delete asks first**. Storm can pick "always allow" on a request.
+- Defaults: create and switch model and message are allowed; **delete asks first**. The owner can pick "always allow" on a request.
 - Delete never destroys data: the thread is kept in `archived` inside `agent.json`.
 - Models must pass `config::is_model`. Thread and inbox sizes are capped.
 - Tools stay behind the same switches as the main chat. Writing files and running commands are not widened.

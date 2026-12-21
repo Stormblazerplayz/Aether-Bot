@@ -53,9 +53,9 @@ function startApi(port) {
         res.end(JSON.stringify(value));
       };
       if (url.pathname === '/__seed') {
-        const names = [['search_notes', 'Search Storm\'s Coreshell notes.', 'allow', true], ['read_note', 'Read one Coreshell note in full.', 'allow', true], ['list_notes', 'List the notes and folders in one Coreshell folder.', 'allow', true],
+        const names = [['search_notes', 'Search the Coreshell notes.', 'allow', true], ['read_note', 'Read one Coreshell note in full.', 'allow', true], ['list_notes', 'List the notes and folders in one Coreshell folder.', 'allow', true],
           ['create_note', 'Create a new note in the Coreshell vault. Asks first.', 'ask', false], ['edit_note', 'Change one piece of a Coreshell note.', 'ask', false], ['append_to_note', 'Add text to the end of a Coreshell note.', 'ask', false]];
-        model.connectors.push({ id: 'cs1', name: 'Coreshell notes', type: 'coreshell', vault: 'C:\\Users\\Stormblazer\\Documents\\Projects\\Coreshell\\Vault', command: '', args: '', url: '', hasToken: false, enabled: true,
+        model.connectors.push({ id: 'cs1', name: 'Coreshell notes', type: 'coreshell', vault: 'C:\\Users\\example\\Documents\\Projects\\Coreshell\\Vault', command: '', args: '', url: '', hasToken: false, enabled: true,
           toolModes: {}, reads: 5, tools: names.map((n) => ({ name: n[0], description: n[1], mode: n[2], readOnly: n[3] })) });
         return json(200, {});
       }
@@ -80,7 +80,7 @@ function startApi(port) {
           models: [{ id: CLAUDE, label: 'Sonnet 5.5', note: 'Your Claude plan' }],
           bots: [{ id: LIGHTNING, name: 'Aether', color: 'aqua', model: 'claude-haiku-5-5', builtin: 'lightning', instructions: '' }] });
       }
-      const chat = () => ({ id: MAIN, botId: LIGHTNING, model: CLAUDE, title: 'Aether', messages: [{ id: 'h1', role: 'assistant', text: 'Hi Storm, I am Aether.' }], helloed: true });
+      const chat = () => ({ id: MAIN, botId: LIGHTNING, model: CLAUDE, title: 'Aether', messages: [{ id: 'h1', role: 'assistant', text: 'Hi Sam, I am Aether.' }], helloed: true });
       if (p === '/api/chats/' + MAIN + '/update' || p === '/api/chat' || p === '/api/chats/' + MAIN) return json(200, chat());
       if (p === '/api/tools') return json(200, { tools: [], workFolder: '', defaultWorkFolder: 'C:\\Aether\\work' });
       if (p === '/api/settings') return json(200, { profile: {} });
@@ -266,7 +266,7 @@ function startApi(port) {
     await page.click('#btn-settings');
     await page.waitForFunction(() => [...document.querySelectorAll('.connector')].some((c) => c.innerText.includes('Coreshell notes')));
     const cs = page.locator('.connector', { hasText: 'Coreshell notes' });
-    check('Coreshell shows as built in, with the notes folder', (await cs.innerText()).includes('Built in') && (await cs.innerText()).includes('Notes in C:\\Users\\Stormblazer\\Documents\\Projects\\Coreshell\\Vault'));
+    check('Coreshell shows as built in, with the notes folder', (await cs.innerText()).includes('Built in') && (await cs.innerText()).includes('Notes in C:\\Users\\example\\Documents\\Projects\\Coreshell\\Vault'));
     check('it is on and connected with 6 tools', await cs.locator('.conn-switch').isChecked() && (await cs.locator('.conn-status').innerText()) === 'Connected to FakeServer · 6 tools');
     await cs.locator('.conn-tools summary').click();
     check('reading is allowed and changing asks first', (await cs.locator('.conn-tool').nth(0).locator('select').inputValue()) === 'allow' && (await cs.locator('.conn-tool').nth(3).locator('select').inputValue()) === 'ask' && (await cs.locator('.conn-tool').nth(5).locator('select').inputValue()) === 'ask');

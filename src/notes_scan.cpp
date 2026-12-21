@@ -64,7 +64,7 @@ bool is_note_name(const std::string& file_name) {
     if (is_secret_name(n)) return false;
     if (n == "claude.md" || n == "agents.md" || n == "gemini.md" || n == "memory.md" || n == "soul.md") return true;
     if (!ends_with(n, ".md") && !ends_with(n, ".txt")) return false;
-    static const char* const hints[] = {"about-me", "about_me", "aboutme", "how-i-work", "how-i-like", "how-storm", "preferences", "my-rules",
+    static const char* const hints[] = {"about-me", "about_me", "aboutme", "how-i-work", "how-i-like", "preferences", "my-rules",
                                         "working-style", "work-style", "working-preferences", "how-i-build", "profile", "style-guide", "rules"};
     for (const char* h : hints) {
         if (contains(n, h)) return true;

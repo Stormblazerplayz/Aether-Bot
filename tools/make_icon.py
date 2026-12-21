@@ -1,4 +1,4 @@
-"""Builds res/aether.ico from res/src/aether-icon-256.png (the hand-drawn planet with an A, picked by Storm 2026-12-19)."""
+"""Builds res/aether.ico from res/src/aether-icon-256.png (the hand-drawn planet with an A, picked by the owner 2026-12-19)."""
 from pathlib import Path
 
 from PIL import Image

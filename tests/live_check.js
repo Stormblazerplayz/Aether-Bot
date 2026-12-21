@@ -70,10 +70,10 @@ const lastReply = (p) => p.evaluate(() => { const m = [...document.querySelector
     check('tone: never talk down, no preview talk', /never talk down/.test(c) && /Never talk about "previews"/.test(c) && !/12 year old/.test(c) && !/simple enough/.test(c));
     check('tools: the model got the real tool set', JSON.stringify(await p.evaluate(() => window.__lastTools)) === JSON.stringify(['list_files', 'make_folder', 'move_file', 'read_file', 'pc_action', 'threads', 'notes', 'search_sounds', 'notify', 'web_search', 'read_page', 'calculator', 'whats_new', 'get_time', 'todo', 'write_file', 'run_command']));
     // the About-you answers and the custom instructions reach the model
-    await p.evaluate(async () => { const h = { 'X-Aether-Token': 'preview', 'content-type': 'application/json' }; await fetch('/api/settings', { method: 'POST', headers: h, body: JSON.stringify({ systemPrompt: 'Answer like a senior engineer. No emojis.', profile: { name: 'Storm', use: 'building games and apps', style: 'short' } }) }); });
+    await p.evaluate(async () => { const h = { 'X-Aether-Token': 'preview', 'content-type': 'application/json' }; await fetch('/api/settings', { method: 'POST', headers: h, body: JSON.stringify({ systemPrompt: 'Answer like a senior engineer. No emojis.', profile: { name: 'Sam', use: 'building games and apps', style: 'short' } }) }); });
     await ask(p, 'status?');
     const c2 = await p.evaluate(() => window.__calls[window.__calls.length - 1].input[0].content);
-    check('about-you: name, use and style are in the state', /name Storm/.test(c2) && /building games and apps/.test(c2) && /style they picked: short/.test(c2), c2.slice(-500));
+    check('about-you: name, use and style are in the state', /name Sam/.test(c2) && /building games and apps/.test(c2) && /style they picked: short/.test(c2), c2.slice(-500));
     check('custom instructions: passed on to the model', /THEIR OWN INSTRUCTIONS \(follow them\): Answer like a senior engineer/.test(c2));
   });
   await run('live', async (p) => {

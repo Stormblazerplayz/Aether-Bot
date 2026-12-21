@@ -65,7 +65,7 @@ function startApi(port) {
           models: [['haiku', 'Haiku 5.5'], ['sonnet', 'Sonnet 5.5'], ['opus', 'Opus 5.5']].map(([k, label]) => ({ id: 'claude-plan:claude-' + k + '-5-5', label, note: 'Your Claude plan, through Claude Code on this PC' })),
           bots: [{ id: LIGHTNING, name: 'Aether', color: 'aqua', model: 'claude-haiku-5-5', builtin: 'lightning', instructions: '' }] });
       }
-      const mainChat = () => ({ id: MAIN, botId: LIGHTNING, model: CLAUDE, title: 'Aether', messages: greeted ? [{ id: 'h1', role: 'assistant', text: 'Hi Storm, I am Aether. Tell me what you need.' }] : [], helloed: greeted });
+      const mainChat = () => ({ id: MAIN, botId: LIGHTNING, model: CLAUDE, title: 'Aether', messages: greeted ? [{ id: 'h1', role: 'assistant', text: 'Hi Sam, I am Aether. Tell me what you need.' }] : [], helloed: greeted });
       if (p === '/api/chats/' + MAIN + '/update') return json(200, mainChat());
       if (p === '/api/chats/' + MAIN + '/hello') {
         if (greeted) return json(409, { error: 'This chat already has messages.', code: 'has_messages' });
@@ -124,7 +124,7 @@ async function openThreadSettings(page) {
     check('no request: no badge', await page.locator('#threads-badge').isHidden());
     // the Tasks panel on the right shows the same board
     await page.waitForSelector('.task-row');
-    check('the hello note is gone and there is no error toast', await page.locator('#toast').isHidden() && (await page.locator('.msg.assistant').first().innerText()).includes('Hi Storm'));
+    check('the hello note is gone and there is no error toast', await page.locator('#toast').isHidden() && (await page.locator('.msg.assistant').first().innerText()).includes('Hi Sam'));
     check('the model is the Claude plan Sonnet', (await page.locator('#model-select option:checked').innerText()).includes('Sonnet 5.5'));
     check('panel is open on a wide window', await page.locator('#tasks').isVisible());
     check('Important lists the running thread', (await page.locator('.task-row .task-title').allInnerTexts()).some((t) => t.startsWith('Summarise my notes')));

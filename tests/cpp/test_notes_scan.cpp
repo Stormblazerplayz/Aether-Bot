@@ -96,7 +96,7 @@ int main() {
 
     // the notes reach the system prompt, cleaned, and only when present
     Json in = Json::object();
-    in.set("name", "Storm");
+    in.set("name", "Sam");
     in.set("notes", "- Keep replies short.\r\n- Test first.\x01");
     Json out;
     std::string error;
@@ -104,7 +104,7 @@ int main() {
     CHECK(out.get_str("notes") == "- Keep replies short.\n- Test first.");
     CHECK(profile_instructions(out).find("Keep replies short.") != std::string::npos);
     Json none = Json::object();
-    none.set("name", "Storm");
+    none.set("name", "Sam");
     Json clean2;
     CHECK(clean_profile(none, clean2, error));
     CHECK(profile_instructions(clean2).find("Notes the person has") == std::string::npos);

@@ -482,7 +482,7 @@ static int count_files(const fs::path& dir) {
 
 static void test_notes(const fs::path& root) {
     fs::path vault = root / "vault", data = root / "data";
-    put(vault / "Projects" / "Aether.md", "# Aether\r\nChat app for Storm.\r\nZoom is planned.\r\n");
+    put(vault / "Projects" / "Aether.md", "# Aether\r\nChat app for Sam.\r\nZoom is planned.\r\n");
     put(vault / "Projects" / "Farside.md", "# Farside\nA C++ game. Aether is not part of it.\n");
     put(vault / "Ideas" / "Dev Days.md", "A 2D game developer sim.\n");
     put(vault / "Home.md", "Welcome. See [[Aether]].\n");
@@ -551,12 +551,12 @@ static void test_notes(const fs::path& root) {
     CHECK(r.ok && has(r.text, "No notes match"));  // .git is never searched
     r = hub.call(search, obj({{"query", "hidden settings"}}));
     CHECK(r.ok && has(r.text, "No notes match"));
-    r = hub.call(search, obj({{"query", "zoom storm"}}));
+    r = hub.call(search, obj({{"query", "zoom sam"}}));
     CHECK(r.ok && has(r.text, "1 of 1 notes match") && has(r.text, "Projects/Aether.md"));  // every word must be there
     r = hub.call(search, obj({{"query", "   "}}));
     CHECK(!r.ok);
     r = hub.call(read, obj({{"path", "Projects/Aether"}}));
-    CHECK(r.ok && has(r.text, "# Projects/Aether.md") && has(r.text, "Chat app for Storm."));
+    CHECK(r.ok && has(r.text, "# Projects/Aether.md") && has(r.text, "Chat app for Sam."));
     r = hub.call(read, obj({{"path", "Ideas/Dev Days"}}));
     CHECK(r.ok && has(r.text, "A 2D game developer sim."));  // a name with a space
     r = hub.call(read, obj({{"path", "../outside.md"}}));
@@ -604,14 +604,14 @@ static void test_notes(const fs::path& root) {
     CHECK(!r.ok && has(r.text, "not in the note"));
     r = hub.call(edit, obj({{"path", "Projects/Aether"}, {"find", "a"}, {"replace", "b"}}));
     CHECK(!r.ok && has(r.text, "more than once"));
-    CHECK(slurp(vault / "Projects" / "Aether.md") == "# Aether\r\nChat app for Storm.\r\nZoom is planned.\r\n" && count_files(data / "notes-backup") == 0);
-    r = hub.call(edit, obj({{"path", "Projects/Aether"}, {"find", "Chat app for Storm.\nZoom is planned."}, {"replace", "Chat app for Storm.\nZoom works now.\nSo do notes."}}));
-    CHECK(r.ok && slurp(vault / "Projects" / "Aether.md") == "# Aether\r\nChat app for Storm.\r\nZoom works now.\r\nSo do notes.\r\n");
+    CHECK(slurp(vault / "Projects" / "Aether.md") == "# Aether\r\nChat app for Sam.\r\nZoom is planned.\r\n" && count_files(data / "notes-backup") == 0);
+    r = hub.call(edit, obj({{"path", "Projects/Aether"}, {"find", "Chat app for Sam.\nZoom is planned."}, {"replace", "Chat app for Sam.\nZoom works now.\nSo do notes."}}));
+    CHECK(r.ok && slurp(vault / "Projects" / "Aether.md") == "# Aether\r\nChat app for Sam.\r\nZoom works now.\r\nSo do notes.\r\n");
     CHECK(count_files(data / "notes-backup") == 1);
     {
         std::string old;
         for (auto& e : fs::directory_iterator(data / "notes-backup")) old = slurp(e.path());
-        CHECK(old == "# Aether\r\nChat app for Storm.\r\nZoom is planned.\r\n");
+        CHECK(old == "# Aether\r\nChat app for Sam.\r\nZoom is planned.\r\n");
     }
     r = hub.call(edit, obj({{"path", "Home"}, {"find", ""}, {"replace", "x"}}));
     CHECK(!r.ok);

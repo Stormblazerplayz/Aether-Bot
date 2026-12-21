@@ -182,12 +182,12 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
     check('1: the welcome covers the window', (await page.$eval('#welcome', (w) => getComputedStyle(w).position)) === 'fixed');
     await page.screenshot({ path: path.join(SHOTS, 'welcome-1.png') });
 
-    await page.fill('#welcome-name', 'Storm');
+    await page.fill('#welcome-name', 'Sam');
     await page.waitForTimeout(100);
     await page.click('#welcome-next');
     await page.waitForTimeout(1200);
     await page.screenshot({ path: path.join(SHOTS, 'welcome-2.png') });
-    check('1: Next goes to step 2', (await page.textContent('#welcome-page-title')) === 'Nice to meet you, Storm');
+    check('1: Next goes to step 2', (await page.textContent('#welcome-page-title')) === 'Nice to meet you, Sam');
     await page.click('#welcome-next');
     await page.waitForTimeout(1200);
     await page.screenshot({ path: path.join(SHOTS, 'welcome-3.png') });
@@ -207,7 +207,7 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
       await page.click('#welcome-next');
     }
     check('1: the six pages are in order',
-      titles.join('|') === "Hi, I'm Aether|Nice to meet you, Storm|Choose my brain|Pick my look|Connectors" &&
+      titles.join('|') === "Hi, I'm Aether|Nice to meet you, Sam|Choose my brain|Pick my look|Connectors" &&
       (await page.textContent('#welcome-page-title')) === 'The blue dot', titles);
     check('1: the last page says Done', (await page.textContent('#welcome-next')) === 'Done');
     check('1: the "don\'t show again" box is offered on the last page', await visible(page, '#welcome-never'));
@@ -385,7 +385,7 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
     await page.waitForSelector('#welcome:not([hidden])');
     check('8: the old hello was cleared once', log.clears === 1, log.clears);
     check('8: Aether has not greeted yet', log.intros.length === 0, log.intros);
-    await page.fill('#welcome-name', 'Storm');
+    await page.fill('#welcome-name', 'Sam');
     await page.click('#welcome-skip');
     await page.waitForFunction((g) => document.body.innerText.includes(g), GREETING);
     check('8: Aether reaches out first', log.intros.length === 1, log.intros);
@@ -397,7 +397,7 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
     check('9: a saved name means no welcome', !(await visible(page, '#welcome')));
     check('9: it is remembered as seen', (await storedFlag(page)) === '1', await storedFlag(page));
     check('9: nothing was cleared', log.clears === 0, log.clears);
-  }, 1100, false, { name: 'Storm' });
+  }, 1100, false, { name: 'Sam' });
 
   const failed = results.filter((r) => !r.ok).length;
   if (failed) {

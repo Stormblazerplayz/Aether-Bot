@@ -6437,7 +6437,7 @@
   }
 
   // The reactions on messages shiver like the one on the call: one timer redraws every reaction that is on screen
-  // from a new seed a few times a second. It is a tiny pencil shiver (not a movement across the screen) and Storm
+  // from a new seed a few times a second. It is a tiny pencil shiver (not a movement across the screen) and the owner
   // asked for it to be animated, so it runs even when Windows has animations turned down; it pauses only while
   // the window is hidden.
   (function boilReactions() {
