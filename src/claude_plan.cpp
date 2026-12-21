@@ -316,8 +316,22 @@ UpstreamError error_for_result(const std::string& text) {
         return {"auth",
                 "Claude Code is not signed in on this PC. Open a terminal, run claude, type /login, then try again."};
     }
-    if (has("usage limit") || has("rate limit") || has("limit reached")) {
+    // A rate limit is a short wait and never switches to the API key, even when the same line says "limit reached".
+    // A used-up plan says so, and the reply may then go to the API key (plan_out.h). ASCII lowercase for the match.
+    std::string low = text;
+    for (char& c : low) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    const auto low_has = [&](const char* s) { return low.find(s) != std::string::npos; };
+    if (low_has("rate limit")) {
         return {"rate", "Your Claude plan's limit is reached for now. Wait a while, or pick another model."};
+    }
+    // "limit reached" also comes with other limits (a context or output limit), so it counts as a used-up plan only with a
+    // word that names the plan or its window. "hit your limit" is the plan's own wording.
+    const bool plan_words = low_has("resets") || low_has("5-hour") || low_has("weekly") || low_has("opus") ||
+                            low_has("sonnet") || low_has("claude ai") || low_has("plan");
+    if (low_has("usage limit") || low_has("hit your limit") || (low_has("limit reached") && plan_words)) {
+        return {"plan_out", "Your Claude plan's limit is reached for now. Wait a while, or pick another model."};
     }
     std::string message = collapse(text);
     if (message.empty()) message = "Claude Code could not answer.";

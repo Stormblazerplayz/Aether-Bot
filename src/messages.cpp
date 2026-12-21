@@ -258,6 +258,14 @@ bool saved_flag(const std::filesystem::path& settings_file, const std::string& k
     return v && v->is_bool() ? v->boolean() : fallback;
 }
 
+std::string saved_text(const std::filesystem::path& settings_file, const std::string& key, const std::string& fallback) {
+    std::string text;
+    Json j;
+    if (!read_file(settings_file, text) || !Json::parse(text, j) || !j.is_object()) return fallback;
+    const Json* v = j.find(key);
+    return v && v->is_string() ? v->str() : fallback;
+}
+
 std::string saved_system_prompt(const std::filesystem::path& settings_file) {
     std::string text;
     Json settings;

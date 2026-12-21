@@ -401,6 +401,18 @@
       <label class="welcome-check"><input id="ask-first" type="checkbox"> Ask me first before everything Aether does on its own (stricter)</label>
       <p class="note muted">The stricter setting is off by default. Without it, Aether does what it can take back on its own, lists it under Threads with Undo, and tells you after. Deleting a thread, and any outside tool that does not say it is safe, still asks you first.</p>
     </section>
+    <section class="modal-sec" id="plan-out-sec">
+      <h3>When the Claude plan runs out</h3>
+      <p class="hint">A Claude reply can run on your Claude plan, through Claude Code on this PC. Pick what Aether does when the plan is used up.</p>
+      <div class="plan-out-picks" role="radiogroup" aria-label="When the Claude plan runs out">
+        <label class="welcome-check"><input type="radio" name="plan-out" value="stay" checked> Stay on the plan and be limited (the default)</label>
+        <label class="welcome-check"><input type="radio" name="plan-out" value="ask"> Ask me first, each time, before using my API key</label>
+        <label class="welcome-check"><input type="radio" name="plan-out" value="switch"> Switch to my API key automatically, and say so in the chat</label>
+        <label class="welcome-check"><input type="radio" name="plan-out" value="api"> Use only my API key, from the start</label>
+      </div>
+      <label class="field-inline" for="api-model">API model <select id="api-model" class="pick" aria-label="The API model your API key uses"><option value="claude-haiku-5-5">Haiku 5.5</option><option value="claude-sonnet-5-5">Sonnet 5.5</option><option value="claude-opus-5-5">Opus 5.5</option><option value="claude-fable-5-2">Fable 5.2</option></select></label>
+      <p class="note muted">Haiku 5.5 is the API model by default. Nothing is billed to your API key unless you pick switch or API only, or press Use the API key on a reply.</p>
+    </section>
     <section class="modal-sec" id="sound-sec">
       <h3>Sounds and voice</h3>
       <label class="welcome-check"><input id="sound-on" type="checkbox"> Soft sounds when you send, when Aether answers, and when it needs you</label>

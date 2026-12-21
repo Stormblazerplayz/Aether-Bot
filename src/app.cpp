@@ -18,6 +18,7 @@
 
 #include "messages.h"
 #include "pc.h"
+#include "plan_out.h"
 #include "status.h"
 #include "ollama.h"
 #include "search.h"
@@ -510,6 +511,10 @@ Json App::settings_json() {
     out.set("maxSystemPromptChars", static_cast<long long>(config::kMaxInstructionChars));
     out.set("etaOnWork", saved_flag(store_.root() / "settings.json", "etaOnWork", true));
     out.set("askFirst", saved_flag(store_.root() / "settings.json", "askFirst", false));
+    // What the server will use: a missing or unknown value reads as the default (plan_out.h).
+    out.set("whenPlanRunsOut", std::string(plan_out::choice_text(plan_out::choice_or_default(
+                                   saved_text(store_.root() / "settings.json", "whenPlanRunsOut", "")))));
+    out.set("apiModel", plan_out::api_model_or_default(saved_text(store_.root() / "settings.json", "apiModel", "")));
     return out;
 }
 
@@ -579,6 +584,37 @@ void App::update_settings(HttpResponse& res, const Json& body) {
             hub_->set_ask_first(v->boolean());
             std::lock_guard<std::mutex> guard(agent_lock_);
             agent::set_ask_first(agent_board_, v->boolean());
+        }
+    }
+    // The Claude plan setting: what happens when the plan is used up, and the API model the API key uses.
+    if (const Json* v = body.find("whenPlanRunsOut")) {
+        if (!v->is_string() || !plan_out::parse_choice(v->str())) {
+            return send_error(res, 400, "Pick one of the four choices for when the Claude plan runs out.", "bad_request");
+        }
+        std::lock_guard<std::mutex> guard(settings_lock_);
+        std::string text;
+        Json j;
+        if (!read_file(store_.root() / "settings.json", text) || !Json::parse(text, j) || !j.is_object()) j = Json::object();
+        j.set("whenPlanRunsOut", std::string(v->str()));
+        try {
+            write_file_atomic(store_.root() / "settings.json", j.dump());
+        } catch (const std::exception&) {
+            return send_error(res, 500, "The setting could not be saved on this PC.", "storage");
+        }
+    }
+    if (const Json* v = body.find("apiModel")) {
+        if (!v->is_string() || !config::is_api_model(v->str())) {
+            return send_error(res, 400, "Pick one of the API models in the list.", "bad_request");
+        }
+        std::lock_guard<std::mutex> guard(settings_lock_);
+        std::string text;
+        Json j;
+        if (!read_file(store_.root() / "settings.json", text) || !Json::parse(text, j) || !j.is_object()) j = Json::object();
+        j.set("apiModel", std::string(v->str()));
+        try {
+            write_file_atomic(store_.root() / "settings.json", j.dump());
+        } catch (const std::exception&) {
+            return send_error(res, 500, "The setting could not be saved on this PC.", "storage");
         }
     }
     if (const Json* v = body.find("morningBrief")) {
