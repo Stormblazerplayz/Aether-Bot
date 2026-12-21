@@ -17,7 +17,7 @@
   // ---- the pretend PC
   const sim = {
     hasKey: false,
-    settings: { systemPrompt: '', profile: {}, memoryBudgetMb: 8192, morningBrief: { enabled: false, hour: 8, minute: 0, days: [0, 1, 2, 3, 4, 5, 6] } },
+    settings: { systemPrompt: '', profile: {}, memoryBudgetMb: 8192, etaOnWork: true, askFirst: false, morningBrief: { enabled: false, hour: 8, minute: 0, days: [0, 1, 2, 3, 4, 5, 6] } },
     connectors: [{ id: 'c1', name: 'Coreshell', type: 'coreshell', vault: 'C:\\Users\\Me\\Documents\\Coreshell\\Vault', enabled: true, state: 'ready', serverName: 'Coreshell notes', tools: [
       { name: 'search', description: 'Find words in your notes.', readOnly: true, mode: 'allow' },
       { name: 'read', description: 'Open one note.', readOnly: true, mode: 'allow' },
@@ -27,13 +27,17 @@
       { name: 'append', description: 'Add text at the end of a note.', mode: 'ask' }] }],
     tools: [['web_search', 'Web search', false, true], ['read_page', 'Read a web page', false, true], ['calculator', 'Calculator', false, true],
       ['get_time', 'Date and time', false, true], ['notes', 'Notes', false, true], ['todo', 'To-do list', false, true], ['list_files', 'List files', false, true],
-      ['read_file', 'Read files', false, true], ['write_file', 'Write files', true, true], ['run_command', 'Run commands', true, true], ['threads', 'Threads', false, true], ['notify', 'Windows notifications', false, true], ['whats_new', "What's new", false, true]]
+      ['read_file', 'Read files', false, true], ['write_file', 'Write files', true, true], ['run_command', 'Run commands', true, true], ['threads', 'Threads', false, true], ['notify', 'Windows notifications', false, true], ['whats_new', "What's new", false, true], ['corrections', 'Corrections', false, true]]
       .map(([name, label, risky, on]) => ({ name, label, about: label + ' for Aether.', risky, on })),
     workFolder: 'C:\\Aether\\work',
     bots: [{ id: LIGHTNING, name: 'Aether', color: 'aqua', model: PLAN + 'claude-sonnet-5-5', builtin: 'lightning', instructions: '' }],
     chat: { id: MAIN, botId: LIGHTNING, model: PLAN + 'claude-sonnet-5-5', title: 'Aether', messages: [], helloed: false },
     voice: { id: VOICE, messages: [] },
-    board: { running: true, permissions: { create: 'allow', model: 'allow', message: 'allow', delete: 'ask' }, threads: [], archived: [], pending: [] },
+    board: { running: true, permissions: { create: 'allow', model: 'allow', message: 'allow', delete: 'ask' }, threads: [], archived: [], pending: [], activity: [
+      { id: 'a1', at: Date.UTC(2026, 11, 21, 0, 14, 58), text: 'Started the thread "Plan the week"', threadId: 't1', undo: 'archive', previous: '', undone: false },
+      { id: 'a2', at: Date.UTC(2026, 11, 21, 0, 22, 5), text: 'Moved "Old notes" to the archive', threadId: 't3', undo: 'restore', previous: '', undone: false },
+      { id: 'a3', at: Date.UTC(2026, 11, 21, 0, 27, 12), text: 'Set "Read my notes" to paused', threadId: 't2', undo: 'status', previous: 'active', undone: true },
+      { id: 'a4', at: Date.UTC(2026, 11, 21, 0, 31, 40), text: 'Sent a quiet message to "Plan the week"', threadId: 't1', undo: 'message', previous: '', undone: false }] },
     windows: [{ name: 'Notes', state: 'normal', where: 'center' }, { name: 'Chrome', state: 'normal', where: 'center' }],
     uploads: {},
     update: { available: true, t0: 0 },
@@ -487,8 +491,90 @@
     for (let i = 0; i < n; i++) { const t = i / sr; v.setInt16(44 + i * 2, Math.sin(2 * Math.PI * (660 + 330 * t) * t) * Math.exp(-t * 6) * 9000, true); }
     return buf;
   }
+  // ---- Corrections: sample rules for the preview (generic examples), and the same answers the app's corrections routes
+  // give (src/app.cpp), so the Corrections window can be tried. They last until the preview is reloaded.
+  const corrAgo = (days) => new Date(Date.now() - days * 86400000).toISOString();
+  const corr = { counter: 3, checks: 5, lastCheck: corrAgo(0.01), lastRules: 3, items: [
+    { id: 'C1', created: corrAgo(3), view: 'Settings', problem: 'The save button text was cut off in a narrow window.', rule: 'Keep button labels whole, also in a narrow window.',
+      status: 'verified', fix: 'The buttons wrap onto two lines instead of cutting words.', picture: 'C1-sample.svg', updated: corrAgo(2),
+      log: [corrAgo(3) + ' logged', corrAgo(2.5) + ' fixed: The buttons wrap onto two lines instead of cutting words.', corrAgo(2) + ' verified with picture C1-sample.svg'] },
+    { id: 'C2', created: corrAgo(2), view: 'Chat reply', problem: 'The reply gave the time in UTC instead of the local time.', rule: "Give times in the person's time zone.",
+      status: 'fixed', fix: 'Times now follow the time zone of this PC.', picture: '', updated: corrAgo(1),
+      log: [corrAgo(2) + ' logged', corrAgo(1) + ' fixed: Times now follow the time zone of this PC.'] },
+    { id: 'C3', created: corrAgo(1), view: 'Header', problem: 'The new button sat on top of the title.', rule: 'Keep the header buttons in one row, clear of the title.',
+      status: 'open', fix: '', picture: '', updated: corrAgo(1), log: [corrAgo(1) + ' logged'] },
+  ] };
+  function corrView() {
+    const counts = { open: 0, fixed: 0, verified: 0 };
+    for (const it of corr.items) counts[it.status] += 1;
+    return { counter: corr.counter, checks: corr.checks, lastCheck: corr.lastCheck, lastRules: corr.lastRules,
+      items: corr.items.map((it) => Object.assign({}, it, { log: it.log.slice() })), counts,
+      nextAnswerRules: Math.min(40, corr.items.length), promptLimit: 40 };
+  }
+  // The same cleaning as the app: control characters become spaces, runs of spaces collapse, the ends are trimmed.
+  function corrClean(value, max, empty, label) {
+    const text = String(value || '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/ +/g, ' ').trim();
+    if (!text) return { error: empty };
+    if ([...text].length > max) return { error: label + ' is longer than ' + max + ' characters. Shorten it. Nothing was saved.' };
+    return { text };
+  }
+  function corrPost(what, data) {
+    const now = new Date().toISOString();
+    const id = String(data.id || '');
+    if (what === 'add') {
+      const fields = [['view', 200, 'Write where it happened first.', 'Where it happened'], ['problem', 400, 'Write what was wrong first.', 'What was wrong'], ['rule', 300, 'Write the rule first.', 'The rule']];
+      const text = {};
+      for (const [key, max, empty, label] of fields) {
+        const r = corrClean(data[key], max, empty, label);
+        if (r.error) return { error: r.error };
+        text[key] = r.text;
+      }
+      corr.counter += 1;
+      const added = { id: 'C' + corr.counter, created: now, view: text.view, problem: text.problem, rule: text.rule, status: 'open', fix: '', picture: '', updated: now, log: [now + ' logged'] };
+      corr.items.push(added);
+      return { id: added.id };
+    }
+    const it = corr.items.find((x) => x.id === id);
+    if (!it) return { error: 'There is no correction ' + id + '.' };
+    if (what === 'reopen') {
+      if (it.status === 'open') return { error: id + ' is open already.' };
+      it.status = 'open';
+      it.updated = now;
+      it.log.push(now + ' reopened');
+      return { id };
+    }
+    if (what === 'fix') {
+      if (it.status === 'verified') return { error: id + ' is verified already. Reopen it before you change the fix.' };
+      const note = corrClean(data.note, 400, 'Write what you changed first.', 'What you changed');
+      if (note.error) return { error: note.error };
+      it.status = 'fixed';
+      it.fix = note.text;
+      it.updated = now;
+      it.log.push(now + ' fixed: ' + note.text);
+      return { id };
+    }
+    if (what === 'verify') {
+      if (it.status === 'verified') return { error: id + ' is verified already.' };
+      if (it.status !== 'fixed') return { error: 'Mark ' + id + ' fixed before you attach a picture.' };
+      if (!data.data) return { error: 'The picture data is damaged. Attach it again.' };
+      it.status = 'verified';
+      it.picture = id + '-' + now.replace(/[^0-9]/g, '').slice(0, 14) + '.svg';
+      it.updated = now;
+      it.log.push(now + ' verified with picture ' + it.picture);
+      return { id };
+    }
+    return { error: 'The preview does not know ' + what + '.' };
+  }
+
   async function route(path, method, data) {
     const chat = () => JSON.parse(JSON.stringify(sim.chat));
+    if (path === '/api/corrections' && method === 'GET') return json(corrView());
+    if (path.indexOf('/api/corrections/picture/') === 0) return new Response(screenSvg(), { headers: { 'content-type': 'image/svg+xml' } });
+    if (path.indexOf('/api/corrections/') === 0) {
+      const done = corrPost(path.slice('/api/corrections/'.length), data || {});
+      if (done.error) return err(done.error, 400, 'bad_request');
+      return json(Object.assign(corrView(), { id: done.id }));
+    }
     if (path === '/api/state') return json({ version: 'preview', build: __WHATS_NEW_BUILD__, hasKey: sim.hasKey, keyError: null, colors: ['aqua', 'blue', 'green', 'violet', 'amber', 'rose'], models: modelList(), bots: sim.bots });
     if (path === '/api/chat' || path === '/api/chats/' + MAIN) return json(chat());
     if (path === '/api/chat/clear') { sim.chat.messages = []; sim.chat.helloed = false; return json(chat()); }
@@ -668,6 +754,8 @@
         if (typeof data.systemPrompt === 'string') sim.settings.systemPrompt = data.systemPrompt.trim().slice(0, 20000);
         if (data.profile) sim.settings.profile = Object.assign({}, sim.settings.profile, data.profile);
         if (data.memoryBudgetMb !== undefined) sim.settings.memoryBudgetMb = data.memoryBudgetMb;
+        if (data.etaOnWork !== undefined) sim.settings.etaOnWork = !!data.etaOnWork;
+        if (data.askFirst !== undefined) sim.settings.askFirst = !!data.askFirst;
         if (data.morningBrief) sim.settings.morningBrief = Object.assign({}, sim.settings.morningBrief, data.morningBrief);
         store('settings', sim.settings);
       }
@@ -688,20 +776,28 @@
     if (path === '/api/work/stop') { sim.work.active = false; sim.work.status = 'idle'; return route('/api/work', 'GET', {}); }
     if (path === '/api/work/say') { sim.work.queued.push(data.text); return route('/api/work', 'GET', {}); }
     if (path === '/api/work/extend') { sim.work.minutes += data.minutes || 30; return route('/api/work', 'GET', {}); }
-    if (path === '/api/agent') return json(Object.assign({}, sim.board, { due: [], needsYou: sim.board.pending.length }));
+    // The same fields as src/agent.cpp to_json; the stricter setting shows every action as asking first.
+    const agentOut = (extra) => Object.assign({}, sim.board, { askFirst: !!sim.settings.askFirst, permissions: sim.settings.askFirst ? { create: 'ask', model: 'ask', message: 'ask', delete: 'ask' } : sim.board.permissions, due: [], needsYou: sim.board.pending.length }, extra || {});
+    if (path === '/api/agent') return json(agentOut());
     if (path.startsWith('/api/agent/')) {
       const what = path.slice('/api/agent/'.length), b = sim.board;
       if (what === 'threads') b.threads.push({ id: nid('t'), title: data.goal, goal: data.goal, model: data.model || sim.chat.model, status: 'active', steps: 0, notes: [], chatId: '' });
       else if (what === 'running') b.running = !!data.on;
       else if (what === 'permission') b.permissions[data.action] = data.value;
       else if (what === 'resolve') b.pending = b.pending.filter((x) => x.id !== data.id);
+      else if (what === 'undo') {
+        const entry = (b.activity || []).find((x) => x.id === data.id);
+        if (!entry) return err('That action is not in the log any more.', 400);
+        if (entry.undone) return err('That action was already undone.', 400);
+        entry.undone = true;
+      }
       else if (what === 'status') { const t = b.threads.find((x) => x.id === data.id); if (t) t.status = data.status; }
       else if (what === 'delete') {
         const t = b.threads.find((x) => x.id === data.id);
         if (b.permissions.delete === 'ask' && t) { b.pending.push({ id: nid('p'), action: 'delete', detail: 'Delete the thread "' + t.title + '"?' }); return json(Object.assign({}, b, { due: [], needsYou: b.pending.length, asked: true })); }
         b.threads = b.threads.filter((x) => x.id !== data.id);
       }
-      return json(Object.assign({}, b, { due: [], needsYou: b.pending.length }));
+      return json(agentOut());
     }
     if (path === '/api/bots' && method === 'POST') { const bot = Object.assign({ id: nid('b'), color: 'aqua', model: sim.chat.model, instructions: '' }, data); sim.bots.push(bot); return json(bot); }
     if (path.startsWith('/api/bots/') && path.endsWith('/update')) { const bot = sim.bots.find((b) => b.id === path.split('/')[3]); if (bot) Object.assign(bot, data); return json(bot || {}); }

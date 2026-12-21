@@ -161,6 +161,20 @@ std::vector<ToolSpec> make_tools() {
                              {"offset", prop("integer", "Skip this many hits, to page through more (default 0)")}},
                             {}),
                  false});
+    t.push_back({"corrections", "Corrections",
+                 "Keep the person's corrections as rules that every answer checks.",
+                 "The person's corrections of Aether. Each one is kept as a rule, and every answer checks the rules before "
+                 "it is sent. action list (shows them); add (give view: where it happened, problem: what was wrong, rule: "
+                 "what to do from now on); fix (give id and note: what you changed). Only the person can mark a correction "
+                 "verified, by attaching a picture in the Corrections window, so never say that one is verified.",
+                 obj_schema({{"action", enum_prop({"list", "add", "fix"}, "What to do")},
+                             {"view", prop("string", "For add: where it happened, the exact screen or part")},
+                             {"problem", prop("string", "For add: what was wrong")},
+                             {"rule", prop("string", "For add: the rule to follow from now on")},
+                             {"id", prop("string", "For fix: the correction's id, such as C3")},
+                             {"note", prop("string", "For fix: what you changed")}},
+                            {"action"}),
+                 false});
     t.push_back({"sound_send", "Play a library sound", "Put a sound from the library into the chat.",
                  "Send a sound from the sound library into the chat by its id (from sound_search). The result gives one "
                  "line of the form ![name](/api/media/...): put it, exactly as given, in your reply.",
@@ -921,6 +935,12 @@ std::string ToolBox::note(const std::string& name, const Json& a) {
         if (act == "delete") return "Asked to delete thread " + q(a.get_str("id"));
         return "Looked at the threads";
     }
+    if (name == "corrections") {
+        const std::string act = a.get_str("action");
+        if (act == "add") return "Logged a correction";
+        if (act == "fix") return "Marked correction " + q(a.get_str("id")) + " fixed";
+        return "Looked at the corrections";
+    }
     if (name == "list_files") return "Listed the files the files in " + q(a.get_str("path").empty() ? "the work folder" : a.get_str("path"));
     if (name == "read_file") return "Read the file " + q(a.get_str("path"));
     if (name == "write_file") return (a.at("append").boolean(false) ? "Added to " : "Wrote ") + q(a.get_str("path"));
@@ -983,6 +1003,8 @@ ToolResult ToolBox::run(const std::string& name, const Json& args) {
             r = run_todo(args);
         } else if (name == "threads") {
             r = agent_ ? agent_(args) : ToolResult{false, "Threads are not available here."};
+        } else if (name == "corrections") {
+            r = corrections_ ? corrections_(args) : ToolResult{false, "Corrections are not available here."};
         } else if (name == "list_files") {
             r = run_list_files(args);
         } else if (name == "read_file") {

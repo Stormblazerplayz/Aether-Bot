@@ -93,6 +93,9 @@ public:
     void set_send_file(SendFileFn fn) { send_file_ = std::move(fn); }
     void set_open(OpenFn fn) { open_ = std::move(fn); }
     void set_agent(AgentFn fn) { agent_ = std::move(fn); }
+    // The corrections tool: App answers it from the corrections file (corrections_store.h).
+    using CorrectionsFn = std::function<ToolResult(const Json& arguments)>;
+    void set_corrections(CorrectionsFn fn) { corrections_ = std::move(fn); }
     // The sound library the sound tools use (and every sound sent with send_file is added to).
     void set_sounds(std::shared_ptr<SoundLibrary> sounds) { sounds_ = std::move(sounds); }
     void set_extra(std::shared_ptr<ExtraTools> extra) { extra_ = std::move(extra); }
@@ -123,6 +126,7 @@ private:
     FetchFn fetch_;
     CommandFn command_;
     AgentFn agent_;
+    CorrectionsFn corrections_;
     OpenFn open_;
     SendFileFn send_file_;
     ToolResult run_send_file(const Json& args);
